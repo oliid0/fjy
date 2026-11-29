@@ -3,8 +3,16 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 import { selectMenu } from "./menu";
+import { openQuizResult } from "./quiz";
 import { zoomFunctionGraph } from "./function-graph";
-import { installVoice, say, startVoice, voiceEndpoint } from "./voice";
+import {
+  installVoice,
+  routeModelResponses,
+  say,
+  startVoice,
+  toolResults,
+  voiceEndpoint,
+} from "./voice";
 
 import type { Page } from "@playwright/test";
 
@@ -229,99 +237,97 @@ test("continuous voice answers concepts and delegates real math, board writing a
   await installVoice(page);
   let calculationObserved = false;
   let worker = 0;
-  await page.route(voiceEndpoint, async (route) => {
-    const body = route.request().postDataJSON();
-    const system = String(body.messages[0].content);
-    let result: unknown;
-    if (system.startsWith("You are a continuously conversational")) {
-      result = String(body.messages.at(-1).content).startsWith("用白板")
-        ? {
+  await routeModelResponses(
+    page,
+    voiceEndpoint,
+    ({ request, system, user }) => {
+      let result: unknown;
+      if (system.startsWith("You are a continuously conversational")) {
+        if (request.previous_response_id) {
+          return { action: "done" };
+        }
+        result = user.startsWith("用白板")
+          ? {
+              action: "commands",
+              commands: [
+                {
+                  name: "agent.start",
+                  args: {
+                    prompt: "核算3-1，演示x+1=3并出一道选择题",
+                    role: "数学演示",
+                  },
+                },
+              ],
+            }
+          : {
+              action: "text",
+              text: "等式两边同时减去相同的数，等式仍然成立。",
+            };
+      } else if (
+        system.startsWith("Generate ONE original independent quiz question")
+      ) {
+        result = {
+          type: "single",
+          question: "x+1=3，x等于多少？",
+          options: ["1", "2"],
+          answer: ["B"],
+          explanation: "两边减去1，得到x=2。",
+          needsImage: false,
+        };
+      } else if (system.includes("Continue the whiteboard conversation")) {
+        return { text: "" };
+      } else {
+        expect(system).toContain("independent whiteboard task agent");
+        worker++;
+        if (worker === 1) {
+          result = {
+            action: "commands",
+            commands: [{ name: "math.evaluate", args: { expression: "3-1" } }],
+          };
+        } else if (worker === 2) {
+          calculationObserved =
+            toolResults(request.input)[0]?.result?.answer === "2";
+          const explanation = "两边同时减去1，得到x=2。";
+          result = {
             action: "commands",
             commands: [
               {
-                name: "agent.start",
+                name: "canvas.animate",
                 args: {
-                  prompt: "核算3-1，演示x+1=3并出一道选择题",
-                  role: "数学演示",
+                  commands: [
+                    {
+                      type: "write_math",
+                      id: "equation",
+                      text: "x+1=3",
+                      x: 0,
+                      y: 0,
+                      duration: 0,
+                    },
+                    {
+                      type: "write_text",
+                      id: "answer",
+                      text: explanation,
+                      x: 0,
+                      y: 100,
+                      duration: 0,
+                    },
+                  ],
                 },
               },
-            ],
-          }
-        : { action: "text", text: "等式两边同时减去相同的数，等式仍然成立。" };
-    } else if (
-      system.startsWith("Generate ONE original independent quiz question")
-    ) {
-      result = {
-        type: "single",
-        question: "x+1=3，x等于多少？",
-        options: ["1", "2"],
-        answer: ["B"],
-        explanation: "两边减去1，得到x=2。",
-        needsImage: false,
-      };
-    } else {
-      expect(system).toContain("independent whiteboard task agent");
-      worker++;
-      if (worker === 1) {
-        result = {
-          action: "commands",
-          commands: [{ name: "math.evaluate", args: { expression: "3-1" } }],
-        };
-      } else if (worker === 2) {
-        calculationObserved = JSON.stringify(body.messages).includes(
-          '\\"answer\\":\\"2\\"',
-        );
-        const explanation = "两边同时减去1，得到x=2。";
-        result = {
-          action: "commands",
-          commands: [
-            {
-              name: "canvas.animate",
-              args: {
-                commands: [
-                  {
-                    type: "write_math",
-                    id: "equation",
-                    text: "x+1=3",
-                    x: 0,
-                    y: 0,
-                    duration: 0,
-                  },
-                  {
-                    type: "write_text",
-                    id: "answer",
-                    text: explanation,
-                    x: 0,
-                    y: 100,
-                    duration: 0,
-                  },
-                ],
+              { name: "agent.say", args: { text: explanation } },
+              {
+                name: "quiz.generate",
+                args: { prompt: "出1道关于x+1=3的选择题" },
               },
-            },
-            { name: "agent.say", args: { text: explanation } },
-            {
-              name: "quiz.generate",
-              args: { prompt: "出1道关于x+1=3的选择题" },
-            },
-          ],
-        };
-      } else {
-        result = { action: "done" };
+            ],
+          };
+        } else {
+          result = { action: "done" };
+        }
       }
-    }
-    await route.fulfill({
-      json: {
-        choices: [
-          {
-            message: {
-              content:
-                typeof result === "string" ? result : JSON.stringify(result),
-            },
-          },
-        ],
-      },
-    });
-  });
+      return result;
+    },
+  );
   await page.goto("/");
   await startVoice(page);
   await say(page, "解释一下等式为什么可以两边减去相同的数");
@@ -337,6 +343,7 @@ test("continuous voice answers concepts and delegates real math, board writing a
     )
     .toBe(0);
   await say(page, "用白板演示这个方程并出一道题");
+  await openQuizResult(page);
   await expect(page.locator(".fc-quiz-panel iframe")).toHaveAttribute(
     "title",
     /x\+1=3/,

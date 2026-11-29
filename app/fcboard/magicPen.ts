@@ -1,6 +1,5 @@
 import { FONT_FAMILY, toBrandedType } from "@fcboard/common";
 import { newTextElement } from "@fcboard/element";
-import { t } from "@fcboard/fcboard/i18n";
 
 import type { FcboardTextElement } from "@fcboard/element/types";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";

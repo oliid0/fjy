@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 
 import { chat } from "./ai";
-import { AIStream, postAI, postNativeAgentStep } from "./aiTransport";
+import { AIStream, postAI } from "./aiTransport";
 import { defaults } from "./settings";
 import { Classroom } from "./native";
 
@@ -9,89 +9,40 @@ vi.mock("./native", () => ({
   Classroom: {
     addListener: vi.fn(),
     postAIStream: vi.fn(),
-    agentCapabilities: vi.fn().mockResolvedValue({ nativeStep: true }),
-    postAgentStep: vi.fn(),
     cancelAIStream: vi.fn().mockResolvedValue(undefined),
   },
 }));
 const frame = (data: unknown) => `data: ${JSON.stringify(data)}\r\n\r\n`;
 const delta = (text: string) =>
-  frame({ choices: [{ delta: { content: text } }] });
-const stop = `${frame({
-  choices: [{ delta: {}, finish_reason: "stop" }],
-})}data: [DONE]\r\n\r\n`;
+  frame({ type: "response.output_text.delta", delta: text });
+const stop = (text: string) =>
+  frame({
+    type: "response.completed",
+    response: {
+      status: "completed",
+      output: [{ type: "message", content: [{ type: "output_text", text }] }],
+    },
+  });
 
 describe("incremental AI transport", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  it("runs native model steps without stream bridge listeners and cancels only their own HTTP request", async () => {
-    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
-    vi.spyOn(Capacitor, "isPluginAvailable").mockReturnValue(true);
-    const abort = new AbortController();
-    let finish!: (result: {
-      status: number;
-      data: string;
-      stream: false;
-    }) => void;
-    const request = vi.mocked(Classroom.postAgentStep).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const pending = postNativeAgentStep(
-      "https://example.com/v1/responses",
-      "key",
-      { stream: true, input: [] },
-      abort.signal,
-    );
-    const rejected = expect(pending).rejects.toMatchObject({
-      name: "AbortError",
-    });
-    await vi.waitFor(() => expect(finish).toBeDefined());
-    const id = request.mock.calls[0][0].id;
-    abort.abort();
-    expect(Classroom.cancelAIStream).toHaveBeenCalledWith({ id });
-    await rejected;
-    finish({
-      status: 200,
-      data: '{"status":"completed","output":[]}',
-      stream: false,
-    });
-    const completed = {
-      status: 200,
-      data: '{"id":"next","status":"completed","output":[]}',
-      stream: false as const,
-    };
-    request.mockResolvedValueOnce(completed);
-    expect(
-      await postNativeAgentStep(
-        "https://example.com/v1/responses",
-        "key",
-        { stream: true },
-        new AbortController().signal,
-      ),
-    ).toEqual(completed);
-    expect(Classroom.addListener).not.toHaveBeenCalled();
-    expect(Classroom.postAIStream).not.toHaveBeenCalled();
-    expect(request.mock.calls[1][0].id).not.toBe(id);
-  });
   it("parses arbitrarily split SSE frames and streams text before completion", () => {
     const onDelta = vi.fn();
-    const stream = new AIStream(false, onDelta);
+    const stream = new AIStream(onDelta);
     const first = delta("你好");
     for (const character of first) {
       stream.push(character);
     }
     expect(onDelta).toHaveBeenCalledWith("你好");
-    stream.push(delta("世界") + stop);
+    stream.push(delta("世界") + stop("你好世界"));
     expect(stream.finish()).toBe("你好世界");
   });
   it("ignores thinking deltas and requires a completed Responses event", () => {
     const onDelta = vi.fn();
-    const stream = new AIStream(true, onDelta);
+    const stream = new AIStream(onDelta);
     stream.push(
       frame({
         type: "response.reasoning_summary_text.delta",
@@ -114,14 +65,19 @@ describe("incremental AI transport", () => {
     expect(stream.finish()).toBe("2");
   });
   it("refuses truncated, length-limited and failed replies instead of applying partial commands", () => {
-    const truncated = new AIStream(false, vi.fn());
+    const truncated = new AIStream(vi.fn());
     truncated.push(delta('{"action":'));
     expect(() => truncated.finish()).toThrow();
-    const limited = new AIStream(false, vi.fn());
+    const limited = new AIStream(vi.fn());
     expect(() =>
-      limited.push(frame({ choices: [{ finish_reason: "length" }] })),
+      limited.push(
+        frame({
+          type: "response.incomplete",
+          response: { status: "incomplete" },
+        }),
+      ),
     ).toThrow();
-    const failed = new AIStream(true, vi.fn());
+    const failed = new AIStream(vi.fn());
     expect(() =>
       failed.push(
         frame({
@@ -133,9 +89,9 @@ describe("incremental AI transport", () => {
   });
   it("decodes split UTF-8 from a real ReadableStream", async () => {
     const encoder = new TextEncoder();
-    const bytes = encoder.encode(delta("答案") + stop);
+    const bytes = encoder.encode(delta("答案") + stop("答案"));
     const onChunk = vi.fn();
-    const parser = new AIStream(false, onChunk);
+    const parser = new AIStream(onChunk);
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -166,7 +122,17 @@ describe("incremental AI transport", () => {
     const fetcher = vi.fn().mockResolvedValue({
       status: 200,
       text: async () =>
-        JSON.stringify({ choices: [{ message: { content: "answer" } }] }),
+        JSON.stringify({
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "answer" }],
+            },
+          ],
+        }),
     });
     vi.stubGlobal("fetch", fetcher);
     const settings = { ...defaults, apiKey: "test-secret" };
@@ -209,7 +175,7 @@ describe("incremental AI transport", () => {
     vi.mocked(Classroom.postAIStream).mockImplementation(async ({ id }) => {
       receive({ id: "another-request", chunk: delta("wrong") });
       receive({ id, chunk: delta("2") });
-      receive({ id, chunk: stop });
+      receive({ id, chunk: stop("2") });
       return { status: 200, data: "", stream: true };
     });
     const onDelta = vi.fn();
@@ -232,7 +198,17 @@ it("retries rejected fast requests once without changing the model or adding tun
     .mockResolvedValueOnce({
       status: 200,
       text: async () =>
-        JSON.stringify({ choices: [{ message: { content: "成功" } }] }),
+        JSON.stringify({
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "成功" }],
+            },
+          ],
+        }),
     });
   vi.stubGlobal("fetch", fetcher);
   try {
@@ -246,7 +222,7 @@ it("retries rejected fast requests once without changing the model or adding tun
     expect(bodies[0].service_tier).toBe("fast");
     expect(bodies[1]).toEqual({
       model: defaults.model,
-      messages: [
+      input: [
         {
           role: "system",
           content: expect.stringContaining("active interface language"),
@@ -263,7 +239,17 @@ it("routes attached images to the configured vision model with ordinary paramete
   const fetcher = vi.fn().mockResolvedValue({
     status: 200,
     text: async () =>
-      JSON.stringify({ choices: [{ message: { content: "图画" } }] }),
+      JSON.stringify({
+        id: crypto.randomUUID(),
+        status: "completed",
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "图画" }],
+          },
+        ],
+      }),
   });
   vi.stubGlobal("fetch", fetcher);
   try {
@@ -284,7 +270,7 @@ it("routes attached images to the configured vision model with ordinary paramete
     );
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
       model: "vision-model",
-      messages: expect.any(Array),
+      input: expect.any(Array),
       stream: true,
     });
     expect(fetcher.mock.calls[0][1].headers).toEqual({
@@ -317,7 +303,7 @@ it.each([false, true])(
             frame({ error: { message: "fast stream failed" } }),
         ),
       )
-      .mockResolvedValueOnce(wire(delta("complete") + stop));
+      .mockResolvedValueOnce(wire(delta("complete") + stop("complete")));
     vi.stubGlobal("fetch", fetcher);
     let preview = "";
     const onReset = vi.fn(() => {
@@ -365,7 +351,17 @@ it("cancels a stalled fast attempt and reserves the remaining deadline for ordin
     .mockResolvedValueOnce({
       status: 200,
       text: async () =>
-        JSON.stringify({ choices: [{ message: { content: "recovered" } }] }),
+        JSON.stringify({
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "recovered" }],
+            },
+          ],
+        }),
     });
   vi.stubGlobal("fetch", fetcher);
   try {
@@ -413,7 +409,17 @@ it("retains a healthy fast stream past the initial timeout while chunks keep arr
     .mockResolvedValue({
       status: 200,
       text: async () =>
-        JSON.stringify({ choices: [{ message: { content: "fallback" } }] }),
+        JSON.stringify({
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "fallback" }],
+            },
+          ],
+        }),
     });
   vi.stubGlobal("fetch", fetcher);
   try {
@@ -428,7 +434,7 @@ it("retains a healthy fast stream past the initial timeout while chunks keep arr
     await vi.advanceTimersByTimeAsync(1500);
     writer.enqueue(new TextEncoder().encode(delta("second")));
     await vi.advanceTimersByTimeAsync(1500);
-    writer.enqueue(new TextEncoder().encode(stop));
+    writer.enqueue(new TextEncoder().encode(stop("firstsecond")));
     writer.close();
     expect(await answer).toBe("firstsecond");
     expect(fetcher).toHaveBeenCalledTimes(1);

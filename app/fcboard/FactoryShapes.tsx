@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ToolbarExtras } from "@fcboard/fcboard";
+import { getCommonBounds } from "@fcboard/element";
+import { ToolbarExtras, convertToFcboardElements } from "@fcboard/fcboard";
 import { viewportCoordsToSceneCoords } from "@fcboard/common";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { classroomCommands } from "./commands";
+import { contentViewport } from "./board";
+import { findVisibleContentPosition } from "./placement";
 import { factoryShapeCatalog } from "./factoryShapeGeometry";
 import { FactoryShapeIcon } from "./factoryShapeIcons";
 import { renderWidget, widgetDefaults, widgetShapes } from "./widgets";
@@ -141,7 +144,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         .map(([kind]) => kind)
         .join(
           "|",
-        )}; args.start=[x,y] and args.end=[x,y] use the current canvas.inspect coordinate space (scene or document units), and args.revision must match its observed revision. Uses the independent shape color/fill settings and current width/opacity; returns the actual widget id and committed object ids. All parts remain one editable/erasable object. Inspect again after opening or changing the visible page.`,
+        )}; Optional args.start=[x,y] and args.end=[x,y] specify exact scene/document extents; omit both for an automatically placed shape bounded to about 160 screen pixels. If args.revision is supplied it must match canvas.inspect. Uses the independent shape color/fill settings and current width/opacity; returns the actual widget id and committed object ids. All parts remain one editable/erasable object. Inspect again after opening or changing the visible page.`,
       async (args) => {
         const index = factoryShapeCatalog.findIndex(
           ([kind]) => kind === args.kind,
@@ -161,9 +164,9 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
               !["kind", "start", "end", "revision", "signal"].includes(key),
           ) ||
           index < 0 ||
-          !validPoint(args.start) ||
-          !validPoint(args.end) ||
-          !Number.isInteger(args.revision) ||
+          ((args.start !== undefined || args.end !== undefined) &&
+            (!validPoint(args.start) || !validPoint(args.end))) ||
+          (args.revision !== undefined && !Number.isInteger(args.revision)) ||
           (args.signal !== undefined && !(args.signal instanceof AbortSignal))
         ) {
           throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
@@ -171,11 +174,15 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         const signal = args.signal as AbortSignal | undefined;
         signal?.throwIfAborted();
         const target = shapeTarget(api);
+        const revision = args.revision ?? classroomCommands.revision;
+        const automatic = args.start === undefined;
+        const start = (args.start || [0, 0]) as ShapePoint;
+        const end = (args.end || [120, 120]) as ShapePoint;
         const assertCurrent = () => {
           signal?.throwIfAborted();
           if (
             !active ||
-            args.revision !== classroomCommands.revision ||
+            revision !== classroomCommands.revision ||
             target !== shapeTarget(api)
           ) {
             throw new DOMException(
@@ -186,11 +193,9 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         };
         assertCurrent();
         if (
-          Math.hypot(args.end[0] - args.start[0], args.end[1] - args.start[1]) <
-            3 ||
-          args.end.some(
-            (coordinate, axis) =>
-              Math.abs(coordinate - (args.start as ShapePoint)[axis]) > 1e6,
+          Math.hypot(end[0] - start[0], end[1] - start[1]) < 3 ||
+          end.some(
+            (coordinate, axis) => Math.abs(coordinate - start[axis]) > 1e6,
           )
         ) {
           throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
@@ -209,7 +214,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
           );
         }
         const state = api.getAppState();
-        const widget = draggedFactoryShape(index, args.start, args.end, {
+        let widget = draggedFactoryShape(index, start, end, {
           color: state.whiteboardShapeStyle?.color || "#000000",
           width:
             document?.pen?.penWidth ||
@@ -218,6 +223,63 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
           opacity: document?.pen?.opacity ?? state.currentItemOpacity,
           fill: state.whiteboardShapeStyle?.fill ?? false,
         });
+        if (automatic) {
+          const layout = classroomCommands.read("document.layout") as
+            | { viewport: ReturnType<typeof contentViewport>; scale: number }
+            | undefined;
+          const viewport = layout?.viewport || contentViewport(api);
+          const scale = layout?.scale || state.zoom.value;
+          const dimensions = () =>
+            getCommonBounds(convertToFcboardElements(widgetShapes(widget)));
+          const [left, top, right, bottom] = dimensions();
+          const ratio = Math.min(
+            160 / scale / (right - left),
+            160 / scale / (bottom - top),
+            ((viewport.right - viewport.left) * 0.35) / (right - left),
+            ((viewport.bottom - viewport.top) * 0.35) / (bottom - top),
+          );
+          widget = draggedFactoryShape(
+            index,
+            [0, 0],
+            [120 * ratio, 120 * ratio],
+            {
+              color: state.whiteboardShapeStyle?.color || "#000000",
+              width: document?.pen?.penWidth || state.currentItemStrokeWidth,
+              opacity: document?.pen?.opacity ?? state.currentItemOpacity,
+              fill: state.whiteboardShapeStyle?.fill ?? false,
+            },
+          );
+          const bounds = dimensions();
+          const canvas = classroomCommands.read("canvas") as
+            | { elements?: { bounds: number[] }[] }
+            | undefined;
+          const origin = findVisibleContentPosition(
+            {
+              x: (viewport.left + viewport.right - (bounds[2] - bounds[0])) / 2,
+              y: (viewport.top + viewport.bottom - (bounds[3] - bounds[1])) / 2,
+            },
+            { width: bounds[2] - bounds[0], height: bounds[3] - bounds[1] },
+            viewport,
+            (canvas?.elements || []).map(({ bounds }) => ({
+              left: bounds[0],
+              top: bounds[1],
+              right: bounds[2],
+              bottom: bounds[3],
+            })),
+            8 / scale,
+          );
+          if (!origin) {
+            throw new Error(
+              t(
+                "fcboard.there_is_not_enough_visible_space_leave_some_room_for_writing",
+              ),
+            );
+          }
+          widget.position = {
+            x: origin.x - bounds[0],
+            y: origin.y - bounds[1],
+          };
+        }
         assertCurrent();
         let commit: Promise<unknown> | undefined;
         const elements = renderWidget(api, widget, true, {
@@ -245,6 +307,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
           kind: args.kind,
           ids: elements.map((element) => element.id),
           coordinates: document ? "document" : "scene",
+          bounds: getCommonBounds(elements),
         };
       },
     );

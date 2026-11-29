@@ -1,6 +1,9 @@
 import { waitFor } from "@testing-library/react";
 
 import { startDuplexSpeech } from "./duplexSpeech";
+import { registerCanvasCommands } from "./canvasCommands";
+import { classroomCommands } from "./commands";
+import { sceneAPI } from "./test/scene";
 import { defaults, saveSettings } from "./settings";
 
 const mocks = vi.hoisted(() => ({
@@ -37,8 +40,9 @@ beforeEach(() => {
     return { session };
   });
   mocks.engine.send.mockImplementation(async ({ event }) => {
-    if (event.type === "response.cancel")
+    if (event.type === "response.cancel") {
       queueMicrotask(() => emit({ type: "response.canceled" }));
+    }
   });
   mocks.engine.stop.mockResolvedValue(undefined);
   mocks.engine.interruptAudio.mockResolvedValue(undefined);
@@ -116,15 +120,61 @@ it("streams exact agent text before completion and sends one commit without anot
   }
 });
 
-it("keeps old audio until a new agent produces text, then suppresses all late old deltas", async () => {
+it("replaces actual editable geometry while old audio continues, interrupting only when the new result text arrives", async () => {
+  const api = sceneAPI();
+  api.updateScene({ elements: [] });
+  const release = registerCanvasCommands(api);
   const handle = await startDuplexSpeech(view());
   try {
+    const first = (await classroomCommands.execute({
+      name: "canvas.ink",
+      args: {
+        strokes: [
+          [
+            [100, 200],
+            [150, 100],
+            [200, 200],
+            [100, 200],
+          ],
+        ],
+        select: false,
+      },
+    })) as { ids: string[] };
+    expect(api.getSceneElements()[0].type).toBe("freedraw");
     const old = handle.reply();
     old.update("我已经画");
     await waitFor(() =>
       expect(events().some((event) => event.text === "我已经画")).toBe(true),
     );
     const next = handle.reply();
+    expect(mocks.engine.interruptAudio).toHaveBeenCalledTimes(0);
+    await classroomCommands.execute({
+      name: "canvas.erase",
+      args: { ids: first.ids },
+    });
+    const second = (await classroomCommands.execute({
+      name: "canvas.ink",
+      args: {
+        strokes: [
+          [
+            [100, 100],
+            [200, 100],
+            [200, 200],
+            [100, 200],
+            [100, 100],
+          ],
+        ],
+        select: false,
+      },
+    })) as { ids: string[] };
+    expect(api.getSceneElements().map((element) => element.id)).toEqual(
+      second.ids,
+    );
+    expect(api.getSceneElements()[0]).toMatchObject({
+      type: "freedraw",
+      width: 100,
+      height: 100,
+    });
     expect(mocks.engine.interruptAudio).toHaveBeenCalledTimes(0);
     next.update("好的，已改成正方形");
     await next.finish("好的，已改成正方形");
@@ -138,6 +188,7 @@ it("keeps old audio until a new agent produces text, then suppresses all late ol
     ).toBe("好的，已改成正方形");
   } finally {
     await handle.cancel();
+    release();
   }
 });
 
@@ -146,6 +197,7 @@ it("uses synthesized text for stable subtitles, rather than displaying agent tok
   const callbacks = view();
   const handle = await startDuplexSpeech(callbacks);
   try {
+    await handle.speak("我已经画好了。");
     emit({ type: "response.output_text.delta", delta: "我已经" });
     emit({ type: "response.output_text.delta", delta: "画好了" });
     expect(callbacks.caption).not.toHaveBeenCalled();
@@ -153,6 +205,42 @@ it("uses synthesized text for stable subtitles, rather than displaying agent tok
     expect(callbacks.caption.mock.calls).toEqual([["我已经画好了"]]);
     emit({ type: "response.output_text.done", text: "我已经画好了。" });
     expect(callbacks.caption).toHaveBeenLastCalledWith("我已经画好了。");
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("holds the next reply for one cancel acknowledgement and ignores late captions", async () => {
+  const callbacks = view();
+  const handle = await startDuplexSpeech(callbacks);
+  mocks.engine.send.mockResolvedValue(undefined);
+  try {
+    const old = handle.reply();
+    await old.finish("Old response");
+    const queuedBeforeInterrupt = handle.reply();
+    const interrupt = handle.interrupt();
+    const next = handle.speak("New response");
+    await waitFor(() =>
+      expect(
+        events().filter((event) => event.type === "response.cancel"),
+      ).toHaveLength(1),
+    );
+    emit({ type: "response.output_text.done", text: "Late old subtitle" });
+    expect(callbacks.caption).not.toHaveBeenCalledWith("Late old subtitle");
+    expect(events().some((event) => event.text === "New response")).toBe(false);
+    emit({ type: "response.canceled" });
+    await Promise.all([
+      interrupt,
+      next,
+      queuedBeforeInterrupt.finish("Discarded pending response"),
+    ]);
+    expect(
+      events()
+        .filter((event) => event.type.endsWith(".append"))
+        .map((event) => event.text),
+    ).toEqual(["Old response", "New response"]);
+    emit({ type: "response.output_text.done", text: "New response" });
+    expect(callbacks.caption).toHaveBeenLastCalledWith("New response");
   } finally {
     await handle.cancel();
   }
@@ -193,4 +281,22 @@ it("ignores events after close and cancels only the current reply on abort", asy
   emit({ type: "response.output_text.done", text: "late" });
   expect(callbacks.caption).not.toHaveBeenCalledWith("late");
   expect(events().some((event) => event.text === "不可播报")).toBe(false);
+});
+
+it("reports a failed streamed append to the caller instead of silently committing an empty response", async () => {
+  const callbacks = view();
+  const handle = await startDuplexSpeech(callbacks);
+  try {
+    mocks.engine.send.mockRejectedValueOnce(
+      new Error("speech output disconnected"),
+    );
+    const reply = handle.reply();
+    reply.update("已完成");
+    await expect(reply.finish("已完成")).rejects.toThrow(
+      "speech output disconnected",
+    );
+    expect(callbacks.error).toHaveBeenCalledWith("speech output disconnected");
+  } finally {
+    await handle.cancel();
+  }
 });

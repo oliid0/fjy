@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { selectMenu } from "./menu";
 import { zoomFunctionGraph } from "./function-graph";
+import { installVoice, say, startVoice } from "./voice";
 
 import type { Page } from "@playwright/test";
 
@@ -159,9 +160,7 @@ for (const viewport of [
     await expect(
       settings.getByRole("navigation", { name: "设置导航" }),
     ).toBeVisible();
-    await settings
-      .getByRole("button", { name: "手写与插入", exact: true })
-      .click();
+    await settings.getByRole("button", { name: "识别", exact: true }).click();
     await expect(
       settings.getByRole("combobox", { name: "选择语言", exact: true }),
     ).toHaveCount(0);
@@ -182,9 +181,9 @@ for (const viewport of [
         "ocr",
         "手写识别",
         [
-          ["local", "本地轨迹（Android）/ 截图识别（Web）"],
-          ["cloud", "云端视觉识别"],
-          ["auto", "本地优先 · 本地失败才使用云端"],
+          ["local", "本地"],
+          ["cloud", "云端"],
+          ["auto", "自动"],
         ],
       ],
       ...[
@@ -232,7 +231,7 @@ for (const viewport of [
     await expect(page.getByRole("listbox")).toBeHidden();
     await settings.locator(".fc-settings-back").click();
     await settings
-      .getByRole("button", { name: "模型与连接", exact: true })
+      .getByRole("button", { name: "AI 模型", exact: true })
       .click();
     await page.screenshot({
       path: testInfo.outputPath(`settings-${viewport.width}.png`),
@@ -366,14 +365,15 @@ for (const viewport of [
   });
 }
 
-test("selecting a formula creates a borderless Canvas object and internal pinch preserves its identity", async ({
+test("an explicit local function command creates a borderless Canvas object and internal pinch preserves its identity", async ({
   page,
 }, testInfo) => {
+  await installVoice(page, { speech: "system", apiKey: "", autoMath: false });
   await page.goto("/");
   await expect(page.getByRole("toolbar", { name: "白板工具栏" })).toBeVisible();
   await enterText(page, "y=a*x+1");
-  await page.getByRole("button", { name: "AI", exact: true }).click();
-  await page.getByRole("menuitem", { name: "问答", exact: true }).click();
+  await startVoice(page);
+  await say(page, "画y=a*x+1的函数图像");
   const graph = page.locator(".fc-inline-function-object").last();
   const surface = graph.locator("[data-native-resource-object-id]");
   await expect(surface).toBeVisible();
@@ -388,21 +388,30 @@ test("selecting a formula creates a borderless Canvas object and internal pinch 
   await page.screenshot({ path: testInfo.outputPath("selected-function.png") });
 });
 
-test("typed equations calculate only after tapping the selection action", async ({
+test("typed equations remain unchanged until explicitly calculated with the local math command", async ({
   page,
 }, testInfo) => {
+  await installVoice(page, {
+    answerStyle: "text",
+    speech: "system",
+    apiKey: "",
+    autoMath: false,
+  });
   await page.goto("/");
   await expect(page.getByRole("toolbar", { name: "白板工具栏" })).toBeVisible();
-  await page.addInitScript(() =>
-    localStorage.setItem(
-      "fcboard-settings",
-      JSON.stringify({ answerStyle: "text" }),
-    ),
-  );
-  await page.reload();
   await enterText(page, "1+1=");
-  await page.getByRole("button", { name: "AI", exact: true }).click();
-  await page.getByRole("menuitem", { name: "问答", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          JSON.parse(localStorage.getItem("fcboard") || "[]").filter(
+            (element: { isDeleted?: boolean }) => !element.isDeleted,
+          ).length,
+      ),
+    )
+    .toBe(1);
+  await startVoice(page);
+  await say(page, "计算1+1=");
   await expect
     .poll(
       () =>
@@ -422,7 +431,7 @@ test("typed equations calculate only after tapping the selection action", async 
   await page.screenshot({ path: testInfo.outputPath("automatic-answer.png") });
 });
 
-test("selected handwriting sends selection and board PNGs only after asking AI", async ({
+test("selected handwriting sends its PNG only after asking AI", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -439,27 +448,31 @@ test("selected handwriting sends selection and board PNGs only after asking AI",
   });
   let requests = 0;
   await page.route(
-    "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    "https://ark.cn-beijing.volces.com/api/v3/responses",
     async (route) => {
-      const messages = route.request().postDataJSON().messages;
+      const messages = route.request().postDataJSON().input;
       expect(
         messages.some(
           (message: { role: string; content: unknown }) =>
             message.role === "user" &&
             Array.isArray(message.content) &&
             message.content.some(
-              (part: { type: string; image_url?: { url: string } }) =>
-                part.type === "image_url" &&
-                part.image_url?.url.startsWith("data:image/png;base64,"),
+              (part: { type: string; image_url?: string }) =>
+                part.type === "input_image" &&
+                part.image_url?.startsWith("data:image/png;base64,"),
             ),
         ),
       ).toBe(true);
       requests++;
       await route.fulfill({
         json: {
-          choices: [
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
             {
-              message: { content: "64" },
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "64" }],
             },
           ],
         },
@@ -514,25 +527,32 @@ test("whole board summary sends a real board image and returns to an editable ca
   });
   let imageSent = false;
   await page.route(
-    "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    "https://ark.cn-beijing.volces.com/api/v3/responses",
     async (route) => {
       const body = route.request().postDataJSON();
-      imageSent = body.messages.some(
+      imageSent = body.input.some(
         (message: { content: unknown }) =>
           Array.isArray(message.content) &&
           message.content.some(
-            (part: { type: string; image_url?: { url: string } }) =>
+            (part: { type: string; image_url?: string }) =>
               part.type === "image_url" &&
               part.image_url?.url.startsWith("data:image/png;base64,"),
           ),
       );
       await route.fulfill({
         json: {
-          choices: [
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
             {
-              message: {
-                content: "一次函数：斜率决定变化趋势，截距决定与 y 轴的交点。",
-              },
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "output_text",
+                  text: "一次函数：斜率决定变化趋势，截距决定与 y 轴的交点。",
+                },
+              ],
             },
           ],
         },

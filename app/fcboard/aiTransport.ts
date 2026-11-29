@@ -9,71 +9,15 @@ const abortable = <T>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
     const abort = () =>
       reject(signal.reason || new DOMException("Cancelled", "AbortError"));
     signal.addEventListener("abort", abort, { once: true });
-    if (signal.aborted) abort();
+    if (signal.aborted) {
+      abort();
+    }
     void request
       .then(resolve, reject)
       .finally(() => signal.removeEventListener("abort", abort));
   });
 
-let nativeAgentCapability: Promise<boolean> | undefined;
-export const postNativeAgentStep = async (
-  url: string,
-  key: string,
-  body: Record<string, unknown>,
-  signal: AbortSignal,
-): Promise<{ status: number; data: string; stream: false } | undefined> => {
-  if (
-    !Capacitor.isNativePlatform() ||
-    !Capacitor.isPluginAvailable?.("FcboardClassroom")
-  ) {
-    return;
-  }
-  nativeAgentCapability ||= Classroom.agentCapabilities()
-    .then((value) => value.nativeStep)
-    .catch(() => false);
-  if (!(await nativeAgentCapability)) {
-    return;
-  }
-  signal.throwIfAborted();
-  const id = crypto.randomUUID();
-  const cancel = () => {
-    void Classroom.cancelAIStream({ id }).catch(() => {});
-  };
-  signal.addEventListener("abort", cancel, { once: true });
-  try {
-    const response = await abortable(
-      Classroom.postAgentStep({
-        id,
-        url,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${key}`,
-        },
-        body: JSON.stringify(body),
-      }),
-      signal,
-    );
-    signal.throwIfAborted();
-    return response;
-  } finally {
-    signal.removeEventListener("abort", cancel);
-  }
-};
-
-const textContent = (content: unknown): string => {
-  if (typeof content === "string") {
-    return content;
-  }
-  if (!Array.isArray(content)) {
-    return "";
-  }
-  return content
-    .filter((part) => part?.type === "text" && typeof part.text === "string")
-    .map((part) => part.text)
-    .join("\n");
-};
-
-export const readAIResult = (data: string, responses: boolean): string => {
+export const readAIResult = (data: string): string => {
   let value;
   try {
     value = JSON.parse(data);
@@ -85,27 +29,25 @@ export const readAIResult = (data: string, responses: boolean): string => {
   if (value.error || value.status === "failed") {
     throw new Error(value.error?.message || t("fcboard.ai_request_failed"));
   }
-  if (
-    value.status === "incomplete" ||
-    value.choices?.[0]?.finish_reason === "length"
-  ) {
+  if (value.status === "incomplete") {
     throw new Error(
       t(
         "fcboard.the_ai_reply_reached_its_length_limit_narrow_your_question_and_try_again",
       ),
     );
   }
-  const result = responses
-    ? value.output
-        ?.filter((item: { type: string }) => item.type === "message")
-        .flatMap(
-          (item: { content?: { type: string; text: string }[] }) =>
-            item.content || [],
-        )
-        .filter((part: { type: string }) => part.type === "output_text")
-        .map((part: { text: string }) => part.text)
-        .join("\n")
-    : textContent(value.choices?.[0]?.message?.content);
+  const result = value.output
+    ?.filter((item: { type: string }) => item.type === "message")
+    .flatMap(
+      (item: { content?: { type: string; text: string }[] }) =>
+        item.content || [],
+    )
+    .filter(
+      (part: { type: string; text?: unknown }) =>
+        part.type === "output_text" && typeof part.text === "string",
+    )
+    .map((part: { text: string }) => part.text)
+    .join("\n");
   if (!result?.trim()) {
     throw new Error(
       t(
@@ -117,16 +59,11 @@ export const readAIResult = (data: string, responses: boolean): string => {
 };
 
 /** SSE frames can span arbitrary network chunks (including CRLF and UTF-8). */
-export class AIStream {
+export class ResponsesEventStream {
   private pending = "";
   private data: string[] = [];
-  private text = "";
-  private completed = false;
-  private chatFinished = false;
-  constructor(
-    private responses: boolean,
-    private onDelta: (text: string) => void,
-  ) {}
+  private frameLength = 0;
+  constructor(private receive: (packet: any) => void) {}
 
   push(chunk: string) {
     this.pending += chunk;
@@ -142,6 +79,12 @@ export class AIStream {
       if (line === "") {
         this.frame();
       } else if (line.startsWith("data:")) {
+        this.frameLength += line.length;
+        if (this.frameLength > 4_000_000) {
+          throw new Error(
+            t("fcboard.the_ai_reply_is_too_large_narrow_your_question"),
+          );
+        }
         this.data.push(line.slice(5).replace(/^ /, ""));
       }
     }
@@ -153,8 +96,8 @@ export class AIStream {
     }
     const data = this.data.join("\n");
     this.data = [];
+    this.frameLength = 0;
     if (data === "[DONE]") {
-      this.completed ||= this.chatFinished;
       return;
     }
     let packet;
@@ -165,6 +108,26 @@ export class AIStream {
         t("fcboard.the_ai_endpoint_returned_invalid_json_check_its_address"),
       );
     }
+    this.receive(packet);
+  }
+
+  finish() {
+    this.push("\n\n");
+  }
+}
+
+export class AIStream {
+  private text = "";
+  private completed = false;
+  private stream = new ResponsesEventStream((packet) => this.receive(packet));
+
+  constructor(private onDelta: (text: string) => void) {}
+
+  push(chunk: string) {
+    this.stream.push(chunk);
+  }
+
+  private receive(packet: any) {
     if (
       packet.error ||
       packet.type === "error" ||
@@ -177,32 +140,18 @@ export class AIStream {
           t("fcboard.ai_request_failed"),
       );
     }
-    if (
-      packet.type === "response.incomplete" ||
-      packet.choices?.[0]?.finish_reason === "length"
-    ) {
+    if (packet.type === "response.incomplete") {
       throw new Error(
         t(
           "fcboard.the_ai_reply_reached_its_length_limit_narrow_your_question_and_try_again",
         ),
       );
     }
-    if (packet.choices?.[0]?.finish_reason === "content_filter") {
-      throw new Error(
-        t("fcboard.ai_could_not_finish_the_answer_rephrase_and_try_again"),
-      );
-    }
     if (this.completed) {
       return;
     }
-    if (!this.responses && packet.choices?.[0]?.finish_reason === "stop") {
-      this.chatFinished = true;
-    }
-    const delta = this.responses
-      ? packet.type === "response.output_text.delta"
-        ? packet.delta
-        : ""
-      : textContent(packet.choices?.[0]?.delta?.content);
+    const delta =
+      packet.type === "response.output_text.delta" ? packet.delta : "";
     if (typeof delta === "string" && delta) {
       this.text += delta;
       if (this.text.length > 4_000_000) {
@@ -214,7 +163,7 @@ export class AIStream {
     }
     if (packet.type === "response.completed") {
       // The terminal response is authoritative; never accept a broken partial JSON command.
-      const final = readAIResult(JSON.stringify(packet.response), true);
+      const final = readAIResult(JSON.stringify(packet.response));
       if (!this.text) {
         this.onDelta(final);
       }
@@ -224,14 +173,8 @@ export class AIStream {
   }
 
   finish() {
-    if (this.pending) {
-      if (this.pending.startsWith("data:")) {
-        this.data.push(this.pending.slice(5).trimStart());
-      }
-      this.pending = "";
-    }
-    this.frame();
-    if (!this.completed && !this.chatFinished) {
+    this.stream.finish();
+    if (!this.completed) {
       throw new Error(
         t(
           "fcboard.ai_connection_interrupted_the_incomplete_answer_was_not_inserted_please_try_again",

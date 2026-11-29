@@ -19,13 +19,18 @@ export const QuizComposer = ({
 }: {
   open: boolean;
   onClose: () => void;
-  onSubmit: (prompt: string, type?: QuizQuestion["type"]) => void;
+  onSubmit: (
+    prompt: string,
+    type?: QuizQuestion["type"],
+    title?: string,
+  ) => void;
 }) => {
   useI18n();
   const difficultyGroup = useId();
   const [grade, setGrade] = useState("any");
   const [type, setType] = useState<QuizQuestion["type"] | "mixed">("mixed");
-  const [difficulty, setDifficulty] = useState("medium");
+  const [difficulty, setDifficulty] = useState("any");
+  const [subject, setSubject] = useState("");
   const [supplement, setSupplement] = useState("");
   return (
     <MaterialPanel
@@ -50,24 +55,38 @@ export const QuizComposer = ({
           event.preventDefault();
           const prompt = [
             "Generate a quiz using the following requirements and the supplied board/selection context.",
-            `Grade: ${
-              grade === "any"
-                ? "appropriate to the supplied content"
-                : grade === "higher"
-                ? "higher education"
-                : `Grade ${grade}`
-            }.`,
-            `Question type: ${
-              type === "mixed" ? "a suitable mixture" : `only ${type}`
-            }.`,
-            `Difficulty: ${difficulty}.`,
+            ...(grade === "any"
+              ? []
+              : [
+                  `Grade: ${
+                    grade === "higher" ? "higher education" : `Grade ${grade}`
+                  }.`,
+                ]),
+            ...(type === "mixed" ? [] : [`Question type: only ${type}.`]),
+            ...(difficulty === "any" ? [] : [`Difficulty: ${difficulty}.`]),
+            ...(subject.trim() ? [`Subject: ${subject.trim()}.`] : []),
             ...(supplement.trim()
               ? [
                   `Additional requirements (subject, knowledge points, quantity or other instructions):\n${supplement.trim()}`,
                 ]
               : []),
           ].join("\n");
-          onSubmit(prompt, type === "mixed" ? undefined : type);
+          onSubmit(
+            prompt,
+            type === "mixed" ? undefined : type,
+            [
+              subject.trim(),
+              grade === "any"
+                ? ""
+                : grade === "higher"
+                ? t("fcboard.quizForm.gradeHigher")
+                : t("fcboard.quizForm.gradeNumber", { grade }),
+              supplement.trim(),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+              .slice(0, 160) || t("fcboard.quizForm.title"),
+          );
         }}
       >
         <div className="fc-quiz-fields">
@@ -104,9 +123,17 @@ export const QuizComposer = ({
               ))}
             </select>
           </label>
+          <label>
+            {t("fcboard.quizLibrary.subject")}
+            <input
+              value={subject}
+              onChange={(event) => setSubject(event.target.value)}
+              maxLength={80}
+            />
+          </label>
           <fieldset>
             <legend>{t("fcboard.quizForm.difficulty")}</legend>
-            {(["easy", "medium", "hard"] as const).map((value) => (
+            {(["any", "easy", "medium", "hard"] as const).map((value) => (
               <label key={value} className="fc-quiz-level">
                 <input
                   type="radio"
@@ -115,7 +142,11 @@ export const QuizComposer = ({
                   checked={difficulty === value}
                   onChange={() => setDifficulty(value)}
                 />
-                <span>{t(`fcboard.quizForm.${value}`)}</span>
+                <span>
+                  {value === "any"
+                    ? t("fcboard.quizLibrary.any")
+                    : t(`fcboard.quizForm.${value}`)}
+                </span>
               </label>
             ))}
           </fieldset>

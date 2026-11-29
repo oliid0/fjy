@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 import {
   lazy,
@@ -12,11 +13,17 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { generateQuiz } from "./quiz";
 import { generateQuizImage } from "./quizRequests";
-
 import { boardContext } from "./ai";
 import { classroomCommands } from "./commands";
+import {
+  loadQuizRecords,
+  saveQuizRecord,
+  deleteQuizRecords,
+} from "./quizHistory";
+import { saveDocumentPdf } from "./boardFile";
 
 import type { Quiz, QuizQuestion } from "./quiz";
+import type { QuizRecord } from "./quizHistory";
 
 const QuizComposer = lazy(() =>
   import("./QuizComposer").then((module) => ({ default: module.QuizComposer })),
@@ -24,6 +31,22 @@ const QuizComposer = lazy(() =>
 const QuizPanel = lazy(() =>
   import("./QuizPanel").then((module) => ({ default: module.QuizPanel })),
 );
+const QuizLibrary = lazy(() =>
+  import("./QuizLibrary").then((module) => ({ default: module.QuizLibrary })),
+);
+const stoppedQuiz = (quiz: Quiz | null) =>
+  quiz ? { ...quiz, generating: false } : null;
+const quizFailures = (quiz: Quiz) =>
+  [
+    ...(quiz.errors || []),
+    ...quiz.questions.flatMap((question) =>
+      question.image?.status === "error" && question.image.error
+        ? [question.image.error]
+        : [],
+    ),
+  ].join("; ");
+const failureText = (failure: unknown) =>
+  failure instanceof Error ? failure.message : String(failure);
 
 export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
   useI18n();
@@ -36,58 +59,176 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     setAskingState(open);
   }, []);
   const [questionWhole, setQuestionWhole] = useState(false);
-
-  const [quiz, setQuiz] = useState<Quiz | null>(null);
-  const quizValue = useRef<Quiz | null>(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [quizOpen, setQuizOpen] = useState(false);
-  const [quizBusy, setQuizBusy] = useState(false);
-  const [quizError, setQuizError] = useState("");
-  const quizRequest = useRef<AbortController | null>(null);
-  const quizRequests = useRef(new Set<AbortController>());
+  const [loading, setLoading] = useState(true);
+  const [captureCount, setCaptureCount] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [storageError, setStorageError] = useState("");
+  const records = useRef(new Map<string, QuizRecord>());
+  const [views, setViews] = useState<QuizRecord[]>([]);
+  const active = useRef<string | undefined>(undefined);
+  const [activeId, setActiveId] = useState<string>();
+  const requests = useRef(new Map<string, AbortController>());
+  const capturing = useRef(new Set<string>());
   const imageRequests = useRef(new Map<string, AbortController>());
-  const stopVisibleQuiz = useCallback(() => {
-    setQuizBusy(false);
-    if (!quizValue.current?.questions.length) {
-      quizValue.current = null;
-      setQuiz(null);
-      return;
+  const exportRequest = useRef<AbortController | undefined>(undefined);
+  const deleted = useRef(new Set<string>());
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const writes = useRef<Promise<void>>(Promise.resolve());
+  const mounted = useRef(true);
+  const refresh = useCallback(() => {
+    if (mounted.current) {
+      setViews(
+        [...records.current.values()].sort((a, b) => b.createdAt - a.createdAt),
+      );
     }
-    const stopped = {
-      ...quizValue.current,
-      generating: false,
-      questions: quizValue.current.questions.map((question) =>
-        question.image?.status === "pending"
-          ? {
-              ...question,
-              image: {
-                ...question.image,
-                status: "error" as const,
-                error: t("fcboard.quizForm.cancelled"),
-              },
-            }
-          : question,
-      ),
-    };
-    quizValue.current = stopped;
-    setQuiz(stopped);
   }, []);
+  const enqueue = useCallback((operation: () => Promise<void>) => {
+    const pending = writes.current.catch(() => {}).then(operation);
+    writes.current = pending;
+    void pending.catch((failure) => {
+      if (mounted.current) {
+        setStorageError(failureText(failure));
+      }
+    });
+  }, []);
+  const persist = useCallback(
+    (record: QuizRecord, immediate = true) => {
+      clearTimeout(timers.current.get(record.id));
+      timers.current.delete(record.id);
+      if (immediate) {
+        enqueue(() => saveQuizRecord(record));
+      } else {
+        timers.current.set(
+          record.id,
+          setTimeout(() => {
+            timers.current.delete(record.id);
+            enqueue(() => saveQuizRecord(record));
+          }, 150),
+        );
+      }
+    },
+    [enqueue],
+  );
+  const update = useCallback(
+    (id: string, patch: Partial<QuizRecord>, immediate = true) => {
+      const record = records.current.get(id);
+      if (!record) {
+        return;
+      }
+      const next = { ...record, ...patch, updatedAt: Date.now() };
+      records.current.set(id, next);
+      refresh();
+      persist(next, immediate);
+    },
+    [persist, refresh],
+  );
+  const select = (id: string) => {
+    active.current = id;
+    setActiveId(id);
+  };
+  const currentRecord = () => records.current.get(active.current || "");
+
   useEffect(() => {
-    const requests = quizRequests.current;
-    return () => requests.forEach((request) => request.abort());
-  }, []);
+    mounted.current = true;
+    let disposed = false;
+    void loadQuizRecords()
+      .then((saved) => {
+        if (disposed) {
+          return;
+        }
+        for (const record of saved) {
+          if (
+            !records.current.has(record.id) &&
+            !deleted.current.has(record.id)
+          ) {
+            records.current.set(record.id, record);
+          }
+        }
+        refresh();
+      })
+      .catch((failure) => {
+        if (!disposed) {
+          setStorageError(failureText(failure));
+        }
+      })
+      .finally(() => {
+        if (!disposed) {
+          setLoading(false);
+        }
+      });
+    const activeRequests = requests.current;
+    const figures = imageRequests.current;
+    return () => {
+      disposed = true;
+      mounted.current = false;
+      activeRequests.forEach((request) => request.abort());
+      figures.forEach((request) => request.abort());
+      exportRequest.current?.abort();
+    };
+  }, [refresh]);
+
   const createQuiz = async (
-    text: string,
+    prompt: string,
     signal: AbortSignal,
-    sourceContext?: { text: string; image?: string },
-    quietFailure = false,
+    sourceContext?: { text?: string; image?: string },
     questionType?: QuizQuestion["type"],
+    title?: string,
   ) => {
+    const id = crypto.randomUUID();
+    const quizTitle = (quiz: Quiz): string => {
+      if (title && title !== t("fcboard.quizForm.title")) {
+        return title;
+      }
+      if (sourceContext?.image || title === t("fcboard.quizForm.title")) {
+        return (
+          quiz.questions[0]?.question.replace(/\s+/g, " ").slice(0, 160) ||
+          title ||
+          t("fcboard.quizLibrary.selection")
+        );
+      }
+      return quiz.title;
+    };
     const request = new AbortController();
-    quizRequests.current.add(request);
-    quizRequest.current = request;
+    const now = Date.now();
+    const initial: QuizRecord = {
+      id,
+      title:
+        title ||
+        (sourceContext?.image
+          ? t("fcboard.quizLibrary.selection")
+          : prompt.slice(0, 160)),
+      prompt,
+      createdAt: now,
+      updatedAt: now,
+      status: "generating",
+      quiz: null,
+      error: "",
+    };
+    records.current.set(id, initial);
+    requests.current.set(id, request);
+    capturing.current.add(id);
+    setCaptureCount(capturing.current.size);
+    setAsking(false);
+    refresh();
+    persist(initial);
+    select(id);
+    setQuizOpen(false);
+    setLibraryOpen(true);
     const stopped = () => {
-      if (quizRequest.current === request) {
-        stopVisibleQuiz();
+      capturing.current.delete(id);
+      requests.current.delete(id);
+      if (mounted.current) {
+        setCaptureCount(capturing.current.size);
+      }
+      const record = records.current.get(id);
+      if (record?.status === "generating") {
+        update(id, {
+          status: "cancelled",
+          quiz: stoppedQuiz(record.quiz),
+          error: "",
+        });
       }
     };
     request.signal.addEventListener("abort", stopped, { once: true });
@@ -100,12 +241,15 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     if (signal.aborted) {
       cancel();
     }
-    quizValue.current = null;
-    setQuiz(null);
-    setQuizError("");
-    setQuizBusy(true);
-    setQuizOpen(true);
     try {
+      request.signal.throwIfAborted();
+      if (!sourceContext && Capacitor.isNativePlatform()) {
+        // PixelCopy reads the visible WebView: let closed panels paint first.
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+        request.signal.throwIfAborted();
+      }
       const visible =
         sourceContext ||
         (classroomCommands.has("canvas.snapshot")
@@ -116,95 +260,164 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
           : classroomCommands.has("document.snapshot")
           ? ((await classroomCommands.execute({
               name: "document.snapshot",
-            })) as {
-              text?: string;
-              image?: string;
-            })
+            })) as { text?: string; image?: string })
           : await boardContext(api, questionWhole));
-      const context = visible.text || "";
       request.signal.throwIfAborted();
+      capturing.current.delete(id);
+      if (mounted.current) {
+        setCaptureCount(capturing.current.size);
+      }
       const result = await generateQuiz(
-        text,
+        prompt,
         request.signal,
-        context,
+        visible.text || "",
         visible.image,
         questionType,
         (progress) => {
-          if (!request.signal.aborted && quizRequest.current === request) {
-            quizValue.current = progress;
-            setQuiz(progress);
+          if (!request.signal.aborted) {
+            update(
+              id,
+              {
+                quiz: { ...progress, id, title: quizTitle(progress) },
+                title: quizTitle(progress),
+              },
+              false,
+            );
           }
         },
       );
       request.signal.throwIfAborted();
-      if (quizRequest.current === request) {
-        quizValue.current = result;
-        setQuiz(result);
+      if (!result.questions.length) {
+        throw new Error(
+          result.errors?.[0] || t("fcboard.generate_a_quiz_first"),
+        );
       }
-      return result;
+      const quiz = {
+        ...result,
+        id,
+        title: quizTitle(result),
+        generating: false,
+      };
+      update(id, {
+        status: "completed",
+        title: quiz.title,
+        quiz,
+        error: quizFailures(quiz),
+      });
+      return quiz;
     } catch (failure) {
-      if (!request.signal.aborted && quizRequest.current === request) {
-        if (quietFailure) {
-          console.error("[quiz-agent]", failure);
-          setQuizOpen(false);
-        } else {
-          setQuizError(
-            failure instanceof Error ? failure.message : String(failure),
-          );
-        }
+      if (!request.signal.aborted) {
+        update(id, {
+          status: "error",
+          quiz: stoppedQuiz(records.current.get(id)?.quiz || null),
+          error: failureText(failure),
+        });
       }
       throw failure;
     } finally {
+      capturing.current.delete(id);
+      if (mounted.current) {
+        setCaptureCount(capturing.current.size);
+      }
       releaseOwner();
       signal.removeEventListener("abort", cancel);
       request.signal.removeEventListener("abort", stopped);
-      quizRequests.current.delete(request);
-      if (quizRequest.current === request) {
-        quizRequest.current = null;
-        setQuizBusy(false);
-      }
+      requests.current.delete(id);
     }
   };
-
-  const retryImage = async (id: string) => {
-    const source = quizValue.current;
-    const question = source?.questions.find((item) => item.id === id);
-    if (
-      !source ||
-      source.generating ||
-      !question?.image ||
-      question.image.status !== "error" ||
-      imageRequests.current.has(id)
-    ) {
+  const cancelRecords = (ids: string[]) => {
+    for (const id of ids) {
+      if (records.current.get(id)?.status !== "generating") {
+        continue;
+      }
+      requests.current.get(id)?.abort();
+    }
+  };
+  const removeRecords = (ids: string[]) => {
+    const removed = ids
+      .map((id) => records.current.get(id))
+      .filter((record): record is QuizRecord => !!record);
+    for (const id of ids) {
+      deleted.current.add(id);
+      records.current.delete(id);
+      clearTimeout(timers.current.get(id));
+      timers.current.delete(id);
+      requests.current.get(id)?.abort();
+      for (const [key, request] of imageRequests.current) {
+        if (key.startsWith(`${id}/`)) {
+          request.abort();
+        }
+      }
+      if (active.current === id) {
+        active.current = undefined;
+        setActiveId(undefined);
+        setQuizOpen(false);
+      }
+    }
+    refresh();
+    enqueue(async () => {
+      try {
+        await deleteQuizRecords(ids);
+      } catch (failure) {
+        for (const record of removed) {
+          if (records.current.has(record.id)) {
+            continue;
+          }
+          const restored: QuizRecord =
+            record.status === "generating"
+              ? {
+                  ...record,
+                  status: "cancelled",
+                  quiz: stoppedQuiz(record.quiz),
+                  updatedAt: Date.now(),
+                }
+              : record;
+          deleted.current.delete(record.id);
+          records.current.set(record.id, restored);
+          persist(restored);
+        }
+        refresh();
+        throw failure;
+      }
+    });
+  };
+  const showRecord = (id: string) => {
+    const record = records.current.get(id);
+    if (record?.status !== "completed" || !record.quiz) {
+      throw new Error(t("fcboard.generate_a_quiz_first"));
+    }
+    select(id);
+    setLibraryOpen(false);
+    setAsking(false);
+    setQuizOpen(true);
+    return record.quiz;
+  };
+  const retryImage = async (recordId: string, questionId: string) => {
+    const question = records.current
+      .get(recordId)
+      ?.quiz?.questions.find((item) => item.id === questionId);
+    const key = `${recordId}/${questionId}`;
+    if (question?.image?.status !== "error" || imageRequests.current.has(key)) {
       return;
     }
     const request = new AbortController();
-    imageRequests.current.set(id, request);
-    quizRequests.current.add(request);
-    const publish = (
-      image: NonNullable<QuizQuestion["image"]>,
-      cancelled = false,
-    ) => {
-      const current = quizValue.current;
-      if (
-        !current ||
-        current.id !== source.id ||
-        (request.signal.aborted && !cancelled)
-      ) {
-        return;
+    imageRequests.current.set(key, request);
+    const publish = (image: NonNullable<QuizQuestion["image"]>) => {
+      const record = records.current.get(recordId);
+      if (record?.quiz) {
+        const quiz = {
+          ...record.quiz,
+          questions: record.quiz.questions.map((item) =>
+            item.id === questionId ? { ...item, image } : item,
+          ),
+        };
+        update(recordId, { quiz, error: quizFailures(quiz) });
       }
-      const next = {
-        ...current,
-        questions: current.questions.map((item) =>
-          item.id === id ? { ...item, image } : item,
-        ),
-      };
-      quizValue.current = next;
-      setQuiz(next);
     };
     publish({ ...question.image, status: "pending", error: undefined });
     try {
       const dataURL = await generateQuizImage(question, request.signal);
+      request.signal.throwIfAborted();
       publish({
         ...question.image,
         status: "ready",
@@ -212,63 +425,104 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
         error: undefined,
       });
     } catch (failure) {
-      publish(
-        {
-          ...question.image,
-          status: "error",
-          error: request.signal.aborted
-            ? t("fcboard.quizForm.cancelled")
-            : failure instanceof Error
-            ? failure.message
-            : String(failure),
-        },
-        request.signal.aborted,
-      );
+      publish({
+        ...question.image,
+        status: "error",
+        error: request.signal.aborted
+          ? t("fcboard.quizForm.cancelled")
+          : failureText(failure),
+      });
     } finally {
-      quizRequests.current.delete(request);
-      imageRequests.current.delete(id);
+      imageRequests.current.delete(key);
+    }
+  };
+  const exportRecords = async (ids: string[]) => {
+    const selected = ids
+      .map((id) => records.current.get(id))
+      .filter((record): record is QuizRecord => !!record);
+    if (
+      exportRequest.current ||
+      !selected.length ||
+      selected.some((record) => record.status !== "completed")
+    ) {
+      return;
+    }
+    const request = new AbortController();
+    exportRequest.current = request;
+    setExporting(true);
+    setStorageError("");
+    try {
+      const content = import("./quizPdf").then((module) =>
+        module.quizPdf(selected, request.signal),
+      );
+      await saveDocumentPdf(
+        content,
+        (selected.length === 1
+          ? selected[0].title
+          : t("fcboard.quizLibrary.merged")
+        )
+          .replace(/[\\/:*?"<>|]/g, "_")
+          .replace(/\p{Cc}/gu, "_")
+          .slice(0, 100),
+        request.signal,
+      );
+    } catch (failure) {
+      if (!request.signal.aborted) {
+        setStorageError(failureText(failure));
+      }
+    } finally {
+      exportRequest.current = undefined;
+      if (mounted.current) {
+        setExporting(false);
+      }
     }
   };
 
   useEffect(
     () =>
       classroomCommands.onInvalidate((source) => {
-        const owned = [...quizRequests.current].some((request) =>
-          classroomCommands.isOwnedBy(source, request.signal),
-        );
-        if (owned && source && classroomCommands.isExpectedTransition(source)) {
+        if (
+          source &&
+          classroomCommands.isExpectedTransition(source) &&
+          [...requests.current.values()].some((request) =>
+            classroomCommands.isOwnedBy(source, request.signal),
+          )
+        ) {
           return;
         }
-        quizRequests.current.forEach((request) => request.abort());
-        stopVisibleQuiz();
-        setQuizOpen(false);
+        // A captured quiz is independent of subsequent page navigation. Only a
+        // capture still reading the outgoing canvas must stop; keep its record.
+        capturing.current.forEach((id) => requests.current.get(id)?.abort());
         setAsking(false);
+        setQuizOpen(false);
+        setLibraryOpen(false);
       }),
-    [api, setAsking, stopVisibleQuiz],
+    [setAsking],
   );
+
   useEffect(() => {
     const registrations = [
       classroomCommands.register(
         "assistant.open",
-        "Open the quiz builder to choose grade, question type, difficulty and supplementary subject/knowledge requirements. Optional args.whole=true supplies the visible surface as context. Submission uses the same quiz generation and cards as selection Quiz.",
+        "Open the saved quiz task list. Create optional grade, type, subject and difficulty requests from its New Quiz action.",
         (args) => {
           if (args.whole !== undefined && typeof args.whole !== "boolean") {
             throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
           }
           setQuestionWhole(args.whole === true);
-          setAsking(true);
+          setAsking(false);
+          setQuizOpen(false);
+          setLibraryOpen(true);
         },
       ),
       classroomCommands.register("assistant.close", "@internal", () => {
         setAsking(false);
-        quizRequest.current?.abort();
-        imageRequests.current.forEach((request) => request.abort());
-        stopVisibleQuiz();
         setQuizOpen(false);
+        setLibraryOpen(false);
       }),
       classroomCommands.register(
         "quiz.generate",
-        "Generate original answerable quiz cards from args.prompt, including subject, count and question types. Wait for actual cards and return their count and any failed items. Optional args.context={text,image} supplies the selected text/screenshot; otherwise use the current board.",
+        "Generate quiz cards from args.prompt and optional args.context={text,image}; records are retained in the quiz task list. Return actual title/count after generation.",
         async (args) => {
           if (typeof args.prompt !== "string" || !args.prompt.trim()) {
             throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
@@ -288,28 +542,23 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
               Object.keys(context).some(
                 (key) => !["text", "image"].includes(key),
               ) ||
-              typeof context.text !== "string" ||
-              context.text.length > 12000 ||
+              (context.text !== undefined &&
+                (typeof context.text !== "string" ||
+                  context.text.length > 12000)) ||
               (context.image !== undefined &&
                 (typeof context.image !== "string" ||
                   !context.image.startsWith("data:image/") ||
                   context.image.length > 12000000)) ||
-              (!context.text.trim() && !context.image))
+              (!(typeof context.text === "string" && context.text.trim()) &&
+                !context.image))
           ) {
             throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
           }
           const result = await createQuiz(
             args.prompt,
             signal,
-            context as { text: string; image?: string } | undefined,
-            true,
+            context as { text?: string; image?: string } | undefined,
           );
-          signal.throwIfAborted();
-          if (!result?.questions.length) {
-            throw new Error(
-              result?.errors?.[0] || t("fcboard.generate_a_quiz_first"),
-            );
-          }
           return {
             title: result.title,
             count: result.questions.length,
@@ -319,55 +568,62 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
       ),
       classroomCommands.register(
         "quiz.inspect",
-        "Inspect the actual most recent quiz title/count. Pass zero-based args.index to read its question, options, answers and explanation before teaching; never invent questions.",
+        "Inspect the selected or most recent quiz; zero-based args.index reads an actual question.",
         (args) => {
-          const value = quizValue.current;
-          if (!value) {
+          const quiz = currentRecord()?.quiz;
+          if (!quiz) {
             throw new Error(t("fcboard.generate_a_quiz_first"));
           }
           if (args.index === undefined) {
             return {
-              title: value.title,
-              count: value.questions.length,
-              sources: value.sources,
+              title: quiz.title,
+              count: quiz.questions.length,
+              sources: quiz.sources,
             };
           }
           if (
             typeof args.index !== "number" ||
             !Number.isInteger(args.index) ||
             args.index < 0 ||
-            args.index >= value.questions.length
+            args.index >= quiz.questions.length
           ) {
             throw new Error(t("fcboard.invalid_quiz_count"));
           }
-          return value.questions[args.index];
+          return quiz.questions[args.index];
         },
       ),
       classroomCommands.register(
         "quiz.open",
-        "Reopen the latest quiz cards, preserving answers and card positions.",
-        () => {
-          if (!quizValue.current) {
+        "Open a completed quiz. Optional args.id selects its saved record; otherwise reopen the active or latest completed quiz.",
+        (args) => {
+          const record =
+            typeof args.id === "string"
+              ? records.current.get(args.id)
+              : currentRecord()?.status === "completed"
+              ? currentRecord()
+              : [...records.current.values()]
+                  .filter((record) => record.status === "completed")
+                  .sort((a, b) => b.createdAt - a.createdAt)[0];
+          if (!record) {
             throw new Error(t("fcboard.generate_a_quiz_first"));
           }
-          setQuizOpen(true);
-          return {
-            title: quizValue.current.title,
-            count: quizValue.current.questions.length,
-          };
+          const quiz = showRecord(record.id);
+          return { title: quiz.title, count: quiz.questions.length };
         },
       ),
       classroomCommands.context("quiz", () => ({
         open: quizOpen,
-        generating: quizBusy,
-        title: quiz?.title,
-        count: quiz?.questions.length,
-        error: quizError || undefined,
+        libraryOpen,
+        generating: currentRecord()?.status === "generating",
+        title: currentRecord()?.quiz?.title,
+        count: currentRecord()?.quiz?.questions.length,
+        error: currentRecord()?.error || undefined,
       })),
     ];
     return () => registrations.forEach((stop) => stop());
   });
 
+  const visible = views.find((record) => record.id === activeId);
   return (
     <Suspense
       fallback={
@@ -376,36 +632,53 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
         </div>
       }
     >
+      <QuizLibrary
+        open={libraryOpen && captureCount === 0}
+        records={views}
+        loading={loading}
+        exporting={exporting}
+        error={storageError}
+        onClose={() => setLibraryOpen(false)}
+        onNew={() => {
+          setLibraryOpen(false);
+          setAsking(true);
+        }}
+        onOpen={showRecord}
+        onCancel={cancelRecords}
+        onDelete={removeRecords}
+        onExport={(ids) => {
+          void exportRecords(ids);
+        }}
+      />
       {composerRequested && (
         <QuizComposer
           open={asking}
-          onClose={() => setAsking(false)}
-          onSubmit={(prompt, type) => {
+          onClose={() => {
+            setAsking(false);
+            setLibraryOpen(true);
+          }}
+          onSubmit={(prompt, type, title) => {
             setAsking(false);
             void createQuiz(
               prompt,
               new AbortController().signal,
               undefined,
-              false,
               type,
+              title,
             ).catch(() => {});
           }}
         />
       )}
-      {(quizOpen || quiz) && (
+      {visible?.quiz && (
         <QuizPanel
           open={quizOpen}
-          quiz={quiz}
-          busy={quizBusy}
-          error={quizError}
+          quiz={visible.quiz}
           onRetryImage={(id) => {
-            void retryImage(id);
+            void retryImage(visible.id, id);
           }}
           onClose={() => {
-            quizRequest.current?.abort();
-            imageRequests.current.forEach((request) => request.abort());
-            stopVisibleQuiz();
             setQuizOpen(false);
+            setLibraryOpen(true);
           }}
         />
       )}

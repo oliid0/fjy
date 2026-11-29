@@ -1,4 +1,6 @@
 import { classroomCommands } from "./commands";
+import { nativeShapeSchema } from "./nativeShapes";
+import { penDrawingSchema } from "./penScene";
 import { isLessonInspection } from "./lessonTools";
 
 import type { Command } from "./commands";
@@ -6,7 +8,7 @@ import type { Command } from "./commands";
 export const isBoardObservation = (command: Command) =>
   isLessonInspection(command) ||
   /\.(?:inspect|list|pages|snapshot|describe)$/.test(command.name) ||
-  ["agent.tools", "document.ask"].includes(command.name) ||
+  ["agent.tools", "agent.checkpoint", "document.ask"].includes(command.name) ||
   command.args?.action === "read";
 
 const point = {
@@ -17,6 +19,18 @@ const point = {
 };
 const ids = { type: "array", items: { type: "string" }, minItems: 1 };
 const bindings = [
+  {
+    name: "board_elements",
+    command: "canvas.shapes",
+    description:
+      "Create or revise a native editable composition at exact scene coordinates. Batch shapes/text/container labels and locally bound arrows, with explicit styles and font sizes. Actual IDs are returned; use them for later property/geometry/layer edits.",
+    properties: {
+      shapes: nativeShapeSchema,
+      replaceIds: ids,
+      select: { type: "boolean" },
+    },
+    required: ["shapes"],
+  },
   {
     name: "visual_document_question",
     command: "document.ask",
@@ -88,17 +102,26 @@ const bindings = [
     command: "canvas.inspect",
     description:
       "Read visible objects, IDs, viewport, coordinates, selection and revision before operating. Generated handwriting strokes with the same writtenGroup form one text object for editing. For moving, aligning or resizing that writing, pass all observed IDs of the group.",
-    properties: {},
+    properties: {
+      query: { type: "string" },
+      ids,
+      offset: { type: "integer", minimum: 0 },
+      limit: { type: "integer", minimum: 1, maximum: 300 },
+    },
     required: [],
   },
   {
     name: "board_write",
     command: "canvas.text",
     description:
-      "Write or correct any editable text, including labels, paragraphs and titles. role=title only sets the initial heading size. Use placement=center and sourceIds=[] for centered writing. Pass an observed text ID or a stroke ID from a generated writtenGroup to correct content in place. Use the returned IDs for subsequent operations.",
+      "Write or correct any editable text, including labels, paragraphs and titles. role=title only sets the initial heading size. Use placement=center and sourceIds=[] for centered writing. Pass an observed text ID or a stroke ID from a generated writtenGroup to correct content in place. Optional position=[x,y] gives exact top-left in scene or normalized viewport coordinates; fontSize=8..200 in scene units applies to any text. Use the returned IDs for subsequent operations.",
     properties: {
       text: { type: "string" },
       id: { type: "string" },
+      position: point,
+      coordinateSpace: { type: "string", enum: ["scene", "viewport"] },
+      revision: { type: "integer" },
+      fontSize: { type: "number", minimum: 8, maximum: 200 },
       role: { type: "string", enum: ["title"] },
       presentation: { type: "string", enum: ["match", "handwritten", "text"] },
       placement: { type: "string", enum: ["center", "inline", "below"] },
@@ -110,8 +133,20 @@ const bindings = [
     name: "board_draw",
     command: "canvas.ink",
     description:
-      "Draw editable pen paths. Read board_inspect for bounds and coordinates. Explicit board coordinates use coordinateSpace=scene or omit it. Only select viewport for normalized positions with 0 at the left/top and 1000 at the right/bottom. One path can be strokes=[[400,300],[430,280],[460,300]]. Multiple paths use strokes=[[[400,300],[430,280]],[[450,290],[460,300]]]. Repeat the first point to close an outline. Use board_write for labels.",
+      "Draw editable pen paths and positioned labels in one batch. For a composition use drawing with a shared size and named parts; part types are path/bezier/line/arrow/ellipse/rectangle/text, with per-part color/width/opacity. Coordinates inside drawing are local design units; runtime preserves aspect, wraps labels and fits the actual visible area. Use stable part names to inspect and revise later. Read board_inspect for bounds and coordinates. Explicit board coordinates use coordinateSpace=scene or omit it. Only select viewport for normalized positions with 0 at the left/top and 1000 at the right/bottom. One path can be strokes=[[400,300],[430,280],[460,300]]. Multiple paths use strokes=[[[400,300],[430,280]],[[450,290],[460,300]]]. Repeat the first point to close an outline. Optional curves use cubic Bezier controls (start then control1,control2,end per segment), sampled locally into editable ink. closed=true closes paths. Batch labels=[{text,position,fontSize,presentation}] with paths for one atomic drawing; each label remains independently editable. Use these primitives for arbitrary drawings rather than generating a bitmap.",
     properties: {
+      drawing: penDrawingSchema,
+      bounds: {
+        type: "object",
+        properties: {
+          left: { type: "number" },
+          top: { type: "number" },
+          right: { type: "number" },
+          bottom: { type: "number" },
+        },
+        required: ["left", "top", "right", "bottom"],
+        additionalProperties: false,
+      },
       strokes: {
         anyOf: [
           { type: "array", items: point, minItems: 1 },
@@ -122,6 +157,30 @@ const bindings = [
           },
         ],
       },
+      curves: {
+        type: "array",
+        items: { type: "array", items: point, minItems: 4 },
+      },
+      closed: { type: "boolean" },
+      labels: {
+        type: "array",
+        maxItems: 200,
+        items: {
+          type: "object",
+          properties: {
+            text: { type: "string" },
+            position: point,
+            fontSize: { type: "number", minimum: 8, maximum: 200 },
+            presentation: {
+              type: "string",
+              enum: ["match", "handwritten", "text"],
+            },
+          },
+          required: ["text", "position"],
+          additionalProperties: false,
+        },
+      },
+      replaceIds: ids,
       select: { type: "boolean" },
       coordinateSpace: { type: "string", enum: ["scene", "viewport"] },
       revision: {
@@ -137,7 +196,7 @@ const bindings = [
       width: { type: "number", minimum: 1, maximum: 30 },
       opacity: { type: "number", minimum: 0, maximum: 100 },
     },
-    required: ["strokes"],
+    required: [],
   },
   {
     name: "board_erase",
@@ -156,14 +215,14 @@ const bindings = [
     name: "board_shape",
     command: "shapes.insert",
     description:
-      "Insert an editable factory shape. Use kind=cube for a cube. Read canvas.inspect first and pass its real revision and start/end points in its visible coordinate space. Other kinds appear in the command description.",
+      "Insert an editable factory shape. Use kind=cube for a cube. Omit start/end for a sensible, automatically placed default size. For exact extents pass start/end and the inspected revision. Other kinds appear in the command description.",
     properties: {
       kind: { type: "string" },
       start: point,
       end: point,
       revision: { type: "integer" },
     },
-    required: ["kind", "start", "end", "revision"],
+    required: ["kind"],
   },
   {
     name: "board_select",
@@ -209,8 +268,10 @@ const bindings = [
     name: "board_style",
     command: "canvas.style",
     description:
-      "Change the selected existing objects and current pen. fontSize changes editable text; use board_resize to enlarge an existing title group containing handwriting strokes. Select actual ids first.",
+      "Choose target=pen for future strokes only, or target=selection for the selected objects. Changing pen settings must not restyle existing objects. fontSize changes editable text; use board_resize to enlarge an existing title group containing handwriting strokes. Select actual ids first.",
     properties: {
+      ids,
+      target: { type: "string", enum: ["pen", "selection"] },
       pen: {
         type: "string",
         enum: [
@@ -228,6 +289,16 @@ const bindings = [
         ],
       },
       fontSize: { type: "number", minimum: 8, maximum: 200 },
+      fontWeight: { type: "integer", enum: [400, 700] },
+      fontFamily: { type: "integer", enum: [1, 2, 3, 5, 6, 7, 8, 9, 10] },
+      background: { type: "string" },
+      textAlign: { type: "string", enum: ["left", "center", "right"] },
+      fillStyle: {
+        type: "string",
+        enum: ["hachure", "cross-hatch", "solid", "zigzag"],
+      },
+      strokeStyle: { type: "string", enum: ["solid", "dashed", "dotted"] },
+      roughness: { type: "number", minimum: 0, maximum: 2 },
       color: { type: "string" },
       width: { type: "number", minimum: 1, maximum: 30 },
       opacity: { type: "number", minimum: 0, maximum: 100 },
@@ -292,7 +363,7 @@ const bindings = [
     name: "agent_narrate",
     command: "agent.say",
     description:
-      "Submit only the short explanation that needs speaking, without waiting for playback. Continue visible board actions immediately. Never submit progress, completion or error announcements.",
+      "Submit only the short explanation that needs speaking, without waiting for playback. Continue visible board actions immediately. Do not add progress, completion or error announcements; forward only the requested reply or explanation.",
     properties: { text: { type: "string" } },
     required: ["text"],
   },
@@ -390,7 +461,7 @@ export const describeBoardTools = (
 
 export const realtimeTools = (
   allowed: (name: string) => boolean = (name) =>
-    !["agent.say", "agent.wait"].includes(name),
+    !["agent.say", "agent.wait", "agent.checkpoint"].includes(name),
 ): FunctionTool[] => [
   ...bindings
     .filter(

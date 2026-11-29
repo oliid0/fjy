@@ -24,6 +24,7 @@ export const startRealtimeSpeech = async (
     cloud: boolean;
     opening: Promise<LocalSpeechHandle>;
     recovery?: Promise<void>;
+    connectedAt?: number;
   };
   const started = Date.now();
   let current: Attempt;
@@ -58,6 +59,12 @@ export const startRealtimeSpeech = async (
       await handle?.cancel().catch(() => {});
       if (!closed) {
         // Retry transient interruptions; successful speech resets the consecutive failure count.
+        if (
+          attempt.connectedAt !== undefined &&
+          Date.now() - attempt.connectedAt >= 10000
+        ) {
+          reconnects = 0;
+        }
         const retryCloud =
           reconnects++ < 3 &&
           !recognitionPattern("realtimeSpeech_0").test(
@@ -135,6 +142,7 @@ export const startRealtimeSpeech = async (
     });
     return attempt.opening.then(async (handle) => {
       await handle.ready;
+      attempt.connectedAt = Date.now();
     });
   };
   const cloud =

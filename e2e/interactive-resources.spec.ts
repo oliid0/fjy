@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { interactiveResource } from "../app/fcboard/test/interactiveResource";
 
 import { selectMenu } from "./menu";
-import { toolOutput } from "./voice";
+import { routeModelResponses, toolResults } from "./voice";
 
 import type { ResourceControlState } from "../packages/fcboard/interactiveResourceControls";
 
@@ -20,7 +20,7 @@ for (const viewport of [
       localStorage.setItem(
         "fcboard-settings",
         JSON.stringify({
-          endpoint: "https://resource-test.example/v1/chat/completions",
+          endpoint: "https://resource-test.example/v1/responses",
           assistantVoice: "agent",
           apiKey: "test-only",
           model: "test",
@@ -31,17 +31,17 @@ for (const viewport of [
     let agentCalls = 0;
     let observed = false;
     let objectId = "";
-    await page.route(
-      "https://resource-test.example/v1/chat/completions",
-      async (route) => {
-        const request = route.request().postDataJSON();
+    await routeModelResponses(
+      page,
+      "https://resource-test.example/v1/responses",
+      ({ request, system }) => {
         let result: unknown = interactiveResource;
         if (
-          request.messages[0].content.startsWith(
+          system.startsWith(
             "You are a continuously conversational whiteboard assistant",
           )
         ) {
-          result = toolOutput(request.messages)
+          result = request.previous_response_id
             ? { action: "done" }
             : {
                 action: "commands",
@@ -52,12 +52,14 @@ for (const viewport of [
                   },
                 ],
               };
+        } else if (system.includes("Continue the whiteboard conversation")) {
+          return { text: "" };
         } else if (
-          !request.messages[0].content.includes(
+          !system.includes(
             "Create a scientifically accurate interactive teaching resource",
           )
         ) {
-          expect(request.messages[0].content).toContain("resources.interact");
+          expect(system).toContain("resources.interact");
           agentCalls++;
           if (agentCalls === 1) {
             result = {
@@ -66,7 +68,7 @@ for (const viewport of [
               commands: [{ name: "canvas.inspect" }],
             };
           } else {
-            const { results } = toolOutput(request.messages);
+            const results = toolResults(request.input);
             expect(results[0].ok).toBe(true);
             if (agentCalls === 2) {
               objectId = results[0].result.elements.find(
@@ -108,11 +110,7 @@ for (const viewport of [
             }
           }
         }
-        await route.fulfill({
-          json: {
-            choices: [{ message: { content: JSON.stringify(result) } }],
-          },
-        });
+        return result;
       },
     );
     await page.goto("/");

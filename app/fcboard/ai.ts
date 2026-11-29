@@ -15,8 +15,9 @@ import {
   ARK_VISION_MODEL,
   currentSettings,
   defaults,
-  validateEndpoint,
+  responsesEndpoint,
 } from "./settings";
+import { Classroom, captureRegion } from "./native";
 import { handwritingText } from "./handwriting";
 
 import type { AIResponseLanguage } from "./aiLocale";
@@ -64,8 +65,7 @@ export const chat = async (
       ),
     );
   }
-  const url = validateEndpoint(settings.endpoint);
-  const responses = new URL(url).pathname.endsWith("/responses");
+  const url = responsesEndpoint(settings.endpoint);
   const ark = new URL(url).hostname === "ark.cn-beijing.volces.com";
   const model = (
     visual
@@ -75,9 +75,7 @@ export const chat = async (
           : settings.model)
       : settings.model
   ).trim();
-  const streaming =
-    !Capacitor.isNativePlatform() ||
-    Capacitor.isPluginAvailable("FcboardClassroom");
+  const streaming = true;
   // Only the shipped text model opts into fast. Vision and custom models use
   // the provider's ordinary schema, without model-specific tuning parameters.
   const fast = ark && !visual && model === defaults.model && streaming;
@@ -87,21 +85,17 @@ export const chat = async (
   );
   const body = {
     model,
-    ...(responses
-      ? {
-          input: localizedMessages.map((message) => ({
-            role: message.role,
-            content:
-              typeof message.content === "string"
-                ? message.content
-                : message.content.map((part) =>
-                    part.type === "text"
-                      ? { type: "input_text", text: part.text }
-                      : { type: "input_image", image_url: part.image_url.url },
-                  ),
-          })),
-        }
-      : { messages: localizedMessages }),
+    input: localizedMessages.map((message) => ({
+      role: message.role,
+      content:
+        typeof message.content === "string"
+          ? message.content
+          : message.content.map((part) =>
+              part.type === "text"
+                ? { type: "input_text", text: part.text }
+                : { type: "input_image", image_url: part.image_url.url },
+            ),
+    })),
     stream: streaming,
     ...(options.quickVision &&
     visual &&
@@ -109,14 +103,8 @@ export const chat = async (
     [ARK_VISION_MODEL, defaults.model].includes(model)
       ? { thinking: { type: "disabled" } }
       : {}),
-    ...(options.webSearch
-      ? responses
-        ? { tools: [{ type: "web_search" }] }
-        : { web_search_options: {} }
-      : {}),
-    ...(options.maxTokens
-      ? { [responses ? "max_output_tokens" : "max_tokens"]: options.maxTokens }
-      : {}),
+    ...(options.webSearch ? { tools: [{ type: "web_search" }] } : {}),
+    ...(options.maxTokens ? { max_output_tokens: options.maxTokens } : {}),
   };
   const controller = new AbortController();
   const cancel = () => controller.abort(signal?.reason);
@@ -164,7 +152,7 @@ export const chat = async (
       // Callers with no reset hook receive a fast preview only after completion.
       // This lets a failed partial fast stream be discarded without duplicate text.
       const deferPreview = accelerated && !!options.onDelta && !options.onReset;
-      const output = new AIStream(responses, (delta) => {
+      const output = new AIStream((delta) => {
         if (
           !controller.signal.aborted &&
           !attempt.signal.aborted &&
@@ -202,7 +190,7 @@ export const chat = async (
         }
         const result = response.stream
           ? output.finish()
-          : readAIResult(response.data, responses);
+          : readAIResult(response.data);
         if (deferPreview) {
           options.onDelta?.(result);
         }
@@ -259,6 +247,62 @@ export const boardContext = async (
   ].join("\n");
   if (!elements.length || !captureImage) {
     return { elements, text, image: undefined };
+  }
+  if (
+    background &&
+    Capacitor.isNativePlatform() &&
+    document.documentElement.classList.contains("fc-native-scene")
+  ) {
+    const state = api.getAppState();
+    const zoom = state.zoom.value;
+    const padding = 8 / zoom;
+    const [left, top, right, bottom] = getCommonBounds(elements);
+    const bounds =
+      region ||
+      (wholeBoard
+        ? {
+            left: -state.scrollX,
+            top: -state.scrollY,
+            right: state.width / zoom - state.scrollX,
+            bottom: state.height / zoom - state.scrollY,
+          }
+        : {
+            left: left - padding,
+            top: top - padding,
+            right: right + padding,
+            bottom: bottom + padding,
+          });
+    const offsetLeft = state.offsetLeft || 0;
+    const offsetTop = state.offsetTop || 0;
+    const area = captureRegion({
+      left: offsetLeft + (bounds.left + state.scrollX) * zoom,
+      top: offsetTop + (bounds.top + state.scrollY) * zoom,
+      right: offsetLeft + (bounds.right + state.scrollX) * zoom,
+      bottom: offsetTop + (bounds.bottom + state.scrollY) * zoom,
+    });
+    if (!area) {
+      throw new Error(
+        t(
+          "fcboard.selection_is_outside_the_visible_document_circle_the_area_again",
+        ),
+      );
+    }
+    const { image } = await Classroom.captureFrame({ region: area });
+    return {
+      elements,
+      text,
+      image,
+      imageViewport: {
+        left: (area.x * innerWidth - offsetLeft) / zoom - state.scrollX,
+        top: (area.y * innerHeight - offsetTop) / zoom - state.scrollY,
+        right:
+          ((area.x + area.width) * innerWidth - offsetLeft) / zoom -
+          state.scrollX,
+        bottom:
+          ((area.y + area.height) * innerHeight - offsetTop) / zoom -
+          state.scrollY,
+      },
+    };
   }
   if (
     region &&

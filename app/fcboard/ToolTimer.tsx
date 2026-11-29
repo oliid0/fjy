@@ -197,6 +197,30 @@ export const ToolTimer = () => {
         "tools.timer",
         "Built-in countdown. args.action=open|close|read|start|pause|reset|configure; seconds=1..359999, muted=boolean. Continues while other board tools are used.",
         act,
+        {
+          parameters: {
+            type: "object",
+            properties: {
+              action: {
+                type: "string",
+                enum: [
+                  "open",
+                  "close",
+                  "read",
+                  "start",
+                  "pause",
+                  "reset",
+                  "configure",
+                ],
+              },
+              seconds: { type: "number", minimum: 1, maximum: 359999 },
+              muted: { type: "boolean" },
+            },
+            additionalProperties: false,
+          },
+          returns:
+            "{duration,elapsed,started,remaining,running,muted}: actual timer state; duration/elapsed in ms, remaining in seconds",
+        },
       ),
     [act],
   );

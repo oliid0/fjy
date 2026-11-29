@@ -1,7 +1,7 @@
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 import { useEffect, useRef, useState } from "react";
 import ButtonBase from "@mui/material/ButtonBase";
-import { ToolbarExtras } from "@fcboard/fcboard";
+import { ToolbarExtras, convertToFcboardElements } from "@fcboard/fcboard";
 import { getCommonBounds } from "@fcboard/element";
 import {
   CloseIcon,
@@ -48,6 +48,7 @@ import {
   renderWidget,
   teachingTools,
   widgetDefaults,
+  widgetShapes,
   widgetTime,
   solidWidgetKinds,
 } from "./widgets";
@@ -374,7 +375,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
     crypto.getRandomValues(values);
     return change({ choice: choices[values[0] % choices.length] }, widget.id);
   };
-  const insert = (kind: WidgetKind) => {
+  const insert = async (kind: WidgetKind) => {
     const widget: Widget = {
       id: crypto.randomUUID(),
       kind,
@@ -519,6 +520,40 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
           300 * widget.params.size,
       };
     }
+    if (solidWidgetKinds.has(kind)) {
+      const layout = classroomCommands.read("document.layout") as
+        | {
+            scale?: number;
+            viewport?: {
+              left: number;
+              top: number;
+              right: number;
+              bottom: number;
+            };
+          }
+        | undefined;
+      const state = api.getAppState();
+      const scale = layout?.scale || state.zoom.value;
+      const [left, top, right, bottom] = getCommonBounds(
+        convertToFcboardElements(widgetShapes(widget)),
+      );
+      widget.params.size *= Math.min(
+        1,
+        180 / scale / (right - left),
+        180 / scale / (bottom - top),
+        ((layout?.viewport
+          ? layout.viewport.right - layout.viewport.left
+          : state.width / scale) *
+          0.35) /
+          (right - left),
+        ((layout?.viewport
+          ? layout.viewport.bottom - layout.viewport.top
+          : state.height / scale) *
+          0.35) /
+          (bottom - top),
+      );
+    }
+    let commit: Promise<unknown> | undefined;
     const viewport = factoryGizmoKinds.has(kind)
       ? gizmoViewport(api)
       : undefined;
@@ -528,8 +563,12 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       true,
       {
         exact: factoryGizmoKinds.has(kind),
+        onDocumentCommit: (pending) => {
+          commit = pending;
+        },
       },
     );
+    await commit;
     if (classroomCommands.has("document.select")) {
       void classroomCommands.execute({
         name: "document.select",
@@ -563,6 +602,12 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
     selectedRef.current = placed;
     setSelected(placed);
     setOpen(false);
+    return {
+      id: widget.id,
+      kind,
+      ids: elements.map((element) => element.id),
+      bounds: getCommonBounds(elements),
+    };
   };
   useEffect(() => {
     const registrations = [
@@ -586,7 +631,19 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
           if (!(String(args.kind) in teachingTools)) {
             throw new Error(t("fcboard.this_teaching_tool_is_unavailable"));
           }
-          insert(args.kind as WidgetKind);
+          return insert(args.kind as WidgetKind);
+        },
+        {
+          parameters: {
+            type: "object",
+            properties: {
+              kind: { type: "string", enum: Object.keys(teachingTools) },
+            },
+            required: ["kind"],
+            additionalProperties: false,
+          },
+          returns:
+            "{id,kind,ids,bounds}: actual semantic widget ID, native element IDs and measured geometry",
         },
       ),
       classroomCommands.register(
@@ -594,6 +651,44 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
         "Configure the selected teaching object or args.id: rotation,size,length,gravity,angle,vx,vy,duration (seconds),names. Solids accept solid:{stroke:hex,border:boolean}; cube/cylinder also accept solid:{unfold:0|1,net:zero-based index,colors:{faceId:hex}}. Folding animates and colors stay attached to physical faces.",
         (args) =>
           change(args, typeof args.id === "string" ? args.id : undefined),
+        {
+          parameters: {
+            type: "object",
+            properties: {
+              id: {
+                type: "string",
+                description:
+                  "Actual widget ID from canvas.inspect widget.id or tools.insert id.",
+              },
+              ...Object.fromEntries(
+                Object.entries(ranges).map(([key, [minimum, maximum]]) => [
+                  key,
+                  { type: "number", minimum, maximum },
+                ]),
+              ),
+              duration: { type: "number" },
+              names: { type: "string" },
+              running: { type: "boolean" },
+              solid: {
+                type: "object",
+                properties: {
+                  stroke: { type: "string" },
+                  border: { type: "boolean" },
+                  unfold: { type: "number", enum: [0, 1] },
+                  net: { type: "integer", minimum: 0 },
+                  colors: {
+                    type: "object",
+                    additionalProperties: { type: "string" },
+                  },
+                },
+                additionalProperties: false,
+              },
+            },
+            additionalProperties: false,
+          },
+          returns:
+            "{ids}: actual component elements after configuration/animation has applied",
+        },
       ),
       classroomCommands.register(
         "tools.delete",

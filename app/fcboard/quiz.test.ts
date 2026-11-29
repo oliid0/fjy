@@ -7,8 +7,6 @@ import type { DataURL } from "@fcboard/fcboard/types";
 import { generateQuiz, quizDocument, quizUpdate, validateQuiz } from "./quiz";
 import { defaults, saveSettings } from "./settings";
 import * as ai from "./ai";
-import * as images from "./imageGeneration";
-import * as graphics from "./quizGraphic";
 
 import type { Quiz } from "./quiz";
 

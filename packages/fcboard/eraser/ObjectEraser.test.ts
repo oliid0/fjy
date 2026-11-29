@@ -87,7 +87,7 @@ describe("indexed object erasure", () => {
     expect(prepare).not.toHaveBeenCalled();
   });
   it.each(["fcInsertion", "fcWidget", "fcPlot", "fcLanguage"])(
-    "erases every part of one semantic %s object while preserving other kinds, missing identities and locks",
+    "uses spatial or semantic %s erasure while preserving other kinds, missing identities and locks",
     (kind) => {
       const meta = (key: string, id?: string) => ({
         [key]: { ...(key === "fcLanguage" ? { group: id } : { id }) },
@@ -124,7 +124,7 @@ describe("indexed object erasure", () => {
       );
       expect(result.map((element) => element.isDeleted)).toEqual([
         true,
-        true,
+        kind !== "fcLanguage",
         false,
         false,
         false,

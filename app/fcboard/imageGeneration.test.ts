@@ -450,7 +450,9 @@ it("uses the returned magic PNG immediately without a pixel scan, canvas export 
 it("uses the same one-call transparent PNG body through the cancellable Android AI transport", async () => {
   const { api, fetcher } = pngGeneration();
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
-  vi.mocked(Classroom.addListener).mockResolvedValueOnce({remove:vi.fn().mockResolvedValue(undefined)});
+  vi.mocked(Classroom.addListener).mockResolvedValueOnce({
+    remove: vi.fn().mockResolvedValue(undefined),
+  });
   const post = vi.spyOn(Classroom, "postAIStream").mockResolvedValue({
     status: 200,
     data: JSON.stringify({ data: [{ b64_json: image }] }),

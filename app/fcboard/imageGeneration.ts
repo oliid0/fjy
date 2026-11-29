@@ -1,4 +1,5 @@
 import { t } from "@fcboard/fcboard/i18n";
+import { getCommonBounds } from "@fcboard/element";
 
 import type { FileId } from "@fcboard/element/types";
 
@@ -16,6 +17,8 @@ import { currentSettings, validateEndpoint } from "./settings";
 import { contentViewport, insertElements, insertionPoint } from "./board";
 import { classroomCommands } from "./commands";
 import { selectionSignature } from "./selection";
+import { findVisibleContentPosition, NoVisibleSpaceError } from "./placement";
+import { hasResultPages, writeResultPage } from "./resultPages";
 
 import type { ContentRect } from "./placement";
 
@@ -220,49 +223,72 @@ export const insertImageResult = async (
   ) {
     throw new DOMException("Source changed", "AbortError");
   }
-  const layout = classroomCommands.read("document.layout") as
-    | { viewport: ContentRect; scale?: number }
-    | undefined;
-  const viewport =
-    onDocument && layout ? layout.viewport : contentViewport(api);
-  const bounds = placement.bounds;
-  const viewScale = onDocument
-    ? layout?.scale || 1
-    : api.getAppState().zoom.value;
-  // A one-line written prompt must produce a usable picture, rather than being
-  // constrained to the handwriting line's height. Sketch edits retain its frame.
-  const fitSource = !!placement.referenceImage && !!bounds;
-  const scale = Math.min(
-    (fitSource ? Math.max(1, bounds!.right - bounds!.left) : 400 / viewScale) /
-      naturalWidth,
-    (fitSource ? Math.max(1, bounds!.bottom - bounds!.top) : 400 / viewScale) /
-      naturalHeight,
-    (viewport.right - viewport.left) / naturalWidth,
-    (viewport.bottom - viewport.top) / naturalHeight,
-  );
-  const width = naturalWidth * scale;
-  const height = naturalHeight * scale;
-  const position = bounds
-    ? {
-        x: Math.max(
-          viewport.left,
-          Math.min(
-            viewport.right - width,
-            (bounds.left + bounds.right - width) / 2,
-          ),
-        ),
-        y: Math.max(
-          viewport.top,
-          Math.min(
-            viewport.bottom - height,
-            (bounds.top + bounds.bottom - height) / 2,
-          ),
-        ),
+  const layout = onDocument
+    ? (classroomCommands.read("document.layout") as
+        | {
+            viewport: ContentRect;
+            scale?: number;
+            obstacles?: (ContentRect & { id: string })[];
+          }
+        | undefined)
+    : undefined;
+  const geometry = (target: FcboardImperativeAPI, keepSource = false) => {
+    const viewport = layout?.viewport || contentViewport(target);
+    const bounds = placement.bounds;
+    const viewScale = layout?.scale || target.getAppState().zoom.value;
+    const fitSource = !!placement.referenceImage && !!bounds;
+    const scale = Math.min(
+      (fitSource
+        ? Math.max(1, bounds!.right - bounds!.left)
+        : 400 / viewScale) / naturalWidth,
+      (fitSource
+        ? Math.max(1, bounds!.bottom - bounds!.top)
+        : 400 / viewScale) / naturalHeight,
+      (viewport.right - viewport.left) / naturalWidth,
+      (viewport.bottom - viewport.top) / naturalHeight,
+    );
+    const excluded = keepSource ? [] : placement.replaceIds || [];
+    const obstacles = layout?.obstacles
+      ? layout.obstacles.filter((box) => !excluded.includes(box.id))
+      : target
+          .getSceneElements()
+          .filter((element) => !excluded.includes(element.id))
+          .map((element) => {
+            const [left, top, right, bottom] = getCommonBounds([element]);
+            return { left, top, right, bottom };
+          });
+    const attempts = hasResultPages(target) ? 1 : 16;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const width = naturalWidth * scale * 0.85 ** attempt;
+      const height = naturalHeight * scale * 0.85 ** attempt;
+      if (attempt && Math.max(width, height) * viewScale < 160) {
+        break;
       }
-    : onDocument
-    ? { x: viewport.left, y: viewport.top }
-    : insertionPoint(api, { width, height });
+      const preferred = bounds
+        ? {
+            x: (bounds.left + bounds.right - width) / 2,
+            y: (bounds.top + bounds.bottom - height) / 2,
+          }
+        : insertionPoint(target, { width, height });
+      const position = findVisibleContentPosition(
+        preferred,
+        { width, height },
+        viewport,
+        obstacles,
+        8 / viewScale,
+      );
+      if (position) {
+        return { ...position, width, height };
+      }
+    }
+    throw new NoVisibleSpaceError(
+      t(
+        "fcboard.there_is_not_enough_visible_space_leave_some_room_for_writing",
+      ),
+    );
+  };
   if (onDocument) {
+    const shape = geometry(api);
     const id = crypto.randomUUID();
     await classroomCommands.execute({
       name: "document.draw",
@@ -274,31 +300,34 @@ export const insertImageResult = async (
         sourceSignature: placement.sourceSignature,
         sourcePage: placement.sourcePage,
         signal,
-        shape: {
-          id,
-          type: "image",
-          ...position,
-          width,
-          height,
-        },
+        shape: { id, type: "image", ...shape },
       },
     });
     return [id];
   }
-  const fileId = crypto.randomUUID() as FileId;
-  api.addFiles([{ id: fileId, dataURL, mimeType, created: Date.now() }]);
-  return insertElements(
-    api,
-    [
-      {
-        type: "image",
-        ...position,
-        width,
-        height,
-        fileId,
-      },
-    ],
-    placement.replaceIds || [],
-    !bounds,
-  );
+  const write = (target: FcboardImperativeAPI, keepSource = false) => {
+    const shape = geometry(target, keepSource);
+    const fileId = crypto.randomUUID() as FileId;
+    target.addFiles([{ id: fileId, dataURL, mimeType, created: Date.now() }]);
+    return insertElements(
+      target,
+      [{ type: "image", ...shape, fileId }],
+      keepSource ? [] : placement.replaceIds || [],
+    );
+  };
+  try {
+    return write(api);
+  } catch (failure) {
+    if (!(failure instanceof NoVisibleSpaceError)) {
+      throw failure;
+    }
+    const source = api
+      .getSceneElements()
+      .filter((element) => placement.replaceIds?.includes(element.id));
+    const moved = writeResultPage(api, source, (target) => write(target, true));
+    if (moved) {
+      return moved;
+    }
+    throw failure;
+  }
 };

@@ -19,7 +19,13 @@ import { SelectionImageCrop } from "./SelectionImageCrop";
 
 import { TransientMessage } from "./TransientMessage";
 
-import { boardContext, chat, visualMessage, cropImage, selectedBoardElements } from "./ai";
+import {
+  boardContext,
+  chat,
+  visualMessage,
+  cropImage,
+  selectedBoardElements,
+} from "./ai";
 import { classroomCommands } from "./commands";
 import {
   selectionPathBounds,
@@ -123,12 +129,30 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const controller = useRef<AbortController | undefined>(undefined);
+  const aiRequests = useRef(
+    new Map<AbortController, { signature: string; current: () => boolean }>(),
+  );
+  const selectRequest = (signature = "") => {
+    if (controller.current && !aiRequests.current.has(controller.current)) {
+      controller.current.abort();
+    }
+    controller.current = [...aiRequests.current].find(
+      ([, job]) => job.signature === signature,
+    )?.[0];
+    setPending(!!controller.current);
+  };
   const cache = useRef<{ signature: string; text: string } | undefined>(
     undefined,
   );
   useEffect(() => {
+    const activeRequests = aiRequests.current;
     let previous = "";
     const refresh = () => {
+      for (const [request, job] of activeRequests) {
+        if (!job.current()) {
+          request.abort();
+        }
+      }
       const state = api.getAppState();
       const selection = state.whiteboardSelection;
       let region =
@@ -197,7 +221,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           points.length < 2 ||
           !doc.viewport?.width
         ) {
-          controller.current?.abort();
+          selectRequest();
           previous = "";
           setTarget(undefined);
           setPending(false);
@@ -244,8 +268,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         ]);
         if (signature !== previous) {
           previous = signature;
-          controller.current?.abort();
-          setPending(false);
+          selectRequest(signature);
           setMessage("");
           setError("");
         }
@@ -381,8 +404,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           : "";
       if (signature !== previous) {
         previous = signature;
-        controller.current?.abort();
-        setPending(false);
+        selectRequest(signature);
         setMessage("");
         setError("");
       }
@@ -486,6 +508,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     const documentChanged = classroomCommands.watch("document", refresh);
     const invalidate = classroomCommands.onInvalidate(() => {
       controller.current?.abort();
+      activeRequests.forEach((_, request) => request.abort());
       cache.current = undefined;
       setTarget(undefined);
       setPending(false);
@@ -495,6 +518,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     return () => {
       window.removeEventListener(SETTINGS_CHANGED, refresh);
       controller.current?.abort();
+      activeRequests.forEach((_, request) => request.abort());
       stop();
       documentChanged();
       invalidate();
@@ -515,7 +539,32 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     const snapshot = target;
     const request = new AbortController();
-    controller.current?.abort();
+    const initialDocument = classroomCommands.read("document") as
+      | DocumentContext
+      | undefined;
+    const sourceIds = new Set(
+      snapshot.document?.ids || snapshot.source.map((element) => element.id),
+    );
+    const current = () =>
+      snapshot.document
+        ? (() => {
+            const doc = classroomCommands.read("document") as
+              | DocumentContext
+              | undefined;
+            return (
+              doc?.name === initialDocument?.name &&
+              doc?.page === initialDocument?.page &&
+              documentSourceSignature(
+                (doc?.ink || []).filter((stroke) => sourceIds.has(stroke.id)),
+              ) === snapshot.document!.signature
+            );
+          })()
+        : selectionSignature(
+            api
+              .getSceneElements()
+              .filter((element) => sourceIds.has(element.id)),
+          ) === selectionSignature(snapshot.source);
+    aiRequests.current.set(request, { signature: snapshot.signature, current });
     controller.current = request;
     const abort = () => request.abort(caller?.signal?.reason);
     caller?.signal?.addEventListener("abort", abort, { once: true });
@@ -796,6 +845,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
       }
     } finally {
       caller?.signal?.removeEventListener("abort", abort);
+      aiRequests.current.delete(request);
       if (controller.current === request) {
         setPending(false);
       }

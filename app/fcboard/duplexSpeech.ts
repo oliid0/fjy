@@ -29,6 +29,7 @@ export type SpeechReply = {
 export type DuplexSpeechHandle = {
   reply(signal?: AbortSignal): SpeechReply;
   speak(text: string, signal?: AbortSignal): Promise<void>;
+  busy(): boolean;
   interrupt(): Promise<void>;
   cancel(): Promise<void>;
 };
@@ -37,19 +38,22 @@ export type DuplexSpeechHandle = {
 export const startDuplexSpeech = async (options: {
   caption: (text: string) => void;
   state: (state: "listening" | "thinking" | "speaking") => void;
+  idle?: () => void;
   error: (message: string) => void;
   signal?: AbortSignal;
 }): Promise<DuplexSpeechHandle> => {
   options.signal?.throwIfAborted();
-  if (!Capacitor.isNativePlatform())
+  if (!Capacitor.isNativePlatform()) {
     throw new Error(
       t("fcboard.use_the_android_app_for_direct_doubao_cloud_speech"),
     );
+  }
   const key = currentSettings().speechKey.trim();
-  if (!key)
+  if (!key) {
     throw new Error(
       t("fcboard.enter_your_doubao_speech_api_key_in_voice_settings"),
     );
+  }
   let session = "";
   let closed = false;
   let ready = false;
@@ -63,7 +67,9 @@ export const startDuplexSpeech = async (options: {
   let playing = false;
   let caption = "";
   let captionTimer: ReturnType<typeof setTimeout> | undefined;
-  let cancelled: (() => void) | undefined;
+  let interrupting: Promise<void> | undefined;
+  let cancelled: ((confirmed: boolean) => void) | undefined;
+  const busy = () => replyActive || playing || !!interrupting;
   const send = (event: Event) =>
     engine.send({
       session,
@@ -75,28 +81,40 @@ export const startDuplexSpeech = async (options: {
       clearTimeout(captionTimer);
       captionTimer = undefined;
       options.caption(caption);
-    } else if (!captionTimer)
+    } else if (!captionTimer) {
       captionTimer = setTimeout(() => {
         captionTimer = undefined;
-        if (!closed) options.caption(caption);
+        if (!closed) {
+          options.caption(caption);
+        }
       }, 120);
+    }
   };
   const ensure = (): Promise<void> => {
-    if (closed)
+    if (closed) {
       return Promise.reject(new DOMException("Speech closed", "AbortError"));
+    }
     const settings = currentSettings();
     const desired = JSON.stringify([
       settings.speechKey,
       settings.speechVoice,
       settings.speechSpeed,
     ]);
-    if (ready && desired === configurationKey) return Promise.resolve();
-    if (ready) ready = false;
-    if (opening) return opening;
+    if (ready && desired === configurationKey) {
+      return Promise.resolve();
+    }
+    if (ready) {
+      ready = false;
+    }
+    if (opening) {
+      return opening;
+    }
     opening = (async () => {
       let failure: unknown;
       for (let attempt = 0; attempt < 3 && !closed; attempt++) {
-        if (session) await engine.stop({ session }).catch(() => {});
+        if (session) {
+          await engine.stop({ session }).catch(() => {});
+        }
         session = crypto.randomUUID();
         try {
           await engine.start({
@@ -136,12 +154,16 @@ export const startDuplexSpeech = async (options: {
           return;
         } catch (error) {
           failure = error;
-          if (/HTTP\s*(401|403)|InvalidSpeaker|permission/i.test(String(error)))
+          if (
+            /HTTP\s*(401|403)|InvalidSpeaker|permission/i.test(String(error))
+          ) {
             break;
-          if (!closed && attempt < 2)
+          }
+          if (!closed && attempt < 2) {
             await new Promise((resolve) =>
               setTimeout(resolve, 250 * 2 ** attempt),
             );
+          }
         }
       }
       throw failure || new Error("Speech connection unavailable");
@@ -153,71 +175,104 @@ export const startDuplexSpeech = async (options: {
   const listener = await engine.addListener(
     "event",
     ({ session: id, event }) => {
-      if (closed || id !== session) return;
+      if (closed || id !== session) {
+        return;
+      }
       const type = event.type;
       if (type === "response.canceled") {
-        cancelled?.();
-        cancelled = undefined;
+        cancelled?.(true);
       }
       if (type === "audio.playing") {
         playing = !!event.playing;
         options.state(playing ? "speaking" : "listening");
       }
-      if (type === "response.done") replyActive = false;
+      if (type === "response.done") {
+        replyActive = false;
+      }
+      if ((type === "audio.playing" || type === "response.done") && !busy()) {
+        options.idle?.();
+      }
       // Service text follows actual synthesis segments, rather than raw agent token updates.
       if (
+        !interrupting &&
+        replyActive &&
         type === "response.output_text.delta" &&
         typeof (event.delta || event.text) === "string"
-      )
+      ) {
         showCaption(caption + (event.delta || event.text));
+      }
       if (
+        !interrupting &&
+        replyActive &&
         type === "response.output_text.done" &&
         typeof event.text === "string"
-      )
+      ) {
         showCaption(event.text, true);
+      }
       if (type === "error" || type === "session.closed") {
         const reconnect = ready;
         ready = false;
         epoch++;
         replyActive = false;
         playing = false;
-        cancelled?.();
-        cancelled = undefined;
+        cancelled?.(false);
+        options.idle?.();
         if (reconnect) {
           options.state("listening");
           void ensure().catch((error) => {
-            if (!closed)
+            if (!closed) {
               options.error(
                 error instanceof Error ? error.message : String(error),
               );
+            }
           });
         }
       }
     },
   );
-  const interrupt = async () => {
+  const stopReply = async () => {
+    if (interrupting) {
+      return interrupting;
+    }
     epoch++;
     clearTimeout(captionTimer);
     captionTimer = undefined;
     caption = "";
-    if (!ready || closed || (!replyActive && !playing)) return;
+    if (!ready || closed || (!replyActive && !playing)) {
+      return;
+    }
+    const cancelResponse = replyActive;
     replyActive = false;
     playing = false;
-    const acknowledgement = new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        if (cancelled === finish) cancelled = undefined;
-        resolve();
-      }, 1200);
-      const finish = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      cancelled = finish;
+    interrupting = (async () => {
+      await engine.interruptAudio({ session });
+      if (!cancelResponse || !ready || closed) {
+        return;
+      }
+      const acknowledgement = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 1200);
+        cancelled = (confirmed) => {
+          clearTimeout(timer);
+          resolve(confirmed);
+        };
+      });
+      await send({ type: "response.cancel" });
+      if (!(await acknowledgement) && !closed) {
+        // An unacknowledged reply can still emit old audio on this socket.
+        ready = false;
+        await ensure();
+      }
+    })().finally(() => {
+      cancelled?.(false);
+      cancelled = undefined;
+      interrupting = undefined;
+      options.idle?.();
     });
-    await engine.interruptAudio({ session });
-    await send({ type: "response.cancel" });
-    await acknowledgement;
-    caption = "";
+    return interrupting;
+  };
+  const interrupt = () => {
+    latestReply = inputOrder + 1;
+    return stopReply();
   };
   const reply = (signal?: AbortSignal): SpeechReply => {
     const order = ++inputOrder;
@@ -225,17 +280,22 @@ export const startDuplexSpeech = async (options: {
     let text = "";
     let abandoned = false;
     let committed = false;
+    let failure: unknown;
     const current = () =>
       !closed && !abandoned && !signal?.aborted && order >= latestReply;
     const enqueue = (run: () => Promise<void>) => {
       const next = sequence.then(async () => {
-        if (current()) await run();
+        if (current()) {
+          await run();
+        }
       });
       sequence = next.catch(() => {});
       return next;
     };
     const update = (value: string) => {
-      if (!current() || committed || !value || value === text) return;
+      if (!current() || committed || !value || value === text) {
+        return;
+      }
       const previous = text;
       text = value;
       const delta = value.startsWith(previous)
@@ -243,32 +303,42 @@ export const startDuplexSpeech = async (options: {
         : value;
       void enqueue(async () => {
         await ensure();
-        if (!current()) return;
+        if (!current()) {
+          return;
+        }
         const restart =
           version === undefined ||
           version !== epoch ||
           !value.startsWith(previous);
         if (restart) {
-          await interrupt();
-          if (!current()) return;
+          await stopReply();
+          if (!current()) {
+            return;
+          }
           latestReply = order;
           version = epoch;
           caption = "";
         }
-        if (version !== epoch || !current()) return;
+        if (version !== epoch || !current()) {
+          return;
+        }
         replyActive = true;
         await send({
           type: "speech_text_buffer.replacement.append",
           text: restart ? value : delta,
         });
       }).catch((error) => {
-        if (current())
+        failure = error;
+        if (current()) {
           options.error(error instanceof Error ? error.message : String(error));
+        }
       });
     };
     const abort = () => {
       abandoned = true;
-      if (version === epoch) void interrupt().catch(() => {});
+      if (version === epoch) {
+        void stopReply().catch(() => {});
+      }
     };
     signal?.addEventListener("abort", abort, { once: true });
     return {
@@ -278,8 +348,12 @@ export const startDuplexSpeech = async (options: {
         committed = true;
         try {
           await enqueue(async () => {
-            if (version === epoch && text)
+            if (failure) {
+              throw failure;
+            }
+            if (version === epoch && text) {
               await send({ type: "speech_text_buffer.replacement.commit" });
+            }
           });
         } finally {
           signal?.removeEventListener("abort", abort);
@@ -292,12 +366,14 @@ export const startDuplexSpeech = async (options: {
     };
   };
   const cancel = async () => {
-    if (closed) return;
+    if (closed) {
+      return;
+    }
     closed = true;
     ready = false;
     epoch++;
     clearTimeout(captionTimer);
-    cancelled?.();
+    cancelled?.(false);
     cancelled = undefined;
     options.signal?.removeEventListener("abort", onAbort);
     await engine.stop({ session }).catch(() => {});
@@ -318,6 +394,7 @@ export const startDuplexSpeech = async (options: {
   return {
     reply,
     speak: (text, signal) => reply(signal).finish(text),
+    busy,
     interrupt,
     cancel,
   };

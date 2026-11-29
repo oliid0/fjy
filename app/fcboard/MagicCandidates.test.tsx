@@ -15,12 +15,10 @@ import {
   editorJotaiStore,
 } from "@fcboard/fcboard/editor-jotai";
 
-import type { DataURL } from "@fcboard/fcboard/types";
-
 import { render } from "./test/render";
 import { sceneAPI } from "./test/scene";
 import { InsertionCandidates } from "./InsertionCandidates";
-import { chooseMagicCandidate, insertMagicInk } from "./magicPen";
+import { insertMagicInk } from "./magicPen";
 import { selectionSignature } from "./selection";
 import { classroomCommands } from "./commands";
 import { defaults, saveSettings } from "./settings";
@@ -32,12 +30,6 @@ vi.mock("./digitalInk", async (original) => ({
   ...(await original<typeof import("./digitalInk")>()),
   recognizeEmojiInk: native,
 }));
-const image: images.GeneratedImage = {
-  dataURL: "data:image/png;base64,preview" as DataURL,
-  mimeType: "image/png",
-  width: 100,
-  height: 100,
-};
 const bounds = { left: 100, top: 100, right: 220, bottom: 220 };
 beforeEach(() => {
   native.mockResolvedValue(["😊", "🙂", "😄"]);
@@ -170,17 +162,19 @@ it.each(["cancel", "escape", "abort", "page"])(
       ).catch((error) => error);
     });
     await waitFor(() => expect(signal).toBeDefined());
-    if (action === "cancel")
+    if (action === "cancel") {
       fireEvent.click(
         screen.getByRole("button", { name: t("buttons.cancel") }),
       );
-    else if (action === "escape") fireEvent.keyDown(window, { key: "Escape" });
-    else
+    } else if (action === "escape") {
+      fireEvent.keyDown(window, { key: "Escape" });
+    } else {
       act(() =>
         action === "abort"
           ? controller.abort()
           : classroomCommands.invalidate(),
       );
+    }
     expect(await pending).toMatchObject({ name: "AbortError" });
     expect(signal.aborted).toBe(true);
     expect(api.getSceneElements()).toEqual([source]);

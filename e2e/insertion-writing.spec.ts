@@ -21,13 +21,23 @@ for (const viewport of [
       );
       let recognitions = 0;
       await page.route(
-        "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+        "https://ark.cn-beijing.volces.com/api/v3/responses",
         async (route) => {
           const body = route.request().postDataJSON();
-          expect(body.messages[0].content).toContain("Transcribe only");
+          expect(body.input[0].content).toContain("Transcribe only");
           recognitions++;
           await route.fulfill({
-            json: { choices: [{ message: { content: "Hello" } }] },
+            json: {
+              id: crypto.randomUUID(),
+              status: "completed",
+              output: [
+                {
+                  type: "message",
+                  role: "assistant",
+                  content: [{ type: "output_text", text: "Hello" }],
+                },
+              ],
+            },
           });
         },
       );

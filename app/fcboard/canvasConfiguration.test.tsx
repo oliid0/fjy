@@ -23,8 +23,9 @@ import {
   canvasConfigurationSnapshot,
   readCanvasConfiguration,
 } from "./canvasConfiguration";
-import { runBoardCommands } from "./agent";
-import * as ai from "./ai";
+import { runResponsesAgent } from "./responsesAgent";
+import * as transport from "./aiTransport";
+import { defaults } from "./settings";
 
 const setup = async (device?: UIOptions["inkProfile"]) => {
   let api!: FcboardImperativeAPI;
@@ -463,29 +464,46 @@ it("does not report success if the host never commits, and releases the wait on 
 
 it("returns actual committed settings to the assistant before its next model decision", async () => {
   const { api, close } = await setup();
-  const chat = vi.spyOn(ai, "chat").mockImplementation(async (messages) => {
-    expect(String(messages.at(-1)?.content)).toContain('"brushVariation":9');
-    expect(readCanvasConfiguration(api).pen.brushVariation).toBe(9);
-    return '{"action":"done"}';
+  const response = (id: string, output: unknown[]) => ({
+    status: 200,
+    stream: false,
+    data: JSON.stringify({ id, status: "completed", output }),
   });
+  const post = vi
+    .spyOn(transport, "postAI")
+    .mockResolvedValueOnce(
+      response("configure", [
+        {
+          type: "function_call",
+          name: "board_command",
+          call_id: "brush-variation",
+          arguments: JSON.stringify({
+            name: "canvas.configure",
+            args: { brushVariation: 9 },
+          }),
+        },
+      ]),
+    )
+    .mockImplementationOnce(async (_url, _key, body) => {
+      expect(body.previous_response_id).toBe("configure");
+      expect(JSON.stringify(body.input)).toContain("brushVariation");
+      expect(readCanvasConfiguration(api).pen.brushVariation).toBe(9);
+      return response("done", []);
+    });
   try {
     let task!: Promise<unknown>;
-    act(() => {
-      task = runBoardCommands(
-        {
-          action: "commands",
-          continue: true,
-          commands: [{ name: "canvas.configure", args: { brushVariation: 9 } }],
-        },
-        [],
-        undefined,
-        () => true,
-      );
-    });
     await act(async () => {
-      await task;
+      task = runResponsesAgent({
+        endpoint: defaults.endpoint,
+        settings: { ...defaults, apiKey: "test" },
+        messages: [{ role: "user", content: "Set the brush variation to 9" }],
+        signal: new AbortController().signal,
+        current: () => true,
+        allowed: (name) => name === "canvas.configure",
+      });
     });
-    expect(chat).toHaveBeenCalledTimes(1);
+    await task;
+    expect(post).toHaveBeenCalledTimes(2);
     expect(api.getAppState().whiteboardBrushVariation).toBe(9);
   } finally {
     close();

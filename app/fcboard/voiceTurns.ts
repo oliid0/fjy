@@ -8,6 +8,8 @@ export const createVoiceTurns = (
     concurrent?: boolean | ((text: string) => boolean);
     immediate?: (text: string) => boolean;
     onInterruption?: () => void;
+    onActivity?: () => void;
+    onIdle?: () => void;
   } = {},
 ) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -50,12 +52,21 @@ export const createVoiceTurns = (
           onError(failure);
         }
       })
-      .finally(() => requests.delete(request));
+      .finally(() => {
+        requests.delete(request);
+        if (!stopped && !requests.size && !fragments.length) {
+          options.onIdle?.();
+        }
+      });
     queued = Promise.all([queued, task]).then(() => {});
   };
   return {
     activity() {
-      if (!stopped && fragments.length) {
+      if (stopped) {
+        return;
+      }
+      options.onActivity?.();
+      if (fragments.length) {
         clearTimeout(timer);
         timer = setTimeout(flush, delay);
       }
@@ -64,6 +75,7 @@ export const createVoiceTurns = (
       if (stopped || !text.trim()) {
         return;
       }
+      options.onActivity?.();
       const immediate = options.immediate?.(text.trim());
       if (immediate) {
         reset();
@@ -81,6 +93,7 @@ export const createVoiceTurns = (
         timer = setTimeout(flush, delay);
       }
     },
+    pending: () => requests.size > 0 || fragments.length > 0,
     reset,
     stop() {
       stopped = true;

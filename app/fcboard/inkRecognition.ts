@@ -51,21 +51,13 @@ export type InkRecognitionResult =
   | (Omit<Extract<MathResult, { kind: "calculation" }>, "expression"> & {
       expression?: string;
       text?: string;
-      hasEquals?: boolean;
+      cloud?: true;
     });
 
+/** The source owns its equals sign; never synthesize another one. */
 export const calculationAnswerText = (
   result: Extract<InkRecognitionResult, { kind: "calculation" }>,
-) =>
-  `${
-    result.layout ||
-    (result.hasEquals ?? /=\s*$/.test(result.text || "")) ||
-    (result.hasEquals === undefined
-      ? /^[xyz] =/.test(result.answer)
-      : /^[a-z]\s*=/.test(result.answer))
-      ? ""
-      : "= "
-  }${result.answer}`;
+) => result.answer.replace(/^[=＝]+\s*/, "");
 
 export const inkRecognitionDelay = (mode: InkAssistMode, strokes: InkInput) => {
   if (mode === "calculation" && calculationInk(strokes).complete) {
@@ -156,7 +148,7 @@ export async function recognizeInkContent(
             content:
               mode === "function"
                 ? "Read every handwritten function from the image. Return only its complete LaTeX equation or inequality, one per line. Preserve the left side, relation, variables, signs, numbers, exponents, numerator, denominator, and grouping exactly as written. If any symbol is unreadable or incomplete, return only ∅. Never return a guessed character or a question-mark placeholder. Do not solve, simplify, plot, explain, or use Markdown."
-                : 'Read the calculation directly from the screenshot and compute it, including complex expressions, equations, fractions, trigonometry, logarithms and two-dimensional layouts. Return only compact JSON {"answer":"final mathematical result in plain Unicode notation","hasEquals":true}. hasEquals is true only if the source already has a trailing equal sign for the answer; do not confuse equation relations with an answer mark. Keep answer free of a leading equals sign and of the original expression. For an equation return solved variable assignments. For a column calculation return its result. If unreadable or incomplete use {"answer":"∅","hasEquals":false}. No explanation, OCR transcript, review or local computation is needed.',
+                : "Compute the actual calculation directly from this screenshot, including complex expressions, equations, fractions, trigonometry, logarithms and two-dimensional column layouts. Return only the final answer as plain text and Unicode mathematical notation. Do not return the original expression, a leading equals sign, an explanation, an OCR transcript, JSON or Markdown. For equations return solved variable assignments. If unreadable or incomplete return ∅.",
           },
           visualMessage(
             mode === "function"
@@ -191,14 +183,13 @@ export async function recognizeInkContent(
     if (mode === "function") {
       return { ...localFunctionResult(output), text: output, cloud: true };
     }
-    const calculation = parseJSON(output) as { answer?: unknown; hasEquals?: unknown } | null;
-    if (typeof calculation?.answer !== "string" || !calculation.answer.trim() || calculation.answer.trim() === "∅" || calculation.answer.length > 2000 || typeof calculation.hasEquals !== "boolean") {
+    if (!output || output === "∅" || output.length > 2000) {
       throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
     }
     return {
       kind: "calculation",
-      answer: calculation.answer.trim().replace(/^[=＝]+\s*/, ""),
-      hasEquals: calculation.hasEquals,
+      answer: output.replace(/^[=＝]+\s*/, ""),
+      cloud: true,
       ...(rows ? { layout: { mode: "column", lines: rows.length } } : {}),
     };
   }

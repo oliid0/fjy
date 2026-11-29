@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
-import { Button, CircularProgress, IconButton } from "@mui/material";
+import { IconButton } from "@mui/material";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { MaterialPanel } from "./MaterialPanel";
@@ -9,24 +9,20 @@ import type { Quiz } from "./quiz";
 
 export const QuizPanel = ({
   quiz,
-  busy,
-  error,
   onClose,
   onRetryImage,
   open = true,
 }: {
   open?: boolean;
-  quiz: Quiz | null;
-  busy: boolean;
-  error: string;
+  quiz: Quiz;
   onClose: () => void;
   onRetryImage?: (id: string) => void;
 }) => {
   const iframe = useRef<HTMLIFrameElement>(null);
   const documentValue = useRef({ identity: "", channel: "", html: "" });
   const sent = useRef<Quiz | undefined>(undefined);
-  const identity = quiz?.id || quiz?.title || "";
-  if (quiz && documentValue.current.identity !== identity) {
+  const identity = quiz.id || quiz.title;
+  if (documentValue.current.identity !== identity) {
     const channel = crypto.randomUUID();
     documentValue.current = {
       identity,
@@ -37,17 +33,15 @@ export const QuizPanel = ({
   }
   const sync = useCallback(
     (full = false) => {
-      if (quiz) {
-        iframe.current?.contentWindow?.postMessage(
-          {
-            type: "quiz-progress",
-            channel: documentValue.current.channel,
-            ...quizUpdate(quiz, full ? undefined : sent.current),
-          },
-          "*",
-        );
-        sent.current = quiz;
-      }
+      iframe.current?.contentWindow?.postMessage(
+        {
+          type: "quiz-progress",
+          channel: documentValue.current.channel,
+          ...quizUpdate(quiz, full ? undefined : sent.current),
+        },
+        "*",
+      );
+      sent.current = quiz;
     },
     [quiz],
   );
@@ -95,15 +89,6 @@ export const QuizPanel = ({
         }}
       >
         <strong>{t("fcboard.quizForm.results")}</strong>
-        {busy && quiz && (
-          <span role="status">
-            <CircularProgress size={16} />{" "}
-            {t("fcboard.quizForm.generatingCount", {
-              ready: quiz.questions.length,
-              total: quiz.plannedCount || quiz.questions.length,
-            })}
-          </span>
-        )}
         <IconButton
           aria-label={t("buttons.close")}
           onClick={onClose}
@@ -120,37 +105,15 @@ export const QuizPanel = ({
           </svg>
         </IconButton>
       </div>
-      {error && (
-        <p role="alert" style={{ padding: 24 }}>
-          {error}
-        </p>
-      )}
-      {quiz ? (
-        <iframe
-          ref={iframe}
-          title={quiz.title}
-          srcDoc={documentValue.current.html}
-          onLoad={() => sync(true)}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          style={{ flex: 1, width: "100%", border: 0, minHeight: 0 }}
-        />
-      ) : busy ? (
-        <div
-          role="status"
-          style={{
-            flex: 1,
-            display: "grid",
-            placeContent: "center",
-            justifyItems: "center",
-            gap: 16,
-          }}
-        >
-          <CircularProgress />
-          <span>{t("fcboard.quiz_generating")}</span>
-          <Button onClick={onClose}>{t("buttons.cancel")}</Button>
-        </div>
-      ) : null}
+      <iframe
+        ref={iframe}
+        title={quiz.title}
+        srcDoc={documentValue.current.html}
+        onLoad={() => sync(true)}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        style={{ flex: 1, width: "100%", border: 0, minHeight: 0 }}
+      />
     </MaterialPanel>
   );
 };

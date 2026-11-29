@@ -1003,7 +1003,9 @@ export interface FcboardImperativeAPI {
   executeAction: (
     name: import("./actions/types").ActionName,
     value?: unknown,
-  ) => void;
+    ids?: readonly string[],
+    signal?: AbortSignal,
+  ) => void | Promise<void>;
   editTextElement: InstanceType<typeof App>["editTextElement"];
   nativeInk?: InstanceType<typeof App>["nativeInk"];
   onSceneMutation?: (

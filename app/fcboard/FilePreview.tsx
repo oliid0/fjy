@@ -117,7 +117,12 @@ import { chat, visualMessage } from "./ai";
 import { ARK_VISION_MODEL, currentSettings } from "./settings";
 import { selectionPathBounds } from "./selection";
 import { answerFontSize, layoutBoardText } from "./textLayout";
-import { inkRegion, inkStrokeStyle, prepareInkWriting } from "./inkWriting";
+import {
+  inkCoordinates,
+  inkRegion,
+  inkStrokeStyle,
+  prepareInkWriting,
+} from "./inkWriting";
 import { documentInkElement, documentStrokeGeometry } from "./documentInk";
 import {
   calculationAnswerText,
@@ -1279,12 +1284,14 @@ export const FilePreview = ({
       classroomCommands.register(
         "document.duplicate",
         "Duplicate the currently selected annotations.",
-        () => {
+        (args) => {
           const page = pageRef.current;
           const all = inkRef.current[page] || [];
-          const selected = all.filter((stroke) =>
-            selectedInkRef.current.includes(stroke.id),
-          );
+          const scope =
+            args.ids === undefined
+              ? new Set(selectedInkRef.current)
+              : commandObjectIds(args.ids, all);
+          const selected = all.filter((stroke) => scope.has(stroke.id));
           if (!selected.length) {
             throw new Error(t("fcboard.circle_annotations_first"));
           }
@@ -1365,10 +1372,13 @@ export const FilePreview = ({
                 : stroke.fcInk,
             }),
           );
-          semanticSelection.current = undefined;
-          selectedInkRef.current = copies.map((stroke) => stroke.id);
-          setLasso((points) => points.map(([x, y]) => [x + dx, y + dy]));
+          if (args.ids === undefined) {
+            semanticSelection.current = undefined;
+            selectedInkRef.current = copies.map((stroke) => stroke.id);
+            setLasso((points) => points.map(([x, y]) => [x + dx, y + dy]));
+          }
           commitInk({ ...inkRef.current, [page]: [...all, ...copies] });
+          return { ids: copies.map((stroke) => stroke.id) };
         },
       ),
       classroomCommands.register("document.action", "@internal", (args) => {
@@ -1386,7 +1396,12 @@ export const FilePreview = ({
         }
         const page = pageRef.current;
         const all = inkRef.current[page] || [];
-        const ids = documentSelectionIds(all, new Set(selectedInkRef.current));
+        const ids = documentSelectionIds(
+          all,
+          args.ids === undefined
+            ? new Set(selectedInkRef.current)
+            : commandObjectIds(args.ids, all),
+        );
         if (!ids.size) {
           throw new Error(t("fcboard.circle_annotations_first"));
         }
@@ -1486,13 +1501,17 @@ export const FilePreview = ({
       }),
       classroomCommands.register(
         "document.style",
-        "Style future or selected annotations: args.color is hexadecimal; width=1..30, fontSize=8..200, opacity=0..100, pen=hard|brush|highlighter|dashed|rainbow|text|shape|magic|function|calculation|language.",
+        "Style target=pen (future annotations only) or target=selection (selected annotations only); omit target to follow the selection. args.color is hexadecimal; width=1..30, fontSize=8..200, opacity=0..100, pen=hard|brush|highlighter|dashed|rainbow|text|shape|magic|function|calculation|language.",
         (args) => {
           if (
-            !Object.keys(args).length ||
+            !Object.keys(args).some(
+              (key) => !["target", "ids"].includes(key),
+            ) ||
             Object.keys(args).some(
               (key) =>
                 ![
+                  "target",
+                  "ids",
                   "color",
                   "background",
                   "fillStyle",
@@ -1511,11 +1530,31 @@ export const FilePreview = ({
               ),
             );
           }
+          const scope =
+            args.ids === undefined
+              ? undefined
+              : commandObjectIds(
+                  args.ids,
+                  inkRef.current[pageRef.current] || [],
+                );
+          const chosen = scope ? [...scope] : selectedInkRef.current;
+          if (scope && (args.target === "pen" || args.pen !== undefined)) {
+            throw new Error(t("fcboard.invalid_style_parameters"));
+          }
+          const penOnly = args.target === "pen" || args.pen !== undefined;
+          if (
+            (args.target !== undefined &&
+              !["pen", "selection"].includes(String(args.target))) ||
+            (args.target === "selection" &&
+              (args.pen !== undefined || !chosen.length)) ||
+            (penOnly && args.fontWeight !== undefined)
+          ) {
+            throw new Error(t("fcboard.invalid_style_parameters"));
+          }
           if (
             args.fontWeight !== undefined &&
             !(inkRef.current[pageRef.current] || []).some(
-              (stroke) =>
-                selectedInkRef.current.includes(stroke.id) && stroke.text,
+              (stroke) => chosen.includes(stroke.id) && stroke.text,
             )
           ) {
             throw new Error(t("fcboard.invalid_style_parameters"));
@@ -1545,9 +1584,9 @@ export const FilePreview = ({
             throw new Error(t("fcboard.invalid_style_parameters"));
           }
           if (
+            !penOnly &&
             (inkRef.current[pageRef.current] || []).some(
-              (stroke) =>
-                selectedInkRef.current.includes(stroke.id) && stroke.locked,
+              (stroke) => chosen.includes(stroke.id) && stroke.locked,
             )
           ) {
             throw new Error(t("fcboard.selection_unlock_first"));
@@ -1600,7 +1639,7 @@ export const FilePreview = ({
               currentItemInkAssist: assist,
             });
           }
-          if (!selectedInkRef.current.length) {
+          if (penOnly || !chosen.length) {
             if (typeof args.color === "string") {
               updateDocumentPen({ currentItemStrokeColor: args.color });
             }
@@ -1630,7 +1669,7 @@ export const FilePreview = ({
                   : pen.current.opacity,
             };
           }
-          const ids = new Set(selectedInkRef.current);
+          const ids = new Set(penOnly ? [] : chosen);
           if (ids.size) {
             commitInk({
               ...inkRef.current,
@@ -1639,6 +1678,43 @@ export const FilePreview = ({
                   ids.has(stroke.id)
                     ? {
                         ...stroke,
+                        ...(stroke.widget
+                          ? {
+                              widget: {
+                                ...stroke.widget,
+                                params: {
+                                  ...stroke.widget.params,
+                                  ...(typeof args.width === "number"
+                                    ? { strokeWidth: args.width }
+                                    : {}),
+                                  ...(typeof args.opacity === "number"
+                                    ? { opacity: args.opacity }
+                                    : {}),
+                                  ...(typeof args.color === "string"
+                                    ? {
+                                        solid: {
+                                          ...stroke.widget.params.solid,
+                                          stroke: args.color,
+                                        },
+                                      }
+                                    : {}),
+                                  ...(stroke.widget.params.shape
+                                    ? {
+                                        shape: {
+                                          ...stroke.widget.params.shape,
+                                          ...(typeof args.width === "number"
+                                            ? { width: args.width }
+                                            : {}),
+                                          ...(typeof args.opacity === "number"
+                                            ? { opacity: args.opacity }
+                                            : {}),
+                                        },
+                                      }
+                                    : {}),
+                                },
+                              },
+                            }
+                          : {}),
                         ...(args.fontWeight !== undefined && stroke.text
                           ? { fontWeight: args.fontWeight as 400 | 700 }
                           : {}),
@@ -1722,6 +1798,15 @@ export const FilePreview = ({
         ) {
           throw new Error(t("fcboard.annotation_text_is_empty_or_too_long"));
         }
+        if (
+          args.fontSize !== undefined &&
+          (typeof args.fontSize !== "number" ||
+            !Number.isFinite(args.fontSize) ||
+            args.fontSize < 8 ||
+            args.fontSize > 200)
+        ) {
+          throw new Error(t("fcboard.invalid_style_parameters"));
+        }
         const strokes = inkRef.current[pageRef.current] || [];
         const existing = args.id
           ? strokes.find((stroke) => stroke.id === args.id && stroke.text)
@@ -1741,6 +1826,13 @@ export const FilePreview = ({
         const selected = strokes.filter((stroke) =>
           sourceIds.includes(stroke.id),
         );
+        if (
+          existing?.locked ||
+          (args.placement === "replace" &&
+            selected.some((stroke) => stroke.locked))
+        ) {
+          throw new Error(t("fcboard.selection_unlock_first"));
+        }
         const sourceSignature = documentSourceSignature(selected);
         const interfaceLanguage = getLanguage().code;
         const language =
@@ -1795,6 +1887,23 @@ export const FilePreview = ({
           zoomRef.current,
           scroll,
         );
+        const position =
+          args.position === undefined
+            ? undefined
+            : inkCoordinates(
+                [[args.position as [number, number]]],
+                args,
+                viewport,
+              )[0][0];
+        if (
+          position &&
+          (position.length !== 2 ||
+            !position.every(
+              (value) => typeof value === "number" && Number.isFinite(value),
+            ))
+        ) {
+          throw new Error(t("fcboard.invalid_annotation_coordinates"));
+        }
         const measuredSize =
           source?.fontSize ||
           (bounds && selected.some((stroke) => !stroke.text && !stroke.image)
@@ -1807,14 +1916,16 @@ export const FilePreview = ({
             : pen.current.fontSize / scale);
         const layout = layoutBoardText(
           args.text,
-          answerFontSize(
-            measuredSize * (source && !source.text && !source.image ? 0.9 : 1),
-            scale,
-            existing
-              ? "replace"
-              : (args.placement as import("./textLayout").TextPlacement["mode"]),
-            existing ? undefined : (args.role as "title" | undefined),
-          ),
+          (args.fontSize as number | undefined) ??
+            answerFontSize(
+              measuredSize *
+                (source && !source.text && !source.image ? 0.9 : 1),
+              scale,
+              existing
+                ? "replace"
+                : (args.placement as import("./textLayout").TextPlacement["mode"]),
+              existing ? undefined : (args.role as "title" | undefined),
+            ),
           fontFamily,
           viewport,
           strokes
@@ -1823,14 +1934,18 @@ export const FilePreview = ({
                 stroke.id !== existing?.id && !replaceIds.has(stroke.id),
             )
             .map(documentStrokeBounds),
-          existing
+          position
+            ? { x: position[0], y: position[1] }
+            : existing
             ? { x: existing.points[0][0], y: existing.points[0][1] }
             : args.placement === "replace" && bounds
             ? { x: bounds.left, y: bounds.top }
             : { x: viewport.left, y: viewport.top },
           8 / scale,
           {
-            mode: existing
+            mode: position
+              ? "absolute"
+              : existing
               ? "replace"
               : args.placement === "replace"
               ? "replace"
@@ -2263,6 +2378,7 @@ export const FilePreview = ({
                 deviceProfileRef.current,
                 scale,
               ),
+              fontFamily: FONT_FAMILY.Excalifont,
               fontSize: pen.current.fontSize / scale,
               color: pen.current.color,
               width: pen.current.penWidth,
@@ -2283,7 +2399,15 @@ export const FilePreview = ({
             throw new DOMException("Question target changed", "AbortError");
           }
           const strokes = elements.map((element) => {
-            if (element.type !== "text" && element.type !== "freedraw") {
+            if (
+              element.type !== "text" &&
+              element.type !== "freedraw" &&
+              element.type !== "rectangle" &&
+              element.type !== "ellipse" &&
+              element.type !== "diamond" &&
+              element.type !== "line" &&
+              element.type !== "arrow"
+            ) {
               throw new Error(t("fcboard.invalid_annotation_coordinates"));
             }
             return shapeInk(element, "");

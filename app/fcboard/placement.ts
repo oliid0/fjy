@@ -5,6 +5,8 @@ export type ContentRect = {
   bottom: number;
 };
 
+export class NoVisibleSpaceError extends Error {}
+
 /** Pack new content near its question without covering existing ink or the toolbar. */
 export const findVisibleContentPosition = (
   preferred: { x: number; y: number },

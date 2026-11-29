@@ -465,7 +465,8 @@ it("returns actual object ids for selection, movement and erasure", async () => 
 
 it("exposes the original pen modes to AI and validates the complete style request before changing the pen", async () => {
   const api = {
-    getAppState: () => ({ currentItemStrokeWidth: 2 }),
+    getAppState: () => ({ currentItemStrokeWidth: 2, selectedElementIds: {} }),
+    getSceneElements: () => [],
     setActiveTool: vi.fn(),
     updateScene: vi.fn(),
     executeAction: vi.fn(),
@@ -529,12 +530,14 @@ it("routes text, shapes, selection and plots into the visible document instead o
   const stop = registerCanvasCommands(api);
   const text = vi.fn();
   const draw = vi.fn();
+  const writeShapes = vi.fn(() => ({ ids: ["shape"] }));
   const select = vi.fn();
   const duplicate = vi.fn();
   let strokes: InkStroke[] = [];
   const stops = [
     classroomCommands.register("document.text", "@internal", text),
     classroomCommands.register("document.draw", "@internal", draw),
+    classroomCommands.register("document.strokes", "@internal", writeShapes),
     classroomCommands.register("document.select", "@internal", select),
     classroomCommands.register("document.duplicate", "@internal", duplicate),
     classroomCommands.register("document.plot", "@internal", (args) => {
@@ -569,7 +572,13 @@ it("routes text, shapes, selection and plots into the visible document instead o
     expect(duplicate).toHaveBeenCalledTimes(1);
     drawPlot(api, defaultPlot, { x: 300, y: 260 });
     expect(text).toHaveBeenCalledWith({ text: "课件批注" });
-    expect(draw).toHaveBeenCalled();
+    expect(writeShapes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shapes: [{ type: "diamond", x: 0, y: 0, width: 50, height: 80 }],
+        select: false,
+      }),
+    );
+    expect(draw).not.toHaveBeenCalled();
     expect(select).toHaveBeenCalledWith({ ids: ["ink"] });
     expect(strokes).toHaveLength(1);
     expect(strokes[0].image).toMatch(/^data:image\/png/);

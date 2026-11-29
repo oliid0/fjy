@@ -2,47 +2,31 @@ import { expect, test } from "@playwright/test";
 
 import letters from "../app/fcboard/handwriting/glyphs.json";
 
-test("handwritten selection calculates with bundled OCR and no cloud request", async ({
+test("the calculation pen evaluates real handwritten strokes with bundled OCR and no cloud request", async ({
   page,
 }, testInfo) => {
   const glyphs = letters.glyphs as Record<
     string,
     { advance: number; strokes: number[][][] }
   >;
-  const elements: object[] = [];
+  const paths: [number, number][][] = [];
   let x = 200;
   for (const character of "1+1=") {
     const glyph = glyphs[character];
     const originX = x;
     for (const stroke of glyph.strokes) {
-      const points = stroke.map(([a, b]) => [originX + a * 3, 160 + b * 3]);
-      const left = Math.min(...points.map((p) => p[0]));
-      const top = Math.min(...points.map((p) => p[1]));
-      elements.push({
-        id: `ocr-ink-${elements.length}`,
-        type: "freedraw",
-        x: left,
-        y: top,
-        width: Math.max(...points.map((p) => p[0])) - left,
-        height: Math.max(...points.map((p) => p[1])) - top,
-        points: points.map(([a, b]) => [a - left, b - top]),
-        pressures: [],
-        simulatePressure: true,
-        strokeColor: "#ffffff",
-        strokeWidth: 3,
-        opacity: 100,
-        customData: {
-          fcInk: { version: 2, pen: "hard", unit: 1, centerline: true },
-        },
-      });
+      paths.push(stroke.map(([a, b]) => [originX + a * 3, 160 + b * 3]));
     }
     x += glyph.advance * 3;
   }
-  await page.addInitScript((ink) => {
-    localStorage.setItem("fcboard", JSON.stringify(ink));
+  await page.addInitScript(() => {
+    localStorage.setItem("fcboard", "[]");
     localStorage.setItem(
       "fcboard-state",
-      JSON.stringify({ viewBackgroundColor: "#002820" }),
+      JSON.stringify({
+        viewBackgroundColor: "#002820",
+        currentItemStrokeColor: "#ffffff",
+      }),
     );
     localStorage.setItem(
       "fcboard-settings",
@@ -52,7 +36,7 @@ test("handwritten selection calculates with bundled OCR and no cloud request", a
         autoMath: true,
       }),
     );
-  }, elements);
+  });
   let cloudRequests = 0;
   const modelRequests: string[] = [];
   page.on("request", (request) => {
@@ -66,15 +50,20 @@ test("handwritten selection calculates with bundled OCR and no cloud request", a
   });
   await page.goto("/");
   await expect(page.getByRole("toolbar", { name: "白板工具栏" })).toBeVisible();
-  await page.keyboard.press("v");
-  await page.keyboard.press("Control+a");
-  await expect(page.getByRole("toolbar", { name: "选区操作" })).toBeVisible();
-  await page.waitForTimeout(2100);
   expect(cloudRequests).toBe(0);
   expect(modelRequests).toEqual([]);
+  await page.locator("[data-toolbar-pen]").click();
+  await page.getByRole("button", { name: "算式笔", exact: true }).click();
+  await page.keyboard.press("Escape");
   const started = Date.now();
-  await page.getByRole("button", { name: "AI", exact: true }).click();
-  await page.getByRole("menuitem", { name: "问答", exact: true }).click();
+  for (const path of paths) {
+    await page.mouse.move(path[0][0], path[0][1]);
+    await page.mouse.down();
+    for (const [x, y] of path.slice(1)) {
+      await page.mouse.move(x, y);
+    }
+    await page.mouse.up();
+  }
   await expect
     .poll(
       () =>

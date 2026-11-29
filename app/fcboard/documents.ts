@@ -44,10 +44,13 @@ import {
 import type { Widget } from "./widgets";
 import type { InsertObject } from "./insertObjects";
 import type { Plot } from "./math";
+import type { DrawingIdentity } from "./penScene";
 import type { LanguageInk } from "./languageStudy";
 
 export type InkStroke = {
   id: string;
+  drawing?: DrawingIdentity;
+  agentName?: string;
   locked?: boolean;
   shapeType?: FcboardElementSkeleton["type"];
   color: string;
@@ -778,6 +781,8 @@ export const shapeInk = (
     color: shape.strokeColor || "#245bd6",
     lesson,
     commandId: shape.customData?.fcTutorId,
+    drawing: shape.customData?.fcDrawing,
+    agentName: shape.customData?.fcAgentName,
     ...(shape.type === "freedraw"
       ? {
           pressures: [...shape.pressures],

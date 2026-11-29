@@ -202,6 +202,7 @@ export class CommandRouter {
 export const classroomCommands = new CommandRouter();
 
 const cancellable = new Set([
+  "pen.generate",
   "agent.start",
   "agent.say",
   "agent.update",

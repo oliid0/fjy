@@ -1,4 +1,3 @@
-import { currentSettings } from "./settings";
 import { getLanguage, t } from "@fcboard/fcboard/i18n";
 import {
   CaptureUpdateAction,
@@ -13,6 +12,8 @@ import {
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
+
+import { currentSettings } from "./settings";
 
 import { insertMagicInk } from "./magicPen";
 import { InkRequests, extendsInkRequest } from "./inkRequests";
@@ -433,15 +434,16 @@ export const observeInkAssistance = (
                 undefined,
                 { fcSelectionSource: signature },
                 source,
-                "match",
+                result.cloud ? currentSettings().answerStyle : "match",
                 {
+                  textOnly: result.cloud === true,
                   mode: result.layout?.mode || "inline",
                   sourceLines:
                     result.layout?.lines || result.text?.split("\n").length,
                 },
               );
               if (
-                !(result.hasEquals ?? calculationInk(boardInk(source)).complete) &&
+                !calculationInk(boardInk(source)).complete &&
                 !/[=＝]\s*$/.test(result.text || "")
               ) {
                 calculations.set(signature, {
@@ -691,7 +693,9 @@ export const observeInkAssistance = (
     requests.cancelAll();
     onBusy(false);
   });
-  let board = "";
+  let board =
+    (classroomCommands.read("boards") as { active?: string } | undefined)
+      ?.active || "";
   const boards = classroomCommands.watch("boards", () => {
     const active =
       (classroomCommands.read("boards") as { active?: string } | undefined)

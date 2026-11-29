@@ -1,14 +1,14 @@
-import { creativeImagePrompt } from "./selectionImagePrompt";
 import { readFileSync, writeFileSync } from "node:fs";
 import { transferableAbortController } from "node:util";
 
 import { it } from "vitest";
 
+import { creativeImagePrompt } from "./selectionImagePrompt";
+
 import { chat } from "./ai";
 import { generateQuiz, quizDocument } from "./quiz";
 import { defaults, saveSettings } from "./settings";
 import protractor from "./factory-gizmo-icons/protractor.json";
-import { recognizeInkContent } from "./inkRecognition";
 import { insertGeneratedImage } from "./imageGeneration";
 import { sceneAPI } from "./test/scene";
 import { registerCanvasCommands } from "./canvasCommands";
@@ -531,7 +531,7 @@ it.runIf(live).each(["text", "drawing"])(
     reports[`magic_${kind}`] = {
       success: true,
       elapsedMs: Date.now() - started,
-      prompt: prompt,
+      prompt,
       reference: !!input,
       width: inserted.width,
       height: inserted.height,

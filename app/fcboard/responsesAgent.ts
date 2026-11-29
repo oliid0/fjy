@@ -3,14 +3,19 @@ import { t } from "@fcboard/fcboard/i18n";
 import { withAILanguagePolicy } from "./aiLocale";
 
 import { agentContext } from "./agent";
-import { postAI, postNativeAgentStep } from "./aiTransport";
-import { classroomCommands, executeBoardCommand } from "./commands";
+import { postAI, ResponsesEventStream } from "./aiTransport";
+import {
+  classroomCommands,
+  executeBoardCommand,
+  verifyBoardCommandResult,
+} from "./commands";
 import {
   isBoardObservation,
   realtimeCommand,
   realtimeTools,
 } from "./realtimeTools";
-import { validateEndpoint } from "./settings";
+import { jsonTextPrefix } from "./streamingText";
+import { responsesEndpoint } from "./settings";
 
 import type { AIResponseLanguage } from "./aiLocale";
 
@@ -25,54 +30,131 @@ type Response = {
   error?: { message?: string };
 };
 
-/** Only providers with a documented Responses endpoint are upgraded automatically. */
-export const agentResponsesEndpoint = (endpoint: string) => {
-  const url = new URL(validateEndpoint(endpoint));
-  url.pathname = url.pathname.replace(/\/$/, "");
-  if (url.pathname.endsWith("/responses")) {
-    return url.toString();
-  }
-  if (
-    ["ark.cn-beijing.volces.com", "api.openai.com"].includes(url.hostname) &&
-    url.pathname.endsWith("/chat/completions")
-  ) {
-    url.pathname = url.pathname.replace(/\/chat\/completions$/, "/responses");
-    return url.toString();
-  }
-  return undefined;
-};
+/** Normalize the configured gateway to the single Responses protocol. */
+export const agentResponsesEndpoint = responsesEndpoint;
 
-/** A function is executable only after the response's terminal completed event. */
+/** Complete function arguments can execute while later response tokens are still arriving. */
 class FunctionStream {
-  private pending = "";
-  private data: string[] = [];
+  private stream = new ResponsesEventStream((event) => this.receive(event));
   private items = new Map<number, Item>();
   private response?: Response;
   private hasFunctionCall = false;
-
-  constructor(private preview?: (delta?: string) => void) {}
-
-  private frame() {
-    if (!this.data.length) {
+  private voiceIndex?: number;
+  private voiceArguments = "";
+  private voiceText = "";
+  private functionOrder: number[] = [];
+  private ready = new Map<number, Item>();
+  private delivered = new Set<string>();
+  private drain() {
+    while (this.functionOrder.length && this.ready.has(this.functionOrder[0])) {
+      const index = this.functionOrder.shift()!;
+      const item = this.ready.get(index)!;
+      if (
+        typeof item.call_id === "string" &&
+        !this.delivered.has(item.call_id)
+      ) {
+        this.delivered.add(item.call_id);
+        this.onCall?.(item);
+      }
+    }
+  }
+  private previewVoice() {
+    const text = jsonTextPrefix(this.voiceArguments);
+    if (text === undefined || text === this.voiceText) {
       return;
     }
-    const raw = this.data.join("\n");
-    this.data = [];
-    if (raw === "[DONE]") {
-      return;
+    if (!text.startsWith(this.voiceText)) {
+      this.voiceText = "";
+      this.preview?.();
     }
-    const event = JSON.parse(raw);
+    const delta = text.slice(this.voiceText.length);
+    this.voiceText = text;
+    if (delta) {
+      this.preview?.(delta);
+    }
+  }
+
+  constructor(
+    private preview?: (delta?: string) => void,
+    private onCall?: (item: Item) => void,
+  ) {}
+
+  private receive(event: any) {
+    if (
+      event.type === "response.output_item.added" &&
+      event.item?.type === "function_call"
+    ) {
+      this.items.set(event.output_index, event.item);
+      this.functionOrder.push(event.output_index);
+    }
+    if (event.type === "response.function_call_arguments.done") {
+      const item = this.items.get(event.output_index);
+      if (
+        item?.type === "function_call" &&
+        typeof event.arguments === "string"
+      ) {
+        const ready = { ...item, arguments: event.arguments };
+        this.items.set(event.output_index, ready);
+        this.ready.set(event.output_index, ready);
+        this.drain();
+      }
+    }
     if (
       (event.type === "response.output_item.added" ||
         event.type === "response.output_item.done") &&
       event.item?.type === "function_call"
     ) {
       this.hasFunctionCall = true;
-      this.preview?.();
+      if (event.item.name === "voice_answer") {
+        if (this.voiceIndex !== event.output_index) {
+          this.preview?.();
+          this.voiceText = "";
+          this.voiceArguments = "";
+        }
+        this.voiceIndex = event.output_index;
+        if (typeof event.item.arguments === "string") {
+          this.voiceArguments = event.item.arguments;
+        }
+        this.previewVoice();
+      } else {
+        this.voiceIndex = undefined;
+        this.preview?.();
+      }
+    }
+    if (
+      this.voiceIndex !== undefined &&
+      event.output_index === this.voiceIndex
+    ) {
+      if (
+        event.type === "response.function_call_arguments.delta" &&
+        typeof event.delta === "string"
+      ) {
+        this.voiceArguments += event.delta;
+        this.previewVoice();
+      } else if (
+        event.type === "response.function_call_arguments.done" &&
+        typeof event.arguments === "string"
+      ) {
+        this.voiceArguments = event.arguments;
+        this.previewVoice();
+      }
     }
     if (event.type === "response.output_item.done") {
       if (Number.isInteger(event.output_index) && event.item) {
         this.items.set(event.output_index, event.item);
+        if (
+          event.item.type === "function_call" &&
+          event.item.status !== "incomplete"
+        ) {
+          if (
+            !this.functionOrder.includes(event.output_index) &&
+            !this.delivered.has(String(event.item.call_id))
+          ) {
+            this.functionOrder.push(event.output_index);
+          }
+          this.ready.set(event.output_index, event.item);
+          this.drain();
+        }
       }
     } else if (event.type === "response.completed") {
       this.response = event.response;
@@ -94,21 +176,11 @@ class FunctionStream {
   }
 
   push(chunk: string) {
-    this.pending += chunk;
-    let newline: number;
-    while ((newline = this.pending.indexOf("\n")) >= 0) {
-      const line = this.pending.slice(0, newline).replace(/\r$/, "");
-      this.pending = this.pending.slice(newline + 1);
-      if (!line) {
-        this.frame();
-      } else if (line.startsWith("data:")) {
-        this.data.push(line.slice(5).replace(/^ /, ""));
-      }
-    }
+    this.stream.push(chunk);
   }
 
   finish() {
-    this.push("\n\n");
+    this.stream.finish();
     if (!this.response) {
       throw new Error(
         t(
@@ -119,7 +191,7 @@ class FunctionStream {
     return {
       ...this.response,
       output:
-        this.response.output ||
+        (this.response.output?.length ? this.response.output : undefined) ||
         Array.from(this.items)
           .sort(([a], [b]) => a - b)
           .map(([, item]) => item),
@@ -254,9 +326,96 @@ export const runResponsesAgent = async (options: {
   let idle = 0;
   const inkViewport = () =>
     canonical(classroomCommands.read("canvas.viewport"));
-  for (let round = 0; round < 12; round++) {
+  const runCommand = async (
+    command: import("./commands").Command,
+    observedViewport: { value: string },
+    owner: AbortSignal = signal,
+  ) => {
     check();
-    let observedViewport = inkViewport();
+    if (!allowed(command.name)) {
+      throw new Error(
+        t("fcboard.command_unavailable_command", { command: command.name }),
+      );
+    }
+    const read = isBoardObservation(command);
+    let result: unknown;
+    const normalizedInk =
+      ["canvas.ink", "canvas.erase"].includes(command.name) &&
+      command.args?.coordinateSpace === "viewport";
+    if (normalizedInk && inkViewport() !== observedViewport.value) {
+      throw new Error(t("fcboard.invalid_annotation_coordinates"));
+    }
+    const key = canonical([
+      command.name,
+      command.args || {},
+      surface(),
+      normalizedInk ? observedViewport.value : undefined,
+    ]);
+    const observedIds = new Set(
+      (
+        (
+          classroomCommands.read("canvas") as
+            | { elements?: { id: string }[] }
+            | undefined
+        )?.elements || []
+      ).map((element) => element.id),
+    );
+    const insertion =
+      /^(?:canvas\.(?:ink|text|shapes|resource)|shapes\.insert|insert\.object|tools\.insert|resources\.(?:generate|use))$/.test(
+        command.name,
+      ) && !command.args?.id;
+    const cached = insertion && committed.get(key);
+    if (
+      cached &&
+      (cached.state === state() ||
+        (insertion &&
+          cached.ids.length &&
+          cached.ids.every((id) => observedIds.has(id))))
+    ) {
+      result = cached.result;
+    } else {
+      result = await (options.dispatch || executeBoardCommand)(command, owner);
+      if (options.verifyToolFailures) {
+        verifyBoardCommandResult(command, result);
+      }
+      if (command.name === "canvas.inspect") {
+        observedViewport.value = inkViewport();
+      }
+      if ((result as { cancelled?: boolean } | undefined)?.cancelled === true) {
+        throw new DOMException("Operation cancelled", "AbortError");
+      }
+      if (!read) {
+        mutations++;
+        errors.delete("voice_answer");
+        if (insertion) {
+          const ids = (result as { ids?: unknown } | undefined)?.ids;
+          committed.set(key, {
+            result,
+            state: state(),
+            ids: Array.isArray(ids)
+              ? ids.filter((id): id is string => typeof id === "string")
+              : [],
+          });
+        }
+      }
+    }
+    return result;
+  };
+  const inspectVisibleBoard = async (
+    viewport: { value: string },
+    owner: AbortSignal,
+  ) => {
+    check();
+    const { image, ...result } = (await executeBoardCommand(
+      { name: "canvas.snapshot", args: { screen: true } },
+      owner,
+    )) as { image?: string };
+    viewport.value = inkViewport();
+    return { image, result };
+  };
+  for (let round = 0; round < 32; round++) {
+    check();
+    const observedViewport = { value: inkViewport() };
     const request = new AbortController();
     const cancel = () => request.abort(signal.reason);
     signal.addEventListener("abort", cancel, { once: true });
@@ -271,12 +430,91 @@ export const runResponsesAgent = async (options: {
         ),
       90000,
     );
+    const releaseRequest = classroomCommands.registerOwner(
+      request.signal,
+      signal,
+    );
+    const early = new Map<
+      string,
+      { signature: string; started: boolean; result: Promise<unknown> }
+    >();
+    const amendments: string[] = [];
+    let running = Promise.resolve();
+    let streamFailure: unknown;
+    const roundBudget = Math.min(20, 128 - calls);
+    const ready = (item: Item) => {
+      if (
+        item.name === "voice_answer" ||
+        typeof item.call_id !== "string" ||
+        typeof item.name !== "string" ||
+        typeof item.arguments !== "string"
+      ) {
+        return;
+      }
+      const signature = JSON.stringify([item.name, item.arguments]);
+      if (early.has(item.call_id)) {
+        return;
+      }
+      if (early.size >= roundBudget) {
+        streamFailure = new Error(
+          t(
+            "fcboard.action_limit_reached_completed_work_is_preserved_describe_the_next_step_to_continue",
+          ),
+        );
+        request.abort(streamFailure);
+        return;
+      }
+      const entry = {
+        signature,
+        started: false,
+        result: Promise.resolve<unknown>(undefined),
+      };
+      const result = running.then(async () => {
+        if (streamFailure) {
+          throw streamFailure;
+        }
+        request.signal.throwIfAborted();
+        amendments.push(...(options.updates?.() || []));
+        if (amendments.length) {
+          return;
+        }
+        entry.started = true;
+        const prior = executed.get(String(item.call_id));
+        if (prior) {
+          if (prior.signature !== signature) {
+            throw new Error(t("fcboard.invalid_ai_follow_up_action"));
+          }
+          const cached = JSON.parse(String(prior.output.output));
+          if (!cached.ok) {
+            throw new Error(cached.error);
+          }
+          return cached.result;
+        }
+        if (
+          item.name === "observe_visible_board" &&
+          classroomCommands.has("canvas.snapshot")
+        ) {
+          return inspectVisibleBoard(observedViewport, request.signal);
+        }
+        return runCommand(
+          realtimeCommand(item),
+          observedViewport,
+          request.signal,
+        );
+      });
+      entry.result = result;
+      early.set(item.call_id, entry);
+      running = result.then(
+        () => {},
+        () => {},
+      );
+    };
     let response: Response;
     let caption = "";
     const preview =
       options.onTextPreview &&
       !errors.size &&
-      (!options.answerTool || mutations)
+      (!options.answerTool || mutations || !options.requireMutation)
         ? (delta?: string) => {
             if (delta) {
               if (!request.signal.aborted && current()) {
@@ -290,12 +528,12 @@ export const runResponsesAgent = async (options: {
           }
         : undefined;
     try {
-      const stream = new FunctionStream(preview);
+      const stream = new FunctionStream(preview, ready);
       const body = {
         model: settings.model,
         input,
         tools: tools(),
-        ...(options.answerTool && !mutations
+        ...(options.requireMutation && !mutations
           ? { tool_choice: "required" }
           : {}),
         stream: true,
@@ -303,21 +541,13 @@ export const runResponsesAgent = async (options: {
         max_output_tokens: 4096,
         ...(previous ? { previous_response_id: previous } : {}),
       };
-      const result =
-        (!options.onTextPreview &&
-          (await postNativeAgentStep(
-            options.endpoint,
-            settings.apiKey,
-            body,
-            request.signal,
-          ))) ||
-        (await postAI(
-          options.endpoint,
-          settings.apiKey,
-          body,
-          request.signal,
-          (chunk) => stream.push(chunk),
-        ));
+      const result = await postAI(
+        options.endpoint,
+        settings.apiKey,
+        body,
+        request.signal,
+        (chunk) => stream.push(chunk),
+      );
       request.signal.throwIfAborted();
       check();
       if (result.status < 200 || result.status >= 300) {
@@ -344,21 +574,28 @@ export const runResponsesAgent = async (options: {
           response.error?.message || t("fcboard.ai_request_failed"),
         );
       }
+      await running;
+      request.signal.throwIfAborted();
+      check();
     } catch (failure) {
+      streamFailure = failure;
+      request.abort(failure);
+      await running;
       preview?.();
       throw failure;
     } finally {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
+      releaseRequest();
     }
     const functions = response.output!.filter(
       (item) => item.type === "function_call",
     );
-    const updates = options.updates?.();
+    const updates = [...amendments, ...(options.updates?.() || [])];
     if (functions.length || updates?.length) {
       preview?.();
     }
-    if (updates?.length) {
+    if (updates.length && ![...early.values()].some((entry) => entry.started)) {
       if (!response.id) {
         throw new Error("Missing response id for task update");
       }
@@ -388,11 +625,15 @@ export const runResponsesAgent = async (options: {
         .join("\n");
       if (
         (mutations ||
-          (!options.answerTool && options.requireActions === false)) &&
+          (options.requireActions === false &&
+            (!options.requireMutation || mutations))) &&
         !errors.size &&
-        text.trim()
+        (text.trim() || mutations)
       ) {
-        return { summary: text, canvas: classroomCommands.read("canvas") };
+        return {
+          summary: text.trim() || undefined,
+          canvas: classroomCommands.read("canvas"),
+        };
       }
       preview?.();
       if (!response.id || ++idle >= 2) {
@@ -421,11 +662,11 @@ export const runResponsesAgent = async (options: {
     input = [];
     idle = 0;
     // A single batch may contain dependent edits. Separate tasks own independent loops.
-    const amendments: string[] = [];
+    amendments.splice(0, amendments.length, ...updates);
     for (const item of functions) {
       check();
       if (
-        ++calls > 60 ||
+        ++calls > 128 ||
         typeof item.call_id !== "string" ||
         typeof item.name !== "string" ||
         typeof item.arguments !== "string"
@@ -437,6 +678,10 @@ export const runResponsesAgent = async (options: {
         );
       }
       const signature = JSON.stringify([item.name, item.arguments]);
+      const streamed = early.get(item.call_id);
+      if (streamed && streamed.signature !== signature) {
+        throw new Error(t("fcboard.invalid_ai_follow_up_action"));
+      }
       const prior = executed.get(item.call_id);
       if (prior) {
         if (prior.signature !== signature) {
@@ -446,7 +691,7 @@ export const runResponsesAgent = async (options: {
         continue;
       }
       amendments.push(...(options.updates?.() || []));
-      if (amendments.length) {
+      if (amendments.length && !streamed?.started) {
         const output = {
           type: "function_call_output",
           call_id: item.call_id,
@@ -492,14 +737,12 @@ export const runResponsesAgent = async (options: {
           item.name === "observe_visible_board" &&
           classroomCommands.has("canvas.snapshot")
         ) {
-          const snapshot = (await executeBoardCommand(
-            { name: "canvas.snapshot", args: { screen: true } },
-            signal,
-          )) as { image?: string };
-          const { image: captured, ...observation } = snapshot;
-          result = observation;
-          image = captured;
-          observedViewport = inkViewport();
+          const snapshot = (await (streamed?.result ||
+            inspectVisibleBoard(observedViewport, signal))) as Awaited<
+            ReturnType<typeof inspectVisibleBoard>
+          >;
+          result = snapshot.result;
+          image = snapshot.image;
           errors.delete(item.name);
         } else {
           const command = realtimeCommand(item);
@@ -512,69 +755,8 @@ export const runResponsesAgent = async (options: {
               }),
             );
           }
-          const normalizedInk =
-            ["canvas.ink", "canvas.erase"].includes(command.name) &&
-            command.args?.coordinateSpace === "viewport";
-          if (normalizedInk && inkViewport() !== observedViewport) {
-            throw new Error(t("fcboard.invalid_annotation_coordinates"));
-          }
-          const key = canonical([
-            command.name,
-            command.args || {},
-            surface(),
-            normalizedInk ? observedViewport : undefined,
-          ]);
-          const observedIds = new Set(
-            (
-              (
-                classroomCommands.read("canvas") as
-                  | { elements?: { id: string }[] }
-                  | undefined
-              )?.elements || []
-            ).map((element) => element.id),
-          );
-          const insertion =
-            /^(?:canvas\.(?:ink|text|resource)|shapes\.insert|insert\.object|tools\.insert|resources\.(?:generate|use))$/.test(
-              command.name,
-            ) && !command.args?.id;
-          const cached = insertion && committed.get(key);
-          if (
-            cached &&
-            (cached.state === state() ||
-              (insertion &&
-                cached.ids.length &&
-                cached.ids.every((id) => observedIds.has(id))))
-          ) {
-            result = cached.result;
-          } else {
-            result = await (options.dispatch || executeBoardCommand)(
-              command,
-              signal,
-            );
-            if (command.name === "canvas.inspect") {
-              observedViewport = inkViewport();
-            }
-            if (
-              (result as { cancelled?: boolean } | undefined)?.cancelled ===
-              true
-            ) {
-              throw new DOMException("Operation cancelled", "AbortError");
-            }
-            if (!read) {
-              mutations++;
-              errors.delete("voice_answer");
-              if (insertion) {
-                const ids = (result as { ids?: unknown } | undefined)?.ids;
-                committed.set(key, {
-                  result,
-                  state: state(),
-                  ids: Array.isArray(ids)
-                    ? ids.filter((id): id is string => typeof id === "string")
-                    : [],
-                });
-              }
-            }
-          }
+          result = await (streamed?.result ||
+            runCommand(command, observedViewport));
           errors.delete(errorKey);
         }
         check();

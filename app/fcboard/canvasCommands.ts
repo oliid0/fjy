@@ -1,5 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
+import { Fonts } from "@fcboard/fcboard/fonts/Fonts";
 import {
   CaptureUpdateAction,
   convertToFcboardElements,
@@ -29,9 +30,7 @@ import type { FcboardElement } from "@fcboard/element/types";
 import { boardContext, selectedBoardElements } from "./ai";
 import {
   insertElements,
-  insertionPoint,
   insertText,
-  validateShapes,
   contentViewport,
   objectSelection,
   styleFunctionPlots,
@@ -46,12 +45,18 @@ import {
 } from "./canvasTransform";
 import { classroomCommands, commandObjectIds } from "./commands";
 import { LessonCanvas, validateLesson } from "./lesson";
-import { inkRegion, inkStrokeStyle, prepareInkWriting } from "./inkWriting";
-import { handwritingText } from "./handwriting";
+import {
+  inkCoordinates,
+  inkRegion,
+  inkStrokeStyle,
+  prepareInkWriting,
+} from "./inkWriting";
+import { handwritingText, inkLineHeight } from "./handwriting";
 import { resourcePlacement } from "./resourcePlacement";
 import { shrinkBoardErasure } from "./insertionWritingTables";
 import { registerResourceCommands } from "./resourceControls";
 import { registerLanguageCommands } from "./languageCommands";
+import { registerPenAgent } from "./penAgent";
 import { inkAssistMode } from "./inkRecognition";
 import {
   configureCanvas,
@@ -136,7 +141,28 @@ export const registerCanvasCommands = (
       },
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
     });
-  const inspect = () => {
+  const objectIds = (value: unknown, allowEmpty = false) => {
+    const all = api.getSceneElements();
+    const ids = commandObjectIds(value, all, allowEmpty);
+    const key = (element: FcboardElement) =>
+      element.customData?.fcWidget?.id ||
+      element.customData?.fcInsertion?.id ||
+      element.customData?.fcPlot?.id ||
+      element.customData?.fcWrittenGroup;
+    const groups = new Set(
+      all
+        .filter((element) => ids.has(element.id))
+        .map(key)
+        .filter(Boolean),
+    );
+    for (const element of all) {
+      if (groups.has(key(element))) {
+        ids.add(element.id);
+      }
+    }
+    return ids;
+  };
+  const inspectScene = () => {
     const document = classroomCommands.read("document") as
       | {
           id?: string;
@@ -179,7 +205,7 @@ export const registerCanvasCommands = (
         selection: document.selection || [],
         total: ink.length,
         truncated: ink.length > 300,
-        elements: ink.slice(-300).map((stroke) => {
+        elements: ink.map((stroke) => {
           const bounds = documentStrokeBounds(stroke);
           return {
             id: stroke.id,
@@ -200,6 +226,17 @@ export const registerCanvasCommands = (
             fontFamily: stroke.fontFamily,
             opacity: stroke.opacity,
             tutorId: stroke.commandId,
+            drawing: stroke.drawing,
+            name: stroke.agentName,
+            widget: stroke.widget
+              ? { id: stroke.widget.id, kind: stroke.widget.kind }
+              : undefined,
+            insertion: stroke.insertion
+              ? { id: stroke.insertion.id, kind: stroke.insertion.kind }
+              : undefined,
+            plot: stroke.plot
+              ? { id: stroke.plot.id, expression: stroke.plot.plot.expression }
+              : undefined,
             lessonId: stroke.lesson,
           };
         }),
@@ -235,7 +272,7 @@ export const registerCanvasCommands = (
       selection: selectedBoardElements(api).map((element) => element.id),
       total: elements.length,
       truncated: elements.length > 300,
-      elements: elements.slice(-300).map((element) => ({
+      elements: elements.map((element) => ({
         id: element.id,
         type: element.type,
         bounds: getCommonBounds([element]),
@@ -252,6 +289,26 @@ export const registerCanvasCommands = (
         fontFamily: element.type === "text" ? element.fontFamily : undefined,
         opacity: element.opacity,
         tutorId: element.customData?.fcTutorId,
+        drawing: element.customData?.fcDrawing,
+        name: element.customData?.fcAgentName,
+        widget: element.customData?.fcWidget
+          ? {
+              id: element.customData.fcWidget.id,
+              kind: element.customData.fcWidget.kind,
+            }
+          : undefined,
+        insertion: element.customData?.fcInsertion
+          ? {
+              id: element.customData.fcInsertion.id,
+              kind: element.customData.fcInsertion.kind,
+            }
+          : undefined,
+        plot: element.customData?.fcPlot
+          ? {
+              id: element.customData.fcPlot.id,
+              expression: element.customData.fcPlot.plot.expression,
+            }
+          : undefined,
         lessonId: element.customData?.fcLessonId,
         interactive: element.customData?.fcInteractiveResource
           ? true
@@ -259,7 +316,56 @@ export const registerCanvasCommands = (
       })),
     };
   };
+  const inspect = (args: Record<string, unknown> = {}) => {
+    if (
+      (args.query !== undefined &&
+        (typeof args.query !== "string" || args.query.length > 200)) ||
+      (args.offset !== undefined &&
+        (!Number.isInteger(args.offset) || Number(args.offset) < 0)) ||
+      (args.limit !== undefined &&
+        (!Number.isInteger(args.limit) ||
+          Number(args.limit) < 1 ||
+          Number(args.limit) > 300))
+    ) {
+      throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
+    }
+    const state = inspectScene();
+    const ids =
+      args.ids === undefined
+        ? undefined
+        : commandObjectIds(args.ids, state.elements, true);
+    const query =
+      typeof args.query === "string" ? args.query.toLocaleLowerCase() : "";
+    const elements = state.elements.filter(
+      (element) =>
+        (!ids || ids.has(element.id)) &&
+        (!query ||
+          [
+            element.text,
+            element.name,
+            element.drawing?.name,
+            element.drawing?.part,
+            element.widget?.kind,
+            element.insertion?.kind,
+            element.plot?.expression,
+          ].some(
+            (text) =>
+              typeof text === "string" &&
+              text.toLocaleLowerCase().includes(query),
+          )),
+    );
+    const offset = Number(args.offset || 0);
+    const limit = Number(args.limit || 300);
+    return {
+      ...state,
+      total: elements.length,
+      offset,
+      truncated: offset + limit < elements.length,
+      elements: elements.slice(offset, offset + limit),
+    };
+  };
   const registrations = [
+    registerPenAgent(api),
     classroomCommands.register("canvas.snapshot", "@internal", async (args) => {
       const signal =
         args.signal instanceof AbortSignal ? args.signal : undefined;
@@ -383,7 +489,7 @@ export const registerCanvasCommands = (
       `Perform an existing board action; args.action must be ${Array.from(
         actions,
       ).join(",")}`,
-      (args) => {
+      async (args) => {
         if (classroomCommands.has("document.draw")) {
           if (
             [
@@ -408,7 +514,10 @@ export const registerCanvasCommands = (
             return classroomCommands.execute({ name: "document.action", args });
           }
           if (args.action === "duplicateSelection") {
-            return classroomCommands.execute({ name: "document.duplicate" });
+            return classroomCommands.execute({
+              name: "document.duplicate",
+              args,
+            });
           }
           if (args.action === "selectAll") {
             const document = classroomCommands.read("document") as
@@ -433,7 +542,44 @@ export const registerCanvasCommands = (
         if (!actions.has(args.action as ActionName)) {
           throw new Error(t("fcboard.this_board_action_is_unavailable"));
         }
-        api.executeAction(args.action as ActionName);
+        const scoped = new Set([
+          "duplicateSelection",
+          "group",
+          "ungroup",
+          "sendBackward",
+          "bringForward",
+          "sendToBack",
+          "bringToFront",
+          "flipHorizontal",
+          "flipVertical",
+          "toggleElementLock",
+        ]);
+        const ids =
+          args.ids === undefined
+            ? undefined
+            : commandObjectIds(args.ids, api.getSceneElements());
+        if (ids && !scoped.has(String(args.action))) {
+          throw new Error(t("fcboard.this_board_action_is_unavailable"));
+        }
+        const before = new Set(
+          api.getSceneElements().map((element) => element.id),
+        );
+        await api.executeAction(
+          args.action as ActionName,
+          undefined,
+          ids ? [...ids] : undefined,
+          args.signal instanceof AbortSignal ? args.signal : undefined,
+        );
+        if (ids) {
+          return {
+            ids: api
+              .getSceneElements()
+              .filter(
+                (element) => ids.has(element.id) || !before.has(element.id),
+              )
+              .map((element) => element.id),
+          };
+        }
       },
     ),
     classroomCommands.register(
@@ -510,12 +656,14 @@ export const registerCanvasCommands = (
     }),
     classroomCommands.register(
       "canvas.style",
-      "Style the pen or selection: args.color/background are hex (background also transparent); width=1..30,fontSize=8..200,fontWeight=400|700,fontFamily=1|2|3|5|6|7|8|9|10,opacity=0..100,roughness=0..2,textAlign=left|center|right,fillStyle=hachure|cross-hatch|solid|zigzag,strokeStyle=solid|dashed|dotted. pen=hard|brush|highlighter|dashed|rainbow|text|shape|magic|function|calculation|language controls future handwriting.",
-      (args) => {
+      "Style target=pen (future strokes only, preserving existing objects) or target=selection (selected objects only). Omit target to follow the active selection. args.color/background are hex (background also transparent); width=1..30,fontSize=8..200,fontWeight=400|700,fontFamily=1|2|3|5|6|7|8|9|10,opacity=0..100,roughness=0..2,textAlign=left|center|right,fillStyle=hachure|cross-hatch|solid|zigzag,strokeStyle=solid|dashed|dotted. pen=hard|brush|highlighter|dashed|rainbow|text|shape|magic|function|calculation|language controls future handwriting.",
+      async (args) => {
         if (classroomCommands.has("document.style")) {
           return classroomCommands.execute({ name: "document.style", args });
         }
         const supported = [
+          "target",
+          "ids",
           "color",
           "background",
           "width",
@@ -530,8 +678,33 @@ export const registerCanvasCommands = (
           "pen",
         ];
         if (
-          !Object.keys(args).length ||
+          !Object.keys(args).some((key) => !["target", "ids"].includes(key)) ||
           Object.keys(args).some((key) => !supported.includes(key))
+        ) {
+          throw new Error(t("fcboard.invalid_style_parameters"));
+        }
+        const scope = args.ids === undefined ? undefined : objectIds(args.ids);
+        const selection = scope
+          ? api.getSceneElements().filter((element) => scope.has(element.id))
+          : selectedBoardElements(api);
+        if (scope && (args.target === "pen" || args.pen !== undefined)) {
+          throw new Error(t("fcboard.invalid_style_parameters"));
+        }
+        const apply = (name: ActionName, value?: unknown) =>
+          api.executeAction(
+            name,
+            value,
+            selection.map((element) => element.id),
+            args.signal instanceof AbortSignal ? args.signal : undefined,
+          );
+        const penOnly = args.target === "pen" || args.pen !== undefined;
+        if (
+          (args.target !== undefined &&
+            !["pen", "selection"].includes(String(args.target))) ||
+          (args.target === "selection" &&
+            (args.pen !== undefined || !selection.length)) ||
+          (penOnly && args.fontWeight !== undefined) ||
+          (!penOnly && selection.some((element) => element.locked))
         ) {
           throw new Error(t("fcboard.invalid_style_parameters"));
         }
@@ -597,7 +770,7 @@ export const registerCanvasCommands = (
           throw new Error(t("fcboard.invalid_style_parameters"));
         }
         const textIds = new Set(
-          (args.fontWeight !== undefined ? selectedBoardElements(api) : [])
+          (args.fontWeight !== undefined ? selection : [])
             .filter((element) => element.type === "text" && !element.locked)
             .map((element) => element.id),
         );
@@ -613,45 +786,76 @@ export const registerCanvasCommands = (
         ) {
           throw new Error(t("fcboard.pen_width_out_of_range"));
         }
-        if (pen || assist) {
-          api.setActiveTool({ type: "freedraw" });
+        if (penOnly || !selection.length) {
+          if (pen || assist) {
+            api.setActiveTool({ type: "freedraw" });
+          }
+          const fields = {
+            color: "currentItemStrokeColor",
+            background: "currentItemBackgroundColor",
+            width: "currentItemStrokeWidth",
+            fontSize: "currentItemFontSize",
+            fontFamily: "currentItemFontFamily",
+            opacity: "currentItemOpacity",
+            roughness: "currentItemRoughness",
+            textAlign: "currentItemTextAlign",
+            fillStyle: "currentItemFillStyle",
+            strokeStyle: "currentItemStrokeStyle",
+          } as const;
           api.updateScene({
             appState: {
-              selectedElementIds: {},
-              selectedGroupIds: {},
-              whiteboardSelection: undefined,
-              ...switchWhiteboardPen(api.getAppState(), pen || "hard"),
-              currentItemInkAssist: assist,
+              ...(pen || assist
+                ? {
+                    selectedElementIds: {},
+                    selectedGroupIds: {},
+                    whiteboardSelection: undefined,
+                    ...switchWhiteboardPen(api.getAppState(), pen || "hard"),
+                    currentItemInkAssist: assist,
+                  }
+                : {}),
+              ...(args.color !== undefined
+                ? { currentItemInkGradient: undefined }
+                : {}),
+              ...Object.fromEntries(
+                Object.entries(fields)
+                  .filter(([key]) => args[key] !== undefined)
+                  .map(([key, field]) => [field, args[key]]),
+              ),
             },
           });
+          return { target: "pen" };
         }
-        const graphsOnly = styleFunctionPlots(api, {
-          color: args.color as string | undefined,
-          width: args.width as number | undefined,
-          strokeStyle: args.strokeStyle as
-            | "solid"
-            | "dashed"
-            | "dotted"
-            | undefined,
-        });
+        const graphsOnly = styleFunctionPlots(
+          api,
+          {
+            color: args.color as string | undefined,
+            width: args.width as number | undefined,
+            strokeStyle: args.strokeStyle as
+              | "solid"
+              | "dashed"
+              | "dotted"
+              | undefined,
+          },
+          scope,
+        );
         if (args.color) {
           if (!graphsOnly) {
-            api.executeAction("changeStrokeColor", {
+            await apply("changeStrokeColor", {
               currentItemStrokeColor: args.color,
             });
           }
         }
         if (args.background) {
-          api.executeAction("changeBackgroundColor", {
+          await apply("changeBackgroundColor", {
             currentItemBackgroundColor: args.background,
           });
         }
         if (args.width && !graphsOnly) {
-          api.executeAction("changeStrokeWidth", args.width);
+          await apply("changeStrokeWidth", args.width);
         }
         for (const [key, [, , action]] of Object.entries(numeric)) {
           if (args[key] !== undefined) {
-            api.executeAction(action, args[key]);
+            await apply(action, args[key]);
           }
         }
         for (const [key, [, action]] of Object.entries(choices)) {
@@ -659,14 +863,14 @@ export const registerCanvasCommands = (
             args[key] !== undefined &&
             !(graphsOnly && key === "strokeStyle")
           ) {
-            api.executeAction(action, args[key]);
+            await apply(action, args[key]);
           }
         }
         if (args.fontWeight !== undefined) {
-          api.executeAction("changeFontWeight", args.fontWeight);
+          await apply("changeFontWeight", args.fontWeight);
         }
         if (args.fontFamily !== undefined) {
-          api.executeAction("changeFontFamily", {
+          await apply("changeFontFamily", {
             currentItemFontFamily: args.fontFamily,
           });
         }
@@ -674,7 +878,7 @@ export const registerCanvasCommands = (
     ),
     classroomCommands.register(
       "canvas.ink",
-      "Insert editable ink. One path: args.strokes=[[400,300],[430,280],[460,300]]. Multiple paths: wrap each path in an outer array. Inspect the surface first. Use coordinateSpace=scene or omit it for explicit board/document coordinates. Use viewport only for normalized 0..1000 along both visible axes, with revision when available. Optional pen=hard|brush|highlighter|dashed|rainbow, color hex, width=1..30, opacity=0..100. When adding dictated text supply args.text and args.bounds={left,top,right,bottom} in board/document coordinates. replaceIds replaces the actual source objects. Returns object ids.",
+      "Insert editable ink and labels atomically. Optional drawing={name,size:[width,height],parts} composes named paths/beziers/lines/arrows/ellipses/rectangles/text in one aspect-preserving design frame; optional bounds fixes its exact scene area, otherwise finds a modest free visible area. This returns real editable pen/text IDs, not an image. Optional curves are cubic Bezier control points: each path has 1+3*n points (start, control1, control2, end, ...). closed=true closes paths. Optional labels=[{text,position:[x,y],fontSize,presentation:match|handwritten|text}] use independent editable text, fontSize in scene units; all coordinates follow coordinateSpace. One path: args.strokes=[[400,300],[430,280],[460,300]]. Multiple paths: wrap each path in an outer array. Inspect the surface first. Use coordinateSpace=scene or omit it for explicit board/document coordinates. Use viewport only for normalized 0..1000 along both visible axes, with revision when available. Optional pen=hard|brush|highlighter|dashed|rainbow, color hex, width=1..30, opacity=0..100. When adding dictated text supply args.text and args.bounds={left,top,right,bottom} in board/document coordinates. replaceIds replaces the actual source objects. Returns object ids.",
       async (args) => {
         if (args.signal instanceof AbortSignal) {
           args.signal.throwIfAborted();
@@ -728,6 +932,7 @@ export const registerCanvasCommands = (
               inkProfile(),
               state.zoom.value,
             ),
+            fontFamily: state.currentItemFontFamily,
             fontSize: (state.currentItemFontSize || 24) / state.zoom.value,
             color: state.currentItemStrokeColor || "#000000",
             width: state.currentItemStrokeWidth || 2,
@@ -765,7 +970,7 @@ export const registerCanvasCommands = (
     ),
     classroomCommands.register(
       "canvas.text",
-      'Insert or update editable text; args.text is required. args.id updates the existing text object or the complete generated handwriting group containing that stroke. Without id, insert beside the selection using its color/size. args.presentation=match|handwritten|text; placement=center finds space in the current visible canvas independently of previous selection. For titles use {"text":"complete title","role":"title","presentation":"handwritten","placement":"center","sourceIds":[]}, laid out at 36 screen pixels; body text follows nearby handwriting. Returns the actual written object IDs, which may change when strokes are replaced.',
+      'Insert or update any editable text; args.text is required. Optional position=[x,y] sets the exact top-left without auto-layout (coordinateSpace=scene or normalized viewport 0..1000, optional revision). fontSize=8..200 in scene units overrides inherited size. args.id updates the existing text object or the complete generated handwriting group containing that stroke. Without id, insert beside the selection using its color/size. args.presentation=match|handwritten|text; placement=center finds space in the current visible canvas independently of previous selection. For titles use {"text":"complete title","role":"title","presentation":"handwritten","placement":"center","sourceIds":[]}, laid out at 36 screen pixels; body text follows nearby handwriting. Returns the actual written object IDs, which may change when strokes are replaced.',
       async (args) => {
         if (args.signal instanceof AbortSignal) {
           args.signal.throwIfAborted();
@@ -789,11 +994,40 @@ export const registerCanvasCommands = (
         if (classroomCommands.has("document.draw")) {
           return classroomCommands.execute({ name: "document.text", args });
         }
+        if (
+          args.fontSize !== undefined &&
+          (typeof args.fontSize !== "number" ||
+            !Number.isFinite(args.fontSize) ||
+            args.fontSize < 8 ||
+            args.fontSize > 200)
+        ) {
+          throw new Error(t("fcboard.invalid_style_parameters"));
+        }
+        const position =
+          args.position === undefined
+            ? undefined
+            : inkCoordinates(
+                [[args.position as [number, number]]],
+                args,
+                contentViewport(api),
+              )[0][0];
+        if (
+          position &&
+          (position.length !== 2 ||
+            !position.every(
+              (value) => typeof value === "number" && Number.isFinite(value),
+            ))
+        ) {
+          throw new Error(t("fcboard.invalid_annotation_coordinates"));
+        }
         const existing = args.id
           ? api
               .getSceneElements()
               .find((el) => el.id === args.id && !el.isDeleted)
           : undefined;
+        if (existing?.locked) {
+          throw new Error(t("fcboard.selection_unlock_first"));
+        }
         const presentation = args.presentation as
           | "match"
           | "handwritten"
@@ -818,6 +1052,37 @@ export const registerCanvasCommands = (
           if (group.some((element) => element.locked)) {
             throw new Error(t("fcboard.selection_unlock_first"));
           }
+          if (position) {
+            return classroomCommands.execute({
+              name: "canvas.ink",
+              args: {
+                labels: [
+                  {
+                    text: args.text,
+                    position,
+                    fontSize:
+                      args.fontSize ??
+                      Math.max(
+                        8,
+                        Math.min(
+                          200,
+                          inkLineHeight(
+                            group,
+                            1 / api.getAppState().zoom.value,
+                          ) / 1.25,
+                        ),
+                      ),
+                    presentation:
+                      presentation === "text" ? "text" : "handwritten",
+                  },
+                ],
+                color: existing.strokeColor,
+                opacity: existing.opacity,
+                replaceIds: group.map((element) => element.id),
+                signal: args.signal,
+              },
+            });
+          }
           const ids = insertText(
             api,
             args.text,
@@ -825,7 +1090,7 @@ export const registerCanvasCommands = (
             undefined,
             group,
             presentation ?? "match",
-            { mode: "replace" },
+            { mode: "replace", fontSize: args.fontSize as number | undefined },
           );
           return { ids };
         }
@@ -838,6 +1103,10 @@ export const registerCanvasCommands = (
                 text: args.text,
                 originalText: args.text,
                 version: existing.version + 1,
+                ...(position ? { x: position[0], y: position[1] } : {}),
+                ...(args.fontSize !== undefined
+                  ? { fontSize: args.fontSize as number }
+                  : {}),
                 ...(args.presentation === "handwritten"
                   ? { fontFamily: FONT_FAMILY.Excalifont }
                   : args.presentation === "text"
@@ -847,6 +1116,16 @@ export const registerCanvasCommands = (
             ],
             { regenerateIds: false },
           );
+          await Fonts.loadElementsFonts(next);
+          if (
+            (args.signal instanceof AbortSignal && args.signal.aborted) ||
+            classroomCommands.has("document.draw") ||
+            api
+              .getSceneElements()
+              .find((element) => element.id === existing.id) !== existing
+          ) {
+            throw new DOMException("Text target changed", "AbortError");
+          }
           api.updateScene({
             elements: api
               .getSceneElements()
@@ -857,6 +1136,22 @@ export const registerCanvasCommands = (
         }
         if (args.id) {
           throw new Error(t("fcboard.text_to_edit_not_found"));
+        }
+        if (position) {
+          return classroomCommands.execute({
+            name: "canvas.ink",
+            args: {
+              labels: [
+                {
+                  text: args.text,
+                  position,
+                  fontSize: args.fontSize,
+                  presentation,
+                },
+              ],
+              signal: args.signal,
+            },
+          });
         }
         const source =
           args.sourceIds !== undefined
@@ -879,6 +1174,7 @@ export const registerCanvasCommands = (
           args.placement === "center" ? undefined : source,
           presentation,
           {
+            fontSize: args.fontSize as number | undefined,
             role: args.role as "title" | undefined,
             mode:
               args.placement === "center"
@@ -982,39 +1278,17 @@ export const registerCanvasCommands = (
     ),
     classroomCommands.register(
       "canvas.shapes",
-      "Insert editable shapes: args.shapes contains rectangle|ellipse|diamond|line|arrow|text with x,y,width,height relative to the selection; text shapes also need text.",
-      async (args) => {
-        const origin = insertionPoint(api);
-        if (classroomCommands.has("document.draw")) {
-          const shapes = validateShapes(args.shapes);
-          for (const shape of shapes) {
-            await classroomCommands.execute({
-              name: "document.draw",
-              args: {
-                lesson: "voice",
-                progress: 1,
-                shape: {
-                  ...shape,
-                  id: crypto.randomUUID(),
-                  x: 32 + (shape.x || 0),
-                  y: 32 + (shape.y || 0),
-                },
-              },
-            });
-          }
-          return;
-        }
-        insertElements(
-          api,
-          validateShapes(args.shapes).map((shape) => ({
-            ...shape,
-            x: origin.x + (shape.x || 0),
-            y: origin.y + (shape.y || 0),
-          })),
-          [],
-          true,
-        );
-      },
+      "Create native shapes and text at exact scene/document coordinates in args.shapes. Supports explicit styles/fonts, names, container labels and arrow start/end bindings to local IDs within the same batch. Returns actual committed element IDs. Optional replaceIds revises exactly those objects. Existing content and live selection are preserved unless select=true.",
+      (args) =>
+        classroomCommands.execute({
+          name: "canvas.ink",
+          args: {
+            shapes: args.shapes,
+            replaceIds: args.replaceIds,
+            select: args.select === true,
+            signal: args.signal,
+          },
+        }),
     ),
     classroomCommands.register(
       "canvas.animate",
@@ -1296,6 +1570,9 @@ export const registerCanvasCommands = (
       },
     ),
     classroomCommands.context("canvas", inspect),
+    classroomCommands.context("canvas.ids", () =>
+      inspectScene().elements.map((element) => element.id),
+    ),
     classroomCommands.context("canvas.viewport", () =>
       classroomCommands.has("document.draw")
         ? (

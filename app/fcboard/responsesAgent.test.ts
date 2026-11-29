@@ -144,49 +144,65 @@ it("returns actual tool errors to the model and keeps running until the correcte
   }
 });
 
-it("waits for a completed streaming response before executing split function arguments", async () => {
+it("commits each complete tool call before the response ends and consumes its receipt once", async () => {
   const write = vi.fn(() => ({ inserted: true }));
   const stop = classroomCommands.register(
     "canvas.ink",
     "Write real ink",
     write,
   );
-  let first = true;
-  vi.spyOn(transport, "postAI").mockImplementation(
-    async (_url, _key, _body, _signal, chunk) => {
-      if (!first) {
-        return response("final", [done]);
-      }
-      first = false;
-      const data = `data: ${JSON.stringify({
-        type: "response.output_item.done",
+  const tool = call("streamed");
+  let finish!: () => void;
+  const post = vi
+    .spyOn(transport, "postAI")
+    .mockImplementationOnce(async (_url, _key, _body, _signal, chunk) => {
+      const event = (value: object) =>
+        chunk(`data: ${JSON.stringify(value)}\r\n\r\n`);
+      event({
+        type: "response.output_item.added",
         output_index: 0,
-        item: call("streamed"),
-      })}\r\n\r\n`;
-      for (const part of [data.slice(0, 29), data.slice(29)]) {
-        chunk(part);
-      }
+        item: { ...tool, arguments: "" },
+      });
+      event({
+        type: "response.function_call_arguments.delta",
+        output_index: 0,
+        delta: tool.arguments.slice(0, 12),
+      });
+      await Promise.resolve();
       expect(write).not.toHaveBeenCalled();
-      chunk(
-        `data: ${JSON.stringify({
-          type: "response.completed",
-          response: { id: "stream-result", status: "completed" },
-        })}\n\ndata: [DONE]\n\n`,
-      );
+      event({
+        type: "response.function_call_arguments.done",
+        output_index: 0,
+        arguments: tool.arguments,
+      });
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      event({ type: "response.output_item.done", output_index: 0, item: tool });
+      event({
+        type: "response.completed",
+        response: { id: "stream-result", status: "completed", output: [tool] },
+      });
       return { status: 200, stream: true, data: "" };
-    },
-  );
+    })
+    .mockResolvedValueOnce(response("final", [done]));
   try {
-    await runResponsesAgent(options());
+    const pending = runResponsesAgent(options());
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledTimes(1);
+    finish();
+    await expect(pending).resolves.toMatchObject({
+      summary: "已完成真实板书。",
+    });
     expect(write).toHaveBeenCalledTimes(1);
   } finally {
+    finish?.();
     stop();
   }
 });
 
 it("streams answer captions through the same transport and clears preamble when a function call arrives", async () => {
   const caption = vi.fn();
-  const nativeStep = vi.spyOn(transport, "postNativeAgentStep");
   const ink = vi.fn(() => ({ ids: ["stroke"] }));
   const stop = classroomCommands.register("canvas.ink", "Write ink", ink);
   let step = 0;
@@ -232,7 +248,6 @@ it("streams answer captions through the same transport and clears preamble when 
     await expect(
       runResponsesAgent({ ...options(), onTextPreview: caption }),
     ).resolves.toMatchObject({ summary: "已完成真实板书。" });
-    expect(nativeStep).not.toHaveBeenCalled();
     expect(caption.mock.calls.flat()).toEqual([
       "正在处理",
       "",
@@ -355,9 +370,9 @@ it("does not commit a truncated stream or report textual plans as completed work
     .mockImplementationOnce(async (_url, _key, _body, _signal, chunk) => {
       chunk(
         `data: ${JSON.stringify({
-          type: "response.output_item.done",
+          type: "response.output_item.added",
           output_index: 0,
-          item: call("incomplete"),
+          item: { ...call("incomplete"), arguments: '{"strokes":' },
         })}\n\n`,
       );
       return { status: 200, stream: true, data: "" };
@@ -427,16 +442,16 @@ it("sends a new observed courseware image to the next turn and rejects internal 
   }
 });
 
-it("upgrades documented endpoints while preserving an unknown Chat-only provider", () => {
+it("normalizes Ark, OpenAI and custom gateways to Responses", () => {
   expect(agentResponsesEndpoint(defaults.endpoint)).toBe(
     "https://ark.cn-beijing.volces.com/api/v3/responses",
   );
-  expect(
-    agentResponsesEndpoint("https://api.openai.com/v1/chat/completions"),
-  ).toBe("https://api.openai.com/v1/responses");
+  expect(agentResponsesEndpoint("https://api.openai.com/v1/responses")).toBe(
+    "https://api.openai.com/v1/responses",
+  );
   expect(
     agentResponsesEndpoint("https://example.com/v1/chat/completions"),
-  ).toBeUndefined();
+  ).toBe("https://example.com/v1/responses");
   expect(agentResponsesEndpoint("https://example.com/v1/responses/")).toBe(
     "https://example.com/v1/responses",
   );
@@ -599,4 +614,56 @@ it("executes a real start-stop-start lifecycle instead of reusing an obsolete su
   } finally {
     releases.forEach((release) => release());
   }
+});
+
+it("streams voice_answer function text before its completed response without executing partial board commands", async () => {
+  const caption = vi.fn();
+  let finish!: () => void;
+  const answer = call("answer", "voice_answer", { text: "已经画好了。" });
+  vi.spyOn(transport, "postAI").mockImplementation(
+    async (_url, _key, _body, _signal, chunk) => {
+      const emit = (event: unknown) =>
+        chunk(`data: ${JSON.stringify(event)}\n\n`);
+      emit({
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { ...answer, arguments: "" },
+      });
+      emit({
+        type: "response.function_call_arguments.delta",
+        output_index: 0,
+        delta: '{"text":"已经',
+      });
+      expect(caption).toHaveBeenLastCalledWith("已经");
+      emit({
+        type: "response.function_call_arguments.delta",
+        output_index: 0,
+        delta: '画好了。"}',
+      });
+      expect(caption).toHaveBeenLastCalledWith("已经画好了。");
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      emit({
+        type: "response.output_item.done",
+        output_index: 0,
+        item: answer,
+      });
+      emit({
+        type: "response.completed",
+        response: { id: "spoken", status: "completed", output: [answer] },
+      });
+      return { status: 200, stream: true, data: "" };
+    },
+  );
+  const pending = runResponsesAgent({
+    ...options(),
+    answerTool: true,
+    requireMutation: false,
+    onTextPreview: caption,
+  });
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  expect(caption).toHaveBeenLastCalledWith("已经画好了。");
+  finish();
+  await expect(pending).resolves.toMatchObject({ summary: "已经画好了。" });
 });

@@ -79,9 +79,7 @@ it.each(["freedraw", "text", "image", "rectangle"] as const)(
   (type) => {
     const element = API.createElement({ type });
     select([element]);
-    expect(!!row().queryByRole("button", { name: "AI" })).toBe(
-      type === "freedraw" || type === "text",
-    );
+    expect(row().queryByRole("button", { name: "AI" })).not.toBeNull();
     expect(
       !!row().queryByRole("button", { name: t("fcboard.selection_border") }),
     ).toBe(type === "freedraw" || type === "rectangle");
@@ -104,10 +102,10 @@ it.each(["freedraw", "text", "image", "rectangle"] as const)(
 );
 
 it.each(["image", "rectangle"] as const)(
-  "offers cloud AI on a pure %s selection and keeps the local menu after switching",
+  "keeps screenshot AI on a pure %s selection independently of the OCR mode",
   (type) => {
     select([API.createElement({ type })]);
-    expect(row().queryByRole("button", { name: "AI" })).toBeNull();
+    expect(row().queryByRole("button", { name: "AI" })).not.toBeNull();
     try {
       act(() => saveSettings({ ...defaults, ocr: "cloud" }, false));
       click("AI");
@@ -117,7 +115,7 @@ it.each(["image", "rectangle"] as const)(
     } finally {
       act(() => saveSettings(defaults, false));
     }
-    expect(row().queryByRole("button", { name: "AI" })).toBeNull();
+    expect(row().queryByRole("button", { name: "AI" })).not.toBeNull();
   },
 );
 

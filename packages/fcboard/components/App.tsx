@@ -857,11 +857,11 @@ class App extends React.Component<AppProps, AppState> {
     this.actionManager.registerAction(createRedoAction(this.history));
 
     this.api = {
-      executeAction: (name, value) => {
+      executeAction: (name, value, ids, signal) => {
         const action = this.actionManager.actions[name];
         if (action) {
-          flushSync(() =>
-            this.actionManager.executeAction(action, "api", value),
+          return flushSync(() =>
+            this.actionManager.executeAction(action, "api", value, ids, signal),
           );
         }
       },

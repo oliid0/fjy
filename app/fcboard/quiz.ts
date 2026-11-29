@@ -268,7 +268,9 @@ export const generateQuiz = async (
               }),
             );
           }
-          if (candidate.figure) validateQuizFigure(candidate.figure);
+          if (candidate.figure) {
+            validateQuizFigure(candidate.figure);
+          }
           if (
             value.questions.some(
               (existing) =>

@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 /** Output-only native PCM speaker, independent of ASR and recording microphone ownership. */
 final class NativeVoiceAudio implements AutoCloseable {
     private final Consumer<Boolean> speaking;
+    private final Consumer<String> failure;
     private final ScheduledThreadPoolExecutor output = new ScheduledThreadPoolExecutor(1);
     private final AtomicLong queuedBytes = new AtomicLong();
     private volatile boolean closed;
@@ -22,7 +23,7 @@ final class NativeVoiceAudio implements AutoCloseable {
     private long writtenFrames;
     private Byte carry;
 
-    NativeVoiceAudio(Consumer<Boolean> speaking) { this.speaking = speaking; }
+    NativeVoiceAudio(Consumer<Boolean> speaking, Consumer<String> failure) { this.speaking = speaking; this.failure = failure; }
 
     void play(byte[] pcm) {
         if (closed || pcm.length == 0) return;
@@ -60,8 +61,11 @@ final class NativeVoiceAudio implements AutoCloseable {
                         speaker = track;
                     }
                 }
-                if (closed || epoch != playbackEpoch) return;
-                track.play(); speaking.accept(true);
+                synchronized (this) {
+                    if (closed || epoch != playbackEpoch) return;
+                    track.play();
+                    speaking.accept(true);
+                }
                 int offset = 0;
                 while (offset < data.length && !closed && epoch == playbackEpoch) {
                     int count = track.write(data, offset, data.length - offset, AudioTrack.WRITE_BLOCKING);
@@ -72,9 +76,11 @@ final class NativeVoiceAudio implements AutoCloseable {
                 writtenFrames += offset / 2;
                 awaitPlayback(epoch, writtenFrames);
             } catch (Exception error) {
+                if (closed || epoch != playbackEpoch) return;
                 // Speaker failures never stop the microphone or socket.
                 Log.e("FcboardVoice", "Native playback failed", error);
                 speaking.accept(false);
+                if (!closed) failure.accept("Native playback failed: " + error.getMessage());
             } finally {
                 if (epoch == playbackEpoch) queuedBytes.addAndGet(-pcm.length);
             }
@@ -90,7 +96,7 @@ final class NativeVoiceAudio implements AutoCloseable {
         }, 20, TimeUnit.MILLISECONDS);
     }
 
-    void interrupt() {
+    synchronized void interrupt() {
         playbackEpoch++;
         output.getQueue().clear();
         queuedBytes.set(0);

@@ -9,7 +9,8 @@ import { findVisibleContentPosition } from "./placement";
 import type { ContentRect } from "./placement";
 
 export type TextPlacement = {
-  mode?: "inline" | "below" | "column" | "replace" | "center";
+  mode?: "inline" | "below" | "column" | "replace" | "center" | "absolute";
+  fontSize?: number;
   role?: "title";
   bounds?: ContentRect;
   sourceLines?: number;
@@ -46,7 +47,10 @@ export const layoutBoardText = (
   const source = placement.bounds;
   const centered = placement.mode === "center";
   const lineHeight = getLineHeight(fontFamily);
-  if (placement.mode === "replace" && source) {
+  if (
+    (placement.mode === "replace" && source) ||
+    placement.mode === "absolute"
+  ) {
     // Replacement owns the ink's original location. Nearby objects and viewport
     // edges must never relocate it or introduce new wrapping/line breaks.
     const metrics = measureText(
@@ -55,8 +59,8 @@ export const layoutBoardText = (
       lineHeight,
     );
     return {
-      x: source.left,
-      y: source.top,
+      x: placement.mode === "absolute" ? preferred.x : source!.left,
+      y: placement.mode === "absolute" ? preferred.y : source!.top,
       text,
       originalText: text,
       fontSize,

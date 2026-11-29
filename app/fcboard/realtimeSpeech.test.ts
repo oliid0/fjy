@@ -155,3 +155,24 @@ it("uses local directly when explicitly selected and reports its terminal runtim
   expect(start).not.toHaveBeenCalled();
   await handle.cancel();
 });
+
+it("keeps reopening healthy but idle cloud sessions instead of exhausting a lifetime retry counter", async () => {
+  vi.useFakeTimers();
+  const start = vi
+    .spyOn(cloud, "startCloudSpeech")
+    .mockImplementation(async () => capture());
+  const offline = vi.spyOn(local, "startLocalSpeech");
+  const handle = await startRealtimeSpeech(vi.fn(), vi.fn());
+  try {
+    for (let index = 0; index < 5; index++) {
+      await vi.advanceTimersByTimeAsync(12000);
+      start.mock.calls.at(-1)![1]("WebSocket connection closed");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(start).toHaveBeenCalledTimes(index + 2);
+    }
+    expect(offline).not.toHaveBeenCalled();
+  } finally {
+    await handle.cancel();
+    vi.useRealTimers();
+  }
+});

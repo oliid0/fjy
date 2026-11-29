@@ -346,7 +346,7 @@ it.each([
   },
 );
 
-it.each(["The answer is 2.", "1+1=2", "∅"])(
+it.each(["", "∅"])(
   "rejects a cloud calculation response without a standalone result (%s)",
   async (response) => {
     saveSettings(
@@ -428,5 +428,31 @@ it.each(["calculation", "function"] as const)(
       useVisionModel: true,
     });
     expect(ocrCall).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["2", "= 2", "＝2", "x = 2, y = 3", "sin(π/7) + ln(2)"])(
+  "displays the cloud answer directly without a local extra equals sign: %s",
+  async (answer) => {
+    saveSettings(
+      { ...defaults, apiKey: "configured", mathTranscription: "cloud" },
+      false,
+    );
+    const model = vi.spyOn(ai, "chat").mockResolvedValue(answer);
+    const calculate = vi.spyOn(computation, "calculateAsync");
+    const result = await recognizeInkContent(
+      "calculation",
+      async () => "data:image/png;base64,complex",
+      [],
+      new AbortController().signal,
+    );
+    if (result.kind !== "calculation") {
+      throw Error("expected calculation");
+    }
+    expect(calculationAnswerText(result)).toBe(
+      answer.replace(/^[=＝]+\s*/, ""),
+    );
+    expect(model).toHaveBeenCalledTimes(1);
+    expect(calculate).not.toHaveBeenCalled();
   },
 );

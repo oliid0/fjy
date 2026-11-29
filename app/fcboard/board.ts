@@ -26,7 +26,12 @@ import {
   inkLines,
   supportsHandwriting,
 } from "./handwriting";
-import { findContentPosition, findVisibleContentPosition } from "./placement";
+import {
+  findContentPosition,
+  findVisibleContentPosition,
+  NoVisibleSpaceError,
+} from "./placement";
+import { hasResultPages, writeResultPage } from "./resultPages";
 import { answerFontSize, layoutBoardText } from "./textLayout";
 import { fitPlot } from "./plotLayout";
 import {
@@ -279,7 +284,7 @@ export const insertText = (
     textOnly?: boolean;
     sourceUpdates?: readonly { id: string; data: Record<string, unknown> }[];
   } = {},
-) => {
+): string[] => {
   const state = api.getAppState();
   const viewport = contentViewport(api);
   const sourceBounds = styleSource?.length
@@ -353,7 +358,8 @@ export const insertText = (
       : state.currentItemFontFamily || FONT_FAMILY.Helvetica;
   const writtenHeight = inkSource?.customData?.fcWrittenHeight;
   const size =
-    placement.mode === "replace" && inkSource && bounds
+    placement.fontSize ??
+    (placement.mode === "replace" && inkSource && bounds
       ? inkSource.customData?.fcWrittenGroup && styleSource
         ? (typeof writtenHeight === "number" &&
           Number.isFinite(writtenHeight) &&
@@ -368,7 +374,7 @@ export const insertText = (
           state.zoom.value,
           placement.mode,
           placement.role,
-        );
+        ));
   const excluded = new Set(
     placement.mode === "replace"
       ? styleSource?.map((element) => element.id)
@@ -382,7 +388,12 @@ export const insertText = (
       return { left, top, right, bottom };
     });
   let elements: FcboardElement[] | undefined;
-  for (let attempt = 0; attempt < (inkOutput ? 48 : 24); attempt++) {
+  const overflow = hasResultPages(api) && placement.mode !== "replace";
+  for (
+    let attempt = 0;
+    attempt < (overflow ? 1 : inkOutput ? 48 : 24);
+    attempt++
+  ) {
     const layout = layoutBoardText(
       text,
       size * 0.9 ** attempt,
@@ -391,7 +402,7 @@ export const insertText = (
       obstacles,
       position,
       gap,
-      inkOutput ? { ...placement, allowShrink: false } : placement,
+      inkOutput || overflow ? { ...placement, allowShrink: false } : placement,
     );
     if (!layout) {
       break;
@@ -483,7 +494,21 @@ export const insertText = (
     break;
   }
   if (!elements) {
-    throw new Error(
+    const moved = writeResultPage(api, styleSource || [], (target) =>
+      insertText(
+        target,
+        text,
+        position,
+        customData,
+        styleSource,
+        presentation,
+        placement,
+      ),
+    );
+    if (moved) {
+      return moved;
+    }
+    throw new NoVisibleSpaceError(
       t(
         "fcboard.there_is_not_enough_visible_space_leave_some_room_for_writing",
       ),
@@ -836,7 +861,7 @@ const insertPlot = (
   raster = false,
   sourceIds?: readonly string[],
   preview?: DataURL,
-) => {
+): string[] => {
   const documentLayout = classroomCommands.read("document.layout") as
     | {
         viewport: ContentRect;
@@ -844,24 +869,54 @@ const insertPlot = (
         scale: number;
       }
     | undefined;
-  const fitted = fitPlot(
-    skeletons,
-    position,
-    documentLayout?.viewport || contentViewport(api),
-    documentLayout
-      ? documentLayout.obstacles.filter(
-          (obstacle) => !replaceIds.includes(obstacle.id),
-        )
-      : api
-          .getSceneElements()
-          .filter((element) => !replaceIds.includes(element.id))
-          .map((element) => {
-            const [left, top, right, bottom] = getCommonBounds([element]);
-            return { left, top, right, bottom };
-          }),
-    8 / (documentLayout?.scale || api.getAppState().zoom.value),
-    sourceBounds,
-  );
+  let fitted: ReturnType<typeof fitPlot>;
+  try {
+    fitted = fitPlot(
+      skeletons,
+      position,
+      documentLayout?.viewport || contentViewport(api),
+      documentLayout
+        ? documentLayout.obstacles.filter(
+            (obstacle) => !replaceIds.includes(obstacle.id),
+          )
+        : api
+            .getSceneElements()
+            .filter((element) => !replaceIds.includes(element.id))
+            .map((element) => {
+              const [left, top, right, bottom] = getCommonBounds([element]);
+              return { left, top, right, bottom };
+            }),
+      8 / (documentLayout?.scale || api.getAppState().zoom.value),
+      sourceBounds,
+      !hasResultPages(api),
+    );
+  } catch (failure) {
+    if (!(failure instanceof NoVisibleSpaceError)) {
+      throw failure;
+    }
+    const source = api
+      .getSceneElements()
+      .filter((element) => sourceIds?.includes(element.id));
+    const moved = writeResultPage(api, source, (target) =>
+      insertPlot(
+        target,
+        plot,
+        skeletons,
+        position,
+        replaceIds,
+        sourceSignature,
+        keepTool,
+        sourceBounds,
+        raster,
+        sourceIds,
+        preview,
+      ),
+    );
+    if (moved) {
+      return moved;
+    }
+    throw failure;
+  }
   const plotId = crypto.randomUUID();
   const shapes = fitted.shapes.map((shape) => {
     return {
@@ -1023,6 +1078,7 @@ export const styleFunctionPlots = (
     width?: number;
     strokeStyle?: FcboardElement["strokeStyle"];
   },
+  ids?: ReadonlySet<string>,
 ) => {
   if (
     style.color === undefined &&
@@ -1038,7 +1094,7 @@ export const styleFunctionPlots = (
     if (
       element.type !== "image" ||
       element.locked ||
-      !state.selectedElementIds[element.id] ||
+      !(ids ? ids.has(element.id) : state.selectedElementIds[element.id]) ||
       element.customData?.fcPlot?.renderer !== "canvas"
     ) {
       continue;
@@ -1091,9 +1147,11 @@ export const styleFunctionPlots = (
   }
   return (
     graphs > 0 &&
-    Object.keys(state.selectedElementIds).filter(
-      (id) => state.selectedElementIds[id],
-    ).length === graphs
+    (ids
+      ? ids.size
+      : Object.keys(state.selectedElementIds).filter(
+          (id) => state.selectedElementIds[id],
+        ).length) === graphs
   );
 };
 
@@ -1184,60 +1242,4 @@ export const updateFunctionGraph = (
     });
   }
   return { ...graph, plot };
-};
-
-export const validateShapes = (value: unknown): FcboardElementSkeleton[] => {
-  if (!Array.isArray(value) || !value.length || value.length > 160) {
-    throw new Error(t("fcboard.invalid_ai_shape_data"));
-  }
-  return value.map((shape) => {
-    if (
-      !shape ||
-      !["rectangle", "ellipse", "diamond", "line", "arrow", "text"].includes(
-        shape.type,
-      ) ||
-      !Number.isFinite(shape.x) ||
-      !Number.isFinite(shape.y) ||
-      Math.abs(shape.x) > 3000 ||
-      Math.abs(shape.y) > 3000
-    ) {
-      throw new Error(t("fcboard.ai_returned_invalid_shape_coordinates"));
-    }
-    if (
-      shape.strokeColor !== undefined &&
-      (typeof shape.strokeColor !== "string" ||
-        !/^#[a-f0-9]{3}(?:[a-f0-9]{3})?$/i.test(shape.strokeColor))
-    ) {
-      throw new Error(t("fcboard.invalid_color"));
-    }
-    const base = {
-      type: shape.type,
-      x: shape.x,
-      y: shape.y,
-      roughness: 0,
-      strokeWidth: 2,
-      ...(shape.strokeColor ? { strokeColor: shape.strokeColor } : {}),
-    };
-    if (shape.type === "text") {
-      if (typeof shape.text !== "string" || shape.text.length > 4000) {
-        throw new Error(t("fcboard.ai_returned_invalid_text"));
-      }
-      return {
-        ...base,
-        type: "text",
-        text: shape.text,
-        fontSize: 22,
-        fontFamily: 2,
-      };
-    }
-    if (
-      !Number.isFinite(shape.width) ||
-      !Number.isFinite(shape.height) ||
-      Math.abs(shape.width) > 2000 ||
-      Math.abs(shape.height) > 2000
-    ) {
-      throw new Error(t("fcboard.invalid_ai_shape_size"));
-    }
-    return { ...base, width: shape.width, height: shape.height };
-  });
 };

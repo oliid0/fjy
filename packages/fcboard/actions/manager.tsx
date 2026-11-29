@@ -1,6 +1,7 @@
 import React from "react";
 
-import { isPromiseLike } from "@fcboard/common";
+import { Scene } from "@fcboard/element";
+import { cloneJSON, isPromiseLike } from "@fcboard/common";
 
 import type {
   FcboardElement,
@@ -133,13 +134,125 @@ export class ActionManager {
     action: T,
     source: ActionSource = "api",
     value: Parameters<T["perform"]>[2] = null,
+    ids?: readonly string[],
+    signal?: AbortSignal,
   ) {
+    signal?.throwIfAborted();
     const elements = this.getElementsIncludingDeleted();
-    const appState = this.getAppState();
-
+    const state = this.getAppState();
+    const appState = ids
+      ? {
+          ...state,
+          selectedElementIds: Object.fromEntries(
+            ids.map((id) => [id, true as const]),
+          ),
+          selectedGroupIds: {},
+          selectedLinearElement: null,
+          whiteboardSelection: undefined,
+          editingGroupId: null,
+        }
+      : state;
+    if (
+      ids &&
+      (!ids.length ||
+        ids.some(
+          (id) =>
+            !elements.some(
+              (element) => element.id === id && !element.isDeleted,
+            ),
+        ))
+    ) {
+      throw new Error("ACTION_TARGET_MISSING");
+    }
     trackAction(action, source, appState, elements, this.app, value);
-
-    this.updater(action.perform(elements, appState, value, this.app));
+    if (!ids) {
+      this.updater(action.perform(elements, appState, value, this.app));
+      return;
+    }
+    const versions = new Map(
+      elements.map((element) => [element.id, element.version]),
+    );
+    const staged = cloneJSON(elements);
+    const originals = new Map(staged.map((element) => [element.id, element]));
+    const scene = new Scene(staged, { skipValidation: true });
+    const scopedApp = new Proxy(this.app, {
+      get: (app, key) => (key === "scene" ? scene : Reflect.get(app, key, app)),
+    });
+    let result: ActionResult | Promise<ActionResult>;
+    try {
+      result = action.perform(staged, appState, value, scopedApp);
+    } catch (failure) {
+      scene.destroy();
+      throw failure;
+    }
+    // Explicit object operations never borrow or replace the user's live selection.
+    // Merge async font/style results into the latest scene, retaining unrelated work.
+    const before = new Map(elements.map((element) => [element.id, element]));
+    const commit = (result: ActionResult) => {
+      signal?.throwIfAborted();
+      if (!result || !result.elements) {
+        throw new Error("ACTION_DID_NOT_RETURN_OBJECTS");
+      }
+      const latest = this.getElementsIncludingDeleted();
+      const current = new Map(latest.map((element) => [element.id, element]));
+      const changes = new Map(
+        result.elements
+          .filter(
+            (element) =>
+              originals.get(element.id) !== element ||
+              element.version !== versions.get(element.id),
+          )
+          .map((element) => [element.id, element]),
+      );
+      const present = new Set(result.elements.map((element) => element.id));
+      const removed = new Set(
+        elements
+          .filter((element) => !present.has(element.id))
+          .map((element) => element.id),
+      );
+      if (
+        [...changes.keys(), ...removed].some(
+          (id) =>
+            before.has(id) &&
+            (current.get(id) !== before.get(id) ||
+              current.get(id)?.version !== versions.get(id)),
+        )
+      ) {
+        throw new DOMException("Action target changed", "AbortError");
+      }
+      const reordered = elements.some(
+        (element, index) => result.elements![index]?.id !== element.id,
+      );
+      let next: readonly FcboardElement[];
+      if (reordered) {
+        if (
+          latest.length !== elements.length ||
+          latest.some((element, index) => element.id !== elements[index].id)
+        ) {
+          throw new DOMException("Object order changed", "AbortError");
+        }
+        next = result.elements.map(
+          (element) =>
+            changes.get(element.id) || current.get(element.id) || element,
+        );
+      } else {
+        next = [
+          ...latest
+            .filter((element) => !removed.has(element.id))
+            .map((element) => changes.get(element.id) || element),
+          ...result.elements.filter((element) => !current.has(element.id)),
+        ];
+      }
+      this.updater({ ...result, elements: next, appState: undefined });
+    };
+    if (isPromiseLike(result)) {
+      return result.then(commit).finally(() => scene.destroy());
+    }
+    try {
+      commit(result);
+    } finally {
+      scene.destroy();
+    }
   }
 
   /**

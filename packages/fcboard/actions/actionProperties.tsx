@@ -306,6 +306,49 @@ const changeFontSize = (
 
 // -----------------------------------------------------------------------------
 
+const semanticStyle = (
+  element: FcboardElement,
+  style: Partial<FcboardElement>,
+) => {
+  const widget = element.customData?.fcWidget;
+  if (!widget?.params) {
+    return style;
+  }
+  return {
+    ...style,
+    customData: {
+      ...element.customData,
+      ...style.customData,
+      fcWidget: {
+        ...widget,
+        params: {
+          ...widget.params,
+          ...(style.strokeWidth !== undefined
+            ? { strokeWidth: style.strokeWidth }
+            : {}),
+          ...(style.opacity !== undefined ? { opacity: style.opacity } : {}),
+          ...(style.strokeColor !== undefined
+            ? { solid: { ...widget.params.solid, stroke: style.strokeColor } }
+            : {}),
+          ...(widget.params.shape
+            ? {
+                shape: {
+                  ...widget.params.shape,
+                  ...(style.strokeWidth !== undefined
+                    ? { width: style.strokeWidth }
+                    : {}),
+                  ...(style.opacity !== undefined
+                    ? { opacity: style.opacity }
+                    : {}),
+                },
+              }
+            : {}),
+        },
+      },
+    },
+  };
+};
+
 export const actionChangeStrokeColor = register<
   Pick<AppState, "currentItemStrokeColor">
 >({
@@ -320,23 +363,26 @@ export const actionChangeStrokeColor = register<
           appState,
           (el) => {
             return hasStrokeColor(el.type)
-              ? newElementWith(el, {
-                  strokeColor: value.currentItemStrokeColor,
-                  ...(el.customData?.fcInk
-                    ? {
-                        customData: {
-                          ...el.customData,
-                          fcInk: {
-                            ...el.customData.fcInk,
-                            gradient: undefined,
-                            ...(el.customData.fcInk.pen === "rainbow"
-                              ? { pen: "hard" }
-                              : {}),
+              ? newElementWith(
+                  el,
+                  semanticStyle(el, {
+                    strokeColor: value.currentItemStrokeColor,
+                    ...(el.customData?.fcInk
+                      ? {
+                          customData: {
+                            ...el.customData,
+                            fcInk: {
+                              ...el.customData.fcInk,
+                              gradient: undefined,
+                              ...(el.customData.fcInk.pen === "rainbow"
+                                ? { pen: "hard" }
+                                : {}),
+                            },
                           },
-                        },
-                      }
-                    : {}),
-                })
+                        }
+                      : {}),
+                  }),
+                )
               : el;
           },
           true,
@@ -564,9 +610,12 @@ export const actionChangeStrokeWidth = register<FcboardElement["strokeWidth"]>({
   perform: (elements, appState, value) => {
     return {
       elements: changeProperty(elements, appState, (el) =>
-        newElementWith(el, {
-          strokeWidth: value,
-        }),
+        newElementWith(
+          el,
+          semanticStyle(el, {
+            strokeWidth: value,
+          }),
+        ),
       ),
       appState: { ...appState, currentItemStrokeWidth: value },
       captureUpdate: CaptureUpdateAction.IMMEDIATELY,
@@ -730,9 +779,12 @@ export const actionChangeOpacity = register<FcboardElement["opacity"]>({
         elements,
         appState,
         (el) =>
-          newElementWith(el, {
-            opacity: value,
-          }),
+          newElementWith(
+            el,
+            semanticStyle(el, {
+              opacity: value,
+            }),
+          ),
         true,
       ),
       appState: { ...appState, currentItemOpacity: value },

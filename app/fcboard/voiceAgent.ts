@@ -1,7 +1,5 @@
-import { t } from "@fcboard/fcboard/i18n";
-
-import { agentContext, runBoardCommands } from "./agent";
-import { chat, parseJSON, visualMessage } from "./ai";
+import { agentContext } from "./agent";
+import { visualMessage } from "./ai";
 import {
   classroomCommands,
   directCommand,
@@ -13,7 +11,6 @@ import { agentResponsesEndpoint, runResponsesAgent } from "./responsesAgent";
 import { currentSettings, defaults, ARK_VISION_MODEL } from "./settings";
 import { voiceBoardCommand } from "./boardAgents";
 import { localMathIntent } from "./intent";
-import { isBoardObservation } from "./realtimeTools";
 import {
   boardObservationAfterTools,
   boardObservationState,
@@ -21,7 +18,6 @@ import {
   observeBoard,
 } from "./boardObservation";
 
-import type { BoardAgentAction } from "./agent";
 import type { Message } from "./ai";
 import type { Command } from "./commands";
 
@@ -32,6 +28,7 @@ export const runVoiceAgent = async (
   signal: AbortSignal,
   taskSignal: AbortSignal = signal,
   onTextPreview?: (text: string) => void,
+  onTaskResultRead?: (id: string) => void,
 ): Promise<string | undefined> => {
   const configured = currentSettings();
   const shortcut =
@@ -46,9 +43,7 @@ export const runVoiceAgent = async (
         command.name === "agent.start" ? taskSignal : signal,
       ),
     );
-    return command.name === "agent.start"
-      ? undefined
-      : t("fcboard.assistant_completed");
+    return;
   }
   const requireMutation =
     configured.speech === "cloud" && explicitBoardOperation(text);
@@ -60,7 +55,7 @@ export const runVoiceAgent = async (
       command,
       await executeBoardCommand(command, signal),
     );
-    return t("fcboard.assistant_completed");
+    return;
   }
   const endpoint = agentResponsesEndpoint(configured.endpoint);
   const useVision = configured.speech !== "local" && !!configured.apiKey.trim();
@@ -96,52 +91,31 @@ export const runVoiceAgent = async (
     model: useVision ? visionModel : textModel,
   };
   const allowed = (name: string) =>
-    !["agent.say", "agent.wait"].includes(name) &&
+    !["agent.say", "agent.checkpoint"].includes(name) &&
     (configured.speech !== "cloud" ||
       !["record.start", "voice.speak", "voice.toggle"].includes(name));
-  let changed = false;
-  const startedTasks = new Set<string>();
-  const reply = (text?: string) => {
-    const tasks = classroomCommands.read("agents") as
-      | { id: string; state: string }[]
-      | undefined;
-    return tasks?.some(
-      (task) => startedTasks.has(task.id) && task.state !== "completed",
-    )
-      ? undefined
-      : text;
-  };
   const dispatch = async (command: Command, owner?: AbortSignal) => {
     const routed = voiceBoardCommand(command);
     const result = await executeBoardCommand(
       routed,
       routed.name === "agent.start" ? taskSignal : owner,
     );
-    if (useVision && routed.name === "agent.start") {
-      const task = result as { id?: string } | undefined;
-      if (task?.id) {
-        startedTasks.add(task.id);
-      }
+    if (routed.name === "agent.wait" && typeof routed.args?.id === "string") {
+      onTaskResultRead?.(routed.args.id);
     }
-    const verified = useVision
-      ? verifyBoardCommandResult(routed, result)
-      : result;
-    changed ||= !isBoardObservation(routed);
-    return verified;
+    return useVision ? verifyBoardCommandResult(routed, result) : result;
   };
   const messages: Message[] = [
     {
       role: "system",
-      content: `You are a continuously conversational whiteboard assistant. Interpret the complete request, conversation and actual board in any language. Decide whether to answer, use tools or start independent background agents without a fixed keyword workflow. Keep talking while tasks run, and forward corrections with agent.update. Narrate only explicitly submitted content, never task status/errors. Follow actual results, never guess IDs or repeat completed operations. ${
+      content: `You are a continuously conversational whiteboard assistant. Interpret the complete request, conversation and actual board in any language. Decide whether to answer, use tools or start independent background agents without a fixed keyword workflow. Keep talking while tasks run, and forward corrections with agent.update. Reply naturally with the requested conversation or explanation. When the conversation calls for a result, state what actually happened using the tool receipt. Keep task status bookkeeping internal and avoid scripted announcements. Follow actual results, never guess IDs or repeat completed operations. ${
         useVision
-          ? "Use the current screenshot as evidence and scene data for IDs and coordinates. A screenshot with imageViewport matches the writable viewport, with its top-left at (0,0) and bottom-right at (1000,1000) in viewport mode. For explicitly given board coordinates use scene mode. When a screenshot has no imageViewport, use observed object bounds for coordinates. Observe again or explain what is missing if the view is absent or unreadable. Open files by actual name or use the real file picker and inspect the loaded page. Use canvas.text with presentation=handwritten for editable writing, canvas.ink for editable drawings, and image.generate for requested illustrations. Use record.open and let the user start the microphone. Delegate independent research or generation work. Execute dependent controls and edits in order. Never report a running task or a picker awaiting user input as complete. "
+          ? "Use the current screenshot as evidence and scene data for IDs and coordinates. A screenshot with imageViewport matches the writable viewport, with its top-left at (0,0) and bottom-right at (1000,1000) in viewport mode. For explicitly given board coordinates use scene mode. When a screenshot has no imageViewport, use observed object bounds for coordinates. Observe again or explain what is missing if the view is absent or unreadable. Open files by actual name or use the real file picker and inspect the loaded page. Write ordinary words immediately with canvas.text; draw simple editable geometry immediately with canvas.ink. Delegate complex editable artwork and connected diagrams to pen.generate, whose streaming pen agent emits complete named-part batches. Use image.generate only for requested raster illustrations. Native shapes/3D objects use shapes.insert or tools.insert and their returned widget IDs. Interactive visualizations and teaching resources use the live resource tools; discover their actual schemas instead of inventing per-topic workflows. Read actual IDs and bounds to move, resize, style, order or erase objects. Use canvas.style target=pen for future pen settings and target=selection for object edits. Discover unfamiliar component actions with agent.tools, or inspect and interact with live UI controls. Keep drawings at a sensible scale inside the observed viewport. Use record.open and let the user start the microphone. Delegate independent research or generation work. Execute dependent controls and edits in order. Never report a running task or a picker awaiting user input as complete. "
           : ""
       }${
-        endpoint
-          ? useVision
-            ? "Use actual operation tools for every requested action. Use voice_answer for a purely conversational answer; a written claim never executes an operation."
-            : "Use the supplied tools; ordinary conversation may be answered directly without changing the board."
-          : 'Return {"action":"text","text":"answer"} for a direct answer, {"action":"commands","commands":[{"name":"registered command","args":{}}]} for operations, or {"action":"done"} when complete with nothing to say.'
+        useVision
+          ? "Use actual operation tools for every requested action. Respond in natural text for a requested reply or explanation. If a dependent action needs the result of a background task, use agent.wait with its actual ID in this turn; don't wait for independent work to answer a separate question."
+          : "Use the supplied tools; ordinary conversation may be answered directly without changing the board."
       }\n${classroomCommands
         .describe()
         .split("\n")
@@ -157,60 +131,22 @@ export const runVoiceAgent = async (
       visible?.image,
     ),
   ];
-  if (endpoint) {
-    const result = await runResponsesAgent({
-      endpoint,
-      settings,
-      messages,
-      signal,
-      current,
-      allowed,
-      observeAfterTools,
-      verifyToolFailures: useVision,
-      requireActions: false,
-      answerTool: useVision,
-      requireMutation,
-      onTextPreview: useVision ? onTextPreview : undefined,
-      responseLanguage: "input",
-      dispatch,
-    });
-    return reply(result.summary);
-  }
-  const raw = await chat(messages, signal, settings, {
-    maxTokens: 4096,
+  const result = await runResponsesAgent({
+    endpoint,
+    settings,
+    messages,
+    signal,
+    current,
+    allowed,
+    observeAfterTools,
+    verifyToolFailures: useVision,
+    requireActions: false,
+    answerTool: useVision,
+    requireMutation,
+    onTextPreview,
     responseLanguage: "input",
+    dispatch,
   });
   assertCurrent();
-  let action: BoardAgentAction;
-  try {
-    action = parseJSON(raw) as BoardAgentAction;
-  } catch {
-    if (!useVision) {
-      return raw;
-    }
-    throw new Error(t("fcboard.invalid_ai_follow_up_action"));
-  }
-  if (requireMutation && action?.action !== "commands") {
-    throw new Error(t("fcboard.invalid_ai_follow_up_action"));
-  }
-  if (action.action === "commands") {
-    action = await runBoardCommands(action, messages, signal, current, {
-      settings,
-      observeAfterTools,
-      verifyToolFailures: useVision,
-      responseLanguage: "input",
-      dispatch,
-      verify: true,
-      validate: (command) => allowed(command.name),
-      completion:
-        'Continue from real results; return {"action":"text","text":"narration"} when speech is needed, or {"action":"done"} when silent.',
-    });
-  }
-  assertCurrent();
-  if (requireMutation && !changed) {
-    throw new Error(t("fcboard.invalid_ai_follow_up_action"));
-  }
-  return action.action === "text" && typeof action.text === "string"
-    ? reply(action.text)
-    : undefined;
+  return result.summary;
 };

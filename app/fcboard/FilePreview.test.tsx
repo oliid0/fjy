@@ -2593,12 +2593,12 @@ it("runs Creative from a real courseware selection and replaces the visible one-
         ),
       ).toBe(true),
     );
-    expect(classify).toHaveBeenCalledTimes(1);
+    expect(classify).not.toHaveBeenCalled();
     expect(generate).toHaveBeenCalledTimes(1);
     expect(generate).toHaveBeenCalledWith(
       expect.any(String),
       expect.any(AbortSignal),
-      { referenceImage: "data:image/png;base64,selected", transparent: false },
+      { referenceImage: "data:image/png;base64,selected" },
     );
     expect(recognize).not.toHaveBeenCalled();
   } finally {
@@ -3268,5 +3268,89 @@ it("fits a usable calculator on the visible courseware page and keeps its select
     calculator.unmount();
     stop();
     host.unmount();
+  }
+});
+
+it("uses the same precise text and atomic drawing primitives on the active document, with separate future pen and selection styling", async () => {
+  const view = await setup();
+  const stop = registerCanvasCommands(view.api);
+  const command = async (name: string, args: Record<string, unknown>) => {
+    let result: unknown;
+    await act(async () => {
+      result = await classroomCommands.execute({ name, args });
+    });
+    return result as { ids: string[] };
+  };
+  const ink = () =>
+    (classroomCommands.read("document") as { ink: InkStroke[] }).ink;
+  try {
+    const result = await command("canvas.ink", {
+      strokes: [
+        [
+          [100, 100],
+          [160, 130],
+        ],
+      ],
+      curves: [
+        [
+          [180, 100],
+          [210, 50],
+          [230, 150],
+          [260, 100],
+        ],
+      ],
+      labels: [
+        {
+          text: "注释",
+          position: [100, 150],
+          fontSize: 28,
+          presentation: "text",
+        },
+      ],
+      select: false,
+    });
+    expect(ink().map((stroke) => stroke.id)).toEqual(result.ids);
+    expect(ink()).toHaveLength(3);
+    const label = ink().find((stroke) => stroke.text)!;
+    expect(label).toMatchObject({
+      text: "注释",
+      points: [[100, 150]],
+      fontSize: 28,
+    });
+    await command("canvas.text", {
+      id: label.id,
+      text: "修改后的任意说明",
+      position: [200, 180],
+      fontSize: 34,
+    });
+    const before = ink().find((stroke) => stroke.id === label.id)!;
+    expect(before).toMatchObject({
+      text: "修改后的任意说明",
+      points: [[200, 180]],
+      fontSize: 34,
+    });
+    await command("document.select", { ids: [label.id] });
+    await command("canvas.style", {
+      target: "pen",
+      color: "#2277ee",
+      width: 6,
+    });
+    expect(ink().find((stroke) => stroke.id === label.id)).toEqual(before);
+    expect(classroomCommands.read("document")).toMatchObject({
+      pen: { color: "#2277ee", penWidth: 6 },
+    });
+    await command("canvas.style", { target: "selection", color: "#dd3300" });
+    expect(ink().find((stroke) => stroke.id === label.id)?.color).toBe(
+      "#dd3300",
+    );
+    expect(classroomCommands.read("document")).toMatchObject({
+      pen: { color: "#2277ee" },
+    });
+    await command("canvas.erase", { ids: [label.id] });
+    expect(ink()).toHaveLength(2);
+    expect(ink().every((stroke) => !stroke.text)).toBe(true);
+  } finally {
+    stop();
+    view.unmount();
   }
 });

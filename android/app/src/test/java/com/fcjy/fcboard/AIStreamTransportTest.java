@@ -50,6 +50,47 @@ public class AIStreamTransportTest {
     }
 
     @Test
+    public void cancelsAStalledResponseWithoutHoldingTheBridgeOrSiblingRequests() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        CountDownLatch sibling = new CountDownLatch(1);
+        NanoHTTPD server = new NanoHTTPD("127.0.0.1", 0) {
+            @Override public Response serve(IHTTPSession session) {
+                try {
+                    session.parseBody(new HashMap<>());
+                    if (session.getUri().equals("/stalled")) {
+                        entered.countDown();
+                        release.await(10, TimeUnit.SECONDS);
+                    }
+                    return newFixedLengthResponse(Response.Status.OK, "application/json", "{}");
+                } catch (Exception error) { return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", error.toString()); }
+            }
+        };
+        server.start();
+        AIStreamTransport transport = new AIStreamTransport();
+        try {
+            String endpoint = "http://127.0.0.1:" + server.getListeningPort();
+            transport.start("stalled", endpoint + "/stalled", new HashMap<>(), "{}", new AIStreamTransport.Callback() {
+                public void chunk(String value) {}
+                public void complete(int status, String data, boolean stream) {}
+                public void failed(Exception error) { cancelled.countDown(); }
+            });
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            long before = System.nanoTime();
+            transport.cancel("stalled");
+            assertTrue("Cancellation must return without waiting for HTTP", System.nanoTime() - before < TimeUnit.MILLISECONDS.toNanos(500));
+            transport.start("sibling", endpoint + "/next", new HashMap<>(), "{}", new AIStreamTransport.Callback() {
+                public void chunk(String value) {}
+                public void complete(int status, String data, boolean stream) { if (status == 200) sibling.countDown(); }
+                public void failed(Exception error) {}
+            });
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            assertTrue(sibling.await(5, TimeUnit.SECONDS));
+        } finally { release.countDown(); transport.close(); server.stop(); }
+    }
+
+    @Test
     public void streamsUtf8AndRetainsGatewayErrors() throws Exception {
         String frames = "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: [DONE]\n\n";
         NanoHTTPD server = new NanoHTTPD("127.0.0.1", 0) {

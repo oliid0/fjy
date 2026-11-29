@@ -12,6 +12,16 @@ import {
   validateEndpoint,
 } from "./settings";
 
+vi.mock("./native", async (original) => ({
+  ...(await original<typeof import("./native")>()),
+  Classroom: {
+    addListener: vi.fn(),
+    cancelAIStream: vi.fn(),
+    postAIStream: vi.fn(),
+    captureFrame: vi.fn(),
+  },
+}));
+
 describe("AI configuration and transport", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -24,7 +34,7 @@ describe("AI configuration and transport", () => {
   });
   it("uses the requested default endpoint and requires a real model and key", async () => {
     expect(currentSettings().endpoint).toBe(
-      "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+      "https://ark.cn-beijing.volces.com/api/v3/responses",
     );
     await expect(chat([{ role: "user", content: "hello" }])).rejects.toThrow(
       t(
@@ -113,7 +123,17 @@ describe("AI configuration and transport", () => {
     const fetcher = vi.fn().mockResolvedValue({
       status: 200,
       text: async () =>
-        JSON.stringify({ choices: [{ message: { content: "answer" } }] }),
+        JSON.stringify({
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "answer" }],
+            },
+          ],
+        }),
     });
     vi.stubGlobal("fetch", fetcher);
     expect(await chat([{ role: "user", content: "hello" }])).toBe("answer");
@@ -242,8 +262,10 @@ describe("AI configuration and transport", () => {
     let finish!: (
       value: Awaited<ReturnType<typeof Classroom.postAIStream>>,
     ) => void;
-    vi.spyOn(Classroom,"addListener").mockResolvedValue({remove:vi.fn().mockResolvedValue(undefined)});
-    vi.spyOn(Classroom,"cancelAIStream").mockResolvedValue(undefined);
+    vi.spyOn(Classroom, "addListener").mockResolvedValue({
+      remove: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.spyOn(Classroom, "cancelAIStream").mockResolvedValue(undefined);
     vi.spyOn(Classroom, "postAIStream").mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -261,7 +283,17 @@ describe("AI configuration and transport", () => {
     await expect(request).rejects.toMatchObject({ name: "AbortError" });
     finish({
       status: 200,
-      data: JSON.stringify({ choices: [{ message: { content: "stale" } }] }),
+      data: JSON.stringify({
+        id: crypto.randomUUID(),
+        status: "completed",
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "stale" }],
+          },
+        ],
+      }),
       stream: false,
     });
   });
@@ -278,8 +310,19 @@ describe("AI configuration and transport", () => {
       status: 200,
       text: async () =>
         JSON.stringify({
-          choices: [
-            { message: { content: [{ type: "text", text: "answer" }] } },
+          id: crypto.randomUUID(),
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "output_text",
+                  text: "answer",
+                },
+              ],
+            },
           ],
         }),
     });
@@ -329,10 +372,12 @@ it.each(["chat/completions", "responses"])(
       status: 200,
       text: async () =>
         JSON.stringify({
-          choices: [{ message: { content: "respuesta" } }],
+          id: crypto.randomUUID(),
+          status: "completed",
           output: [
             {
               type: "message",
+              role: "assistant",
               content: [{ type: "output_text", text: "respuesta" }],
             },
           ],
@@ -348,7 +393,7 @@ it.each(["chat/completions", "responses"])(
     try {
       await chat(messages, undefined, settings);
       const first = JSON.parse(fetcher.mock.calls[0][1].body);
-      const content = first.messages || first.input;
+      const content = first.input;
       expect(content[0].content).toContain(
         "active interface language is es-ES",
       );
@@ -359,10 +404,10 @@ it.each(["chat/completions", "responses"])(
       expect(content[1]).toEqual(messages[1]);
       await chat(messages, undefined, settings, { responseLanguage: "input" });
       const second = JSON.parse(fetcher.mock.calls[1][1].body);
-      expect((second.messages || second.input)[0].content).toContain(
+      expect(second.input[0].content).toContain(
         "respond in the language of the actual spoken/written request",
       );
-      expect((second.messages || second.input)[0].content).not.toContain(
+      expect(second.input[0].content).not.toContain(
         "active interface language",
       );
       expect(JSON.stringify(messages)).toBe(before);
@@ -372,3 +417,47 @@ it.each(["chat/completions", "responses"])(
     }
   },
 );
+
+it("captures the actual native word region including WebView pixels at the current zoom instead of exporting the full sentence", async () => {
+  const api = sceneAPI();
+  const state = api.getAppState();
+  vi.spyOn(api, "getAppState").mockReturnValue({
+    ...state,
+    offsetLeft: 40,
+    offsetTop: 20,
+    scrollX: 10,
+    scrollY: -5,
+    zoom: { value: 2 as typeof state.zoom.value },
+  });
+  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+  vi.stubGlobal("innerWidth", 1000);
+  vi.stubGlobal("innerHeight", 500);
+  document.documentElement.classList.add("fc-native-scene");
+  vi.mocked(Classroom.captureFrame).mockResolvedValue({
+    image: "data:image/jpeg;base64,actual-word",
+  });
+  const exportCanvas = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL");
+  try {
+    const result = await boardContext(api, false, api.getSceneElements(), {
+      left: 100,
+      top: 50,
+      right: 200,
+      bottom: 90,
+    });
+    expect(Classroom.captureFrame).toHaveBeenCalledWith({
+      region: { x: 0.26, y: 0.22, width: 0.2, height: 0.16 },
+    });
+    expect(result.image).toBe("data:image/jpeg;base64,actual-word");
+    expect(result.imageViewport).toEqual({
+      left: 100,
+      top: 50,
+      right: 200,
+      bottom: 90,
+    });
+    expect(exportCanvas).not.toHaveBeenCalled();
+  } finally {
+    document.documentElement.classList.remove("fc-native-scene");
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});

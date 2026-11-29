@@ -52,13 +52,16 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
           socket.on("message", (data) => {
             const event = JSON.parse(data.toString());
             receive({ session, event });
-            if (event.type === "session.created") resolve({ session });
+            if (event.type === "session.created") {
+              resolve({ session });
+            }
             if (event.type === "response.output_audio.delta") {
               bytes += Buffer.from(event.audio || event.delta, "base64").length;
               audio();
             }
-            if (event.type === "error")
+            if (event.type === "error") {
               reject(new Error("Speech provider error"));
+            }
           });
         }),
     );

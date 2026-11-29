@@ -20,8 +20,9 @@ export type QuizFigure =
 /** Validate data once; the fixed renderer owns all executable code. */
 export const validateQuizFigure = (input: unknown): QuizFigure => {
   const value = input as QuizFigure;
-  if (value?.mode === "vega" || value?.mode === "vega-lite")
+  if (value?.mode === "vega" || value?.mode === "vega-lite") {
     return validateVisualization(value);
+  }
   if (
     value?.mode !== "jsxgraph" ||
     !Array.isArray(value.boundingbox) ||
@@ -54,16 +55,18 @@ export const validateQuizFigure = (input: unknown): QuizFigure => {
         "text",
       ].includes(element.type) ||
       !Array.isArray(element.parents)
-    )
+    ) {
       throw new Error("Invalid quiz diagram element");
+    }
     ids.add(element.id);
   }
   const json = JSON.stringify(value);
   if (
     json.length > 100000 ||
     /"(?:__proto__|prototype|constructor|url|href)"\s*:/.test(json)
-  )
+  ) {
     throw new Error("Invalid quiz diagram data");
+  }
   return value;
 };
 

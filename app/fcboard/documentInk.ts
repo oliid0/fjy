@@ -33,6 +33,7 @@ export const documentInkElement = (stroke: InkStroke) => {
           (stroke.fcInk?.pen === "dashed" ? "dashed" : "solid"),
         customData: {
           fcInk: stroke.fcInk || { pen: "hard" },
+          ...(stroke.drawing ? { fcDrawing: stroke.drawing } : {}),
           ...(stroke.generated ? { fcGenerated: true } : {}),
         },
       }),

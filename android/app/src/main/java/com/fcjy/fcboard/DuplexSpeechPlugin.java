@@ -75,7 +75,8 @@ public class DuplexSpeechPlugin extends Plugin {
             }
             try {
                 NativeVoiceAudio nativeAudio = new NativeVoiceAudio(
-                    (playing) -> emit(session, new JSObject().put("type", "audio.playing").put("playing", playing))
+                    (playing) -> emit(session, new JSObject().put("type", "audio.playing").put("playing", playing)),
+                    (message) -> fail(session, message)
                 );
                 synchronized (this) {
                     if (session.closed) { nativeAudio.close(); throw new IOException("Native voice session cancelled"); }
@@ -98,7 +99,9 @@ public class DuplexSpeechPlugin extends Plugin {
                             if ("response.done".equals(type)) session.replyAllowed = false;
                             if (session.audio != null) {
                                 if ("response.output_audio.delta".equals(type)) {
-                                    if (session.replyAllowed) session.audio.play(Base64.decode(event.optString("audio", event.optString("delta", "")), Base64.DEFAULT));
+                                    synchronized (session) {
+                                        if (session.replyAllowed) session.audio.play(Base64.decode(event.optString("audio", event.optString("delta", "")), Base64.DEFAULT));
+                                    }
                                     return; // PCM is consumed natively; do not duplicate base64 traffic through WebView.
                                 }
                             }
@@ -135,8 +138,14 @@ public class DuplexSpeechPlugin extends Plugin {
     }
     @PluginMethod public void interruptAudio(PluginCall call) {
         Session session = active;
-        if (session != null && session.id.equals(call.getString("session")) && session.audio != null) session.audio.interrupt();
+        if (session != null && session.id.equals(call.getString("session"))) muteReply(session);
         call.resolve();
+    }
+    private void muteReply(Session session) {
+        synchronized (session) {
+            session.replyAllowed = false;
+            if (session.audio != null) session.audio.interrupt();
+        }
     }
     @PluginMethod public void send(PluginCall call) {
         worker.execute(() -> {
@@ -158,7 +167,7 @@ public class DuplexSpeechPlugin extends Plugin {
     private void send(Session session, JSONObject event) throws IOException {
         if (session != active || session.closed || session.error != null) throw new IOException("The live speech session ended");
         String type = event.optString("type");
-        if ("response.cancel".equals(type)) { session.replyAllowed = false; if (session.audio != null) session.audio.interrupt(); }
+        if ("response.cancel".equals(type)) muteReply(session);
         if ("speech_text_buffer.replacement.append".equals(type)) session.replyAllowed = true;
         if (session.socket.queueSize() > 320000 || !session.socket.send(event.toString())) throw new IOException("Live speech upload is too slow");
     }

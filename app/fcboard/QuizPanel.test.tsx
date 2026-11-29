@@ -16,8 +16,6 @@ it("keeps the same sandbox document during progressive updates and accepts retry
     sources: [],
   };
   const props = {
-    busy: true,
-    error: "",
     onClose: vi.fn(),
     onRetryImage: vi.fn(),
   };

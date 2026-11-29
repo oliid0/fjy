@@ -2,6 +2,14 @@ import { createStore, get, set } from "idb-keyval";
 import { canvasStrokeColor } from "@fcboard/common";
 import { t } from "@fcboard/fcboard/i18n";
 import { validBackgroundImage } from "@fcboard/fcboard/whiteboardBackground";
+import { HistoryDelta } from "@fcboard/fcboard/history";
+import {
+  CaptureUpdateAction,
+  getCommonBounds,
+  getNonDeletedElements,
+  syncInvalidIndices,
+  StoreIncrement,
+} from "@fcboard/element";
 
 import type {
   FcboardImperativeAPI,
@@ -16,6 +24,9 @@ import {
 } from "../data/boardSession";
 
 import { classroomCommands } from "./commands";
+import { registerResultPages } from "./resultPages";
+import { selectionSignature } from "./selection";
+import { contentViewport } from "./board";
 
 export type Board = {
   id: string;
@@ -83,6 +94,12 @@ export class BoardBook {
   private switching = false;
   private pendingActive?: string;
   private disposed = false;
+  private releaseResultPages?: () => void;
+  private releaseResultHistory?: () => void;
+  private resultMoves = new Map<
+    string,
+    { from: string; ids: Set<string>; page: Board; undone: boolean }
+  >();
   private discarded?: { previous: Workspace; replacement?: Board };
   get canRestoreDiscarded() {
     return !!this.discarded;
@@ -260,6 +277,78 @@ export class BoardBook {
         void this.flush().catch(this.onError);
       }, 1200);
     });
+    this.releaseResultHistory = this.api.onIncrement?.((increment) => {
+      if (this.switching || !StoreIncrement.isDurable(increment)) {
+        return;
+      }
+      if (!(increment.delta instanceof HistoryDelta)) {
+        // A new element edit clears redo, so its abandoned result page must
+        // never reappear when the user subsequently erases that original ink.
+        if (!increment.delta.elements.isEmpty()) {
+          for (const [id, move] of this.resultMoves) {
+            if (move.undone) {
+              this.resultMoves.delete(id);
+            }
+          }
+        }
+        return;
+      }
+      const current = this.value.boards.find(
+        (page) => page.id === this.visibleActive,
+      );
+      if (!current) {
+        return;
+      }
+      const captured = this.capture(current.name, current.id);
+      const present = new Set(captured.elements.map((element) => element.id));
+      let moved = false;
+      for (const move of this.resultMoves.values()) {
+        if (
+          move.from !== current.id ||
+          ![...move.ids].some((id) => id in increment.change.elements)
+        ) {
+          continue;
+        }
+        const restored = [...move.ids].every((id) => present.has(id));
+        const removed = [...move.ids].every((id) => !present.has(id));
+        if (restored && !move.undone) {
+          move.undone = true;
+          this.value = {
+            ...this.value,
+            boards: this.value.boards.filter(
+              (page) => page.id !== move.page.id,
+            ),
+          };
+          moved = true;
+        } else if (removed && move.undone) {
+          move.undone = false;
+          const index =
+            this.value.boards.findIndex((page) => page.id === move.from) + 1;
+          this.value = {
+            ...this.value,
+            boards: [
+              ...this.value.boards.slice(0, index),
+              move.page,
+              ...this.value.boards.slice(index),
+            ],
+          };
+          moved = true;
+        }
+      }
+      if (moved) {
+        this.value = {
+          ...this.value,
+          boards: this.value.boards.map((page) =>
+            page.id === current.id ? captured : page,
+          ),
+        };
+        this.emit();
+        void this.flush().catch(this.onError);
+      }
+    });
+    this.releaseResultPages = registerResultPages(this.api, (source, write) =>
+      this.placeResultPage(source, write),
+    );
     this.emit();
     if (needsSave) {
       await this.flush();
@@ -270,6 +359,129 @@ export class BoardBook {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+  /** Render first against a private scene, then move ink and result together.
+   * No navigation/invalidation occurs, so sibling model requests keep running.
+   */
+  private placeResultPage<T>(
+    source: readonly FcboardElement[],
+    write: (target: FcboardImperativeAPI) => T,
+  ): T {
+    if (this.disposed || this.switching || this.pendingActive) {
+      throw new DOMException("Board changed", "AbortError");
+    }
+    const previous = this.value.boards.find(
+      (page) => page.id === this.value.active,
+    );
+    if (!previous) {
+      throw new DOMException("Board changed", "AbortError");
+    }
+    const current = this.capture(previous.name, previous.id);
+    const ids = new Set(source.map((element) => element.id));
+    if (
+      selectionSignature(
+        current.elements.filter((element) => ids.has(element.id)),
+      ) !== selectionSignature(source)
+    ) {
+      throw new DOMException("Source changed", "AbortError");
+    }
+    const state = this.api.getAppState();
+    const [left, top, right, bottom] = source.length
+      ? getCommonBounds(source)
+      : [0, 0, 0, 0];
+    const viewport = contentViewport(this.api);
+    const zoom = Math.min(
+      state.zoom.value,
+      ((viewport.right - viewport.left) * state.zoom.value * 0.7) /
+        Math.max(1, right - left),
+      ((viewport.bottom - viewport.top) * state.zoom.value * 0.35) /
+        Math.max(1, bottom - top),
+    );
+    const view = {
+      ...current.view,
+      zoom: { ...state.zoom, value: zoom as AppState["zoom"]["value"] },
+      scrollX: 16 / zoom - left,
+      scrollY: 16 / zoom - top,
+    };
+    let targetState: AppState = { ...state, ...view, selectedElementIds: {} };
+    let elements = syncInvalidIndices(
+      source.map((element) => ({ ...element })),
+    );
+    const files = { ...current.files };
+    const target: FcboardImperativeAPI = {
+      ...this.api,
+      getAppState: () => targetState,
+      getSceneElements: () => getNonDeletedElements(elements),
+      getSceneElementsIncludingDeleted: () => elements,
+      getFiles: () => files,
+      addFiles: (added) => {
+        for (const file of added) {
+          files[file.id] = file;
+        }
+      },
+      updateScene: (update) => {
+        if (update.elements) {
+          elements = syncInvalidIndices(
+            update.elements.map((element) => ({ ...element })),
+          );
+        }
+        if (update.appState) {
+          targetState = { ...targetState, ...update.appState };
+        }
+      },
+      setActiveTool: (tool) => {
+        targetState = {
+          ...targetState,
+          activeTool:
+            tool.type === "custom"
+              ? {
+                  ...targetState.activeTool,
+                  ...tool,
+                  type: "custom",
+                  customType: tool.customType,
+                }
+              : { ...targetState.activeTool, ...tool, customType: null },
+        };
+      },
+    };
+    // A failed layout leaves both the real source and page book untouched.
+    const result = write(target);
+    const page: Board = {
+      id: crypto.randomUUID(),
+      name: `${t("fcboard.board")} ${this.value.boards.length + 1}`,
+      elements,
+      files,
+      view,
+      updated: Date.now(),
+    };
+    const remaining = {
+      ...current,
+      elements: current.elements.filter((element) => !ids.has(element.id)),
+      updated: Math.max(Date.now(), current.updated + 1),
+    };
+    const pages = this.value.boards.map((item) =>
+      item.id === current.id ? remaining : item,
+    );
+    const index = pages.findIndex((item) => item.id === current.id) + 1;
+    this.value = {
+      ...this.value,
+      boards: [...pages.slice(0, index), page, ...pages.slice(index)],
+    };
+    if (ids.size) {
+      this.resultMoves.set(page.id, {
+        from: current.id,
+        ids,
+        page,
+        undone: false,
+      });
+      this.api.updateScene({
+        elements: current.elements.filter((element) => !ids.has(element.id)),
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      });
+    }
+    this.emit();
+    void this.flush().catch(this.onError);
+    return result;
   }
   private emit() {
     this.listeners.forEach((listener) => listener());
@@ -332,6 +544,7 @@ export class BoardBook {
     }
     source?.throwIfAborted();
     this.switching = true;
+    this.resultMoves.clear();
     const previousState = this.api.getAppState();
     classroomCommands.invalidate(source);
     this.api.resetScene();
@@ -575,5 +788,7 @@ export class BoardBook {
     this.disposed = true;
     clearTimeout(this.timer);
     this.unsubscribe?.();
+    this.releaseResultPages?.();
+    this.releaseResultHistory?.();
   }
 }

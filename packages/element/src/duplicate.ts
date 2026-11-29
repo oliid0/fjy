@@ -97,11 +97,16 @@ export const duplicateElement = <TElement extends FcboardElement>(
     };
   }
   const language = copy.customData?.fcLanguage;
-  const languageId = language && groupIdMapForOperation.get(language.group);
-  if (languageId) {
+  if (language) {
+    if (!groupIdMapForOperation.has(language.group)) {
+      groupIdMapForOperation.set(language.group, randomId());
+    }
     copy.customData = {
       ...copy.customData,
-      fcLanguage: { ...language, group: languageId },
+      fcLanguage: {
+        ...language,
+        group: groupIdMapForOperation.get(language.group)!,
+      },
     };
   }
   const insertionId = insertion && groupIdMapForOperation.get(insertion.id);

@@ -1,15 +1,16 @@
 import { t } from "@fcboard/fcboard/i18n";
 
-import { chat, parseJSON, visualMessage } from "./ai";
-import { agentContext, runBoardCommands } from "./agent";
+import { chat, visualMessage } from "./ai";
+import { agentContext } from "./agent";
 import {
   classroomCommands,
   executeBoardCommand,
   verifyBoardCommandResult,
+  commandObjectIds,
 } from "./commands";
 import { currentSettings, defaults, ARK_VISION_MODEL } from "./settings";
 import { agentResponsesEndpoint, runResponsesAgent } from "./responsesAgent";
-import { describeBoardTools } from "./realtimeTools";
+import { describeBoardTools, isBoardObservation } from "./realtimeTools";
 import {
   boardObservationAfterTools,
   boardViewContext,
@@ -17,7 +18,6 @@ import {
 } from "./boardObservation";
 
 import type { Message } from "./ai";
-import type { BoardAgentAction } from "./agent";
 import type { BoardView } from "./boardObservation";
 import type { Command } from "./commands";
 
@@ -33,6 +33,14 @@ export type BoardTask = {
   result?: unknown;
   error?: string;
   speech?: { sequence: number; text: string };
+  memory?: { completed: string[]; remaining: string[]; objectIds: string[] };
+};
+
+export type BoardTaskOutcome = {
+  id: string;
+  goal: string;
+  receipts: { name: string; result: unknown }[];
+  narration?: string;
 };
 
 export const boardAgentRole = (name: string) => name.split(".")[0] || "board";
@@ -68,7 +76,11 @@ export const voiceBoardCommand = (
     ? /^research\.search$|\.generate$/.test(command.name)
     : !/^(?:agent|voice)\./.test(command.name) &&
       !/\.(?:inspect|list|snapshot|evaluate|describe)$/.test(command.name);
-  if (!classroomCommands.isPublic("agent.start") || !background) {
+  if (
+    !classroomCommands.isPublic("agent.start") ||
+    !background ||
+    command.name === "pen.generate"
+  ) {
     return command;
   }
   return {
@@ -82,7 +94,9 @@ export const voiceBoardCommand = (
 };
 
 /** Each task owns its inference and cancellation; no shared assistant request or FIFO. */
-export const registerBoardAgents = () => {
+export const registerBoardAgents = (
+  onOutcome?: (outcome: BoardTaskOutcome, owner?: AbortSignal) => void,
+) => {
   const tasks = new Map<
     string,
     {
@@ -111,6 +125,7 @@ export const registerBoardAgents = () => {
     command: Command | undefined,
     signal: AbortSignal,
     updates: () => string[],
+    receipts: BoardTaskOutcome["receipts"],
   ) => {
     const results: {
       name: string;
@@ -118,6 +133,7 @@ export const registerBoardAgents = () => {
       result?: unknown;
       error?: string;
     }[] = [];
+    let originalFailure: unknown;
     const configured = currentSettings();
     const verifyToolFailures = configured.speech !== "local";
     const dispatch = async (operation: Command, owner?: AbortSignal) => {
@@ -127,6 +143,13 @@ export const registerBoardAgents = () => {
           verifyBoardCommandResult(operation, result);
         }
         results.push({ name: operation.name, ok: true, result });
+        if (
+          result != null &&
+          !operation.name.startsWith("agent.") &&
+          !isBoardObservation(operation)
+        ) {
+          receipts.push({ name: operation.name, result });
+        }
         return result;
       } catch (failure) {
         if (!owner?.aborted) {
@@ -143,19 +166,21 @@ export const registerBoardAgents = () => {
     let amendments: string[] = [];
     if (command) {
       let result: unknown;
-      let failure: unknown;
       try {
         result = await dispatch(command, signal);
       } catch (error) {
-        failure = error;
+        originalFailure = error;
       }
       signal.throwIfAborted();
       amendments = updates();
       if (!amendments.length) {
-        if (!results[0].ok) {
-          throw failure;
+        if (results[0].ok) {
+          return result;
         }
-        return result;
+        // The worker receives the actual failure and replans with the same live tool catalog.
+        amendments.push(
+          `Continue the original goal from the failed operation. ${results[0].error}`,
+        );
       }
     }
     const settings = {
@@ -195,11 +220,9 @@ export const registerBoardAgents = () => {
     const messages: Message[] = [
       {
         role: "system",
-        content: `You are an independent whiteboard task agent. Plan and execute from the complete goal, conversation, actual canvas and current tools. Inspect the current screenshot for visual evidence, canvas.inspect for exact editable coordinates, and ui.inspect for live controls. Write words with canvas.text presentation=handwritten. Draw non-text diagrams as editable canvas.ink strokes using coordinates within the inspected viewport. Use image.generate when the user wants an inserted illustration. Keep navigation and dependent actions in order. Delegate independent research, visuals, or quiz generation to separate agents with distinct goals and use agent.update for corrections. Call agent.say only for content the user should hear; it returns immediately so board work can continue. Use identical text for simultaneous writing/narration. Task status, success and failures remain internal data, without narration or progress panels. Verify actual results, never guess IDs or repeat successful operations. Do not manage voice sessions or obsolete lesson playback. ${
-          endpoint
-            ? " Use the supplied real function tools."
-            : ' Return JSON {"action":"commands","commands":[{"name":"registered command","args":{}}]} or {"action":"done"} when complete.'
-        }\nRole: ${task.role}\n${classroomCommands
+        content: `You are an independent whiteboard task agent. Plan and execute from the complete goal, conversation, actual canvas and current tools. Inspect the current screenshot for visual evidence, canvas.inspect for exact editable coordinates, and ui.inspect for live controls. Write words with canvas.text presentation=handwritten. Compose arbitrary editable drawings with canvas.ink batch paths/curves/independent text labels in inspected scene or viewport coordinates. Use canvas.text position/fontSize for any precise writing. Use canvas.style target=pen for future strokes and target=selection for object styling. Inspect real IDs/bounds before editing geometry, size, layer order or erasing. Keep new objects inside the actual viewport at a sensible size. Use pen.generate for complex editable artwork; use simple ink/text immediately when sufficient. Discover component tools and their live parameters for every other capability. Prior successful results already exist: preserve them and replan only unfinished or failed steps. Use image.generate when the user wants an inserted illustration. Keep navigation and dependent actions in order. For a long multi-step goal, save completed/remaining work and actual object IDs with agent.checkpoint; do not lose or repeat committed work after a correction. Delegate independent research, visuals, or quiz generation to separate agents with distinct goals and use agent.update for corrections. Call agent.say only for content the user should hear; it returns immediately so board work can continue. Use identical text for simultaneous writing/narration. Keep task bookkeeping internal; use speech for requested teaching or conversational content, including a verified outcome when requested. Verify actual results, never guess IDs or repeat successful operations. Do not manage voice sessions or obsolete lesson playback.  Use the supplied real function tools.\nRole: ${
+          task.role
+        }\n${classroomCommands
           .describe()
           .split("\n")
           .filter((line) => permitted(line.split(":")[0]))
@@ -221,7 +244,7 @@ export const registerBoardAgents = () => {
     if (amendments.length) {
       messages.push({ role: "user", content: amendments.join("\n") });
     }
-    if (endpoint) {
+    try {
       const result = await runResponsesAgent({
         endpoint,
         messages,
@@ -231,41 +254,85 @@ export const registerBoardAgents = () => {
         allowed: permitted,
         updates,
         dispatch,
-        requireActions: command ? false : undefined,
+        requireActions: command && results[0]?.ok ? false : undefined,
         verifyToolFailures,
         observeAfterTools,
       });
       return { ...result, results };
+    } catch (failure) {
+      if (
+        originalFailure &&
+        !signal.aborted &&
+        current() &&
+        !results.some(({ name, ok }) => ok && !isBoardObservation({ name }))
+      ) {
+        throw originalFailure;
+      }
+      throw failure;
     }
-    const action = parseJSON(
-      await chat(messages, signal, settings, { maxTokens: 4096 }),
-    ) as BoardAgentAction;
-    signal.throwIfAborted();
-    if (!current()) {
-      throw new DOMException("Task surface changed", "AbortError");
-    }
-    if (!action || typeof action !== "object") {
-      throw invalid();
-    }
-    const result = await runBoardCommands(action, messages, signal, current, {
-      validate: (command) => permitted(command.name),
-      settings,
-      verify: true,
-      verifyToolFailures,
-      observeAfterTools,
-      maxTokens: 4096,
-      maxRounds: 12,
-      updates,
-      dispatch,
-      context: () => ({ canvas: classroomCommands.read("canvas") }),
-    });
-    signal.throwIfAborted();
-    if (!current() || result.action !== "done" || !results.length) {
-      throw invalid();
-    }
-    return { canvas: classroomCommands.read("canvas"), results };
   };
   const registrations = [
+    classroomCommands.register(
+      "agent.checkpoint",
+      "Save the running task's internal working memory: completed steps, remaining steps and exact live object IDs. This does not speak or show a progress panel. Use before a long continuation or after recovering a failed step.",
+      (args) => {
+        const entry = Array.from(tasks.values()).find(
+          ({ task, request }) =>
+            task.state === "running" &&
+            args.signal instanceof AbortSignal &&
+            classroomCommands.isOwnedBy(args.signal, request.signal),
+        );
+        const completed = args.completed ?? [];
+        const remaining = args.remaining ?? [];
+        if (
+          !entry ||
+          ![completed, remaining].every(
+            (list) =>
+              Array.isArray(list) &&
+              list.length <= 40 &&
+              list.every(
+                (item) => typeof item === "string" && item.length <= 500,
+              ),
+          )
+        ) {
+          throw invalid();
+        }
+        const available =
+          (classroomCommands.read("canvas.ids") as string[] | undefined) || [];
+        const ids = commandObjectIds(
+          args.objectIds ?? [],
+          available.map((id) => ({ id })),
+          true,
+        );
+        entry.task.memory = {
+          completed: completed as string[],
+          remaining: remaining as string[],
+          objectIds: [...ids],
+        };
+        changed();
+        return entry.task.memory;
+      },
+      {
+        parameters: {
+          type: "object",
+          properties: {
+            completed: {
+              type: "array",
+              items: { type: "string" },
+              maxItems: 40,
+            },
+            remaining: {
+              type: "array",
+              items: { type: "string" },
+              maxItems: 40,
+            },
+            objectIds: { type: "array", items: { type: "string" } },
+          },
+          additionalProperties: false,
+        },
+        returns: "Task-scoped internal memory with verified current object IDs",
+      },
+    ),
     classroomCommands.register(
       "research.search",
       "Research args.prompt using the configured AI model and its actual provider web search. Returns verified answer/source links as task data; never automatically speaks or changes the board.",
@@ -350,13 +417,13 @@ export const registerBoardAgents = () => {
           },
           worker
             ? workerCommand
-            : (name) => !["agent.say", "agent.wait"].includes(name),
+            : (name) => !["agent.say", "agent.checkpoint"].includes(name),
         );
       },
     ),
     classroomCommands.register(
       "agent.say",
-      "Only a running child task may submit actual narration in args.text. Return immediately and continue board work; never narrate status or errors.",
+      "Only a running child task may submit actual requested narration in args.text. Return immediately and continue board work; do not add task-status or completion announcements.",
       (args) => {
         const entry = Array.from(tasks.values()).find(
           ({ task, request }) =>
@@ -470,7 +537,8 @@ export const registerBoardAgents = () => {
         }
         changed();
         const updates = () => tasks.get(task.id)?.updates.splice(0) || [];
-        void run(task, command, request.signal, updates)
+        const receipts: BoardTaskOutcome["receipts"] = [];
+        void run(task, command, request.signal, updates, receipts)
           .then(
             (result) => {
               if (!request.signal.aborted) {
@@ -496,6 +564,17 @@ export const registerBoardAgents = () => {
             }
             task.finishedAt = Date.now();
             changed();
+            if (task.state === "completed" && receipts.length) {
+              onOutcome?.(
+                {
+                  id: task.id,
+                  goal: task.prompt,
+                  receipts,
+                  narration: task.speech?.text,
+                },
+                parent,
+              );
+            }
           });
         return { ...task };
       },

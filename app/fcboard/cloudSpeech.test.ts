@@ -23,7 +23,7 @@ beforeEach(() => {
 
 it("uses cloud by default on Android and keeps the speech credential separate from Ark", async () => {
   expect(loadSettings().speech).toBe("cloud");
-  expect(loadSettings().imageModel).toBe("doubao-seedream-5-0-flash-260915");
+  expect(loadSettings().imageModel).toBe("doubao-seedream-5-5-261028");
   saveSettings(
     {
       ...defaults,

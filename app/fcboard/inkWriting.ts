@@ -2,21 +2,31 @@ import {
   DEFAULT_ELEMENT_PROPS,
   FONT_FAMILY,
   getSizeFromPoints,
+  getFontString,
 } from "@fcboard/common";
 import { convertToFcboardElements } from "@fcboard/fcboard";
 import { Fonts } from "@fcboard/fcboard/fonts/Fonts";
 import { getCommonBounds, newFreeDrawElement } from "@fcboard/element";
 import { pointFrom } from "@fcboard/math";
+import { pointsOnBezierCurves } from "points-on-curve";
 import { t } from "@fcboard/fcboard/i18n";
 import { whiteboardInkStyle } from "@fcboard/fcboard/whiteboardPen";
 import { createEraseRegion } from "@fcboard/fcboard/eraser/region";
 
+import { wrapText } from "@fcboard/element/textWrapping";
+
 import type { FactoryInkData } from "@fcboard/element/factoryInk";
 import type { GlobalPoint, LocalPoint } from "@fcboard/math";
+
+import type { FcboardElement, FontFamilyValues } from "@fcboard/element/types";
 
 import { inkLineHeight, supportsHandwriting } from "./handwriting";
 import { noWritingSpace, prepareLessonText } from "./lessonWriting";
 import { classroomCommands } from "./commands";
+import { currentSettings } from "./settings";
+import { validateShapes } from "./nativeShapes";
+import { compilePenDrawing } from "./penScene";
+import { transformBoardElement } from "./canvasTransform";
 
 import type { InkInput } from "./digitalInk";
 
@@ -75,6 +85,9 @@ export const inkCoordinates = (
       args.coordinateSpace !== "viewport")
   ) {
     throw new Error(t("fcboard.invalid_annotation_coordinates"));
+  }
+  if (strokes.length) {
+    validateInkInput(strokes);
   }
   if (args.coordinateSpace !== "viewport") {
     return strokes;
@@ -195,10 +208,84 @@ export const prepareInkWriting = async (
   args: Record<string, unknown>,
   context: () => Omit<LessonWritingContext, "source" | "bounds"> & {
     inkStyle?: ReturnType<typeof whiteboardInkStyle>;
+    fontFamily?: FontFamilyValues;
   },
-) => {
+): Promise<FcboardElement[]> => {
   const signal = args.signal instanceof AbortSignal ? args.signal : undefined;
   signal?.throwIfAborted();
+  if (args.shapes !== undefined) {
+    context();
+    const elements = convertToFcboardElements(validateShapes(args.shapes));
+    await Fonts.loadElementsFonts(elements);
+    signal?.throwIfAborted();
+    context();
+    return elements;
+  }
+  if (args.drawing !== undefined) {
+    const initial = context();
+    const drawing = compilePenDrawing(args.drawing, initial, args.bounds);
+    const prepared = await Promise.all(
+      drawing.batches.map(async (batch) => {
+        const base = Object.fromEntries(
+          Object.entries({
+            pen: args.pen,
+            color: args.color,
+            width: args.width,
+            opacity: args.opacity,
+            ...Object.fromEntries(
+              Object.entries(batch.args).filter(
+                ([, value]) => value !== undefined,
+              ),
+            ),
+            signal,
+          }).filter(([, value]) => value !== undefined),
+        );
+        const elements = await prepareInkWriting(base, () => {
+          context();
+          return initial;
+        });
+        return elements.map((element) => ({
+          ...element,
+          customData: {
+            ...element.customData,
+            fcDrawing: {
+              ...batch.identity,
+              ...(typeof args.drawingId === "string"
+                ? { id: args.drawingId }
+                : {}),
+            },
+          },
+        }));
+      }),
+    );
+    signal?.throwIfAborted();
+    context();
+    const elements = prepared.flat();
+    if (
+      elements.reduce(
+        (sum, item) =>
+          sum + (item.type === "freedraw" ? item.points.length : 1),
+        0,
+      ) > 100000
+    ) {
+      throw new Error(t("fcboard.invalid_annotation_coordinates"));
+    }
+    if (args.bounds !== undefined) {
+      return elements;
+    }
+    const [left, top, right, bottom] = getCommonBounds(elements);
+    const { frame } = drawing;
+    const ratio = Math.min(
+      1,
+      (frame.right - frame.left) / Math.max(1, right - left),
+      (frame.bottom - frame.top) / Math.max(1, bottom - top),
+    );
+    const dx = (frame.left + frame.right - (right - left) * ratio) / 2 - left;
+    const dy = (frame.top + frame.bottom - (bottom - top) * ratio) / 2 - top;
+    return elements.map((element) =>
+      transformBoardElement(element, { x: left, y: top }, ratio, dx, dy),
+    );
+  }
   if (
     args.text !== undefined &&
     (typeof args.text !== "string" || args.text.length > 10000)
@@ -206,10 +293,99 @@ export const prepareInkWriting = async (
     throw new Error(t("fcboard.text_is_empty_or_too_long"));
   }
   const text = typeof args.text === "string" ? args.text.trim() : "";
+  const labels = args.labels === undefined ? [] : args.labels;
+  if (
+    !Array.isArray(labels) ||
+    labels.length > 200 ||
+    labels.some(
+      (label) =>
+        !label ||
+        typeof label !== "object" ||
+        typeof label.text !== "string" ||
+        !label.text.trim() ||
+        label.text.length > 10000 ||
+        !inkPoint(label.position) ||
+        (label.maxWidth !== undefined &&
+          (typeof label.maxWidth !== "number" ||
+            !Number.isFinite(label.maxWidth) ||
+            label.maxWidth <= 0)) ||
+        (label.fontSize !== undefined &&
+          (typeof label.fontSize !== "number" ||
+            !Number.isFinite(label.fontSize) ||
+            label.fontSize < 8 ||
+            label.fontSize > 200)) ||
+        (label.presentation !== undefined &&
+          !["match", "handwritten", "text"].includes(label.presentation)),
+    ) ||
+    (args.closed !== undefined && typeof args.closed !== "boolean")
+  ) {
+    throw new Error(t("fcboard.invalid_style_parameters"));
+  }
+  const curves =
+    args.curves === undefined ||
+    (Array.isArray(args.curves) && !args.curves.length)
+      ? []
+      : inkPaths(args.curves);
+  if (
+    curves.some((curve) => curve.length < 4 || (curve.length - 1) % 3 !== 0)
+  ) {
+    throw new Error(t("fcboard.invalid_annotation_coordinates"));
+  }
   const points =
-    text && Array.isArray(args.strokes) && !args.strokes.length
+    (text || curves.length || labels.length) &&
+    (args.strokes === undefined ||
+      (Array.isArray(args.strokes) && !args.strokes.length))
       ? []
       : inkPaths(args.strokes);
+  // Validate every label and curve before loading fonts or touching the scene.
+  const initial = context();
+  let labelElements = convertToFcboardElements(
+    labels.map((label) => {
+      const presentation = label.presentation ?? currentSettings().answerStyle;
+      const [[position]] = inkCoordinates(
+        [[label.position]],
+        args,
+        initial.viewport,
+      );
+      return {
+        type: "text" as const,
+        x: position[0],
+        y: position[1],
+        text: label.text,
+        fontSize: label.fontSize ?? initial.fontSize,
+        fontFamily:
+          presentation === "text"
+            ? FONT_FAMILY.Helvetica
+            : presentation === "match"
+            ? initial.fontFamily ?? FONT_FAMILY.Excalifont
+            : FONT_FAMILY.Excalifont,
+        strokeColor: initial.inkStyle?.strokeColor ?? initial.color,
+        opacity: initial.inkStyle?.opacity ?? initial.opacity,
+        customData: { fcGenerated: true },
+      };
+    }),
+  );
+  if (labelElements.length) {
+    await Fonts.loadElementsFonts(labelElements);
+    labelElements = labelElements.flatMap((element, index) =>
+      element.type === "text" && labels[index].maxWidth
+        ? convertToFcboardElements(
+            [
+              {
+                ...element,
+                text: wrapText(
+                  element.text,
+                  getFontString(element),
+                  labels[index].maxWidth,
+                ),
+                originalText: element.text,
+              },
+            ],
+            { regenerateIds: false },
+          )
+        : [element],
+    );
+  }
   const bounds = args.bounds as ContentRect | undefined;
   if (text) {
     if (
@@ -237,7 +413,19 @@ export const prepareInkWriting = async (
     }
   }
   signal?.throwIfAborted();
-  const style = context();
+  const checked = context();
+  if (
+    args.coordinateSpace === "viewport" &&
+    Object.keys(initial.viewport).some(
+      (key) =>
+        initial.viewport[key as keyof ContentRect] !==
+        checked.viewport[key as keyof ContentRect],
+    )
+  ) {
+    throw new DOMException("Writing viewport changed", "AbortError");
+  }
+  // One command owns one style/coordinate snapshot even if another task changes the pen while fonts load.
+  const style = initial;
   const factoryInk: FactoryInkData = {
     version: 2,
     pen: "hard",
@@ -256,7 +444,39 @@ export const prepareInkWriting = async (
         }
       : {}),
   };
-  const raw = inkCoordinates(points, args, style.viewport).map((points) => {
+  const mappedCurves = inkCoordinates(curves, args, style.viewport);
+  // Bound subdivision work before invoking the adaptive sampler, using the same
+  // 100k budget as captured ink. A malformed off-canvas curve must not freeze the UI.
+  const length = mappedCurves.reduce(
+    (sum, curve) =>
+      sum +
+      curve
+        .slice(1)
+        .reduce(
+          (distance, [x, y], index) =>
+            distance +
+            Math.hypot(x - curve[index][0], y - curve[index][1]) * style.scale,
+          0,
+        ),
+    0,
+  );
+  if (
+    !Number.isFinite(style.scale) ||
+    style.scale <= 0 ||
+    !Number.isFinite(length) ||
+    length > 100000
+  ) {
+    throw new Error(t("fcboard.invalid_annotation_coordinates"));
+  }
+  const trajectories = [
+    ...inkCoordinates(points, args, style.viewport),
+    ...mappedCurves.map((curve) =>
+      pointsOnBezierCurves(curve, 1 / style.scale ** 2, 1 / style.scale),
+    ),
+  ];
+  validateInkInput(trajectories.length ? trajectories : [[[0, 0]]]);
+  const raw = trajectories.map((path) => {
+    const points = args.closed && path.length > 1 ? [...path, path[0]] : path;
     const [originX, originY] = points[0];
     const local = points.map(([x, y]) =>
       pointFrom<LocalPoint>(x - originX, y - originY),
@@ -286,7 +506,10 @@ export const prepareInkWriting = async (
   });
   const group = crypto.randomUUID();
   if (!text) {
-    return raw.map((element) => ({ ...element, groupIds: [group] }));
+    return [
+      ...raw.map((element) => ({ ...element, groupIds: [group] })),
+      ...labelElements,
+    ];
   }
   const viewport = {
     left: Math.max(style.viewport.left, bounds!.left),
@@ -316,8 +539,11 @@ export const prepareInkWriting = async (
     style.color,
     { fcGenerated: true },
   );
-  return [...raw, ...written].map((element) => ({
-    ...element,
-    groupIds: [group],
-  }));
+  return [
+    ...[...raw, ...written].map((element) => ({
+      ...element,
+      groupIds: [group],
+    })),
+    ...labelElements,
+  ];
 };

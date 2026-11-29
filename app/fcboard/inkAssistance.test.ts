@@ -459,7 +459,7 @@ it.each([
           true,
         );
       } else {
-        expect(handwritingText(result)).toEqual(["= 0.3"]);
+        expect(handwritingText(result)).toEqual(["0.3"]);
       }
       append();
       await act(async () => {
@@ -925,7 +925,7 @@ it("recomputes a longer sum when writing resumes after a provisional answer", as
   try {
     draw();
     await act(async () => vi.advanceTimersByTimeAsync(700));
-    expect(handwritingText(api.getSceneElements())).toEqual(["= 27"]);
+    expect(handwritingText(api.getSceneElements())).toEqual(["27"]);
     append(209);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(recognize.mock.calls[1][5]).toHaveLength(2);

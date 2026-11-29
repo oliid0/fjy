@@ -7,7 +7,8 @@ import {
   installVoice,
   say,
   startVoice,
-  toolOutput,
+  routeModelResponses,
+  toolResults,
   voiceEndpoint,
 } from "./voice";
 
@@ -167,85 +168,82 @@ test("AI style commands update selected text and the next insertion through orig
     page.getByRole("button", { name: "新建白板", exact: true }),
   ).toBeEnabled();
   let verified = false;
-  await page.route(voiceEndpoint, async (route) => {
-    const request = route.request().postDataJSON();
+  await routeModelResponses(page, voiceEndpoint, ({ request, system }) => {
     if (
-      String(request.messages[0].content).startsWith(
+      system.startsWith(
         "You are a continuously conversational whiteboard assistant",
       )
     ) {
-      await route.fulfill({
-        json: {
-          choices: [
-            {
-              message: {
-                content: JSON.stringify(
-                  toolOutput(request.messages)
-                    ? { action: "done" }
-                    : {
-                        action: "commands",
-                        commands: [
-                          {
-                            name: "agent.start",
-                            args: {
-                              prompt:
-                                "将选中文字设为40号红色居中，再写已统一样式",
-                            },
-                          },
-                        ],
-                      },
-                ),
+      return request.previous_response_id
+        ? { action: "done" }
+        : {
+            action: "commands",
+            commands: [
+              {
+                name: "agent.start",
+                args: {
+                  prompt: "将选中文字设为40号红色居中，再写已统一样式",
+                },
               },
-            },
-          ],
+            ],
+          };
+    }
+    if (system.includes("Continue the whiteboard conversation")) {
+      return { text: "" };
+    }
+    expect(system).toContain("independent whiteboard task agent");
+    const results = toolResults(request.input);
+    if (results.length === 1) {
+      expect(results[0]).toMatchObject({
+        ok: true,
+        result: {
+          elements: expect.arrayContaining([
+            expect.objectContaining({
+              text: "已统一样式",
+              fontSize: 20,
+              color: "#dc2626",
+            }),
+          ]),
         },
       });
-      return;
+      verified = true;
+      return { action: "done" };
     }
-    const output = toolOutput(request.messages);
-    if (output) {
-      const { results, state } = output;
+    if (results.length) {
       expect(results.map((result: { ok: boolean }) => result.ok)).toEqual([
         true,
         true,
+        true,
       ]);
-      expect(state.canvas.elements).toContainEqual(
-        expect.objectContaining({
-          text: "已统一样式",
-          fontSize: 20,
-          color: "#dc2626",
-        }),
-      );
-      verified = true;
-      await route.fulfill({
-        json: { choices: [{ message: { content: '{"action":"done"}' } }] },
-      });
-      return;
+      return { action: "commands", commands: [{ name: "canvas.inspect" }] };
     }
-    await route.fulfill({
-      json: {
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                action: "commands",
-                commands: [
-                  {
-                    name: "canvas.style",
-                    args: {
-                      fontSize: 40,
-                      color: "#dc2626",
-                      textAlign: "center",
-                    },
-                  },
-                  { name: "canvas.text", args: { text: "已统一样式" } },
-                ],
-              }),
-            },
+    return {
+      action: "commands",
+      commands: [
+        {
+          name: "canvas.style",
+          args: {
+            target: "selection",
+            fontSize: 40,
+            color: "#dc2626",
+            textAlign: "center",
           },
-        ],
-      },
-    });
+        },
+        {
+          name: "canvas.style",
+          args: {
+            target: "pen",
+            fontSize: 20,
+            color: "#dc2626",
+            textAlign: "center",
+          },
+        },
+        {
+          name: "canvas.text",
+          args: { text: "已统一样式", presentation: "text", sourceIds: [] },
+        },
+      ],
+    };
   });
   await page.keyboard.press("t");
   await page.mouse.click(200, 180);

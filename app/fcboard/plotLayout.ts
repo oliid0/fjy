@@ -4,7 +4,7 @@ import { pointFrom } from "@fcboard/math";
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
-import { findVisibleContentPosition } from "./placement";
+import { findVisibleContentPosition, NoVisibleSpaceError } from "./placement";
 
 import type { ContentRect } from "./placement";
 
@@ -16,6 +16,7 @@ export const fitPlot = (
   obstacles: ContentRect[],
   gap: number,
   source?: ContentRect,
+  allowShrink = true,
 ) => {
   // Text measurement rounds glyph metrics; retain a small rendering margin after scaling.
   viewport = {
@@ -32,7 +33,7 @@ export const fitPlot = (
     (viewport.right - viewport.left) / (right - left),
     (viewport.bottom - viewport.top) / (bottom - top),
   );
-  for (let attempt = 0; attempt < 16; attempt++) {
+  for (let attempt = 0; attempt < (allowShrink ? 16 : 1); attempt++) {
     const scale = initial * 0.85 ** attempt;
     const size = {
       width: (right - left) * scale,
@@ -100,5 +101,5 @@ export const fitPlot = (
       }),
     };
   }
-  throw new Error("No visible space for the function plot");
+  throw new NoVisibleSpaceError("No visible space for the function plot");
 };

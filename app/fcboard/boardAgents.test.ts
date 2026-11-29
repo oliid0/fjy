@@ -1,5 +1,7 @@
 import { waitFor } from "@testing-library/react";
 
+import { installResponsesModelFixture } from "./test/responsesModel";
+
 import * as ai from "./ai";
 import * as transport from "./aiTransport";
 import { registerBoardAgents } from "./boardAgents";
@@ -56,12 +58,14 @@ const setup = () => {
     },
   };
 };
+beforeEach(() => installResponsesModelFixture());
+
 beforeEach(() => {
   saveSettings(
     {
       ...defaults,
       apiKey: "configured",
-      endpoint: "https://example.com/v1/chat/completions",
+      endpoint: "https://example.com/v1/responses",
     },
     false,
   );
@@ -176,7 +180,7 @@ it("reports a provider failure as a failed task and rejects a textual success wi
     await waitFor(async () =>
       expect((await inspect(second.id)).state).toBe("failed"),
     );
-    expect(model).toHaveBeenCalledTimes(2);
+    expect(model).toHaveBeenCalledTimes(3);
     expect(host.api.getSceneElements()).toHaveLength(1);
   } finally {
     host.stop();
@@ -534,6 +538,9 @@ it.each(["failed", "cancelled"])(
   "rejects waiting when the original task is %s and removes its listener",
   async (state) => {
     const host = setup();
+    if (state === "failed") {
+      vi.spyOn(ai, "chat").mockResolvedValue('{"action":"done"}');
+    }
     let fail!: (reason: Error) => void;
     const prepare = classroomCommands.register(
       "resources.prepare",
@@ -794,7 +801,7 @@ it.each([
     saveSettings(
       {
         ...defaults,
-        endpoint: "https://example.com/v1/chat/completions",
+        endpoint: "https://example.com/v1/responses",
         apiKey: "configured",
       },
       false,
@@ -976,7 +983,7 @@ it("updates a cloud worker with the rendered page after its own navigation", asy
       ...defaults,
       speech: "cloud",
       apiKey: "configured",
-      endpoint: "https://example.com/v1/chat/completions",
+      endpoint: "https://example.com/v1/responses",
     },
     false,
   );

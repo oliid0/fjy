@@ -35,7 +35,7 @@ export type Settings = {
 export const ARK_VISION_MODEL = "doubao-seed-2-1-lite-260915";
 
 export const defaults: Settings = {
-  endpoint: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+  endpoint: "https://ark.cn-beijing.volces.com/api/v3/responses",
   model: "doubao-seed-2-1-lite-260915",
   ocrModel: "",
   textModel: "",
@@ -58,6 +58,16 @@ export const defaults: Settings = {
   answerStyle: "match",
 };
 
+const migrateResponseEndpoint = (value: string) =>
+  value
+    .trim()
+    .replace(/\/chat\/completions\/?(?=\?|$)/, "/responses")
+    .replace(/\/responses\/(?=\?|$)/, "/responses");
+
+/** Text and vision models use one Responses protocol, including custom gateways. */
+export const responsesEndpoint = (value: string) =>
+  migrateResponseEndpoint(validateEndpoint(value));
+
 export const loadSettings = (): Settings => {
   try {
     const saved = JSON.parse(localStorage.getItem("fcboard-settings") || "{}");
@@ -70,6 +80,11 @@ export const loadSettings = (): Settings => {
       ...defaults,
       speech: Capacitor.isNativePlatform() ? "cloud" : defaults.speech,
       ...preferences,
+      endpoint: migrateResponseEndpoint(
+        typeof preferences.endpoint === "string"
+          ? preferences.endpoint
+          : defaults.endpoint,
+      ),
       speechRoutingVersion: saved.speechRoutingVersion,
       model: saved.model?.trim() || defaults.model,
       imageModel:
@@ -100,6 +115,7 @@ export const saveSettings = (settings: Settings, rememberKey: boolean) => {
     "fcboard-settings",
     JSON.stringify({
       ...settings,
+      endpoint: migrateResponseEndpoint(settings.endpoint),
       speechRoutingVersion: 1,
       imageGenerationVersion: 1,
       apiKey: rememberKey ? settings.apiKey : "",

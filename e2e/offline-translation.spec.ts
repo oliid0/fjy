@@ -73,9 +73,13 @@ for (const example of [
         exact: true,
       }),
     ).toHaveCount(0);
-    // An explicit double tap on existing language writing opens its local card;
-    // ordinary selection without an API key intentionally does not auto-open.
-    await page.mouse.dblclick(240, 195);
+    // The current selection menu opens the chosen region's card explicitly.
+    await page
+      .getByRole("button", {
+        name: example.language === "en" ? "Learning card" : "学习卡",
+        exact: true,
+      })
+      .click();
     const started = Date.now();
     const translation = page
       .locator('[role="dialog"] p')

@@ -1,5 +1,7 @@
 import { t } from "@fcboard/fcboard/i18n";
 
+import { installResponsesModelFixture } from "./test/responsesModel";
+
 import * as ai from "./ai";
 import * as transport from "./aiTransport";
 import { classroomCommands } from "./commands";
@@ -9,12 +11,14 @@ import { runVoiceAgent } from "./voiceAgent";
 import { registerCanvasCommands } from "./canvasCommands";
 import { sceneAPI } from "./test/scene";
 
+beforeEach(() => installResponsesModelFixture());
+
 beforeEach(() =>
   saveSettings(
     {
       ...defaults,
       apiKey: "configured",
-      endpoint: "https://example.com/v1/chat/completions",
+      endpoint: "https://example.com/v1/responses",
     },
     false,
   ),
@@ -78,7 +82,7 @@ it("accepts a natural Ark Responses answer without forcing a fake board mutation
     {
       ...defaults,
       apiKey: "configured",
-      endpoint: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+      endpoint: "https://ark.cn-beijing.volces.com/api/v3/responses",
     },
     false,
   );
@@ -103,25 +107,9 @@ it("accepts a natural Ark Responses answer without forcing a fake board mutation
   ).toBe("自然回答");
 });
 
-it.each([
-  ["chat", "resources.generate"],
-  ["responses", "resources.generate"],
-  ["chat", "research.search"],
-  ["responses", "research.search"],
-])(
-  "keeps %s conversation available while %s runs or fails",
-  async (provider, commandName) => {
-    saveSettings(
-      {
-        ...defaults,
-        apiKey: "configured",
-        endpoint:
-          provider === "responses"
-            ? "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
-            : "https://example.com/v1/chat/completions",
-      },
-      false,
-    );
+it.each(["resources.generate", "research.search"])(
+  "continues natural conversation while %s runs, and preserves an unrecovered failure",
+  async (commandName) => {
     const agents = registerBoardAgents();
     let reject!: (error: Error) => void;
     const release = classroomCommands.register(
@@ -132,67 +120,63 @@ it.each([
           reject = fail;
         }),
     );
-    const command = {
-      name: commandName,
-      args: { prompt: "按当前目标生成实验" },
-    };
-    if (provider === "chat") {
-      vi.spyOn(ai, "chat")
-        .mockResolvedValueOnce(
-          JSON.stringify({ action: "commands", commands: [command] }),
-        )
-        .mockResolvedValueOnce(
-          JSON.stringify({ action: "text", text: "先解释当前概念" }),
-        )
-        .mockResolvedValueOnce(
-          JSON.stringify({ action: "text", text: "继续回答" }),
-        );
-    } else {
-      const response = (id: string, output: unknown[]) => ({
-        status: 200,
-        stream: false,
-        data: JSON.stringify({ id, status: "completed", output }),
-      });
-      const text = (value: string) => [
-        {
-          type: "function_call",
-          name: "voice_answer",
-          call_id: "answer",
-          arguments: JSON.stringify({ text: value }),
-        },
-      ];
-      vi.spyOn(transport, "postAI")
-        .mockResolvedValueOnce(
-          response("planned", [
-            {
-              type: "function_call",
-              name: "board_command",
-              call_id: "generate",
-              arguments: JSON.stringify(command),
-            },
-          ]),
-        )
-        .mockResolvedValueOnce(response("speaking", text("先解释当前概念")))
-        .mockResolvedValueOnce(response("continue", text("继续回答")));
-    }
+    const response = (id: string, output: unknown[]) => ({
+      status: 200,
+      stream: false,
+      data: JSON.stringify({ id, status: "completed", output }),
+    });
+    const message = (text: string) => ({
+      type: "message",
+      content: [{ type: "output_text", text }],
+    });
+    vi.spyOn(transport, "postAI").mockImplementation(
+      async (_url, _key, body) => {
+        if (body.previous_response_id === "planned") {
+          return response("speaking", [message("先解释当前概念")]);
+        }
+        const input = JSON.stringify(body.input);
+        if (
+          input.includes(
+            "Continue the original goal from the failed operation",
+          ) ||
+          body.previous_response_id === "repair"
+        ) {
+          return response("repair", []);
+        }
+        if (input.includes("继续解释")) {
+          return response("continue", [message("继续回答")]);
+        }
+        return response("planned", [
+          {
+            type: "function_call",
+            name: "board_command",
+            call_id: "generate",
+            arguments: JSON.stringify({
+              name: commandName,
+              args: { prompt: "按当前目标生成实验" },
+            }),
+          },
+        ]);
+      },
+    );
+    const tasks = () =>
+      classroomCommands.read("agents") as { state: string; error?: string }[];
     try {
       expect(
         await runVoiceAgent("请结合板书演示", [], new AbortController().signal),
-      ).toBeUndefined();
-      expect(
-        (classroomCommands.read("agents") as { state: string }[])[0].state,
-      ).toBe("running");
-      expect(reject).toBeDefined();
-      reject(new Error("generation unavailable"));
-      await vi.waitFor(() =>
-        expect(
-          (classroomCommands.read("agents") as { state: string }[])[0].state,
-        ).toBe("failed"),
-      );
+      ).toBe("先解释当前概念");
+      expect(tasks()[0].state).toBe("running");
       expect(
         await runVoiceAgent("继续解释", [], new AbortController().signal),
       ).toBe("继续回答");
-      expect(classroomCommands.has("lesson.ask")).toBe(false);
+      expect(tasks()[0].state).toBe("running");
+      reject(new Error("generation unavailable"));
+      await vi.waitFor(() =>
+        expect(tasks()[0]).toMatchObject({
+          state: "failed",
+          error: "generation unavailable",
+        }),
+      );
     } finally {
       release();
       agents();
@@ -210,7 +194,7 @@ it.each(["chat", "responses"])(
         endpoint:
           provider === "responses"
             ? defaults.endpoint
-            : "https://example.com/v1/chat/completions",
+            : "https://example.com/v1/responses",
       },
       false,
     );
@@ -373,7 +357,7 @@ it.each(["chat", "responses"])(
         endpoint:
           provider === "responses"
             ? defaults.endpoint
-            : "https://example.com/v1/chat/completions",
+            : "https://example.com/v1/responses",
         apiKey: "configured",
         speech: "cloud",
       },
@@ -461,7 +445,7 @@ it("refreshes a same-page drawing once and keeps the new image for read-only too
   saveSettings(
     {
       ...defaults,
-      endpoint: "https://example.com/v1/chat/completions",
+      endpoint: "https://example.com/v1/responses",
       speech: "cloud",
       apiKey: "configured",
     },
@@ -520,7 +504,7 @@ it.each(["chat", "responses"])(
         endpoint:
           provider === "responses"
             ? defaults.endpoint
-            : "https://example.com/v1/chat/completions",
+            : "https://example.com/v1/responses",
       },
       false,
     );
@@ -682,7 +666,7 @@ it("writes a cloud voice title as editable handwriting directly without a model 
   try {
     expect(
       await runVoiceAgent("手写标题 Energy", [], new AbortController().signal),
-    ).toBe(t("fcboard.assistant_completed"));
+    ).toBeUndefined();
     expect(api.getSceneElements().length).toBeGreaterThan(0);
     expect(
       api

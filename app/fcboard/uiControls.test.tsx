@@ -570,3 +570,79 @@ it("cancels a drag before the next movement and rolls back instead of committing
     stop();
   }
 });
+
+it("finds repeated controls in their real window and verifies the resulting state", async () => {
+  const Windows = () => {
+    const [expanded, setExpanded] = useState(false);
+    return (
+      <div className="fcboard" data-testid="editor-root">
+        <section className="fc-resource-window" aria-label="Geometry lesson">
+          <div role="toolbar" aria-label="Viewer controls">
+            <button>Next</button>
+          </div>
+        </section>
+        <section
+          className="fc-resource-window"
+          aria-label="Algebra workbook"
+          aria-busy={!expanded}
+        >
+          <div role="toolbar" aria-label="Viewer controls">
+            <button aria-expanded={expanded} onClick={() => setExpanded(true)}>
+              Next
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  };
+  const host = setup(<Windows />);
+  try {
+    const state = await host.inspect();
+    const filtered = (await classroomCommands.execute({
+      name: "ui.inspect",
+      args: { query: "Algebra Next" },
+    })) as UIControlState;
+    expect(filtered.version).toBe(state.version);
+    expect(filtered.total).toBe(1);
+    const [control] = filtered.controls;
+    expect(control.label).toBe("Next");
+    expect(control).toMatchObject({
+      expanded: false,
+      containers: [
+        { label: "Viewer controls" },
+        { label: "Algebra workbook", busy: true },
+      ],
+    });
+    let returned!: UIControlState;
+    await act(async () => {
+      returned = (await classroomCommands.execute({
+        name: "ui.interact",
+        args: {
+          action: "click",
+          control: control.id,
+          version: filtered.version,
+        },
+      })) as UIControlState;
+    });
+    expect(returned.version).not.toBe(filtered.version);
+    expect(returned.controls.find(({ id }) => id === control.id)).toMatchObject(
+      {
+        expanded: true,
+        containers: [
+          { label: "Viewer controls" },
+          { label: "Algebra workbook" },
+        ],
+      },
+    );
+    expect(
+      returned.controls.find(({ id }) => id === control.id)?.containers?.at(-1)
+        ?.busy,
+    ).toBeUndefined();
+    expect(
+      returned.controls.find(({ id }) => id !== control.id)?.expanded,
+    ).toBeUndefined();
+  } finally {
+    host.stop();
+    host.unmount();
+  }
+});

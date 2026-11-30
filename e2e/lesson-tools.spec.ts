@@ -23,6 +23,9 @@ for (const width of [1440, 3080, 390]) {
     let workerCalls = 0;
     let child = "";
     let objectId = "";
+    let explanationId = "";
+    const explanation =
+      "小车失去推力后，合外力为零，由于惯性以每秒一米的速度继续做匀速直线运动。";
     let failed = false;
     let resourceCalls = 0;
     await routeModelResponses(
@@ -231,8 +234,6 @@ for (const width of [1440, 3080, 390]) {
                 "速度：1 m/s",
                 "位置：1 m",
               ]);
-              const explanation =
-                "小车失去推力后，合外力为零，由于惯性以每秒一米的速度继续做匀速直线运动。";
               result = {
                 action: "commands",
                 commands: [
@@ -249,6 +250,7 @@ for (const width of [1440, 3080, 390]) {
               };
             } else {
               expect(workerCalls).toBe(7);
+              explanationId = results[0].result.ids[0];
               result = { action: "done" };
             }
           }
@@ -293,10 +295,21 @@ for (const width of [1440, 3080, 390]) {
     );
     await expect
       .poll(() =>
-        page.evaluate(() =>
-          JSON.parse(localStorage.getItem("fcboard") || "[]").some(
-            (item: { text?: string }) => item.text?.includes("由于惯性"),
-          ),
+        page.evaluate(
+          ({ id, explanation }) =>
+            JSON.parse(localStorage.getItem("fcboard") || "[]").some(
+              (item: {
+                id: string;
+                type: string;
+                isDeleted?: boolean;
+                originalText?: string;
+              }) =>
+                item.id === id &&
+                item.type === "text" &&
+                !item.isDeleted &&
+                item.originalText === explanation,
+            ),
+          { id: explanationId, explanation },
         ),
       )
       .toBe(true);

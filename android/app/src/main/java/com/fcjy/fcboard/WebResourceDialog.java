@@ -1,7 +1,6 @@
 package com.fcjy.fcboard;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Handler;
@@ -34,7 +33,7 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 
 /** HMinWebWindow's in-app browsing flow, with the same controls available to the board agent. */
-final class WebResourceDialog extends Dialog {
+final class WebResourceDialog extends VisualDialog {
     WebView web;
     final TextView moveHandle;
     final ImageButton resizeHandle;
@@ -112,7 +111,6 @@ final class WebResourceDialog extends Dialog {
         controlRuntime = readRuntime(activity);
         setCanceledOnTouchOutside(false);
         setOwnerActivity(activity);
-        if (activity instanceof MainActivity) ((MainActivity) activity).visualControl.track(this);
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);

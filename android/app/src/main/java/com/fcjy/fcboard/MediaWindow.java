@@ -1,7 +1,6 @@
 package com.fcjy.fcboard;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -41,7 +40,7 @@ final class MediaWindow {
     private static final float[] SPEEDS = {.25f, .5f, .75f, 1, 1.25f, 1.5f, 2, 2.5f, 3};
 
     private final Activity activity;
-    private final Dialog dialog;
+    private final VisualDialog dialog;
     private final FrameLayout root;
     private final PlayerView video;
     private final LinearLayout header;
@@ -100,8 +99,7 @@ final class MediaWindow {
         levels = new String[]{label("off", "Off"), label("low", "Low"),
             label("medium", "Medium"), label("high", "High")};
 
-        dialog = new Dialog(activity);
-        if (activity instanceof MainActivity) ((MainActivity) activity).visualControl.track(dialog);
+        dialog = new VisualDialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(false);
         root = new FrameLayout(activity);

@@ -1,7 +1,6 @@
 package com.fcjy.fcboard;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -34,7 +33,7 @@ import java.util.List;
 import java.util.Locale;
 
 /** Android TV Input Framework passthrough sources. */
-final class SignalResourceDialog extends Dialog {
+final class SignalResourceDialog extends VisualDialog {
     private static final java.util.regex.Pattern OPS_LABEL = java.util.regex.Pattern.compile("\\b(?:OPS|Windows)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
     private final Context text;
     private final TvInputManager manager;
@@ -169,7 +168,6 @@ final class SignalResourceDialog extends Dialog {
         text = localized(activity, language);
         manager = (TvInputManager) activity.getSystemService(Context.TV_INPUT_SERVICE);
         setOwnerActivity(activity);
-        if (activity instanceof MainActivity) ((MainActivity) activity).visualControl.track(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setCanceledOnTouchOutside(false);
 

@@ -2,7 +2,6 @@ package com.fcjy.fcboard;
 
 import static org.junit.Assert.*;
 
-import android.app.Dialog;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.Window;
@@ -69,7 +68,7 @@ public class AppVisualControlTest {
             CountDownLatch focused = new CountDownLatch(1);
             AtomicReference<FrameLayout> target = new AtomicReference<>();
             scenario.onActivity(activity -> {
-                Dialog dialog = new Dialog(activity);
+                VisualDialog dialog = new VisualDialog(activity);
                 dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
                 FrameLayout panel = new FrameLayout(activity);
                 target.set(panel);
@@ -86,7 +85,6 @@ public class AppVisualControlTest {
                     if (hasFocus) focused.countDown();
                 });
                 dialog.setContentView(panel);
-                activity.visualControl.track(dialog);
                 dialog.show();
                 dialog.getWindow().setLayout(360, 260);
             });

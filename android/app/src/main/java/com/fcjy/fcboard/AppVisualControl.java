@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowManager;
-import androidx.appcompat.view.WindowCallbackWrapper;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import java.lang.ref.WeakReference;
@@ -41,17 +40,9 @@ final class AppVisualControl {
 
     AppVisualControl(MainActivity activity) { this.activity = activity; }
 
-    void track(Dialog dialog) {
-        Window window = dialog.getWindow();
-        if (window == null) return;
+    void track(VisualDialog dialog) {
         dialogs.removeIf(entry -> entry.get() == null);
         dialogs.add(new WeakReference<>(dialog));
-        window.setCallback(new WindowCallbackWrapper(window.getCallback()) {
-            @Override public boolean dispatchTouchEvent(MotionEvent event) {
-                physicalTouch(window, event);
-                return super.dispatchTouchEvent(event);
-            }
-        });
     }
 
     private Surface surface() {

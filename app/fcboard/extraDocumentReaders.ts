@@ -1,26 +1,54 @@
+import {
+  EPUB_LOCATION_LENGTH,
+  epubMatches,
+  epubTextNodes,
+} from "./EpubReadingTools";
 import { documentBlob, documentMarkup } from "./documentReader";
 import { isNativeDocumentInput, nativeDocumentUrl } from "./documentInput";
 
 import type { DocumentInput } from "./documentInput";
-import type { DocumentOutline, DocumentReader } from "./documentReader";
+import type {
+  DocumentOutline,
+  DocumentReader,
+  EpubHit,
+  EpubLocations,
+} from "./documentReader";
 
-const localContent = (markup: string) => {
+const localContent = (
+  markup: string,
+  destination: (href: string) => { index: number; anchor: string } | undefined,
+) => {
   const doc = new DOMParser().parseFromString(markup, "text/html");
   doc
     .querySelectorAll(
-      "base, link, meta, script, iframe, video, audio, object, embed, form",
+      "base, meta, script, iframe, video, audio, object, embed, form",
     )
     .forEach((item) => item.remove());
   for (const item of doc.querySelectorAll("*")) {
+    const stylesheet =
+      item.localName === "link" &&
+      item.getAttribute("rel") === "stylesheet" &&
+      /^data:text\/css[;,]/i.test(item.getAttribute("href") || "");
+    if (item.localName === "link" && !stylesheet) {
+      item.remove();
+      continue;
+    }
+    const href = item.localName === "a" && item.getAttribute("href");
+    const target = href ? destination(href) : undefined;
     for (const attribute of Array.from(item.attributes)) {
       if (
         /^on/i.test(attribute.name) ||
-        attribute.name === "href" ||
+        (attribute.name === "href" && !stylesheet) ||
         attribute.name === "srcset" ||
         (attribute.name === "src" && !attribute.value.startsWith("data:"))
       ) {
         item.removeAttribute(attribute.name);
       }
+    }
+    if (target) {
+      item.setAttribute("href", "#");
+      item.setAttribute("data-fc-epub-index", String(target.index));
+      item.setAttribute("data-fc-epub-anchor", target.anchor);
     }
   }
   return doc;
@@ -35,25 +63,46 @@ export const readEpub = async (
   });
   try {
     await book.ready;
-    const navigation = await book.loaded.navigation;
-    const outline: DocumentOutline[] = [];
-    type Toc = typeof navigation.toc;
-    const walk = (items: Toc, depth: number) => {
-      for (const item of items) {
-        const section = book.section(item.href.split("#")[0]);
-        if (section) {
-          outline.push({
-            title: item.label.trim(),
+    const [navigation, metadata, cover] = await Promise.all([
+      book.loaded.navigation,
+      book.loaded.metadata,
+      book.coverUrl().catch(() => undefined),
+    ]);
+    const metadataFields = metadata as unknown as Record<
+      string,
+      string | undefined
+    >;
+    const names = new Map<number, string>();
+    const bookOrigin = "https://book.local/";
+    const destination = (href: string, base = bookOrigin) => {
+      try {
+        const url = new URL(href, base);
+        if (`${url.origin}/` !== bookOrigin) {
+          return;
+        }
+        const section = book.section(url.pathname.slice(1));
+        if (section?.linear) {
+          return {
             index: section.index,
-            depth,
-          });
+            anchor: decodeURIComponent(url.hash.slice(1)),
+          };
         }
-        if (item.subitems) {
-          walk(item.subitems, depth + 1);
-        }
-      }
+      } catch {}
     };
-    walk(navigation.toc, 0);
+    type Toc = typeof navigation.toc;
+    const walk = (items: Toc): DocumentOutline[] =>
+      items.flatMap((item) => {
+        const target = destination(item.href);
+        const title = item.label.trim();
+        if (target && !names.has(target.index)) {
+          names.set(target.index, title);
+        }
+        const children = walk(item.subitems || []);
+        return target || children.length
+          ? [{ title, ...target, children }]
+          : [];
+      });
+    const outline = walk(navigation.toc);
     const pages: DocumentReader["pages"] = [];
     book.spine.each((section: ReturnType<typeof book.section>) => {
       if (!section.linear) {
@@ -61,35 +110,127 @@ export const readEpub = async (
       }
       pages.push({
         index: section.index,
-        name:
-          outline.find((entry) => entry.index === section.index)?.title ||
-          String(pages.length + 1),
+        name: names.get(section.index) || String(pages.length + 1),
       });
     });
+    const pending = new Map<number, Promise<Document>>();
+    const chapterLengths = new Map<number, number>();
+    const lifetime = new AbortController();
+    const chapter = (index: number) => {
+      const loading = pending.get(index);
+      if (loading) {
+        return loading;
+      }
+      const section = book.section(index);
+      const next = Promise.resolve(section.render(book.load.bind(book)))
+        .then((markup) =>
+          localContent(markup, (href) =>
+            destination(href, new URL(section.href, bookOrigin).href),
+          ),
+        )
+        .then((doc) => {
+          let length = 0;
+          for (const node of epubTextNodes(doc)) {
+            length += node.length;
+          }
+          chapterLengths.set(index, length);
+          return doc;
+        })
+        .finally(() => {
+          pending.delete(index);
+          section.unload();
+        });
+      pending.set(index, next);
+      return next;
+    };
+    let bookLocations: Promise<EpubLocations> | undefined;
+    const locations = () =>
+      (bookLocations ??= (async () => {
+        let total = 0;
+        const chapters: EpubLocations["chapters"] = [];
+        for (const { index } of pages) {
+          lifetime.signal.throwIfAborted();
+          if (!chapterLengths.has(index)) {
+            await chapter(index);
+          }
+          const count = Math.max(
+            1,
+            Math.ceil(chapterLengths.get(index)! / EPUB_LOCATION_LENGTH),
+          );
+          chapters.push({ index, first: total, count });
+          total += count;
+        }
+        lifetime.signal.throwIfAborted();
+        return { total, chapters };
+      })());
     return {
       pages,
       showThumbnails: false,
       outline: async () => outline,
+      epub: {
+        title: metadata.title?.trim() || source.name,
+        author: /^(unknown|n\/a|na|none|anonymous)$/i.test(
+          metadata.creator?.trim(),
+        )
+          ? ""
+          : metadata.creator?.trim() || "",
+        description: metadata.description,
+        cover: cover || undefined,
+        series: metadataFields.series?.trim(),
+        seriesIndex: metadataFields.seriesIndex?.trim(),
+        locations,
+        async *search(query, signal) {
+          let left = 200;
+          for (const { index } of pages) {
+            signal.throwIfAborted();
+            const doc = await chapter(index);
+            signal.throwIfAborted();
+            const hits: EpubHit[] = [];
+            for (const { offset, length, text, position } of epubMatches(
+              doc,
+              query,
+            )) {
+              hits.push({
+                index,
+                query,
+                occurrence: hits.length,
+                position,
+                excerpt: text.slice(
+                  Math.max(0, offset - 48),
+                  offset + length + 48,
+                ),
+              });
+              if (--left === 0) {
+                break;
+              }
+            }
+            if (hits.length) {
+              yield hits;
+            }
+            if (!left) {
+              return;
+            }
+          }
+        },
+      },
       render: async (index, _width, signal) => {
         signal?.throwIfAborted();
-        const section = book.section(index);
-        try {
-          const page = localContent(await section.render(book.load.bind(book)));
-          signal?.throwIfAborted();
-          const styles = Array.from(
-            page.querySelectorAll("style"),
-            (style) => style.outerHTML,
-          ).join("");
-          return {
-            ratio: 0,
-            html: documentMarkup(page.body.innerHTML, styles),
-            text: page.body.textContent || "",
-          };
-        } finally {
-          section.unload();
-        }
+        const page = await chapter(index);
+        signal?.throwIfAborted();
+        const styles = Array.from(
+          page.querySelectorAll("style, link[rel='stylesheet']"),
+          (style) => style.outerHTML,
+        ).join("");
+        return {
+          ratio: 0,
+          html: documentMarkup(page.body.innerHTML, styles),
+          text: page.body.textContent || "",
+        };
       },
-      close: () => book.destroy(),
+      close: () => {
+        lifetime.abort();
+        book.destroy();
+      },
     };
   } catch (error) {
     book.destroy();
@@ -177,15 +318,13 @@ export const readParquet = async (
 export const readMarkdown = async (
   source: DocumentInput,
 ): Promise<DocumentReader> => {
-  const { default: MarkdownIt } = await import("markdown-it");
   const text = await (await documentBlob(source)).text();
-  const page = localContent(new MarkdownIt({ html: false }).render(text));
   return {
     pages: [{ index: 0, name: source.name }],
     showThumbnails: false,
     render: async () => ({
       ratio: 0,
-      html: documentMarkup(page.body.innerHTML),
+      markdown: text,
       text,
     }),
     close() {},

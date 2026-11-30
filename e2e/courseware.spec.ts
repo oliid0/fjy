@@ -110,6 +110,58 @@ for (const name of [
       await expect(
         document.locator(".fc-office-sheet-nav [role=tab]").first(),
       ).toBeVisible();
+      const grid = document.frameLocator(".fc-sheet-office iframe");
+      const worksheetTab = document
+        .locator(".fc-office-sheet-nav [role=tab]")
+        .first();
+      const cell = document.getByRole("textbox", { name: "单元格地址" });
+      const formula = document.getByRole("textbox", {
+        name: "单元格内容或公式",
+      });
+      await expect(cell).toBeEnabled();
+      const canvas = grid.locator(".x-spreadsheet canvas");
+      const ribbon = grid.locator(".x-spreadsheet-toolbar");
+      expect((await worksheetTab.boundingBox())!.y).toBeLessThan(
+        (await canvas.boundingBox())!.y,
+      );
+      expect((await ribbon.boundingBox())!.y).toBeGreaterThan(
+        (await canvas.boundingBox())!.y,
+      );
+      const address = async (value: string) => {
+        await cell.fill(value);
+        await cell.press("Enter");
+        await expect(cell).toHaveValue(value);
+      };
+      await address("B2");
+      await formula.fill("=1+1");
+      await formula.press("Enter");
+      await address("A1");
+      await address("B2");
+      await expect(formula).toHaveValue("=1+1");
+
+      const tabs = document.locator(".fc-office-sheet-nav [role=tab]");
+      await tabs.nth(1).click();
+      await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+      await tabs.first().click();
+      await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+      await expect(cell).toBeEnabled();
+      await address("B2");
+      await expect(formula).toHaveValue("=1+1");
+
+      const menuTrigger = ribbon
+        .locator(".x-spreadsheet-dropdown-header")
+        .first();
+      await menuTrigger.click();
+      const menu = ribbon
+        .locator(".x-spreadsheet-dropdown-content:visible")
+        .first();
+      await expect(menu).toBeVisible();
+      const menuBox = (await menu.boundingBox())!;
+      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(
+        (await menuTrigger.boundingBox())!.y,
+      );
+      await menuTrigger.click();
+      await expect(menu).toBeHidden();
     }
     await expect(board).toBeVisible();
     await expect(
@@ -121,6 +173,47 @@ for (const name of [
     await expect(board).toBeVisible();
   });
 }
+
+test("edits Markdown in the document window and restores the draft", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const source = {
+    name: "lesson.markdown",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Editable lesson\n", "utf8"),
+  };
+  const open = async () => {
+    const choose = page.waitForEvent("filechooser");
+    await selectMenu(page, "打开");
+    await (await choose).setFiles(source);
+    const window = page.locator(".fc-document-window-view");
+    await expect(
+      window.getByRole("button", { name: "关闭课件" }),
+    ).toBeEnabled();
+    return window.frameLocator("iframe[title='lesson.markdown']");
+  };
+  const editor = await open();
+  const heading = editor
+    .getByRole("heading", { name: "Editable lesson" })
+    .last();
+  await expect(heading).toBeVisible();
+  await heading.click();
+  const content = editor.locator(".vditor-wysiwyg [contenteditable='true']");
+  await content.press("End");
+  await content.press("Enter");
+  await content.pressSequentially("Draft persists");
+  await expect(content).toContainText("Draft persists");
+  await page
+    .locator(".fc-document-window-view")
+    .getByRole("button", { name: "关闭课件" })
+    .click();
+  await expect(page.locator(".fc-document-window-view")).toHaveCount(0);
+  const reopened = await open();
+  await expect(
+    reopened.locator(".vditor-wysiwyg [contenteditable='true']"),
+  ).toContainText("Draft persists");
+});
 
 test("transparent PPT ink survives closing, can be erased, and undo restores it", async ({
   page,

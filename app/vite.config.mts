@@ -1,7 +1,8 @@
 import path from "path";
-import { copyFile, rm } from "node:fs/promises";
+import { cp, copyFile, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, normalizePath } from "vite";
 import react from "@vitejs/plugin-react";
 import svgrPlugin from "vite-plugin-svgr";
 import { ViteEjsPlugin } from "vite-plugin-ejs";
@@ -15,8 +16,11 @@ import { assertClientRuntimeBoundary } from "../config/clientRuntimeBoundary";
 import { assertNativeInferenceBoundary } from "../config/nativeInferenceBoundary";
 
 import { woff2BrowserPlugin } from "../scripts/woff2/woff2-vite-plugins";
+const require = createRequire(import.meta.url);
+
 export default defineConfig(({ mode, command }) => {
   const nativeInference = process.env.VITE_NATIVE_INFERENCE === "true";
+  const markdownAssets = path.dirname(require.resolve("vditor"));
   // To load .env variables
   const envDir = path.resolve(__dirname, "../config");
   const envVars = loadEnv(mode, envDir);
@@ -27,6 +31,14 @@ export default defineConfig(({ mode, command }) => {
       global: "globalThis",
       "import.meta.env.VITE_NATIVE_INFERENCE": JSON.stringify(
         nativeInference ? "true" : "false",
+      ),
+      "import.meta.env.VITE_MARKDOWN_ASSET_ROOT": JSON.stringify(
+        command === "serve"
+          ? `/@fs/${normalizePath(path.dirname(markdownAssets)).replace(
+              /^\//,
+              "",
+            )}`
+          : "",
       ),
     },
     server: {
@@ -156,6 +168,16 @@ export default defineConfig(({ mode, command }) => {
         name: "fcboard-client-runtime-boundary",
         apply: "build",
         async writeBundle(options) {
+          if (options.dir) {
+            const target = path.join(options.dir, "vditor/dist");
+            await Promise.all(
+              ["css", "images", "js", "index.css", "index.min.js"].map((name) =>
+                cp(path.join(markdownAssets, name), path.join(target, name), {
+                  recursive: true,
+                }),
+              ),
+            );
+          }
           if (nativeInference && options.dir) {
             // Retire the old APK precache on upgrades at its registered URL.
             await copyFile(
@@ -230,8 +252,22 @@ export default defineConfig(({ mode, command }) => {
             // via a static import from the main bundle, defeating lazy
             // loading. So we exclude it by name instead.
             "**/CodeMirrorEditor-*.js",
+            "**/vditor/**",
           ],
           runtimeCaching: [
+            {
+              urlPattern: ({ url }) =>
+                url.origin === self.location.origin &&
+                url.pathname.includes("/vditor/dist/"),
+              handler: "StaleWhileRevalidate",
+              options: {
+                cacheName: "fcboard-markdown-editor",
+                expiration: {
+                  maxEntries: 120,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+              },
+            },
             {
               urlPattern: ({ url }) =>
                 url.origin === self.location.origin &&

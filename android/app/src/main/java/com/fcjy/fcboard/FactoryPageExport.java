@@ -16,7 +16,14 @@ final class FactoryPageExport {
         PDF("pdf", "application/pdf"),
         DOCUMENT_PDF("pdf", "application/pdf"),
         WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-        SHEET("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        WORD_TEMPLATE("dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
+        SHEET("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+        MACRO_SHEET("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12"),
+        BINARY_SHEET("xls", "application/vnd.ms-excel"),
+        OPEN_SHEET("ods", "application/vnd.oasis.opendocument.spreadsheet"),
+        CSV("csv", "text/csv"),
+        MD("md", "text/markdown"),
+        MARKDOWN("markdown", "text/markdown");
 
         final String extension, mime;
 
@@ -34,6 +41,8 @@ final class FactoryPageExport {
         }
 
         boolean rasterPages() { return this == IMAGE || this == PDF; }
+
+        boolean markdown() { return this == MD || this == MARKDOWN; }
     }
 
     static final class Page {

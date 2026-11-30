@@ -32,6 +32,7 @@ import {
   loadInk,
 } from "./documents";
 import * as documentReader from "./documentReader";
+import * as documentWindows from "./documentWindows";
 import * as documentTools from "./documents";
 import * as ocr from "./ocr";
 import * as ai from "./ai";
@@ -85,6 +86,7 @@ const setup = async (
   mode?: AppState["currentItemInkAssist"],
   preferences: Partial<AppState> = {},
   pageCount = 1,
+  document?: { name: string; reader: Partial<documentReader.DocumentReader> },
 ) => {
   vi.stubGlobal(
     "ResizeObserver",
@@ -143,9 +145,10 @@ const setup = async (
         image: new Blob(["image"]),
       }),
       close() {},
+      ...document?.reader,
     }),
   );
-  const file = new File(["image"], "slide.pptx");
+  const file = new File(["image"], document?.name ?? "slide.pptx");
   const view = render(<FilePreview api={api} file={file} onClose={() => {}} />);
   await waitFor(() =>
     expect(
@@ -3353,4 +3356,153 @@ it("uses the same precise text and atomic drawing primitives on the active docum
     stop();
     view.unmount();
   }
+});
+
+it("uses the PDF outline hierarchy and steps across actual text occurrences", async () => {
+  const box = { left: 16, top: 20, width: 8, height: 4 };
+  const search = vi
+    .fn()
+    .mockResolvedValue([[box, { ...box, left: 24 }], [box]]);
+  let layerVisible = true;
+  const setLayer = vi.fn(async (_id: string, visible: boolean) => {
+    layerVisible = visible;
+  });
+  const renderPage = vi.fn(async () => ({
+    ratio: 1000 / 600,
+    text: "",
+    image: new Blob(["image"]),
+  }));
+  const view = await setup(undefined, {}, 5, {
+    name: "book.pdf",
+    reader: {
+      showThumbnails: true,
+      outline: async () => [
+        {
+          title: "Chapter",
+          children: [{ title: "First lesson", index: 2, children: [] }],
+        },
+      ],
+      find: search,
+      render: renderPage,
+      layers: async () => [
+        { id: "answer", title: "Key", visible: layerVisible },
+      ],
+      setLayer,
+    },
+  });
+  const scope = within(
+    screen.getByRole("complementary", {
+      name: t("fcboard.document_navigation"),
+    }),
+  );
+  expect(
+    view.container.querySelectorAll(".fc-document-thumbnail"),
+  ).toHaveLength(3);
+  fireEvent.click(
+    scope.getByRole("button", { name: t("fcboard.document_outline") }),
+  );
+  const heading = await scope.findByText("Chapter");
+  fireEvent.click(heading.closest("summary")!);
+  fireEvent.click(scope.getByRole("button", { name: "First lesson" }));
+  await waitFor(() =>
+    expect(scope.getByRole("button", { name: "First lesson" })).toHaveAttribute(
+      "aria-current",
+      "location",
+    ),
+  );
+  fireEvent.click(scope.getByRole("button", { name: t("labels.layers") }));
+  const layer = await scope.findByRole("checkbox", { name: "Key" });
+  expect(layer).toBeChecked();
+  renderPage.mockClear();
+  fireEvent.click(layer);
+  await waitFor(() => expect(layer).not.toBeChecked());
+  expect(setLayer).toHaveBeenCalledWith("answer", false);
+  expect(renderPage).toHaveBeenCalledWith(
+    2,
+    undefined,
+    expect.any(AbortSignal),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: t("fcboard.search") }));
+  fireEvent.change(screen.getByRole("textbox", { name: t("fcboard.search") }), {
+    target: { value: "Example" },
+  });
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: t("fcboard.document_match_case") }),
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: t("fcboard.document_whole_words") }),
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: t("fcboard.document_highlight_all") }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: t("fcboard.document_next_match") }),
+  );
+  await waitFor(() => {
+    expect(search).toHaveBeenCalledWith(2, "Example", expect.any(AbortSignal), {
+      matchCase: true,
+      wholeWords: true,
+    });
+    expect(
+      view.container.querySelectorAll(".fc-document-search-hit"),
+    ).toHaveLength(2);
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: t("fcboard.document_next_match") }),
+  );
+  await waitFor(() =>
+    expect(
+      view.container.querySelectorAll(".fc-document-search-hit"),
+    ).toHaveLength(1),
+  );
+  expect(await screen.findByText("6 / 10")).toBeVisible();
+  expect(search.mock.calls.map(([index]) => index).sort()).toEqual([
+    0, 1, 2, 3, 4,
+  ]);
+  const zoom = screen.getByRole("button", {
+    name: t("buttons.zoomIn"),
+  });
+  fireEvent.click(zoom);
+  const choices = within(
+    screen.getByRole("listbox", { name: t("buttons.zoomIn") }),
+  );
+  fireEvent.click(choices.getByRole("option", { name: "200%" }));
+  expect(zoom).toHaveTextContent("200%");
+  expect(zoom).toHaveAttribute("aria-expanded", "false");
+});
+
+it("opens an embedded PDF attachment through the document window from the sidebar", async () => {
+  const sheet = new File(["a,b"], "lesson.csv");
+  const archive = new File(["zip"], "source.zip");
+  const open = vi
+    .spyOn(documentWindows, "openDocumentWindow")
+    .mockResolvedValue({ ids: ["document"] });
+  const attachments = vi.fn(async () => [
+    { id: "sheet", file: sheet },
+    { id: "archive", file: archive },
+  ]);
+  await setup(undefined, {}, 2, {
+    name: "lesson.pdf",
+    reader: {
+      showThumbnails: true,
+      outline: async () => [],
+      attachments,
+    },
+  });
+  const sidebar = within(
+    screen.getByRole("complementary", {
+      name: t("fcboard.document_navigation"),
+    }),
+  );
+  expect(attachments).not.toHaveBeenCalled();
+  fireEvent.click(
+    sidebar.getByRole("button", { name: t("fcboard.document_attachments") }),
+  );
+  fireEvent.click(await sidebar.findByRole("button", { name: "lesson.csv" }));
+  expect(open).toHaveBeenCalledWith(sheet, undefined);
+  expect(sidebar.getByText("source.zip").tagName).toBe("P");
+  await waitFor(() =>
+    expect(sidebar.getByRole("button", { name: "lesson.csv" })).toBeEnabled(),
+  );
 });

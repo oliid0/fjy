@@ -155,7 +155,8 @@ public class MediaPlugin extends Plugin {
                     playlist.put(entry);
                 } else if ("application/octet-stream".equals(mapped)) {
                     if (!"bzd".equals(extension) && !"bz".equals(extension) && !"bnf".equals(extension)) {
-                        JSObject source = CoursewareSource.importSource(getContext(), uri);
+                        boolean markdown = "md".equals(extension) || "markdown".equals(extension);
+                        JSObject source = CoursewareSource.importSource(getContext(), uri, markdown);
                         courseware.add(source.getString("key"));
                         entry = source.put("name", name).put("mime", mime);
                     }

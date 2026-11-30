@@ -2,7 +2,7 @@ import { t } from "@fcboard/fcboard/i18n";
 
 import { isNativeDocumentInput, nativeDocumentUrl } from "./documentInput";
 
-import type { OfficeSheet } from "./officeSheets";
+import type { NativeSheetPage, OfficeSheet } from "./officeSheets";
 import type { DocumentInput } from "./documentInput";
 
 export type DocumentPage = {
@@ -16,7 +16,19 @@ export type DocumentMatch = {
   width: number;
   height: number;
 };
-export type DocumentOutline = { title: string; index: number; depth: number };
+export type DocumentSearchOptions = {
+  matchCase?: boolean;
+  wholeWords?: boolean;
+};
+export type DocumentSearchHit = DocumentMatch[];
+export type DocumentAttachment = { id: string; file: File };
+export type DocumentLayer = { id: string; title: string; visible: boolean };
+export type DocumentOutline = {
+  title: string;
+  index?: number;
+  anchor?: string;
+  children: DocumentOutline[];
+};
 export type DocumentFrame = {
   ratio: number;
   naturalWidth?: number;
@@ -24,18 +36,45 @@ export type DocumentFrame = {
   image?: Blob;
   html?: string;
   word?: Blob;
+  markdown?: string;
   sheet?: OfficeSheet;
   openDocument?: Blob;
+};
+export type EpubHit = {
+  index: number;
+  query: string;
+  occurrence: number;
+  excerpt: string;
+  position: number;
+};
+export type EpubLocations = {
+  total: number;
+  chapters: { index: number; first: number; count: number }[];
+};
+export type EpubBook = {
+  title: string;
+  author: string;
+  description: string;
+  cover?: string;
+  series?: string;
+  seriesIndex?: string;
+  locations: () => Promise<EpubLocations>;
+  search: (query: string, signal: AbortSignal) => AsyncIterable<EpubHit[]>;
 };
 export type DocumentReader = {
   pages: DocumentPage[];
   showThumbnails: boolean;
+  epub?: EpubBook;
   outline?: () => Promise<DocumentOutline[]>;
+  attachments?: () => Promise<DocumentAttachment[]>;
+  layers?: () => Promise<DocumentLayer[]>;
+  setLayer?: (id: string, visible: boolean) => Promise<void>;
   find?: (
     index: number,
     query: string,
     signal: AbortSignal,
-  ) => Promise<DocumentMatch[]>;
+    options?: DocumentSearchOptions,
+  ) => Promise<DocumentSearchHit[]>;
   render: (
     index: number,
     width?: number,
@@ -159,6 +198,8 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
   stop = () => void loading.destroy().catch(() => {});
   try {
     const document = await loading.promise;
+    const optionalContent = document.getOptionalContentConfig();
+    void optionalContent.catch(() => {});
     const textOf = async (page: Awaited<ReturnType<typeof document.getPage>>) =>
       (await page.getTextContent()).items
         .map((item) =>
@@ -170,7 +211,44 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
       pages: pagesOf(document.numPages),
       showThumbnails: true,
       text: async (index) => textOf(await document.getPage(index + 1)),
-      find: async (index, query, signal) => {
+      attachments: async () => {
+        const attachments = (await document.getAttachments()) as Record<
+          string,
+          {
+            filename: string;
+            content: Uint8Array;
+          }
+        > | null;
+        return Object.entries(attachments || {}).map(
+          ([id, { filename, content }]) => ({
+            id,
+            file: new File(
+              [Uint8Array.from(content)],
+              filename.split(/[\\/]/).pop() || id,
+            ),
+          }),
+        );
+      },
+      layers: async () => {
+        const config = await optionalContent;
+        const groups = (config.getGroups() || {}) as Record<
+          string,
+          { name?: string; visible: boolean }
+        >;
+        return Object.entries(groups).map(([id, group]) => ({
+          id,
+          title: group.name || id,
+          visible: group.visible,
+        }));
+      },
+      setLayer: async (id, visible) => {
+        const config = await optionalContent;
+        if (!config.getGroup(id)) {
+          throw unavailable();
+        }
+        config.setVisibility(id, visible);
+      },
+      find: async (index, query, signal, options = {}) => {
         signal.throwIfAborted();
         const page = await document.getPage(index + 1);
         const content = await page.getTextContent();
@@ -180,10 +258,13 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
           start: number;
           end: number;
           position: DocumentMatch;
+          rtl: boolean;
         }[] = [];
         let text = "";
-        const normalized = (value: string) =>
-          value.normalize("NFKC").toLocaleLowerCase().replace(/\s+/g, " ");
+        const normalized = (value: string) => {
+          const text = value.normalize("NFKC").replace(/\s+/g, " ");
+          return options.matchCase ? text : text.toLowerCase();
+        };
         for (const item of content.items) {
           if (!("str" in item) || !item.str) {
             continue;
@@ -200,6 +281,7 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
           positions.push({
             start,
             end: start + itemText.length,
+            rtl: item.dir === "rtl",
             position: {
               left: (left / viewport.width) * 100,
               top: ((y - height) / viewport.height) * 100,
@@ -209,27 +291,47 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
           });
         }
         const value = normalized(query.trim());
-        const found: DocumentMatch[] = [];
+        const found: DocumentSearchHit[] = [];
+        const word = /[\p{L}\p{N}\p{M}_]/u;
         for (
           let at = text.indexOf(value);
           value && at !== -1;
           at = text.indexOf(value, at + value.length)
         ) {
-          for (const { start, end, position } of positions) {
-            if (start < at + value.length && end > at) {
-              found.push(position);
-            }
+          const end = at + value.length;
+          if (
+            options.wholeWords &&
+            (word.test(text[at - 1] || "") || word.test(text[end] || ""))
+          ) {
+            continue;
+          }
+          const boxes = positions
+            .filter((item) => item.start < end && item.end > at)
+            .map((item) => {
+              const length = item.end - item.start;
+              const start = (Math.max(at, item.start) - item.start) / length;
+              const finish = (Math.min(end, item.end) - item.start) / length;
+              const { left, width, ...box } = item.position;
+              return {
+                ...box,
+                left: left + width * (item.rtl ? 1 - finish : start),
+                width: width * (finish - start),
+              };
+            });
+          if (boxes.length) {
+            found.push(boxes);
           }
         }
         return found;
       },
       outline: async () => {
-        const result: DocumentOutline[] = [];
         type Nodes = NonNullable<
           Awaited<ReturnType<typeof document.getOutline>>
         >;
-        const append = async (nodes: Nodes, depth: number) => {
+        const read = async (nodes: Nodes): Promise<DocumentOutline[]> => {
+          const result: DocumentOutline[] = [];
           for (const node of nodes) {
+            let index: number | undefined;
             try {
               const destination =
                 typeof node.dest === "string"
@@ -237,20 +339,22 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
                   : node.dest;
               const ref = destination?.[0];
               if (ref !== undefined && ref !== null) {
-                const index =
+                index =
                   typeof ref === "number"
                     ? ref
                     : await document.getPageIndex(ref);
-                result.push({ title: node.title, index, depth });
               }
             } catch {
-              // A broken bookmark should not prevent navigation to other pages.
+              // The entry can still group valid child bookmarks.
             }
-            await append(node.items, depth + 1);
+            const children = await read(node.items);
+            if (index !== undefined || children.length) {
+              result.push({ title: node.title, index, children });
+            }
           }
+          return result;
         };
-        await append((await document.getOutline()) || [], 0);
-        return result;
+        return read((await document.getOutline()) || []);
       },
       render: async (index, width = 1280, signal) => {
         signal?.throwIfAborted();
@@ -267,7 +371,11 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
         if (!canvasContext) {
           throw unavailable();
         }
-        const task = page.render({ canvasContext, viewport });
+        const task = page.render({
+          canvasContext,
+          viewport,
+          optionalContentConfigPromise: optionalContent,
+        });
         const abort = () => task.cancel();
         signal?.addEventListener("abort", abort, { once: true });
         if (signal?.aborted) {
@@ -372,7 +480,7 @@ const readSlides = async (source: DocumentInput): Promise<DocumentReader> => {
     pages: pagesOf(count),
     showThumbnails: true,
     render(index, width = 1280, signal) {
-      const work = pending.then(async () => {
+      const draw = async () => {
         signal?.throwIfAborted();
         if (closed) {
           throw new DOMException("Document closed", "AbortError");
@@ -410,7 +518,11 @@ const readSlides = async (source: DocumentInput): Promise<DocumentReader> => {
           }
           canvas.width = canvas.height = 1;
         }
-      });
+      };
+      if (native && width >= 256) {
+        return draw();
+      }
+      const work = pending.then(draw);
       pending = work.then(
         () => {},
         () => {},
@@ -518,7 +630,7 @@ const readRichText = async (source: DocumentInput): Promise<DocumentReader> => {
 };
 
 export const documentMarkup = (content: string, styles = "") =>
-  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'unsafe-inline'"><style>html,body{margin:0;background:white;color:#222;font:16px system-ui,sans-serif}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>${styles}</head><body>${content}</body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; font-src data:; script-src 'unsafe-inline'"><style>html,body{margin:0;background:white;color:#222;font:16px system-ui,sans-serif}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>${styles}</head><body>${content}</body></html>`;
 
 const readWord = async (source: DocumentInput): Promise<DocumentReader> => {
   const { wordText } = await import("./officeWord");
@@ -541,14 +653,26 @@ const readWord = async (source: DocumentInput): Promise<DocumentReader> => {
 
 const readSheets = async (source: DocumentInput): Promise<DocumentReader> => {
   const { sheetRows, sheetStyles } = await import("./officeSheets");
-  if (isNativeDocumentInput(source) && /\.xls[xm]$/i.test(source.name)) {
-    const url = `${nativeDocumentUrl(source)}/sheets`;
+  const nativeFormat = source.name.split(".").at(-1)?.toLowerCase();
+  const tabularPath =
+    nativeFormat === "csv" || nativeFormat === "tsv" ? nativeFormat : "sheets";
+  if (
+    isNativeDocumentInput(source) &&
+    /\.(?:xls[xm]|csv|tsv)$/i.test(source.name)
+  ) {
+    const url = `${nativeDocumentUrl(source)}/${tabularPath}`;
     const [pages, styles] = await Promise.all([
       request(url).then((reply) => reply.json() as Promise<DocumentPage[]>),
-      request(`${url}/styles`)
-        .then((reply) => reply.text())
-        .then(sheetStyles)
-        .catch(() => []),
+      tabularPath === "sheets"
+        ? Promise.all([
+            request(`${url}/styles`).then((reply) => reply.text()),
+            request(`${url}/theme`)
+              .then((reply) => reply.text())
+              .catch(() => undefined),
+          ])
+            .then(([style, theme]) => sheetStyles(style, theme))
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
     return {
       pages,
@@ -558,19 +682,40 @@ const readSheets = async (source: DocumentInput): Promise<DocumentReader> => {
         if (!section) {
           throw unavailable();
         }
-        const rows = (await (
+        const data = (await (
           await request(`${url}/${index}`, signal)
-        ).json()) as Parameters<typeof sheetRows>[3];
+        ).json()) as NativeSheetPage;
+        const visuals =
+          data.graphics &&
+          (await import("./officeSheetMedia").then(({ readSheetVisuals }) => {
+            const part = (path: string) =>
+              `${url}/media/${path
+                .split("/")
+                .map(encodeURIComponent)
+                .join("/")}`;
+            return readSheetVisuals(
+              data.graphics!,
+              section.start,
+              section.end,
+              async (path) => {
+                const response = await fetch(part(path), { signal });
+                return response.ok ? response.text() : undefined;
+              },
+              async (path) => part(path),
+            );
+          }));
+        signal?.throwIfAborted();
         return {
           ratio: 0,
           sheet: sheetRows(
             section.name,
             section.start,
             section.end,
-            rows,
+            data.rows,
             styles,
+            { ...data, visuals },
           ),
-          text: rows
+          text: data.rows
             .map((row) => row.cells.map((cell) => cell.value).join("\t"))
             .join("\n"),
         };
@@ -578,69 +723,73 @@ const readSheets = async (source: DocumentInput): Promise<DocumentReader> => {
       close() {},
     };
   }
-  const { read, utils } = await import("xlsx");
-  const book = read(await (await documentBlob(source)).arrayBuffer(), {
-    cellStyles: true,
-  });
-  const pages: DocumentPage[] = [];
-  const perPage = 80;
-  for (const name of book.SheetNames) {
-    const sheet = book.Sheets[name];
-    const range = utils.decode_range(sheet["!ref"] || "A1:A1");
-    for (let start = 0; start <= range.e.r; start += perPage) {
-      const end = Math.min(range.e.r, start + perPage - 1);
-      pages.push({
-        index: pages.length,
-        name: range.e.r >= perPage ? `${name} · ${start + 1}–${end + 1}` : name,
-        sheet: { name, start, end },
+  const native = isNativeDocumentInput(source);
+  const buffer = native
+    ? undefined
+    : await (await documentBlob(source)).arrayBuffer();
+  const workbook = native
+    ? await import("./nativeWorkbook").then(({ openNativeWorkbook }) =>
+        openNativeWorkbook(source),
+      )
+    : await import("./sheetJsWorkbook").then(async ({ sheetJsWorkbook }) => {
+        const loaded = await sheetJsWorkbook(buffer!, nativeFormat);
+        return { pages: loaded.pages, page: loaded.rowsForPage, close() {} };
       });
-    }
-  }
-  return {
-    pages,
-    showThumbnails: false,
-    render: async (index) => {
-      const section = pages[index].sheet!;
-      const source = book.Sheets[section.name];
-      const rows = new Map<number, Parameters<typeof sheetRows>[3][number]>();
-      for (const address of Object.keys(source)) {
-        if (address.startsWith("!")) {
-          continue;
-        }
-        const { r, c } = utils.decode_cell(address);
-        if (r < section.start || r > section.end) {
-          continue;
-        }
-        const row = rows.get(r) ?? { row: r, cells: [] };
-        const cell = source[address];
-        row.cells.push({
-          column: c,
-          value: String(cell.v ?? ""),
-          formula: cell.f,
-        });
-        rows.set(r, row);
-      }
-      const data = [...rows.values()];
-      const sheet = sheetRows(section.name, section.start, section.end, data);
-      sheet.data.merges = (source["!merges"] || [])
-        .filter(
-          (range) => range.s.r >= section.start && range.e.r <= section.end,
+  const layouts =
+    buffer && /\.xls[xm]$/i.test(source.name)
+      ? await import("./officeXlsx").then(({ openXlsxLayouts }) =>
+          openXlsxLayouts(buffer),
         )
-        .map(({ s, e }) =>
-          utils.encode_range({
-            s: { ...s, r: s.r - section.start },
-            e: { ...e, r: e.r - section.start },
-          }),
-        );
+      : undefined;
+  return {
+    pages: workbook.pages,
+    showThumbnails: false,
+    render: async (index, _width, signal) => {
+      signal?.throwIfAborted();
+      const section = workbook.pages[index]?.sheet;
+      if (!section) {
+        throw unavailable();
+      }
+      const data = await workbook.page(index, signal);
+      const layout = await layouts?.(section.name);
+      const visuals = await layout?.readVisuals(section.start, section.end);
+      signal?.throwIfAborted();
       return {
         ratio: 0,
-        sheet,
-        text: data
+        sheet: sheetRows(
+          section.name,
+          section.start,
+          section.end,
+          layout
+            ? data.rows.map(({ cells, ...row }) => ({
+                ...row,
+                cells: cells.map((cell) => ({
+                  ...cell,
+                  style:
+                    layout.styleIndices.get(`${row.row}:${cell.column}`) ??
+                    cell.style,
+                })),
+              }))
+            : data.rows,
+          layout?.styles,
+          {
+            ...data,
+            ...layout,
+            visuals,
+            freezeRows: layout?.freezeRows
+              ? Math.max(
+                  0,
+                  Math.min(section.end + 1, layout.freezeRows) - section.start,
+                )
+              : data.freezeRows,
+          },
+        ),
+        text: data.rows
           .map((row) => row.cells.map((cell) => cell.value).join("\t"))
           .join("\n"),
       };
     },
-    close() {},
+    close: workbook.close,
   };
 };
 

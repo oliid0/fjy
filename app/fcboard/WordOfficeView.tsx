@@ -7,6 +7,93 @@ import "@eigenpal/docx-editor-react/styles.css";
 import type { DocxEditorRef } from "@eigenpal/docx-editor-react";
 import type { ReactNode } from "react";
 
+const toolbarSelector =
+  '[data-testid="editor-toolbar"], .docx-responsive-toolbar';
+
+const placeToolbarMenus = (host: HTMLElement) => {
+  let trigger: Element | null = null;
+  let update = 0;
+  const positions = new WeakMap<HTMLElement, { x: number; y: number }>();
+  const position = () => {
+    update = 0;
+    const frame = host.getBoundingClientRect();
+    for (const toolbar of host.querySelectorAll(toolbarSelector)) {
+      const floating = '[style*="position: fixed"]';
+      for (const popup of toolbar.querySelectorAll<HTMLElement>(floating)) {
+        if (popup.parentElement?.closest(floating)) {
+          continue;
+        }
+        const opener = popup.previousElementSibling?.matches(
+          "button, [role='button']",
+        )
+          ? popup.previousElementSibling
+          : trigger && toolbar.contains(trigger)
+          ? trigger
+          : null;
+        if (!opener || !popup.offsetWidth || !popup.offsetHeight) {
+          continue;
+        }
+        const anchor = opener.getBoundingClientRect();
+        const maxHeight = `${Math.max(48, anchor.top - frame.top - 8)}px`;
+        if (popup.style.maxHeight !== maxHeight) {
+          popup.style.maxHeight = maxHeight;
+        }
+        if (
+          popup.scrollHeight > popup.clientHeight &&
+          popup.style.overflowY !== "auto"
+        ) {
+          popup.style.overflowY = "auto";
+        }
+        const box = popup.getBoundingClientRect();
+        const prior = positions.get(popup) || { x: 0, y: 0 };
+        const scaleX = box.width / popup.offsetWidth || 1;
+        const scaleY = box.height / popup.offsetHeight || 1;
+        const left = Math.max(
+          frame.left + 4,
+          Math.min(anchor.left, frame.right - box.width - 4),
+        );
+        const top = Math.max(frame.top + 4, anchor.top - box.height - 3);
+        const x = Math.round(prior.x + (left - box.left) / scaleX);
+        const y = Math.round(prior.y + (top - box.top) / scaleY);
+        if (x !== prior.x || y !== prior.y) {
+          positions.set(popup, { x, y });
+          popup.style.translate = `${x}px ${y}px`;
+        }
+      }
+    }
+  };
+  const schedule = () => {
+    if (!update) {
+      update = requestAnimationFrame(position);
+    }
+  };
+  const focusMenu = (event: Event) => {
+    const target = (event.target as Element).closest?.(
+      "button, [role='button']",
+    );
+    if (target?.closest(toolbarSelector)) {
+      trigger = target;
+      schedule();
+    }
+  };
+  const observer = new MutationObserver(schedule);
+  observer.observe(host, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["style"],
+  });
+  const resize = new ResizeObserver(schedule);
+  resize.observe(host);
+  host.addEventListener("click", focusMenu, true);
+  return () => {
+    observer.disconnect();
+    resize.disconnect();
+    host.removeEventListener("click", focusMenu, true);
+    cancelAnimationFrame(update);
+  };
+};
+
 export const WordOfficeView = ({
   file,
   name,
@@ -27,7 +114,13 @@ export const WordOfficeView = ({
   onActivity: () => void;
 }) => {
   const editor = useRef<DocxEditorRef>(null);
+  const host = useRef<HTMLDivElement>(null);
   const dirty = useRef(false);
+  useEffect(() => {
+    if (host.current) {
+      return placeToolbarMenus(host.current);
+    }
+  }, []);
   useEffect(() => {
     registerDraft(async () => {
       if (!dirty.current) {
@@ -43,6 +136,7 @@ export const WordOfficeView = ({
   }, [registerDraft]);
   return (
     <div
+      ref={host}
       className="fc-word-office"
       onScrollCapture={onActivity}
       onKeyDown={(event) => event.stopPropagation()}
@@ -54,6 +148,7 @@ export const WordOfficeView = ({
         documentNameEditable={false}
         showFileOpen={false}
         showHelpMenu={false}
+        showOutlineButton
         colorMode={dark ? "dark" : "light"}
         renderTitleBarRight={() => actions}
         onEditorViewReady={onActivity}

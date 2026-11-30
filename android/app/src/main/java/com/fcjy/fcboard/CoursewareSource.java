@@ -16,11 +16,14 @@ import java.io.RandomAccessFile;
 import java.security.MessageDigest;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /** Private, disk-backed courseware sources. No document bytes cross the plugin bridge. */
 final class CoursewareSource {
@@ -34,7 +37,7 @@ final class CoursewareSource {
         return new File(context.getFilesDir(), "courseware");
     }
 
-    static JSObject importSource(Context context, Uri document) throws Exception {
+    static JSObject importSource(Context context, Uri document, boolean allowEmpty) throws Exception {
         File root = directory(context);
         if (!root.isDirectory() && !root.mkdirs()) {
             throw new IOException("Cannot create document storage");
@@ -54,7 +57,7 @@ final class CoursewareSource {
                     fingerprint.update(buffer, 0, count);
                 }
             }
-            if (pending.length() == 0 || !pending.renameTo(saved)) {
+            if ((!allowEmpty && pending.length() == 0) || !pending.renameTo(saved)) {
                 throw new IOException("Cannot store selected document");
             }
             StringBuilder digest = new StringBuilder();
@@ -113,12 +116,22 @@ final class CoursewareSource {
             if (parts.length == 2 && "word".equals(parts[1])) {
                 return json(new JSObject().put("count", CoursewareWord.pageCount(file)));
             }
+            if ("csv".equals(parts[1]) || "tsv".equals(parts[1])) {
+                boolean tsv = "tsv".equals(parts[1]);
+                if (parts.length == 2) return json(CoursewareCsv.pages(file, tsv));
+                if (parts.length == 3 && parts[2].matches("[0-9]{1,9}")) {
+                    return json(CoursewareCsv.page(file, tsv, Integer.parseInt(parts[2])));
+                }
+            }
             if (parts.length == 2 && "sheets".equals(parts[1])) {
                 return json(CoursewareSheets.pages(file));
             }
-            if (parts.length == 3 && "sheets".equals(parts[1]) && "styles".equals(parts[2])) {
+            if (parts.length > 3 && "sheets".equals(parts[1]) && "media".equals(parts[2])) {
+                return sheetPart(file, Uri.decode(String.join("/", Arrays.copyOfRange(parts, 3, parts.length))));
+            }
+            if (parts.length == 3 && "sheets".equals(parts[1]) && ("styles".equals(parts[2]) || "theme".equals(parts[2]))) {
                 try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(file)) {
-                    java.util.zip.ZipEntry styles = zip.getEntry("xl/styles.xml");
+                    java.util.zip.ZipEntry styles = zip.getEntry("theme".equals(parts[2]) ? "xl/theme/theme1.xml" : "xl/styles.xml");
                     if (styles == null || styles.getSize() > 8L * 1024 * 1024) {
                         return empty(404, "Not Found", new HashMap<>());
                     }
@@ -166,6 +179,39 @@ final class CoursewareSource {
             return empty(422, "Unable to read Office page", new HashMap<>());
         } finally {
             if (page != null) page.delete();
+        }
+    }
+
+    static WebResourceResponse sheetPart(File file, String path) throws IOException {
+        String lower = path.toLowerCase(Locale.ROOT);
+        String mime;
+        if (lower.matches("xl/(?:worksheets/_rels|drawings(?:/_rels)?)/[^/\\\\]+\\.(?:xml|rels)")) {
+            mime = "application/xml";
+        } else if (lower.matches("xl/media/[^/\\\\]+\\.(?:png|jpe?g|gif|bmp|webp)")) {
+            String suffix = lower.substring(lower.lastIndexOf('.') + 1);
+            mime = "image/" + ("jpg".equals(suffix) ? "jpeg" : suffix);
+        } else {
+            return empty(404, "Not Found", new HashMap<>());
+        }
+        ZipFile zip = new ZipFile(file);
+        try {
+            ZipEntry item = zip.getEntry(path);
+            if (item == null || item.isDirectory() || item.getSize() < 0 || item.getSize() > 16L * 1024 * 1024) {
+                zip.close();
+                return empty(404, "Not Found", new HashMap<>());
+            }
+            InputStream input = new FilterInputStream(zip.getInputStream(item)) {
+                @Override public void close() throws IOException {
+                    try { super.close(); } finally { zip.close(); }
+                }
+            };
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Length", Long.toString(item.getSize()));
+            headers.put("Cache-Control", "no-store");
+            return new WebResourceResponse(mime, "application/xml".equals(mime) ? "UTF-8" : null, 200, "OK", headers, input);
+        } catch (IOException error) {
+            zip.close();
+            throw error;
         }
     }
 

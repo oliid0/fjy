@@ -20,7 +20,8 @@ export const isNativeDocumentInput = (
     typeof input.mime === "string" &&
     typeof input.size === "number" &&
     Number.isSafeInteger(input.size) &&
-    input.size > 0 &&
+    (input.size > 0 ||
+      (input.size === 0 && /\.(?:md|markdown)$/i.test(input.name))) &&
     typeof input.fingerprint === "string" &&
     /^[a-f0-9]{64}$/.test(input.fingerprint)
   );

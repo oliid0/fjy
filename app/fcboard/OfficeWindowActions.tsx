@@ -1,10 +1,6 @@
-import {
-  CloseIcon,
-  MoonIcon,
-  SunIcon,
-  fullscreenIcon,
-} from "@fcboard/fcboard/components/icons";
 import { t } from "@fcboard/fcboard/i18n";
+
+import { OfficeControlIcon } from "./OfficeControlIcon";
 
 import type { ReactNode } from "react";
 
@@ -36,7 +32,7 @@ export const OfficeWindowActions = ({
           aria-label={theme}
           onClick={toggleTheme}
         >
-          {dark ? SunIcon : MoonIcon}
+          <OfficeControlIcon name={dark ? "bulb" : "moon"} />
         </button>
       )}
       <button
@@ -46,7 +42,7 @@ export const OfficeWindowActions = ({
         aria-pressed={fullscreen}
         onClick={toggleFullscreen}
       >
-        {fullscreenIcon}
+        <OfficeControlIcon name="fullscreen" />
       </button>
       <button
         type="button"
@@ -54,7 +50,7 @@ export const OfficeWindowActions = ({
         aria-label={t("fcboard.close_document")}
         onClick={close}
       >
-        {CloseIcon}
+        <OfficeControlIcon name="close" />
       </button>
       {!fullscreen && drag}
     </div>

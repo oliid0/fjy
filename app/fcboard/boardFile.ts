@@ -8,11 +8,14 @@ import { exportMediaFiles } from "./mediaPlaylist";
 
 import type { Board } from "./boards";
 import type { BzdAssetLoader } from "./bzd";
+import type { WorkbookExtension } from "./officeSheets";
+
+type OfficeExtension = "docx" | "dotx" | "md" | "markdown" | WorkbookExtension;
 
 const engine = registerPlugin<{
   begin(options: {
     size: number;
-    kind?: "jpg" | "pdf" | "document-pdf" | "docx" | "xlsx";
+    kind?: "jpg" | "pdf" | "document-pdf" | OfficeExtension;
     pages?: { page: number; size: number }[];
   }): Promise<{ id: string }>;
   append(options: { id: string; offset: number; data: string }): Promise<void>;
@@ -241,7 +244,7 @@ const saveNativeFile = async (
   name: string,
   metadata?:
     | { kind: "jpg" | "pdf"; pages: { page: number; size: number }[] }
-    | { kind: "document-pdf" | "docx" | "xlsx" },
+    | { kind: "document-pdf" | OfficeExtension },
   signal?: AbortSignal,
 ) => {
   signal?.throwIfAborted();
@@ -299,17 +302,24 @@ export const saveDocumentPdf = async (
 export const saveOfficeDocument = async (
   content: Promise<Blob>,
   name: string,
-  extension: "docx" | "xlsx",
+  extension: OfficeExtension,
   signal?: AbortSignal,
 ) => {
   if (Capacitor.isNativePlatform()) {
     return saveNativeFile(await content, name, { kind: extension }, signal);
   }
-  const mime =
-    extension === "docx"
-      ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-      : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  return saveBrowserFile(content, name, extension, mime);
+  const mime: Record<OfficeExtension, string> = {
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    dotx: "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
+    xls: "application/vnd.ms-excel",
+    ods: "application/vnd.oasis.opendocument.spreadsheet",
+    csv: "text/csv",
+    md: "text/markdown",
+    markdown: "text/markdown",
+  };
+  return saveBrowserFile(content, name, extension, mime[extension]);
 };
 
 type PageImage = { page: number; blob: Blob | (() => Promise<Blob>) };

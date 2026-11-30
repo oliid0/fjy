@@ -156,6 +156,23 @@ const mergeMedia = async (
   }
 };
 
+export const wordTemplate = async (value: Blob) => {
+  const archive = await JSZip.loadAsync(value);
+  const content = await part(archive, types);
+  const documentType = Array.from(
+    content.getElementsByTagNameNS("*", "Override"),
+  ).find((entry) => entry.getAttribute("PartName") === `/${main}`);
+  if (!documentType) {
+    throw new Error("Word template document part is missing");
+  }
+  documentType.setAttribute(
+    "ContentType",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml",
+  );
+  archive.file(types, serialize(content));
+  return archive.generateAsync({ type: "blob", compression: "DEFLATE" });
+};
+
 /** Read the original package only when the user explicitly saves an edited document. */
 export const editedWord = async (
   input: DocumentInput,

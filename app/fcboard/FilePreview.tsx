@@ -14,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -36,15 +37,6 @@ import {
   CloseIcon,
   chevronLeftIcon,
   chevronRight,
-  pencilIcon,
-  exportToFileIcon,
-  fullscreenIcon,
-  gridIcon,
-  searchIcon,
-  MoonIcon,
-  SunIcon,
-  zoomIn,
-  zoomOut,
 } from "@fcboard/fcboard/components/icons";
 import { Capacitor } from "@capacitor/core";
 import { FONT_FAMILY, getFontFamilyString } from "@fcboard/common";
@@ -73,8 +65,26 @@ import {
 import { alignmentOffset, resizeAnchor } from "./canvasTransform";
 import { documentSharing } from "./documentSharing";
 import { DocumentPageImage } from "./DocumentPageImage";
+import { OfficeControlIcon } from "./OfficeControlIcon";
+import { PdfZoomMenu } from "./PdfZoomMenu";
 import { OfficeWindowActions } from "./OfficeWindowActions";
 import { DocumentNavigator } from "./DocumentNavigator";
+import {
+  epubDisplay,
+  loadEpubAppearance,
+  loadEpubResume,
+  saveEpubAppearance,
+  saveEpubResume,
+} from "./EpubReadingTools";
+import { WorkbookFind } from "./WorkbookFind";
+import { WorksheetTabs } from "./WorksheetTabs";
+import {
+  newWorksheetName,
+  validWorksheetName,
+  workbookReader,
+  workbookStructure,
+} from "./workbookStructure";
+
 import { DocumentTextEditor } from "./DocumentTextEditor";
 import { validImageCrop } from "./imageCropGeometry";
 import { renderInsertion } from "./insertObjects";
@@ -109,6 +119,7 @@ import { annotatedPdf, renderDocumentMarkup } from "./documentExport";
 import {
   focusDocument,
   officeDraft,
+  openDocumentWindow,
   persistOfficeDraft,
 } from "./documentWindows";
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
@@ -163,11 +174,20 @@ import {
 } from "./tableContents";
 import { insertionLabelParts } from "./insertionLabels";
 
+import type { WorksheetAction } from "./WorksheetTabs";
+import type { WorkbookSheet } from "./workbookStructure";
+
+import type { SheetCell } from "./SheetOfficeView";
+import type { DocumentNavigationMode } from "./DocumentNavigator";
+import type { EpubResume } from "./EpubReadingTools";
+
 import type { DocumentInput } from "./documentInput";
 import type { OfficeSheet } from "./officeSheets";
 import type {
   DocumentFrame,
-  DocumentMatch,
+  EpubHit,
+  EpubLocations,
+  DocumentSearchHit,
   DocumentPage,
   DocumentReader,
 } from "./documentReader";
@@ -282,6 +302,12 @@ const SheetOfficeView = lazy(() =>
   })),
 );
 
+const MarkdownOfficeView = lazy(() =>
+  import("./MarkdownOfficeView").then((module) => ({
+    default: module.MarkdownOfficeView,
+  })),
+);
+
 const OdfOfficeView = lazy(() =>
   import("./OdfOfficeView").then((module) => ({
     default: module.OdfOfficeView,
@@ -330,20 +356,45 @@ export const FilePreview = ({
   const [documentDark, setDocumentDark] = useState(false);
   const isPdf = /\.pdf$/i.test(file.name);
   const isDeck = /\.(?:ppt[xm]?|ppsx?)$/i.test(file.name);
+  const maximumZoom = isDeck || isPdf ? 4 : 3;
   const supportsInk = isPdf || /\.ppt[xm]$/i.test(file.name);
   const [zoomPreset, setZoomPreset] = useState("auto");
+  const lastZoomPreset = useRef("auto");
   const [naturalWidth, setNaturalWidth] = useState<number>();
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [matching, setMatching] = useState(false);
+  const [matchCase, setMatchCase] = useState(false);
+  const [wholeWords, setWholeWords] = useState(false);
+  const [highlightAll, setHighlightAll] = useState(true);
   const findRequest = useRef<AbortController | undefined>(undefined);
+  const pdfSearch = useRef<
+    | {
+        abort: AbortController;
+        load: (index: number) => Promise<DocumentSearchHit[]>;
+        counting: boolean;
+      }
+    | undefined
+  >(undefined);
+  const [findTotals, setFindTotals] = useState<{
+    total: number;
+    before: number[];
+  }>();
+  const findDelay = useRef<number | undefined>(undefined);
   const [match, setMatch] = useState<{
     page: number;
-    boxes: DocumentMatch[];
+    hits: DocumentSearchHit[];
     selected: number;
   }>();
   const [jump, setJump] = useState("1");
-  useEffect(() => () => findRequest.current?.abort(), []);
+  useEffect(
+    () => () => {
+      findRequest.current?.abort();
+      pdfSearch.current?.abort.abort();
+      window.clearTimeout(findDelay.current);
+    },
+    [file],
+  );
   useEffect(() => {
     const update = () =>
       setFullscreen(document.fullscreenElement === dialog.current);
@@ -356,24 +407,52 @@ export const FilePreview = ({
   const reader = useRef<DocumentReader | undefined>(undefined);
   const [pageImage, setPageImage] = useState<Blob>();
   const [wordPage, setWordPage] = useState<Blob>();
+  const [markdownPage, setMarkdownPage] = useState<string>();
+  const markdownEdit = useRef<string | undefined>(undefined);
+  const markdownDraft = useRef<(() => string | undefined) | undefined>(
+    undefined,
+  );
+  const registerMarkdownDraft = useCallback(
+    (read?: () => string | undefined) => {
+      markdownDraft.current = read;
+    },
+    [],
+  );
   const [sheetPage, setSheetPage] = useState<OfficeSheet>();
+  const [sheetSearch, setSheetSearch] = useState<"find" | "replace" | null>(
+    null,
+  );
+  const [sheetTarget, setSheetTarget] = useState<
+    (SheetCell & { page: number; request: number }) | undefined
+  >();
   const [odfPage, setOdfPage] = useState<Blob>();
+  const [workbook, setWorkbook] = useState<WorkbookSheet[]>();
+  const workbookBase = useRef<DocumentReader | undefined>(undefined);
+  const workbookMutating = useRef(false);
   const sheetEdits = useRef(new Map<number, OfficeSheet>());
   const wordEdits = useRef(new Map<number, Blob>());
   const fingerprintRef = useRef("");
-  const saveDrafts = useCallback(() => {
-    if (
-      !fingerprintRef.current ||
-      (!wordEdits.current.size && !sheetEdits.current.size)
-    ) {
-      return;
-    }
-    return persistOfficeDraft(
-      fingerprintRef.current,
-      wordEdits.current,
-      sheetEdits.current,
-    );
-  }, []);
+  const saveDrafts = useCallback(
+    (structure = workbook) => {
+      if (
+        !fingerprintRef.current ||
+        (!wordEdits.current.size &&
+          !sheetEdits.current.size &&
+          !structure &&
+          markdownEdit.current === undefined)
+      ) {
+        return;
+      }
+      return persistOfficeDraft(
+        fingerprintRef.current,
+        wordEdits.current,
+        sheetEdits.current,
+        markdownEdit.current,
+        structure,
+      );
+    },
+    [workbook],
+  );
   const wordDraft = useRef<(() => Promise<Blob | undefined>) | undefined>(
     undefined,
   );
@@ -477,6 +556,20 @@ export const FilePreview = ({
   pen.current = { color, penWidth, fontSize, opacity };
   const [key, setKey] = useState("");
   const [html, setHtml] = useState("");
+  const [epubAppearance, setEpubAppearance] = useState(loadEpubAppearance);
+  const [epubMatch, setEpubMatch] = useState<EpubHit>();
+  const [epubLocation, setEpubLocation] = useState({
+    index: 0,
+    total: 1,
+    location: 0,
+  });
+  const [epubLocations, setEpubLocations] = useState<EpubLocations>();
+  const [epubJump, setEpubJump] = useState("");
+  const epubOpenLast = useRef<number | undefined>(undefined);
+  const epubRestore = useRef<EpubResume | undefined>(undefined);
+  const epubAnchor = useRef<
+    { page: number; name: string | number } | undefined
+  >(undefined);
   const [page, setPage] = useState(0);
   const pageRef = useRef(0);
   useEffect(() => {
@@ -502,9 +595,11 @@ export const FilePreview = ({
   const [currentText, setCurrentText] = useState("");
   const currentTextRef = useRef("");
   const [ready, setReady] = useState(false);
-  const [navigationMode, setNavigationMode] = useState<
-    "pages" | "outline" | null
-  >(/\.(?:pdf|ppt[xm]?|ppsx?)$/i.test(file.name) ? "pages" : null);
+  const [pageVisualVersion, setPageVisualVersion] = useState(0);
+  const [navigationMode, setNavigationMode] =
+    useState<DocumentNavigationMode | null>(
+      /\.(?:pdf|ppt[xm]?|ppsx?)$/i.test(file.name) ? "pages" : null,
+    );
   const touchGesture = useRef<
     { x: number; y: number; distance?: number; zoom: number } | undefined
   >(undefined);
@@ -645,19 +740,33 @@ export const FilePreview = ({
     }
   }, [active]);
 
-  const showFrame = useCallback((value: DocumentFrame, index: number) => {
-    pageRef.current = index;
-    currentTextRef.current = value.text;
-    setCurrentText(value.text);
-    setPage(index);
-    setRatio(value.ratio);
-    setNaturalWidth(value.naturalWidth);
-    setPageImage(value.image);
-    setWordPage(wordEdits.current.get(index) || value.word);
-    setSheetPage(sheetEdits.current.get(index) || value.sheet);
-    setOdfPage(value.openDocument);
-    setHtml(value.html || "");
-  }, []);
+  const showFrame = useCallback(
+    (value: DocumentFrame, index: number, id = index) => {
+      pageRef.current = index;
+      const markdown =
+        value.markdown === undefined
+          ? undefined
+          : markdownEdit.current ?? value.markdown;
+      const text = markdown ?? value.text;
+      currentTextRef.current = text;
+      setCurrentText(text);
+      setMarkdownPage(markdown);
+      setPage(index);
+      setRatio(value.ratio);
+      setNaturalWidth(value.naturalWidth);
+      setPageImage(value.image);
+      setWordPage(wordEdits.current.get(index) || value.word);
+      const sheet = sheetEdits.current.get(id);
+      setSheetPage(
+        value.sheet && sheet
+          ? { ...value.sheet, data: sheet.data, original: sheet.original }
+          : value.sheet,
+      );
+      setOdfPage(value.openDocument);
+      setHtml(value.html || "");
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!pageImage) {
@@ -677,15 +786,17 @@ export const FilePreview = ({
       try {
         const fingerprint = native ? file.fingerprint : await documentKey(file);
         const saved = await loadInk(fingerprint);
-        const editable = /\.(?:docx?|dotx|xlsx?|xlsm|ods|csv|tsv)$/i.test(
-          file.name,
-        );
-        if (editable) {
-          const drafts = await officeDraft(fingerprint).catch(() => undefined);
-          if (drafts) {
-            wordEdits.current = drafts.word;
-            sheetEdits.current = drafts.sheets;
-          }
+        const editable =
+          /\.(?:docx?|dotx|xlsx?|xlsm|ods|csv|tsv|md|markdown)$/i.test(
+            file.name,
+          );
+        const drafts = editable
+          ? await officeDraft(fingerprint).catch(() => undefined)
+          : undefined;
+        if (drafts) {
+          wordEdits.current = drafts.word;
+          sheetEdits.current = drafts.sheets;
+          markdownEdit.current = drafts.markdown;
         }
         fingerprintRef.current = fingerprint;
         if (cancelled) {
@@ -699,8 +810,21 @@ export const FilePreview = ({
         if (!opened.pages.length) {
           throw new Error(t("fcboard.this_file_has_no_displayable_pages"));
         }
+        if (opened.pages[0].sheet && !/\.(?:csv|tsv)$/i.test(file.name)) {
+          workbookBase.current = opened;
+          const structure =
+            drafts?.workbook ??
+            workbookStructure(opened.pages, drafts?.worksheetOrder);
+          opened = workbookReader(opened, structure);
+          setWorkbook(structure);
+        }
         reader.current = opened;
-        const first = await opened.render(opened.pages[0].index);
+        const resume = opened.epub ? loadEpubResume(fingerprint) : undefined;
+        const resumeIndex = resume
+          ? opened.pages.findIndex(({ index }) => index === resume.chapter)
+          : -1;
+        const start = Math.max(0, resumeIndex);
+        const first = await opened.render(opened.pages[start].index);
         if (cancelled) {
           return;
         }
@@ -710,10 +834,11 @@ export const FilePreview = ({
           .forEach((stroke) => recognized.current.add(stroke.id));
         commitInk(saved, false);
         setPages(opened.pages);
-        showFrame(first, 0);
+        epubRestore.current = resumeIndex >= 0 ? resume : undefined;
+        showFrame(first, start, opened.pages[start].index);
         setReady(true);
         if (first.text) {
-          void rememberPage(fingerprint, file.name, 0, first.text).catch(
+          void rememberPage(fingerprint, file.name, start, first.text).catch(
             () => {},
           );
         }
@@ -772,17 +897,21 @@ export const FilePreview = ({
     if (!parent) {
       return;
     }
+    if (zoomPreset !== "custom") {
+      lastZoomPreset.current = zoomPreset;
+    }
     const observer = new ResizeObserver(([entry]) => {
       const available = entry.contentRect;
       const fit = ratio
         ? Math.min(available.width, available.height * ratio)
         : available.width;
+      const basis = lastZoomPreset.current;
       const width =
-        zoomPreset === "actual" && naturalWidth
+        (basis === "actual" || Number(basis) > 0) && naturalWidth
           ? naturalWidth
-          : zoomPreset === "width"
+          : basis === "width"
           ? available.width
-          : zoomPreset === "auto" && naturalWidth
+          : basis === "auto" && naturalWidth
           ? Math.min(available.width, naturalWidth)
           : fit;
       setViewportHeight(available.height);
@@ -866,7 +995,11 @@ export const FilePreview = ({
           ) {
             return;
           }
-          showFrame(value, index);
+          if (isDeck && index !== pageRef.current) {
+            zoomRef.current = 1;
+            setZoom(1);
+          }
+          showFrame(value, index, pages[index].index);
           if (value.text) {
             void rememberPage(key, file.name, index, value.text).catch(
               () => {},
@@ -892,7 +1025,7 @@ export const FilePreview = ({
       navigation.current = task;
       return task;
     },
-    [pages, key, file.name, showFrame, isPdf, jumpViewport, flushWord],
+    [pages, key, file.name, showFrame, isPdf, isDeck, jumpViewport, flushWord],
   );
   useEffect(() => {
     const receive = (event: MessageEvent) => {
@@ -943,6 +1076,10 @@ export const FilePreview = ({
           await classroomCommands.execute({ name: "mindmap.dismiss" });
         }
         await flushWord();
+        const editedMarkdown = markdownDraft.current?.();
+        if (editedMarkdown !== undefined) {
+          markdownEdit.current = editedMarkdown;
+        }
         await saveDrafts();
         await saveQueue.current.catch(() => {});
         if (key && ready) {
@@ -1156,7 +1293,7 @@ export const FilePreview = ({
       ),
       classroomCommands.register(
         "document.zoom",
-        "Zoom the presentation with args.value=0.5..3 or args.action=zoomIn|zoomOut|resetZoom|zoomToFit.",
+        `Zoom this document with args.value=0.5..${maximumZoom} or args.action=zoomIn|zoomOut|resetZoom|zoomToFit.`,
         (args) => {
           const value =
             typeof args.value === "number"
@@ -1166,9 +1303,13 @@ export const FilePreview = ({
               : args.action === "zoomOut"
               ? zoomRef.current - 0.25
               : 1;
-          if (!Number.isFinite(value) || value < 0.5 || value > 3) {
+          if (!Number.isFinite(value) || value < 0.5 || value > maximumZoom) {
             throw new Error(
-              t("fcboard.document_zoom_must_be_between_50_and_300"),
+              t(
+                maximumZoom === 4
+                  ? "fcboard.document_zoom_must_be_between_50_and_400"
+                  : "fcboard.document_zoom_must_be_between_50_and_300",
+              ),
             );
           }
           zoomRef.current = value;
@@ -2852,6 +2993,7 @@ export const FilePreview = ({
     color,
     penWidth,
     zoom,
+    maximumZoom,
     fontSize,
     opacity,
     api,
@@ -3603,10 +3745,149 @@ export const FilePreview = ({
       );
     }
   };
-  const changeZoom = useCallback((value: number) => {
-    zoomRef.current = Math.min(3, Math.max(0.5, value));
-    setZoom(zoomRef.current);
-  }, []);
+  const epubBook = reader.current?.epub;
+  const epubReady = !!epubBook;
+  useEffect(() => {
+    setEpubLocations(undefined);
+    if (!epubBook) {
+      return;
+    }
+    let active = true;
+    void epubBook.locations().then(
+      (positions) => {
+        if (active) {
+          setEpubLocations(positions);
+        }
+      },
+      (failure) => {
+        if (active) {
+          setNotice(String(failure));
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [epubBook]);
+  const epubChapter = epubLocations?.chapters.find(
+    ({ index }) => index === pages[page]?.index,
+  );
+  const epubPosition = epubChapter
+    ? epubChapter.first +
+      Math.max(0, Math.min(epubChapter.count - 1, epubLocation.location)) +
+      1
+    : 0;
+  useEffect(() => {
+    setEpubJump(epubPosition ? String(epubPosition) : "");
+  }, [epubPosition]);
+  const openEpubAnchor = useCallback(
+    (index: number, name: string | number) => {
+      if (loading || following || index < 0 || index >= pages.length) {
+        return;
+      }
+      epubOpenLast.current = undefined;
+      const current = pageRef.current;
+      if (current === index && epubMatch?.index !== pages[index].index) {
+        frame.current?.contentWindow?.postMessage(
+          { fcDocumentScrollTo: 0, fcEpubAnchor: name },
+          "*",
+        );
+        return;
+      }
+      epubAnchor.current = { page: index, name };
+      setEpubMatch(undefined);
+      if (current !== index) {
+        void navigate(index, classroomCommands.interactionSource).catch(
+          (failure) => {
+            epubAnchor.current = undefined;
+            setNotice(String(failure));
+          },
+        );
+      }
+    },
+    [epubMatch, following, loading, navigate, pages],
+  );
+  useEffect(() => {
+    if (!epubReady) {
+      return;
+    }
+    const receive = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow) {
+        return;
+      }
+      const location = event.data?.fcEpubPage;
+      if (
+        Number.isInteger(location?.index) &&
+        Number.isInteger(location?.total) &&
+        Number.isInteger(location?.location) &&
+        location.index >= 0 &&
+        location.index < location.total
+      ) {
+        setEpubLocation(location);
+        const chapter = pages[pageRef.current]?.index;
+        if (key && !following && chapter !== undefined && frame.current) {
+          saveEpubResume(key, {
+            chapter,
+            spread: location.index,
+            location: location.location,
+            width: frame.current.clientWidth,
+          });
+        }
+        screenRevision.current++;
+      }
+      const link = event.data?.fcEpubLink;
+      if (Number.isInteger(link?.index) && typeof link.anchor === "string") {
+        openEpubAnchor(
+          pages.findIndex(({ index }) => index === link.index),
+          link.anchor,
+        );
+        return;
+      }
+      const direction = event.data?.fcEpubStep;
+      if ((direction !== 1 && direction !== -1) || loading || following) {
+        return;
+      }
+      const target = pageRef.current + direction;
+      if (target < 0 || target >= pages.length) {
+        return;
+      }
+      setEpubMatch(undefined);
+      epubAnchor.current = undefined;
+      epubOpenLast.current = direction < 0 ? target : undefined;
+      void navigate(target, classroomCommands.interactionSource).catch(
+        (failure) => setNotice(String(failure)),
+      );
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [epubReady, following, key, loading, navigate, openEpubAnchor, pages]);
+  const turnEpubPage = (direction: -1 | 1) => {
+    frame.current?.contentWindow?.postMessage({ fcEpubStep: direction }, "*");
+  };
+  const jumpToEpubPosition = () => {
+    const position = Number(epubJump);
+    const chapter =
+      Number.isInteger(position) &&
+      epubLocations?.chapters.find(
+        ({ first, count }) => position > first && position <= first + count,
+      );
+    if (!chapter || position === epubPosition) {
+      setEpubJump(String(epubPosition));
+      return;
+    }
+    openEpubAnchor(
+      pages.findIndex(({ index }) => index === chapter.index),
+      position - chapter.first - 1,
+    );
+  };
+  const lastSlideWheel = useRef(0);
+  const changeZoom = useCallback(
+    (value: number) => {
+      zoomRef.current = Math.min(maximumZoom, Math.max(0.5, value));
+      setZoom(zoomRef.current);
+    },
+    [maximumZoom],
+  );
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || (!isPdf && !isDeck)) {
@@ -3617,23 +3898,89 @@ export const FilePreview = ({
         event.preventDefault();
         setZoomPreset("custom");
         changeZoom(zoomRef.current * Math.exp(-event.deltaY / 300));
+      } else if (
+        isDeck &&
+        zoomRef.current <= 1 &&
+        !inkOn &&
+        !following &&
+        !loading &&
+        event.deltaY
+      ) {
+        const now = performance.now();
+        if (now - lastSlideWheel.current >= 300) {
+          lastSlideWheel.current = now;
+          void stepPage(
+            event.deltaY > 0 ? 1 : -1,
+            classroomCommands.interactionSource,
+          ).catch((failure) => setNotice(String(failure)));
+        }
       }
     };
     viewport.addEventListener("wheel", wheel, { passive: false });
     return () => viewport.removeEventListener("wheel", wheel);
-  }, [changeZoom, isDeck, isPdf]);
+  }, [changeZoom, isDeck, isPdf, inkOn, following, loading, stepPage]);
   const find = async (step: number) => {
+    window.clearTimeout(findDelay.current);
     if (!query.trim() || !reader.current?.find || !pages.length) {
       return;
     }
-    const documentReader = reader.current;
+    if (!pdfSearch.current || pdfSearch.current.abort.signal.aborted) {
+      const search = reader.current.find;
+      const abort = new AbortController();
+      const cache = new Map<number, Promise<DocumentSearchHit[]>>();
+      pdfSearch.current = {
+        abort,
+        counting: false,
+        load(index) {
+          let hits = cache.get(index);
+          if (!hits) {
+            hits = search(pages[index].index, query, abort.signal, {
+              matchCase,
+              wholeWords,
+            });
+            const request = hits;
+            void hits.catch(() => {
+              if (cache.get(index) === request) {
+                cache.delete(index);
+              }
+            });
+            cache.set(index, hits);
+            if (cache.size > 12) {
+              cache.delete(cache.keys().next().value!);
+            }
+          }
+          return hits;
+        },
+      };
+    }
+    const session = pdfSearch.current;
+    const count = () => {
+      if (session.counting) {
+        return;
+      }
+      session.counting = true;
+      void (async () => {
+        const before: number[] = [];
+        let total = 0;
+        for (let index = 0; index < pages.length; index++) {
+          session.abort.signal.throwIfAborted();
+          before.push(total);
+          total += (await session.load(index)).length;
+        }
+        if (pdfSearch.current === session && !session.abort.signal.aborted) {
+          setFindTotals({ before, total });
+        }
+      })().catch(() => {
+        session.counting = false;
+      });
+    };
     findRequest.current?.abort();
     const request = new AbortController();
     findRequest.current = request;
     setMatching(true);
     const current = match?.page === page ? match : undefined;
     const nearby = current ? current.selected + step : -1;
-    if (current && nearby >= 0 && nearby < current.boxes.length) {
+    if (current && nearby >= 0 && nearby < current.hits.length) {
       setMatch({ ...current, selected: nearby });
       setMatching(false);
       findRequest.current = undefined;
@@ -3643,21 +3990,18 @@ export const FilePreview = ({
     try {
       for (let offset = 0; offset < pages.length; offset++) {
         const index = (start + step * offset + pages.length) % pages.length;
-        const boxes = await documentReader.find!(
-          pages[index].index,
-          query,
-          request.signal,
-        );
+        const hits = await session.load(index);
         request.signal.throwIfAborted();
-        if (boxes.length) {
+        if (hits.length) {
           setMatch({
             page: index,
-            boxes,
-            selected: step > 0 ? 0 : boxes.length - 1,
+            hits,
+            selected: step > 0 ? 0 : hits.length - 1,
           });
           if (index !== page) {
             await navigate(index, request.signal);
           }
+          count();
           return;
         }
       }
@@ -3674,6 +4018,27 @@ export const FilePreview = ({
       }
     }
   };
+  const clearFind = () => {
+    window.clearTimeout(findDelay.current);
+    findRequest.current?.abort();
+    findRequest.current = undefined;
+    pdfSearch.current?.abort.abort();
+    pdfSearch.current = undefined;
+    setMatching(false);
+    setMatch(undefined);
+    setFindTotals(undefined);
+  };
+  const findLatest = useRef(find);
+  findLatest.current = find;
+  useEffect(() => {
+    if (isPdf && ready && findOpen && query.trim()) {
+      findDelay.current = window.setTimeout(
+        () => void findLatest.current(1),
+        230,
+      );
+      return () => window.clearTimeout(findDelay.current);
+    }
+  }, [isPdf, ready, findOpen, query, matchCase, wholeWords]);
   const changeFullscreen = () => {
     const view = dialog.current;
     if (!view?.requestFullscreen) {
@@ -3695,7 +4060,11 @@ export const FilePreview = ({
     <OfficeWindowActions
       dark={documentDark}
       fullscreen={fullscreen}
-      toggleTheme={() => setDocumentDark(!documentDark)}
+      toggleTheme={
+        markdownPage === undefined
+          ? () => setDocumentDark(!documentDark)
+          : undefined
+      }
       toggleFullscreen={changeFullscreen}
       close={closeWindow}
       drag={dragHandle}
@@ -3708,17 +4077,20 @@ export const FilePreview = ({
     const request = new AbortController();
     exportRequest.current = request;
     wordEdits.current.set(page, data);
+    const extension = /\.dotx$/i.test(file.name) ? "dotx" : "docx";
     const original =
       isNativeDocumentInput(file) && /\.do[ct]x$/i.test(file.name)
         ? import("./officeWord").then(({ editedWord }) =>
             editedWord(file, new Map(wordEdits.current)),
           )
+        : extension === "dotx"
+        ? import("./officeWord").then(({ wordTemplate }) => wordTemplate(data))
         : Promise.resolve(data);
     void saveDrafts()?.catch((failure) => setNotice(String(failure)));
     void saveOfficeDocument(
       original,
       file.name.replace(/\.[^.]+$/, ""),
-      "docx",
+      extension,
       request.signal,
     )
       .catch((failure) => {
@@ -3730,23 +4102,26 @@ export const FilePreview = ({
         }
       });
   };
-  const saveSheet = () => {
+  const saveSheet = (target?: import("./officeSheets").WorkbookSaveFormat) => {
     if (exportRequest.current) {
       return;
     }
     const request = new AbortController();
     exportRequest.current = request;
-    const edits = [...sheetEdits.current.values()];
-    const content = import("./officeSheets").then(({ editedWorkbook }) =>
-      editedWorkbook(file, edits),
-    );
+    const edits = pages.flatMap(({ index, sheet }) => {
+      const edit = sheetEdits.current.get(index);
+      return edit && sheet ? [{ ...edit, name: sheet.name }] : [];
+    });
     void saveDrafts()?.catch((failure) => setNotice(String(failure)));
-    void saveOfficeDocument(
-      content,
-      file.name.replace(/\.[^.]+$/, ""),
-      "xlsx",
-      request.signal,
-    )
+    void import("./officeSheets")
+      .then(({ editedWorkbook, workbookExtension }) =>
+        saveOfficeDocument(
+          editedWorkbook(file, edits, workbook, target),
+          file.name.replace(/\.[^.]+$/, ""),
+          target ?? workbookExtension(file.name),
+          request.signal,
+        ),
+      )
       .catch((failure) => {
         setNotice(String(failure));
       })
@@ -3756,14 +4131,226 @@ export const FilePreview = ({
         }
       });
   };
-  const sheets = new Map<string, number>();
-  if (sheetPage) {
+  const saveMarkdown = (content: string) => {
+    if (exportRequest.current) {
+      return;
+    }
+    const request = new AbortController();
+    exportRequest.current = request;
+    const extension = /\.markdown$/i.test(file.name) ? "markdown" : "md";
+    markdownEdit.current = content;
+    currentTextRef.current = content;
+    void saveDrafts()?.catch((failure) => setNotice(String(failure)));
+    void saveOfficeDocument(
+      Promise.resolve(new Blob([content], { type: "text/markdown" })),
+      file.name.replace(/\.[^.]+$/, ""),
+      extension,
+      request.signal,
+    )
+      .catch((failure) => setNotice(String(failure)))
+      .finally(() => {
+        if (exportRequest.current === request) {
+          exportRequest.current = undefined;
+        }
+      });
+  };
+  const reportSheetText = (data: OfficeSheet["data"]) => {
+    currentTextRef.current = Object.values(data.rows || {})
+      .map(({ cells }) =>
+        Object.values(cells)
+          .map((cell) => cell.text)
+          .join("\t"),
+      )
+      .join("\n");
+  };
+  const selectSheetTarget = (
+    cell: SheetCell & { page: number },
+    reload = false,
+  ) => {
+    setSheetTarget((previous) => ({
+      ...cell,
+      request: (previous?.request ?? 0) + Number(reload),
+    }));
+    if (cell.page !== page) {
+      go(cell.page);
+    }
+  };
+  const currentEpubMatch =
+    epubMatch?.index === pages[page]?.index ? epubMatch : undefined;
+  const displayHtml = useMemo(
+    () =>
+      html && epubReady
+        ? epubDisplay(html, epubAppearance, currentEpubMatch)
+        : html,
+    [html, epubReady, epubAppearance, currentEpubMatch],
+  );
+  const sheets = useMemo(() => {
+    const worksheets = new Map<string, number>();
     pages.forEach(({ sheet }, index) => {
-      if (sheet && !sheets.has(sheet.name)) {
-        sheets.set(sheet.name, index);
+      if (sheet && !worksheets.has(sheet.name)) {
+        worksheets.set(sheet.name, index);
       }
     });
-  }
+    return worksheets;
+  }, [pages]);
+  const applyWorkbook = async (
+    next: WorkbookSheet[],
+    selected: string | number,
+    changeEdits?: () => void,
+  ) => {
+    const original = workbookBase.current;
+    if (!original || loading || following || workbookMutating.current) {
+      return false;
+    }
+    const view = workbookReader(original, next);
+    const index = view.pages.findIndex((item) =>
+      typeof selected === "number"
+        ? item.index === selected
+        : item.sheet?.name === selected,
+    );
+    if (index < 0) {
+      return false;
+    }
+    workbookMutating.current = true;
+    setLoading(true);
+    setSheetSearch(null);
+    activePageRender.current?.abort();
+    const request = new AbortController();
+    activePageRender.current = request;
+    const generation = ++navigationId.current;
+    try {
+      const id = view.pages[index].index;
+      const value = await view.render(id, undefined, request.signal);
+      if (generation !== navigationId.current || request.signal.aborted) {
+        return false;
+      }
+      changeEdits?.();
+      reader.current = view;
+      setWorkbook(next);
+      setPages(view.pages);
+      setSheetTarget(undefined);
+      showFrame(value, index, id);
+      screenRevision.current++;
+      void saveDrafts(next)?.catch((failure) => setNotice(String(failure)));
+      return true;
+    } catch (failure) {
+      if (!request.signal.aborted) {
+        setNotice(String(failure));
+      }
+      return false;
+    } finally {
+      workbookMutating.current = false;
+      if (activePageRender.current === request) {
+        activePageRender.current = undefined;
+        setLoading(false);
+      }
+    }
+  };
+  const manageWorksheet = async (
+    action: WorksheetAction,
+    name: string,
+    value?: string,
+  ) => {
+    if (!workbook || !sheetPage) {
+      return false;
+    }
+    const target = workbook.find((entry) => entry.name === name);
+    const current = pages[page].index;
+    if (action === "add" || (action === "duplicate" && target)) {
+      const source = action === "duplicate" ? target : undefined;
+      const next = newWorksheetName(workbook, source?.name);
+      let last = Math.max(
+        0,
+        ...(workbookBase.current?.pages.map((item) => item.index) || []),
+        ...workbook.flatMap((item) => item.pageIds),
+      );
+      const pageIds = Array.from(
+        { length: source?.pageIds.length ?? 1 },
+        () => ++last,
+      );
+      const added = {
+        name: next,
+        source: source?.source,
+        pageIds,
+        protected: source?.protected,
+      };
+      const structure = [...workbook];
+      structure.splice(
+        source ? structure.indexOf(source) + 1 : structure.length,
+        0,
+        added,
+      );
+      return applyWorkbook(structure, next, () => {
+        source?.pageIds.forEach((id, index) => {
+          const edit = sheetEdits.current.get(id);
+          if (edit) {
+            sheetEdits.current.set(
+              pageIds[index],
+              structuredClone({ ...edit, name: next }),
+            );
+          }
+        });
+      });
+    }
+    if (!target) {
+      return false;
+    }
+    if (action === "delete") {
+      const next = workbook.filter((entry) => entry !== target);
+      if (!next.length) {
+        return false;
+      }
+      const selected = target.pageIds.includes(current)
+        ? next[Math.min(workbook.indexOf(target), next.length - 1)].name
+        : current;
+      return applyWorkbook(next, selected, () => {
+        for (const id of target.pageIds) {
+          sheetEdits.current.delete(id);
+        }
+      });
+    }
+    if (action === "rename" && value !== undefined) {
+      const next = value.trim();
+      if (!validWorksheetName(next, workbook, target)) {
+        setNotice(t("fcboard.office_invalid_worksheet_name"));
+        return false;
+      }
+      return applyWorkbook(
+        workbook.map((entry) =>
+          entry === target ? { ...entry, name: next } : entry,
+        ),
+        current,
+      );
+    }
+    if (
+      action === "protection" &&
+      sheetPage.name === name &&
+      !sheetPage.protectionCredentials
+    ) {
+      return applyWorkbook(
+        workbook.map((entry) =>
+          entry === target
+            ? { ...entry, protected: !sheetPage.protected }
+            : entry,
+        ),
+        current,
+      );
+    }
+    return false;
+  };
+  const reorderWorksheet = (source: string, target: string) => {
+    if (!workbook || source === target) {
+      return;
+    }
+    const order = [...workbook];
+    const from = order.findIndex((entry) => entry.name === source);
+    const to = order.findIndex((entry) => entry.name === target);
+    if (from >= 0 && to >= 0) {
+      const [entry] = order.splice(from, 1);
+      order.splice(to, 0, entry);
+      void applyWorkbook(order, pages[page].index);
+    }
+  };
   const touchDistance = (event: TouchEvent) =>
     Math.hypot(
       event.touches[0].clientX - event.touches[1].clientX,
@@ -3776,18 +4363,22 @@ export const FilePreview = ({
       className="fc-document-window-view"
       aria-busy={loading}
       data-document-dark={documentDark || undefined}
+      data-slide-deck={isDeck || undefined}
       onWheel={(event) => event.stopPropagation()}
       aria-label={t("fcboard.preview_name", { name: file.name })}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (
-          isPdf &&
-          (event.ctrlKey || event.metaKey) &&
-          event.key.toLowerCase() === "f"
-        ) {
-          event.preventDefault();
-          setFindOpen(true);
-          return;
+        if (isPdf && (event.ctrlKey || event.metaKey)) {
+          const key = event.key.toLowerCase();
+          if (key === "f" || key === "l") {
+            event.preventDefault();
+            if (key === "f") {
+              setFindOpen(true);
+            } else {
+              setDocumentDark((dark) => !dark);
+            }
+            return;
+          }
         }
         if (
           (event.target as HTMLElement).closest(
@@ -3821,36 +4412,48 @@ export const FilePreview = ({
             );
           }
         }
-        if (event.key === "ArrowRight") {
+        if (
+          (isDeck || isPdf) &&
+          (event.key === "Home" || event.key === "End")
+        ) {
           event.preventDefault();
-          void stepPage(1, classroomCommands.interactionSource).catch(
-            (failure) => setNotice(String(failure)),
-          );
+          go(event.key === "Home" ? 0 : pages.length - 1);
+          return;
         }
-        if (event.key === "ArrowLeft") {
+        if (event.key === "ArrowRight" || event.key === "PageDown") {
           event.preventDefault();
-          void stepPage(-1, classroomCommands.interactionSource).catch(
-            (failure) => setNotice(String(failure)),
-          );
+          if (epubReady && !following) {
+            turnEpubPage(1);
+          } else {
+            void stepPage(1, classroomCommands.interactionSource).catch(
+              (failure) => setNotice(String(failure)),
+            );
+          }
+        }
+        if (event.key === "ArrowLeft" || event.key === "PageUp") {
+          event.preventDefault();
+          if (epubReady && !following) {
+            turnEpubPage(-1);
+          } else {
+            void stepPage(-1, classroomCommands.interactionSource).catch(
+              (failure) => setNotice(String(failure)),
+            );
+          }
         }
       }}
     >
       {sheetPage && (
         <div className="fc-office-sheet-nav">
-          <div role="tablist" aria-label={t("fcboard.document_worksheets")}>
-            {[...sheets].map(([name, index]) => (
-              <button
-                type="button"
-                role="tab"
-                key={name}
-                disabled={loading}
-                aria-selected={sheetPage.name === name}
-                onClick={() => go(index)}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
+          <WorksheetTabs
+            sheets={sheets}
+            active={sheetPage.name}
+            disabled={loading}
+            open={go}
+            reorder={reorderWorksheet}
+            manage={workbook ? manageWorksheet : undefined}
+            protectedSheet={sheetPage.protected}
+            protectedByPassword={sheetPage.protectionCredentials}
+          />
           {sheets.size < pages.length && (
             <div className="fc-office-segments">
               <button
@@ -3924,28 +4527,74 @@ export const FilePreview = ({
       ) : sheetPage ? (
         <Suspense fallback={<div role="status">{t("fcboard.processing")}</div>}>
           <SheetOfficeView
-            key={page}
+            key={`${pages[page]?.index}:${
+              sheetPage.name
+            }:${!!sheetPage.protected}:${
+              sheetTarget?.page === page ? sheetTarget.request : 0
+            }`}
             page={sheetPage}
             dark={documentDark}
             actions={officeActions}
+            requestedCell={sheetTarget?.page === page ? sheetTarget : undefined}
+            supportsLinks={!/\.(csv|tsv)$/i.test(file.name)}
+            onNavigateCell={(cell, name = sheetPage.name) => {
+              const target = pages.findIndex(
+                ({ sheet }) =>
+                  sheet?.name.toLowerCase() === name.toLowerCase() &&
+                  sheet.start <= cell.row &&
+                  sheet.end >= cell.row,
+              );
+              if (target < 0) {
+                setNotice(t("fcboard.office_cell_outside_rows"));
+                return;
+              }
+              selectSheetTarget({ ...cell, page: target }, target === page);
+            }}
+            onOpenLink={(url) => {
+              if (Capacitor.isNativePlatform() && /^https?:/i.test(url)) {
+                void NativeClassroom.openWebResource({ url }).catch((failure) =>
+                  setNotice(String(failure)),
+                );
+              } else {
+                const link = document.createElement("a");
+                link.href = url;
+                link.target = "_blank";
+                link.rel = "noopener noreferrer";
+                link.click();
+              }
+            }}
+            onFind={(replace) => setSheetSearch(replace ? "replace" : "find")}
             onFocus={() => focusDocument(objectId)}
             onChange={(data) => {
-              sheetEdits.current.set(page, {
+              sheetEdits.current.set(pages[page].index, {
                 ...sheetPage,
                 data,
                 original: sheetPage.original || sheetPage.data,
               });
-              currentTextRef.current = Object.values(data.rows || {})
-                .map(({ cells }) =>
-                  Object.values(cells)
-                    .map((cell) => cell.text)
-                    .join("\t"),
-                )
-                .join("\n");
+              reportSheetText(data);
             }}
             onSave={saveSheet}
             onActivity={() => screenRevision.current++}
             onError={(failure) => setNotice(String(failure))}
+          />
+        </Suspense>
+      ) : markdownPage !== undefined ? (
+        <Suspense fallback={<div role="status">{t("fcboard.processing")}</div>}>
+          <MarkdownOfficeView
+            name={file.name}
+            value={markdownPage}
+            dark={documentDark}
+            toggleTheme={() => setDocumentDark(!documentDark)}
+            actions={officeActions}
+            onChange={(content) => {
+              markdownEdit.current = content;
+              currentTextRef.current = content;
+            }}
+            onSave={saveMarkdown}
+            registerDraft={registerMarkdownDraft}
+            onFocus={() => focusDocument(objectId)}
+            onActivity={() => screenRevision.current++}
+            onError={(failure) => setNotice(failure.message)}
           />
         </Suspense>
       ) : odfPage ? (
@@ -3962,9 +4611,56 @@ export const FilePreview = ({
           {navigationMode && reader.current && !error && (
             <DocumentNavigator
               reader={reader.current}
+              visualVersion={pageVisualVersion}
               selected={page}
               mode={navigationMode}
+              onMode={setNavigationMode}
+              slideDeck={isDeck}
+              slideRatio={ratio}
+              changeLayer={async (id, visible) => {
+                const source = classroomCommands.interactionSource;
+                const activeReader = reader.current;
+                if (!activeReader?.setLayer || following) {
+                  throw new Error(t("fcboard.syncing_live"));
+                }
+                source?.throwIfAborted();
+                await activeReader.setLayer(id, visible);
+                if (reader.current === activeReader) {
+                  setPageVisualVersion((version) => version + 1);
+                  await navigate(pageRef.current, source, false, true);
+                }
+              }}
+              openAttachment={async (attachment) => {
+                await openDocumentWindow(
+                  attachment,
+                  classroomCommands.interactionSource,
+                );
+              }}
               navigate={go}
+              epub={
+                reader.current.epub
+                  ? {
+                      locations: epubLocations,
+                      appearance: epubAppearance,
+                      onAppearance: (appearance) => {
+                        saveEpubAppearance(appearance);
+                        setEpubAppearance(appearance);
+                      },
+                      anchor: openEpubAnchor,
+                      select: (hit) => {
+                        const index = pages.findIndex(
+                          (item) => item.index === hit.index,
+                        );
+                        if (index >= 0) {
+                          epubAnchor.current = undefined;
+                          epubOpenLast.current = undefined;
+                          setEpubMatch(hit);
+                          go(index);
+                        }
+                      },
+                    }
+                  : undefined
+              }
             />
           )}
           <div
@@ -4073,7 +4769,7 @@ export const FilePreview = ({
                   .slice(0, 2)
                   .map((index) => (
                     <DocumentPageImage
-                      key={index}
+                      key={`${index}:${pageVisualVersion}`}
                       reader={reader.current!}
                       index={pages[index].index}
                       style={{ top: index * pagePitch, height: pagePitch - 12 }}
@@ -4115,34 +4811,71 @@ export const FilePreview = ({
                     />
                   )}
                   {match?.page === page &&
-                    match.boxes.map((box, index) => (
-                      <span
-                        key={index}
-                        className="fc-document-search-hit"
-                        data-selected={match.selected === index || undefined}
-                        style={{
-                          left: `${box.left}%`,
-                          top: `${box.top}%`,
-                          width: `${box.width}%`,
-                          height: `${box.height}%`,
-                        }}
-                      />
-                    ))}
+                    match.hits.flatMap((hit, index) =>
+                      highlightAll || match.selected === index
+                        ? hit.map((box, part) => (
+                            <span
+                              key={`${index}:${part}`}
+                              className="fc-document-search-hit"
+                              data-selected={
+                                match.selected === index || undefined
+                              }
+                              style={{
+                                left: `${box.left}%`,
+                                top: `${box.top}%`,
+                                width: `${box.width}%`,
+                                height: `${box.height}%`,
+                              }}
+                            />
+                          ))
+                        : [],
+                    )}
                   {html && (
                     <iframe
+                      key={epubReady ? page : undefined}
                       ref={frame}
                       title={file.name}
                       sandbox="allow-scripts"
-                      onLoad={() =>
+                      onLoad={() => {
+                        const last = epubOpenLast.current === page;
+                        let anchor =
+                          epubAnchor.current?.page === page
+                            ? epubAnchor.current.name
+                            : undefined;
+                        let scrollTo = scroll;
+                        const resume = epubRestore.current;
+                        if (
+                          epubReady &&
+                          resume &&
+                          pages[page]?.index === resume.chapter
+                        ) {
+                          if (frame.current?.clientWidth === resume.width) {
+                            scrollTo = resume.spread * 1000;
+                          } else {
+                            anchor = resume.location;
+                          }
+                        }
+                        epubRestore.current = undefined;
+                        epubAnchor.current = undefined;
+                        epubOpenLast.current = undefined;
                         frame.current?.contentWindow?.postMessage(
-                          { fcDocumentScrollTo: scroll },
+                          {
+                            fcDocumentScrollTo: scrollTo,
+                            fcEpubHit: !!currentEpubMatch,
+                            fcEpubLast: last,
+                            fcEpubAnchor: anchor,
+                          },
                           "*",
-                        )
+                        );
+                      }}
+                      srcDoc={
+                        epubReady
+                          ? displayHtml
+                          : displayHtml.replace(
+                              "</body>",
+                              "<script>(function(){var target=document.scrollingElement;addEventListener('scroll',function(e){target=e.target.nodeType===9?document.scrollingElement:e.target;parent.postMessage({fcDocumentScroll:(target.scrollTop||scrollY)/innerWidth*1000},'*')},true);addEventListener('message',function(e){if(e.source===parent&&Number.isFinite(e.data&&e.data.fcDocumentScrollTo)){target.scrollTop=e.data.fcDocumentScrollTo/1000*innerWidth}})})()</script></body>",
+                            )
                       }
-                      srcDoc={html.replace(
-                        "</body>",
-                        "<script>(function(){var target=document.scrollingElement;addEventListener('scroll',function(e){target=e.target.nodeType===9?document.scrollingElement:e.target;parent.postMessage({fcDocumentScroll:(target.scrollTop||scrollY)/innerWidth*1000},'*')},true);addEventListener('message',function(e){if(e.source===parent&&Number.isFinite(e.data&&e.data.fcDocumentScrollTo)){target.scrollTop=e.data.fcDocumentScrollTo/1000*innerWidth}})})()</script></body>",
-                      )}
                     />
                   )}
                 </div>
@@ -5027,6 +5760,38 @@ export const FilePreview = ({
           </div>
         </div>
       )}
+      {sheetPage && sheetSearch && reader.current && (
+        <WorkbookFind
+          reader={reader.current}
+          pages={pages}
+          active={page}
+          edits={sheetEdits.current}
+          replaceOpen={sheetSearch === "replace"}
+          setReplaceOpen={(enabled) =>
+            setSheetSearch(enabled ? "replace" : "find")
+          }
+          locate={selectSheetTarget}
+          apply={(changes) => {
+            for (const [index, sheet] of changes) {
+              sheetEdits.current.set(index, sheet);
+            }
+            const current = changes.get(pages[pageRef.current]?.index);
+            if (current) {
+              setSheetPage(current);
+              reportSheetText(current.data);
+              setSheetTarget((previous) => ({
+                row: previous?.page === page ? previous.row : current.start,
+                column: previous?.page === page ? previous.column : 0,
+                page,
+                request: (previous?.request ?? 0) + 1,
+              }));
+            }
+            screenRevision.current++;
+            void saveDrafts()?.catch((failure) => setNotice(String(failure)));
+          }}
+          close={() => setSheetSearch(null)}
+        />
+      )}
       <TransientMessage
         className="fc-document-status"
         role={error ? "alert" : "status"}
@@ -5045,79 +5810,104 @@ export const FilePreview = ({
             autoFocus
             value={query}
             onChange={(event) => {
-              findRequest.current?.abort();
+              clearFind();
               setQuery(event.target.value);
-              setMatch(undefined);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && event.shiftKey) {
+                event.preventDefault();
+                void find(-1);
+              }
             }}
           />
           <button
             type="button"
-            aria-label={t("fcboard.previous_page")}
+            aria-label={t("fcboard.document_previous_match")}
             disabled={matching || !query.trim()}
             onClick={() => void find(-1)}
           >
-            {chevronLeftIcon}
+            <OfficeControlIcon name="findPrevious" />
           </button>
           <button
             type="submit"
-            aria-label={t("fcboard.next_page")}
+            aria-label={t("fcboard.document_next_match")}
             disabled={matching || !query.trim()}
           >
-            {chevronRight}
+            <OfficeControlIcon name="findNext" />
           </button>
           <button
             type="button"
             aria-label={t("buttons.close")}
             onClick={() => {
-              findRequest.current?.abort();
+              clearFind();
               setFindOpen(false);
-              setMatch(undefined);
             }}
           >
             {CloseIcon}
           </button>
+          <div className="fc-document-find-options">
+            <label>
+              <input
+                type="checkbox"
+                checked={highlightAll}
+                onChange={(event) => setHighlightAll(event.target.checked)}
+              />
+              {t("fcboard.document_highlight_all")}
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={matchCase}
+                onChange={(event) => {
+                  clearFind();
+                  setMatchCase(event.target.checked);
+                }}
+              />
+              {t("fcboard.document_match_case")}
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={wholeWords}
+                onChange={(event) => {
+                  clearFind();
+                  setWholeWords(event.target.checked);
+                }}
+              />
+              {t("fcboard.document_whole_words")}
+            </label>
+            {match && findTotals && (
+              <output aria-live="polite">
+                {findTotals.before[match.page] + match.selected + 1} /{" "}
+                {findTotals.total}
+              </output>
+            )}
+          </div>
         </form>
       )}
-      {!wordPage && !sheetPage && (
+      {!wordPage && !sheetPage && markdownPage === undefined && (
         <footer
           className="fc-document-toolbar"
           role="toolbar"
           aria-label={t("fcboard.document_toolbar")}
         >
-          {reader.current?.showThumbnails && (
+          {(reader.current?.showThumbnails || reader.current?.outline) && (
             <button
               type="button"
-              aria-label={t("fcboard.document_thumbnails")}
-              title={t("fcboard.document_thumbnails")}
-              aria-pressed={navigationMode === "pages"}
-              onClick={() =>
-                setNavigationMode(navigationMode === "pages" ? null : "pages")
-              }
-            >
-              {gridIcon}
-            </button>
-          )}
-          {reader.current?.outline && (
-            <button
-              type="button"
-              aria-label={t("fcboard.document_outline")}
-              title={t("fcboard.document_outline")}
-              aria-pressed={navigationMode === "outline"}
+              aria-label={t("fcboard.document_navigation")}
+              title={t("fcboard.document_navigation")}
+              aria-expanded={navigationMode !== null}
               onClick={() =>
                 setNavigationMode(
-                  navigationMode === "outline" ? "pages" : "outline",
+                  navigationMode
+                    ? null
+                    : reader.current?.showThumbnails
+                    ? "pages"
+                    : "outline",
                 )
               }
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                aria-hidden="true"
-              >
-                <path d="M9 6h12M9 12h12M9 18h12M4 6h2m-2 6h2m-2 6h2" />
-              </svg>
+              <OfficeControlIcon name="sidebar" />
             </button>
           )}
           {isPdf && (
@@ -5130,36 +5920,84 @@ export const FilePreview = ({
               onClick={() => {
                 setFindOpen(!findOpen);
                 if (findOpen) {
-                  findRequest.current?.abort();
-                  setMatch(undefined);
+                  clearFind();
                 }
               }}
             >
-              {searchIcon}
+              <OfficeControlIcon name="search" />
             </button>
           )}
-          {(isPdf || isDeck || pages.length > 1) && (
+          {(isPdf || isDeck || epubReady || pages.length > 1) && (
             <>
               <button
                 type="button"
                 aria-label={t("fcboard.previous_page")}
                 title={t("fcboard.previous_page")}
-                disabled={following || page === 0 || loading}
-                onClick={() => go(page - 1)}
+                disabled={
+                  following ||
+                  loading ||
+                  (page === 0 && (!epubReady || epubLocation.index === 0))
+                }
+                onClick={() => (epubReady ? turnEpubPage(-1) : go(page - 1))}
               >
-                {chevronLeftIcon}
+                <OfficeControlIcon name={isPdf ? "previous" : "left"} />
               </button>
               <button
                 type="button"
                 aria-label={t("fcboard.next_page")}
                 title={t("fcboard.next_page")}
-                disabled={following || loading || page >= pages.length - 1}
-                onClick={() => go(page + 1)}
+                disabled={
+                  following ||
+                  loading ||
+                  (page >= pages.length - 1 &&
+                    (!epubReady ||
+                      epubLocation.index >= epubLocation.total - 1))
+                }
+                onClick={() => (epubReady ? turnEpubPage(1) : go(page + 1))}
               >
-                {chevronRight}
+                <OfficeControlIcon name={isPdf ? "next" : "right"} />
               </button>
             </>
           )}
+          {isDeck && (
+            <output className="fc-document-current-page" aria-live="polite">
+              {t("fcboard.office_slide_position", {
+                current: page + 1,
+                total: pages.length,
+              })}
+            </output>
+          )}
+          {epubReady &&
+            (epubLocations && epubPosition ? (
+              <form
+                className="fc-document-page-field fc-epub-location"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  jumpToEpubPosition();
+                }}
+              >
+                <input
+                  aria-label={t("fcboard.document_book_location")}
+                  inputMode="numeric"
+                  value={epubJump}
+                  onChange={(event) => setEpubJump(event.target.value)}
+                  onBlur={jumpToEpubPosition}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                  disabled={following || loading}
+                />
+                <span>/ {epubLocations.total}</span>
+              </form>
+            ) : (
+              <output className="fc-document-current-page" aria-live="polite">
+                {pages[page]?.name} · {epubLocation.index + 1} /{" "}
+                {epubLocation.total}
+              </output>
+            ))}
           {isPdf && (
             <form
               className="fc-document-page-field"
@@ -5183,6 +6021,12 @@ export const FilePreview = ({
                 value={jump}
                 onChange={(event) => setJump(event.target.value)}
                 onBlur={() => setJump(String(page + 1))}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
                 disabled={following || !ready}
               />
               <span aria-hidden="true">/ {pages.length}</span>
@@ -5200,56 +6044,45 @@ export const FilePreview = ({
                   changeZoom(zoom - 0.25);
                 }}
               >
-                {zoomOut}
+                <OfficeControlIcon name="zoomOut" />
               </button>
               <button
                 type="button"
                 aria-label={t("fcboard.zoom_in_document")}
                 title={t("fcboard.zoom_in_document")}
-                disabled={zoom >= 3}
+                disabled={zoom >= 4}
                 onClick={() => {
                   setZoomPreset("custom");
                   changeZoom(zoom + 0.25);
                 }}
               >
-                {zoomIn}
+                <OfficeControlIcon name="zoomIn" />
               </button>
-              <select
-                aria-label={t("buttons.zoomIn")}
+              <PdfZoomMenu
                 value={zoomPreset}
-                onChange={(event) => {
-                  const value = event.target.value;
+                percentage={Math.round(
+                  zoom * 100 * (naturalWidth ? size.width / naturalWidth : 1),
+                )}
+                select={(value) => {
                   setZoomPreset(value);
                   changeZoom(Number(value) || 1);
                 }}
-              >
-                <option value="auto">{t("fcboard.document_zoom_auto")}</option>
-                <option value="fit">{t("fcboard.document_zoom_fit")}</option>
-                <option value="width">
-                  {t("fcboard.document_zoom_width")}
-                </option>
-                <option value="actual">
-                  {t("fcboard.document_zoom_actual")}
-                </option>
-                {[0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((value) => (
-                  <option key={value} value={value}>
-                    {value * 100}%
-                  </option>
-                ))}
-                {zoomPreset === "custom" && (
-                  <option value="custom">{Math.round(zoom * 100)}%</option>
-                )}
-              </select>
-              <button
-                type="button"
-                aria-label={t("buttons.darkMode")}
-                title={t("buttons.darkMode")}
-                aria-pressed={documentDark}
-                onClick={() => setDocumentDark(!documentDark)}
-              >
-                {documentDark ? SunIcon : MoonIcon}
-              </button>
+              />
             </>
+          )}
+          {(isPdf || isDeck) && (
+            <button
+              type="button"
+              aria-label={t(
+                documentDark ? "buttons.lightMode" : "buttons.darkMode",
+              )}
+              title={t(documentDark ? "buttons.lightMode" : "buttons.darkMode")}
+              aria-keyshortcuts={isPdf ? "Control+L Meta+L" : undefined}
+              aria-pressed={documentDark}
+              onClick={() => setDocumentDark(!documentDark)}
+            >
+              <OfficeControlIcon name={documentDark ? "bulb" : "moon"} />
+            </button>
           )}
           {supportsInk && (
             <>
@@ -5265,7 +6098,7 @@ export const FilePreview = ({
                   setSelecting(false);
                 }}
               >
-                {pencilIcon}
+                <OfficeControlIcon name="annotate" />
               </button>
               <button
                 type="button"
@@ -5275,7 +6108,7 @@ export const FilePreview = ({
                 aria-busy={exporting}
                 onClick={() => void saveAnnotations()}
               >
-                {exportToFileIcon}
+                <OfficeControlIcon name="save" />
               </button>
             </>
           )}
@@ -5294,7 +6127,7 @@ export const FilePreview = ({
             aria-pressed={fullscreen}
             onClick={changeFullscreen}
           >
-            {fullscreenIcon}
+            <OfficeControlIcon name="fullscreen" />
           </button>
           <button
             type="button"
@@ -5302,7 +6135,7 @@ export const FilePreview = ({
             title={t("fcboard.close_document")}
             onClick={closeWindow}
           >
-            {CloseIcon}
+            <OfficeControlIcon name="close" />
           </button>
           {!fullscreen && dragHandle}
         </footer>

@@ -63,6 +63,11 @@ export type SignalSourceState = {
 };
 export const Classroom = registerPlugin<{
   getAppVersion(): Promise<{ name: string; code: number }>;
+  readDocumentClipboard(): Promise<{
+    text?: string;
+    html?: string;
+    image?: { mime: string; data: string };
+  }>;
   openDebugSettings(): Promise<{ enabled: boolean }>;
   postAIStream(options: {
     id: string;

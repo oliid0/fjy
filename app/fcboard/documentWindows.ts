@@ -4,21 +4,27 @@ import { documentResourceId } from "@fcboard/fcboard/interactiveHtml";
 
 import { classroomCommands } from "./commands";
 
+import type { WorkbookSheet } from "./workbookStructure";
 import type { OfficeSheet } from "./officeSheets";
 import type { DocumentInput } from "./documentInput";
 
 const sources = createStore("fcboard-document-sources", "sources");
 const drafts = createStore("fcboard-office-drafts", "drafts");
 export const officeDraft = (fingerprint: string) =>
-  get<{ word: Map<number, Blob>; sheets: Map<number, OfficeSheet> }>(
-    fingerprint,
-    drafts,
-  );
+  get<{
+    word: Map<number, Blob>;
+    sheets: Map<number, OfficeSheet>;
+    markdown?: string;
+    worksheetOrder?: string[];
+    workbook?: WorkbookSheet[];
+  }>(fingerprint, drafts);
 export const persistOfficeDraft = (
   fingerprint: string,
   word: Map<number, Blob>,
   sheets: Map<number, OfficeSheet>,
-) => set(fingerprint, { word, sheets }, drafts);
+  markdown?: string,
+  workbook?: WorkbookSheet[],
+) => set(fingerprint, { word, sheets, markdown, workbook }, drafts);
 const focus = new Emitter();
 let activeDocument: string | undefined;
 const opening = new Map<

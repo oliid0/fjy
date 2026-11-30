@@ -22,6 +22,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.PixelCopy;
@@ -43,6 +45,59 @@ public class ClassroomPlugin extends Plugin {
             result.put("code", androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(info));
             call.resolve(result);
         } catch (Exception error) { call.reject("Could not read app version", error); }
+    }
+
+    @PluginMethod
+    public void readDocumentClipboard(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
+                ClipData clip = clipboard == null ? null : clipboard.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) {
+                    call.resolve(new JSObject());
+                    return;
+                }
+                ClipData.Item item = clip.getItemAt(0);
+                if (item.getText() != null || item.getHtmlText() != null) {
+                    JSObject result = new JSObject();
+                    if (item.getText() != null) result.put("text", item.getText().toString());
+                    if (item.getHtmlText() != null) result.put("html", item.getHtmlText());
+                    call.resolve(result);
+                    return;
+                }
+                if (item.getUri() == null || !"content".equals(item.getUri().getScheme()) ||
+                        !clip.getDescription().hasMimeType("image/*")) {
+                    call.resolve(new JSObject());
+                    return;
+                }
+                var resolver = getContext().getContentResolver();
+                var uri = item.getUri();
+                new Thread(() -> {
+                    final int maximum = 8 * 1024 * 1024;
+                    try (InputStream input = resolver.openInputStream(uri);
+                            ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                        String mime = resolver.getType(uri);
+                        if (input == null || mime == null || !mime.matches("image/(png|jpeg|gif|webp|bmp)")) {
+                            call.reject("Unsupported clipboard image");
+                            return;
+                        }
+                        byte[] buffer = new byte[32768];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            if (output.size() + count > maximum) throw new IOException("Clipboard image is too large");
+                            output.write(buffer, 0, count);
+                        }
+                        JSObject image = new JSObject().put("mime", mime)
+                            .put("data", Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP));
+                        call.resolve(new JSObject().put("image", image));
+                    } catch (Exception error) {
+                        call.reject("Could not read clipboard image", error);
+                    }
+                }, "document-clipboard").start();
+            } catch (Exception error) {
+                call.reject("Could not read clipboard", error);
+            }
+        });
     }
 
     /** Settings owns developer-mode consent and the wireless-debugging switch. */

@@ -169,6 +169,7 @@ final class SignalResourceDialog extends Dialog {
         text = localized(activity, language);
         manager = (TvInputManager) activity.getSystemService(Context.TV_INPUT_SERVICE);
         setOwnerActivity(activity);
+        if (activity instanceof MainActivity) ((MainActivity) activity).visualControl.track(this);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setCanceledOnTouchOutside(false);
 

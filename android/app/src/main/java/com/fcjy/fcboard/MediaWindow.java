@@ -101,6 +101,7 @@ final class MediaWindow {
             label("medium", "Medium"), label("high", "High")};
 
         dialog = new Dialog(activity);
+        if (activity instanceof MainActivity) ((MainActivity) activity).visualControl.track(dialog);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(false);
         root = new FrameLayout(activity);

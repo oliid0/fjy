@@ -290,41 +290,102 @@ public class ClassroomPlugin extends Plugin {
                     call.reject("Invalid capture area"); return;
                 }
                 Rect area = new Rect(location[0] + (int)(x * view.getWidth()), location[1] + (int)(y * view.getHeight()), location[0] + (int)((x + w) * view.getWidth()), location[1] + (int)((y + h) * view.getHeight()));
-                double scale = Math.min(1, 1280.0 / Math.max(area.width(), area.height()));
-                Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int)(area.width() * scale)), Math.max(1, (int)(area.height() * scale)), Bitmap.Config.ARGB_8888);
-                java.util.function.IntConsumer captured = status -> {
-                    if (imageEncoder.isShutdown()) { bitmap.recycle(); return; }
-                    if (status != PixelCopy.SUCCESS) { bitmap.recycle(); call.reject("The screen is not ready; try again shortly"); return; }
-                    imageEncoder.execute(() -> {
-                        try {
-                            ByteArrayOutputStream output = new ByteArrayOutputStream();
-                            bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output);
-                            JSObject result = new JSObject(); result.put("image", "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP));
-                            call.resolve(result);
-                        } catch (Exception error) { call.reject("Screen capture failed", error); }
-                        finally { bitmap.recycle(); }
-                    });
-                };
-                if (view.isHardwareAccelerated()) {
-                    PixelCopy.request(window, area, bitmap, captured::accept, new Handler(Looper.getMainLooper()));
-                } else {
-                    // Software WebViews have no GPU surface for PixelCopy. Capture
-                    // the same bounded region through the actual View drawing path.
-                    try {
-                        android.graphics.Canvas frame = new android.graphics.Canvas(bitmap);
-                        frame.scale((float) scale, (float) scale);
-                        frame.translate(-(area.left - location[0]), -(area.top - location[1]));
-                        view.draw(frame);
-                        captured.accept(PixelCopy.SUCCESS);
-                    } catch (RuntimeException | OutOfMemoryError error) {
-                        bitmap.recycle();
-                        call.reject("This screen cannot be captured; try a smaller area");
-                    }
-                }
+                copyFrame(view, window, area, 1280, new JSObject(), pixels -> true, call);
             } catch (OutOfMemoryError error) { call.reject("Insufficient device memory; try a smaller capture area"); }
             catch (Exception error) { call.reject("Screen capture failed", error); }
         });
     }
+    @PluginMethod
+    public void inspectAppScreen(PluginCall call) {
+        MainActivity activity = (MainActivity) getActivity();
+        activity.runOnUiThread(() -> {
+            try {
+                AppVisualControl.Frame frame = activity.visualControl.beginFrame();
+                android.view.View view = frame.view();
+                int[] origin = new int[2];
+                view.getLocationInWindow(origin);
+                Rect area = new Rect(origin[0], origin[1], origin[0] + view.getWidth(), origin[1] + view.getHeight());
+                int maxSide = 1600;
+                double scale = Math.min(1, (double) maxSide / Math.max(area.width(), area.height()));
+                JSObject data = frame.info(Math.max(1, (int)(area.width() * scale)), Math.max(1, (int)(area.height() * scale)));
+                copyFrame(view, frame.window(), area, maxSide, data,
+                    pixels -> activity.visualControl.publish(frame, pixels), call);
+            } catch (OutOfMemoryError | RuntimeException error) {
+                call.reject("The visible app window cannot be captured");
+            }
+        });
+    }
+
+    @PluginMethod
+    public void touchAppScreen(PluginCall call) {
+        MainActivity activity = (MainActivity) getActivity();
+        activity.runOnUiThread(() -> activity.visualControl.touch(call));
+    }
+
+    @PluginMethod
+    public void cancelAppTouch(PluginCall call) {
+        MainActivity activity = (MainActivity) getActivity();
+        activity.runOnUiThread(() -> activity.visualControl.cancel(call));
+    }
+
+    private void copyFrame(android.view.View view, android.view.Window window, Rect area, int maxSide,
+                           JSObject data, java.util.function.Predicate<Bitmap> accept, PluginCall call) {
+        double scale = Math.min(1, (double) maxSide / Math.max(area.width(), area.height()));
+        Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int)(area.width() * scale)),
+            Math.max(1, (int)(area.height() * scale)), Bitmap.Config.ARGB_8888);
+        java.util.function.IntConsumer captured = status -> {
+            try {
+                if (status != PixelCopy.SUCCESS || !accept.test(bitmap)) {
+                    bitmap.recycle();
+                    call.reject("The screen is not ready; inspect it again");
+                    return;
+                }
+            } catch (RuntimeException | OutOfMemoryError error) {
+                bitmap.recycle();
+                call.reject("The screen is not ready; inspect it again");
+                return;
+            }
+            try {
+                imageEncoder.execute(() -> {
+                    try {
+                        ByteArrayOutputStream output = new ByteArrayOutputStream();
+                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) {
+                            call.reject("Screen encoding failed");
+                            return;
+                        }
+                        data.put("image", "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP));
+                        call.resolve(data);
+                    } catch (RuntimeException error) { call.reject("Screen capture failed", error); }
+                    finally { bitmap.recycle(); }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException closed) {
+                bitmap.recycle();
+                call.reject("The screen is no longer available");
+            }
+        };
+        try {
+            copyWindowPixels(view, window, area, bitmap, captured);
+        } catch (RuntimeException | OutOfMemoryError error) {
+            bitmap.recycle();
+            call.reject("This screen cannot be captured; try again shortly");
+        }
+    }
+
+    static void copyWindowPixels(android.view.View view, android.view.Window window, Rect area,
+                                 Bitmap bitmap, java.util.function.IntConsumer captured) {
+        if (view.isHardwareAccelerated()) {
+            PixelCopy.request(window, new Rect(area), bitmap, captured::accept, new Handler(Looper.getMainLooper()));
+        } else {
+            int[] location = new int[2];
+            view.getLocationInWindow(location);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap);
+            canvas.scale((float) bitmap.getWidth() / area.width(), (float) bitmap.getHeight() / area.height());
+            canvas.translate(-(area.left - location[0]), -(area.top - location[1]));
+            view.draw(canvas);
+            captured.accept(PixelCopy.SUCCESS);
+        }
+    }
+
     private File directory() {
         File dir = new File(getContext().getFilesDir(), "fcboard-uploads");
         if (!dir.exists()) { dir.mkdirs(); }

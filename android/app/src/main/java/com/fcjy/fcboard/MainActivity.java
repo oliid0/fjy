@@ -9,6 +9,7 @@ import androidx.core.splashscreen.SplashScreen;
 import androidx.core.splashscreen.SplashScreenViewProvider;
 
 public class MainActivity extends BridgeActivity {
+    final AppVisualControl visualControl = new AppVisualControl(this);
     private SplashScreenViewProvider startupSplash;
     private final java.util.Set<String> presentedScenes = new java.util.HashSet<>();
     private String startupOwner = "";
@@ -86,6 +87,7 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (!startupReleased) return true;
+        visualControl.physicalTouch(getWindow(), event);
         NativeInkPlugin input = inkInput;
         if (input != null && input.dispatchInput(event, this::windowTouch)) return true;
         return windowTouch(event);
@@ -93,7 +95,7 @@ public class MainActivity extends BridgeActivity {
     private static volatile boolean foreground;
     static boolean isForeground() { return foreground; }
     @Override public void onResume() { super.onResume(); foreground = true; }
-    @Override public void onPause() { foreground = false; super.onPause(); }
+    @Override public void onPause() { foreground = false; visualControl.pause(); super.onPause(); }
     @Override
     public void onCreate(Bundle savedInstanceState) {
         startup("activity.create");

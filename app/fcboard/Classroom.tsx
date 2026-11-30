@@ -83,6 +83,7 @@ import { TeachingTools } from "./TeachingTools";
 import { registerCanvasCommands } from "./canvasCommands";
 import { registerBoardAgents, voiceBoardCommand } from "./boardAgents";
 import { registerUICommands } from "./uiControls";
+import { registerAppScreenCommands } from "./appScreen";
 import { localMathIntent, visualizationRequest } from "./intent";
 import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
 import { vegaFunctionImage } from "./vegaFunctionGraph";
@@ -375,6 +376,7 @@ export const Classroom = ({
     [api],
   );
   useEffect(() => registerUICommands(api), [api]);
+  useEffect(registerAppScreenCommands, [api]);
   useEffect(
     () =>
       registerBoardAgents((outcome, owner) => {

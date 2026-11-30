@@ -1,12 +1,16 @@
 import { agentContext } from "./agent";
 import { visualMessage } from "./ai";
 import { classroomCommands, executeBoardCommand } from "./commands";
+import { screenInspect } from "./appScreen";
+
+import type { AppScreenFrame } from "./native";
 
 import type { ContentRect } from "./placement";
 
 export type BoardView = {
   image?: string;
   imageViewport?: ContentRect;
+  screen?: Omit<AppScreenFrame, "image">;
   text?: string;
   name?: string;
   page?: number;
@@ -18,6 +22,7 @@ export const boardViewContext = (view?: BoardView) =>
     name: view.name,
     page: view.page,
     imageViewport: view.imageViewport,
+    screen: view.screen,
   };
 
 export const boardObservationState = () => ({
@@ -60,10 +65,27 @@ export const observeBoard = async (
   args: Record<string, unknown> = { screen: true },
 ) => {
   checkCurrent(signal, current);
+  const revision = classroomCommands.revision;
+  if (
+    args.screen === true &&
+    args.capture !== false &&
+    !(Array.isArray(args.sourceIds) && args.sourceIds.length) &&
+    classroomCommands.isPublic(screenInspect)
+  ) {
+    try {
+      const { image, ...screen } = (await executeBoardCommand(
+        { name: screenInspect },
+        signal,
+      )) as AppScreenFrame;
+      checkCurrent(signal, current);
+      return { image, screen };
+    } catch {
+      checkCurrent(signal, current);
+    }
+  }
   if (!classroomCommands.has("canvas.snapshot")) {
     return;
   }
-  const revision = classroomCommands.revision;
   let view: BoardView | undefined;
   try {
     view = (await executeBoardCommand(

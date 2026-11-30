@@ -1,9 +1,9 @@
 import { t } from "@fcboard/fcboard/i18n";
 
-import { withAILanguagePolicy } from "./aiLocale";
-
 import { agentContext } from "./agent";
+import { withAILanguagePolicy } from "./aiLocale";
 import { postAI, ResponsesEventStream } from "./aiTransport";
+import { screenInspect, screenTouch } from "./appScreen";
 import {
   classroomCommands,
   executeBoardCommand,
@@ -16,6 +16,8 @@ import {
 } from "./realtimeTools";
 import { jsonTextPrefix } from "./streamingText";
 import { responsesEndpoint } from "./settings";
+
+import type { AppScreenFrame } from "./native";
 
 import type { AIResponseLanguage } from "./aiLocale";
 
@@ -374,7 +376,11 @@ export const runResponsesAgent = async (options: {
     ) {
       result = cached.result;
     } else {
-      result = await (options.dispatch || executeBoardCommand)(command, owner);
+      const dispatch =
+        command.name === screenInspect
+          ? executeBoardCommand
+          : options.dispatch || executeBoardCommand;
+      result = await dispatch(command, owner);
       if (options.verifyToolFailures) {
         verifyBoardCommandResult(command, result);
       }
@@ -413,6 +419,11 @@ export const runResponsesAgent = async (options: {
     viewport.value = inkViewport();
     return { image, result };
   };
+  const inspectAppScreen = async (owner: AbortSignal) =>
+    (await executeBoardCommand(
+      { name: screenInspect },
+      owner,
+    )) as AppScreenFrame;
   for (let round = 0; round < 32; round++) {
     check();
     const observedViewport = { value: inkViewport() };
@@ -663,6 +674,7 @@ export const runResponsesAgent = async (options: {
     idle = 0;
     // A single batch may contain dependent edits. Separate tasks own independent loops.
     amendments.splice(0, amendments.length, ...updates);
+    let observedAppScreen = false;
     for (const item of functions) {
       check();
       if (
@@ -758,6 +770,28 @@ export const runResponsesAgent = async (options: {
           result = await (streamed?.result ||
             runCommand(command, observedViewport));
           errors.delete(errorKey);
+          if (command.name === screenInspect || command.name === screenTouch) {
+            const frame =
+              command.name === screenInspect
+                ? (result as Awaited<ReturnType<typeof inspectAppScreen>>)
+                : await inspectAppScreen(signal).catch((failure) => {
+                    check();
+                    return {
+                      unavailable:
+                        failure instanceof Error
+                          ? failure.message
+                          : String(failure),
+                      image: undefined,
+                    };
+                  });
+            const { image: screenImage, ...observation } = frame;
+            image = screenImage;
+            observedAppScreen ||= !!image;
+            result =
+              command.name === screenInspect
+                ? observation
+                : { dispatched: result, observation };
+          }
         }
         check();
         result = { ok: true, result };
@@ -792,7 +826,7 @@ export const runResponsesAgent = async (options: {
         });
       }
     }
-    if (options.observeAfterTools) {
+    if (options.observeAfterTools && !observedAppScreen) {
       const observation = await options.observeAfterTools();
       check();
       input.push(...inputMessages([observation]));

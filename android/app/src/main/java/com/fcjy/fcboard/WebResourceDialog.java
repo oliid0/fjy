@@ -112,6 +112,7 @@ final class WebResourceDialog extends Dialog {
         controlRuntime = readRuntime(activity);
         setCanceledOnTouchOutside(false);
         setOwnerActivity(activity);
+        if (activity instanceof MainActivity) ((MainActivity) activity).visualControl.track(this);
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);

@@ -6,6 +6,14 @@ import type { PluginListenerHandle } from "@capacitor/core";
 
 export type Upload = { id: string; name: string; path: string; size: number };
 
+export type AppScreenFrame = {
+  image: string;
+  frameId: string;
+  width: number;
+  height: number;
+  window: "whiteboard" | "dialog";
+};
+
 export const captureRegion = (
   rect: Pick<DOMRect, "left" | "top" | "right" | "bottom">,
 ) => {
@@ -157,6 +165,20 @@ export const Classroom = registerPlugin<{
     format?: "png" | "pdf";
   }): Promise<void>;
   exitApp(): Promise<void>;
+  inspectAppScreen(): Promise<AppScreenFrame>;
+  touchAppScreen(options: {
+    id: string;
+    frameId: string;
+    paths: unknown;
+    durationMs?: unknown;
+    taps?: unknown;
+  }): Promise<{
+    dispatched: number;
+    frameId: string;
+    status: "delivered" | "interrupted";
+    reason?: string;
+  }>;
+  cancelAppTouch(options: { id: string }): Promise<void>;
   captureFrame(options?: {
     region?: { x: number; y: number; width: number; height: number };
   }): Promise<{ image: string }>;

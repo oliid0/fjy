@@ -24,8 +24,22 @@ export class CommandRouter {
   private owners = new WeakMap<AbortSignal, AbortSignal>();
   revision = 0;
   private activeInteraction?: AbortSignal;
+  private pointerInteraction?: { source: AbortSignal };
   get interactionSource() {
-    return this.activeInteraction;
+    return this.activeInteraction ?? this.pointerInteraction?.source;
+  }
+  /** A verified native pointer event carries ownership through its DOM handlers. */
+  inheritPointerInteraction(source?: AbortSignal) {
+    if (!source || source.aborted) {
+      return;
+    }
+    const interaction = { source };
+    this.pointerInteraction = interaction;
+    queueMicrotask(() => {
+      if (this.pointerInteraction === interaction) {
+        this.pointerInteraction = undefined;
+      }
+    });
   }
   /** Internal request scopes explicitly register their parent; model data cannot claim an owner. */
   registerOwner(child: AbortSignal, parent?: AbortSignal) {

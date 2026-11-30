@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { flushSync } from "react-dom";
 import { t } from "@fcboard/fcboard/i18n";
 import { Fonts } from "@fcboard/fcboard/fonts/Fonts";
 import {
@@ -802,27 +803,29 @@ export const registerCanvasCommands = (
             fillStyle: "currentItemFillStyle",
             strokeStyle: "currentItemStrokeStyle",
           } as const;
-          api.updateScene({
-            appState: {
-              ...(pen || assist
-                ? {
-                    selectedElementIds: {},
-                    selectedGroupIds: {},
-                    whiteboardSelection: undefined,
-                    ...switchWhiteboardPen(api.getAppState(), pen || "hard"),
-                    currentItemInkAssist: assist,
-                  }
-                : {}),
-              ...(args.color !== undefined
-                ? { currentItemInkGradient: undefined }
-                : {}),
-              ...Object.fromEntries(
-                Object.entries(fields)
-                  .filter(([key]) => args[key] !== undefined)
-                  .map(([key, field]) => [field, args[key]]),
-              ),
-            },
-          });
+          flushSync(() =>
+            api.updateScene({
+              appState: {
+                ...(pen || assist
+                  ? {
+                      selectedElementIds: {},
+                      selectedGroupIds: {},
+                      whiteboardSelection: undefined,
+                      ...switchWhiteboardPen(api.getAppState(), pen || "hard"),
+                      currentItemInkAssist: assist,
+                    }
+                  : {}),
+                ...(args.color !== undefined
+                  ? { currentItemInkGradient: undefined }
+                  : {}),
+                ...Object.fromEntries(
+                  Object.entries(fields)
+                    .filter(([key]) => args[key] !== undefined)
+                    .map(([key, field]) => [field, args[key]]),
+                ),
+              },
+            }),
+          );
           return { target: "pen" };
         }
         const graphsOnly = styleFunctionPlots(
@@ -1174,7 +1177,11 @@ export const registerCanvasCommands = (
           args.placement === "center" ? undefined : source,
           presentation,
           {
-            fontSize: args.fontSize as number | undefined,
+            fontSize:
+              (args.fontSize as number | undefined) ??
+              (!source.length && args.role !== "title"
+                ? api.getAppState().currentItemFontSize
+                : undefined),
             role: args.role as "title" | undefined,
             mode:
               args.placement === "center"

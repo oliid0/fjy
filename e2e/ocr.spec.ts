@@ -54,7 +54,9 @@ test("the calculation pen evaluates real handwritten strokes with bundled OCR an
   expect(modelRequests).toEqual([]);
   await page.locator("[data-toolbar-pen]").click();
   await page.getByRole("button", { name: "算式笔", exact: true }).click();
-  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-toolbar-pen]")).toHaveClass(
+    /ToolIcon--selected/,
+  );
   const started = Date.now();
   for (const path of paths) {
     await page.mouse.move(path[0][0], path[0][1]);

@@ -535,8 +535,8 @@ test("whole board summary sends a real board image and returns to an editable ca
           Array.isArray(message.content) &&
           message.content.some(
             (part: { type: string; image_url?: string }) =>
-              part.type === "image_url" &&
-              part.image_url?.url.startsWith("data:image/png;base64,"),
+              part.type === "input_image" &&
+              part.image_url?.startsWith("data:image/png;base64,"),
           ),
       );
       await route.fulfill({

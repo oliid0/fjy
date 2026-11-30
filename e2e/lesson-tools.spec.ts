@@ -101,7 +101,13 @@ for (const width of [1440, 3080, 390]) {
           return { text: "" };
         } else {
           expect(system).toContain("independent whiteboard task agent");
-          if (failed && last.includes("另一项真实实验")) {
+          if (
+            failed &&
+            (last.includes("另一项真实实验") ||
+              last.startsWith(
+                "Continue the original goal from the failed operation.",
+              ))
+          ) {
             return { action: "done" };
           }
           workerCalls++;

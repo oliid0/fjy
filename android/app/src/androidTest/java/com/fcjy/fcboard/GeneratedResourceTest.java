@@ -61,8 +61,12 @@ public class GeneratedResourceTest {
             : "<h1>牛顿第二定律演示</h1><label>Force (N)<input id='force' type='range' min='0' max='20' value='4'></label><svg viewBox='0 0 400 100'><rect id='block' y='20' width='40' height='40' fill='teal'/></svg><output id='acceleration'></output><script>const force=document.getElementById('force');function update(){const a=Number(force.value)/2;document.getElementById('acceleration').textContent=a+' m/s²';document.getElementById('block').setAttribute('x',String(a*30));}force.addEventListener('input',update);update();</script>";
         String html = "<!doctype html><html><head><title>" + title + "</title></head><body>" + scene + "</body></html>";
         String lesson = animation ? html : new JSONObject().put("title", title).put("html", html).toString();
-        String frames = "data: " + new JSONObject().put("choices", new JSONArray().put(new JSONObject().put("delta", new JSONObject().put("content", lesson)))) + "\n\n" +
-            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        JSONObject message = new JSONObject().put("type", "message").put("role", "assistant")
+            .put("content", new JSONArray().put(new JSONObject().put("type", "output_text").put("text", lesson)));
+        JSONObject completed = new JSONObject().put("id", "native-test-response").put("status", "completed")
+            .put("output", new JSONArray().put(message));
+        String frames = "data: " + new JSONObject().put("type", "response.output_text.delta").put("delta", lesson) + "\n\n" +
+            "data: " + new JSONObject().put("type", "response.completed").put("response", completed) + "\n\n";
         AtomicReference<JSONObject> sent = new AtomicReference<>();
         AtomicReference<Exception> serverError = new AtomicReference<>();
         NanoHTTPD server = new NanoHTTPD("127.0.0.1", 0) {
@@ -86,7 +90,7 @@ public class GeneratedResourceTest {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             try {
                 until(scenario, "!!document.querySelector('.fc-unified-toolbar')");
-                JSONObject settings = new JSONObject().put("endpoint", "http://127.0.0.1:" + server.getListeningPort() + "/chat")
+                JSONObject settings = new JSONObject().put("endpoint", "http://127.0.0.1:" + server.getListeningPort() + "/v1/responses")
                     .put("apiKey", "native-test-only").put("model", "native-test-model").put("speech", "system");
                 evaluate(scenario, "window.__fcBeforeReload=true;localStorage.setItem('fcboard-settings'," + JSONObject.quote(settings.toString()) + ");sessionStorage.removeItem('fcboard-keys');localStorage.setItem('fcboard-language','zh-CN');true");
                 onActivity(scenario, activity -> activity.getBridge().getWebView().reload());
@@ -101,14 +105,14 @@ public class GeneratedResourceTest {
                 until(scenario, "!!document.querySelector('iframe[title=\"" + title + "\"]') && !document.querySelector('.fc-resource-library')");
                 assertNull(serverError.get()); assertNotNull("The real native bridge must send the request", sent.get());
                 assertEquals("native-test-model", sent.get().getString("model")); assertTrue(sent.get().getBoolean("stream"));
-                Object content = sent.get().getJSONArray("messages").getJSONObject(1).get("content");
+                Object content = sent.get().getJSONArray("input").getJSONObject(1).get("content");
                 String prompt = content instanceof String ? (String) content : null;
                 if (content instanceof JSONArray) {
                     JSONArray parts = (JSONArray) content;
                     for (int i = 0; i < parts.length(); i++) {
                         JSONObject part = parts.getJSONObject(i);
-                        if ("text".equals(part.optString("type"))) prompt = part.getString("text");
-                        else if ("image_url".equals(part.optString("type"))) assertTrue(part.getJSONObject("image_url").getString("url").startsWith("data:image/"));
+                        if ("input_text".equals(part.optString("type"))) prompt = part.getString("text");
+                        else if ("input_image".equals(part.optString("type"))) assertTrue(part.getString("image_url").startsWith("data:image/"));
                     }
                 }
                 assertNotNull("The real request must include its topic text", prompt);

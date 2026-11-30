@@ -11,6 +11,7 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import { MaterialPanel } from "./MaterialPanel";
 import { TransientMessage } from "./TransientMessage";
 import { classroomCommands } from "./commands";
+import { currentSettings } from "./settings";
 import { boardInk } from "./digitalInk";
 import { selectionSignature } from "./selection";
 import { languageInkSignature, parseLanguageStudy } from "./languageStudy";
@@ -188,11 +189,14 @@ export const LanguagePanel = ({ api }: { api: FcboardImperativeAPI }) => {
             } else if (translations.current.has(key)) {
               study = translations.current.get(key)!;
             } else {
+              const settings = currentSettings();
               const result = (await classroomCommands.execute({
                 name: "language.translate",
                 args: {
                   sourceIds: source?.sourceIds || ids,
-                  study: true,
+                  study:
+                    settings.translationProvider === "cloud" &&
+                    !!settings.apiKey.trim(),
                   region: args.region,
                   insert: false,
                   signal: controller.signal,

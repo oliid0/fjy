@@ -9,7 +9,7 @@ for (const viewport of [
     ["mindmap", "思维导图"],
     ["fourline", "四线格"],
   ] as const) {
-    test(`ordinary handwriting types into ${kind} at ${viewport.width}`, async ({
+    test(`ordinary handwriting stays as ink in ${kind} at ${viewport.width}`, async ({
       page,
     }, info) => {
       await page.setViewportSize(viewport);
@@ -95,33 +95,13 @@ for (const viewport of [
       await page.mouse.move(point.x + 20, point.y + 12, { steps: 6 });
       await page.mouse.move(point.x + 38, point.y + 5, { steps: 6 });
       await page.mouse.up();
-      await expect.poll(() => recognitions).toBe(1);
-      await page
-        .getByRole("toolbar", { name: "手写识别", exact: true })
-        .getByRole("button", { name: "Hello", exact: true })
-        .click();
-      const typed = () =>
-        page.evaluate(
-          (kind) =>
-            JSON.parse(localStorage.getItem("fcboard") || "[]").filter(
-              (item: {
-                type: string;
-                isDeleted?: boolean;
-                originalText?: string;
-                customData?: { fcInsertion?: { kind: string } };
-              }) =>
-                !item.isDeleted &&
-                item.type === "text" &&
-                item.originalText === "Hello" &&
-                item.customData?.fcInsertion?.kind === kind,
-            ).length,
-          kind,
-        );
-      await expect.poll(typed).toBe(1);
-      await page.keyboard.press("Control+z");
-      await expect.poll(typed).toBe(0);
-      await page.keyboard.press("Control+Shift+z");
-      await expect.poll(typed).toBe(1);
+      await expect.poll(() => page.evaluate((kind) =>
+        JSON.parse(localStorage.getItem("fcboard") || "[]").some((item: {
+          type: string; isDeleted?: boolean; customData?: {fcInsertion?: {kind: string; inkCell?: number}};
+        }) => !item.isDeleted && item.type === "freedraw" &&
+          item.customData?.fcInsertion?.kind === kind && item.customData.fcInsertion.inkCell === 0), kind)).toBe(true);
+      expect(recognitions).toBe(0);
+      await expect(page.getByRole("toolbar", {name: "手写识别", exact: true})).toBeHidden();
       await page.screenshot({
         path: info.outputPath(`${kind}-handwriting.png`),
       });

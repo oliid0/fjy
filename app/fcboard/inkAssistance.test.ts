@@ -156,7 +156,7 @@ const setup = (
 };
 
 it.each(["mindmap", "fourline"] as const)(
-  "recognizes ordinary ink only inside the %s object and preserves neighboring notes",
+  "recognizes text-pen ink inside the %s object and preserves neighboring notes",
   async (kind) => {
     const base = sceneAPI();
     await renderInsertion(base, insertionDefaults(kind, { x: 100, y: 100 }));
@@ -165,11 +165,12 @@ it.each(["mindmap", "fourline"] as const)(
       .filter((element) => element.customData?.fcInsertion);
     const body = background.find((element) => element.type === "rectangle")!;
     vi.useFakeTimers();
-    const { api, ink, draw } = setup();
+    const { api, ink, draw } = setup("text");
     const handwriting = { ...ink, x: body.x + 12, y: body.y + 12 };
     const note = {
       ...ink,
       id: "neighboring-note",
+      customData: undefined,
       x: body.x - 400,
       y: body.y - 200,
     };
@@ -207,7 +208,7 @@ it.each(["mindmap", "fourline"] as const)(
   },
 );
 
-it("preserves ordinary handwriting when its target is removed during recognition", async () => {
+it("preserves text-pen handwriting when its target is removed during recognition", async () => {
   const base = sceneAPI();
   await renderInsertion(
     base,
@@ -218,7 +219,7 @@ it("preserves ordinary handwriting when its target is removed during recognition
     .filter((element) => element.customData?.fcInsertion);
   const body = background.find((element) => element.type === "rectangle")!;
   vi.useFakeTimers();
-  const { api, ink, draw } = setup();
+  const { api, ink, draw } = setup("text");
   const source = { ...ink, x: body.x + 12, y: body.y + 12 };
   let finish!: (text: string) => void;
   vi.spyOn(ocr, "recognizeHandwriting").mockImplementation(
@@ -473,7 +474,6 @@ it.each([
         "math",
         expect.any(Function),
         expect.any(Array),
-        undefined,
         undefined,
         true,
         {width: 100, height: 60},

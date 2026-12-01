@@ -41,7 +41,6 @@ export const recognizeHandwriting = async (
     !!text.trim(),
   strokes?: InkInput,
   languageHint?: string,
-  chooseCandidate?: (candidates: readonly string[]) => Promise<string>,
   localOnly = false,
   writingArea?: {width: number; height: number},
 ) => {
@@ -81,19 +80,12 @@ export const recognizeHandwriting = async (
     );
   };
   const selectCandidate = async (candidates: readonly string[]) => {
-    const valid: string[] = [];
     for (const raw of candidates) {
       signal.throwIfAborted();
       const candidate = equals ? `${raw}=` : raw;
       if (await accepted(candidate)) {
-        if (!chooseCandidate) {
-          return candidate;
-        }
-        valid.push(candidate);
+        return candidate;
       }
-    }
-    if (valid.length && chooseCandidate) {
-      return chooseCandidate(valid);
     }
   };
   let raster: Promise<string> | undefined;
@@ -151,7 +143,7 @@ export const recognizeHandwriting = async (
     try {
       const value = await cloud(signal);
       signal.throwIfAborted();
-      return chooseCandidate ? chooseCandidate([value]) : value;
+      return value;
     } catch {
       signal.throwIfAborted();
     }
@@ -190,7 +182,7 @@ export const recognizeHandwriting = async (
       const text = rows.join("\n");
       if (await accepted(text)) {
         signal.throwIfAborted();
-        return chooseCandidate ? chooseCandidate([text]) : text;
+        return text;
       }
     } catch {
       signal.throwIfAborted();
@@ -283,7 +275,7 @@ export const recognizeHandwriting = async (
         ) {
           const text = `${base}^{${exponent}}${equals ? "=" : ""}`;
           if (await accepted(text)) {
-            return chooseCandidate ? chooseCandidate([text]) : text;
+            return text;
           }
         }
       } catch {
@@ -328,7 +320,7 @@ export const recognizeHandwriting = async (
           const text = `${dividend}/${divisor}${equals ? "=" : ""}`;
           signal.throwIfAborted();
           if (await accepted(text)) {
-            return chooseCandidate ? chooseCandidate([text]) : text;
+            return text;
           }
         }
       } catch {
@@ -348,7 +340,7 @@ export const recognizeHandwriting = async (
     }
     const value = await local(signal);
     signal.throwIfAborted();
-    return chooseCandidate ? chooseCandidate([value]) : value;
+    return value;
   } catch (failure) {
     signal.throwIfAborted();
     if (!useCloud || cloudFirst) {
@@ -359,6 +351,6 @@ export const recognizeHandwriting = async (
     progress(t("fcboard.recognizing_handwriting"));
     const value = await cloud(signal);
     signal.throwIfAborted();
-    return chooseCandidate ? chooseCandidate([value]) : value;
+    return value;
   }
 };

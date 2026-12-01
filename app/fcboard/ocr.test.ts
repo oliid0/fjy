@@ -605,7 +605,6 @@ describe("explicit handwriting actions", () => {
     backend.nativeAvailable = true;
     backend.native.mockResolvedValue(["ll+ll=", "11+11=", "11+1="]);
     const capture = vi.fn();
-    const choose = vi.fn().mockResolvedValue("11+11=");
     const result = await recognizeHandwriting(
       capture,
       new AbortController().signal,
@@ -618,20 +617,16 @@ describe("explicit handwriting actions", () => {
           [20, 20],
         ],
       ],
-      undefined,
-      choose,
     );
     expect(result).toBe("11+11=");
-    expect(choose).toHaveBeenCalledWith(["11+11="]);
     expect(capture).not.toHaveBeenCalled();
     expect(backend.math).not.toHaveBeenCalled();
     expect(backend.local).not.toHaveBeenCalled();
     expect(backend.cloud).not.toHaveBeenCalled();
   });
-  it("passes actual ranked native alternatives to the writing surface and waits for its choice", async () => {
+  it("returns the first recognized text directly", async () => {
     backend.nativeAvailable = true;
     backend.native.mockResolvedValue(["你好", "你号"]);
-    const choose = vi.fn().mockResolvedValue("你号");
     const capture = vi.fn();
     expect(
       await recognizeHandwriting(
@@ -646,11 +641,8 @@ describe("explicit handwriting actions", () => {
             [10, 20],
           ],
         ],
-        undefined,
-        choose,
       ),
-    ).toBe("你号");
-    expect(choose).toHaveBeenCalledWith(["你好", "你号"]);
+    ).toBe("你好");
     expect(capture).not.toHaveBeenCalled();
   });
   it("reports native text failure without starting the browser raster model", async () => {

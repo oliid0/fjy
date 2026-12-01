@@ -80,6 +80,19 @@ export const Classroom = registerPlugin<{
     event: "aiStream",
     listener: (event: { id: string; chunk: string }) => void,
   ): Promise<PluginListenerHandle>;
+  searchBrowser(options: {
+    id: string;
+    action: "open" | "navigate" | "layout" | "hide" | "back" | "forward" | "reload" | "close";
+    url?: string;
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    viewportWidth?: number;
+  }): Promise<void>;
+  addListener(event: "searchBrowserState", listener: (state: {
+    id: string; url?: string; back: boolean; forward: boolean; loading: boolean; error: string;
+  }) => void): Promise<PluginListenerHandle>;
   openWebResource(options: {
     url: string;
     language?: string;

@@ -22,7 +22,7 @@ import { defaults, saveSettings } from "./settings";
 import { render } from "./test/render";
 import { FilePreview } from "./FilePreview";
 import { MindMapControls } from "./MindMapControls";
-import { InsertionCandidates } from "./InsertionCandidates";
+import { MagicCandidates } from "./MagicCandidates";
 import { classroomCommands } from "./commands";
 import { documentSharing } from "./documentSharing";
 import { documentInkElement } from "./documentInk";
@@ -375,7 +375,7 @@ it("chooses a local magic emoji after AI failure on the visible courseware page 
   vi.spyOn(digitalInk, "recognizeEmojiInk").mockResolvedValue(["😊", "🙂"]);
   saveSettings({ ...defaults, apiKey: "", imageModel: "" }, false);
   const { api, draw, svg, unmount } = await setup("magic");
-  const host = render(<InsertionCandidates />);
+  const host = render(<MagicCandidates />);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     draw();
@@ -466,12 +466,12 @@ it("translates courseware ink on the visible page, opens and hides its card, and
 });
 
 it.each(["mindmap", "fourline"] as const)(
-  "types ordinary handwriting into the visible %s with atomic undo and redo",
+  "types text-pen handwriting into the visible %s with atomic undo and redo",
   async (kind) => {
     const recognize = vi
       .spyOn(ocr, "recognizeHandwriting")
       .mockResolvedValue("Hello");
-    const { api, pointer, update } = await setup();
+    const { api, pointer, update } = await setup("text");
     await act(async () => {
       await renderInsertion(api, insertionDefaults(kind, { x: 60, y: 60 }));
     });
@@ -763,7 +763,7 @@ it("keeps courseware tables and their handwriting fixed when a selected corner i
   expect(expanded[2]).toEqual([520, 390]);
 });
 
-it("selects and drags one courseware mind-map node, undoes once, then accepts handwriting candidates there", async () => {
+it("selects and drags one courseware mind-map node, undoes once, then keeps ordinary pen strokes there", async () => {
   const { api, pointer, update } = await setup();
   await act(async () => {
     await renderInsertion(
@@ -774,7 +774,7 @@ it("selects and drags one courseware mind-map node, undoes once, then accepts ha
   const controls = render(
     <>
       <MindMapControls api={api} />
-      <InsertionCandidates />
+      <MagicCandidates />
     </>,
   );
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -835,33 +835,14 @@ it("selects and drags one courseware mind-map node, undoes once, then accepts ha
     await classroomCommands.execute({ name: "document.redo" });
   });
   const target = targets()[1];
-  const recognize = vi
-    .spyOn(ocr, "recognizeHandwriting")
-    .mockImplementation(
-      async (
-        _image,
-        _signal,
-        _progress,
-        _kind,
-        _accept,
-        _strokes,
-        _language,
-        choose,
-      ) => choose!(["Hello", "Hallo"]),
-    );
+  const recognize = vi.spyOn(ocr, "recognizeHandwriting");
   pointer("pointerdown", target.x + 25, target.y + 20);
   pointer("pointermove", target.x + 45, target.y + 25);
   pointer("pointerup", target.x + 55, target.y + 25);
   await act(async () => vi.advanceTimersByTimeAsync(1200));
-  expect(recognize).toHaveBeenCalledTimes(1);
-  expect(recognize.mock.calls[0][5]).toHaveLength(2);
+  expect(recognize).not.toHaveBeenCalled();
+  expect(currentInk().filter((stroke) => stroke.insertion?.inkCell === 1)).toHaveLength(2);
   vi.useRealTimers();
-  expect(screen.getByRole("button", { name: "Hallo" })).toBeVisible();
-  expect(currentInk().some((stroke) => stroke.fcInk)).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Hallo" }));
-  await waitFor(() =>
-    expect(readInsertions(api)[0].outline.split("\n")[1]).toContain("Hallo"),
-  );
   expect(update).not.toHaveBeenCalled();
   await act(async () => {
     await classroomCommands.execute({ name: "mindmap.dismiss" });
@@ -880,7 +861,7 @@ it("does not commit late handwriting into a removed courseware writing surface",
         finish = resolve;
       }),
   );
-  const { api, pointer } = await setup();
+  const { api, pointer } = await setup("text");
   await act(async () => {
     await renderInsertion(api, insertionDefaults("fourline", { x: 60, y: 60 }));
   });

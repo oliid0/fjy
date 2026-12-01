@@ -117,7 +117,6 @@ export async function recognizeInkContent(
   strokes: InkInput,
   signal: AbortSignal,
   languageHint?: string,
-  chooseCandidate?: (candidates: readonly string[]) => Promise<string>,
   writingArea?: {width: number; height: number},
 ): Promise<InkRecognitionResult> {
   const settings = currentSettings();
@@ -249,14 +248,11 @@ export async function recognizeInkContent(
       ? settings.inkLanguage : undefined);
     const recognitionOptions: [
       language?: string,
-      choose?: (candidates: readonly string[]) => Promise<string>,
       localOnly?: boolean,
       writingArea?: {width: number; height: number},
     ] =
       mode === "language" || mode === "function" || mode === "calculation"
-        ? writingArea ? [sourceLanguage, chooseCandidate, true, writingArea] : [sourceLanguage, chooseCandidate, true]
-        : chooseCandidate
-        ? [languageHint, chooseCandidate]
+        ? writingArea ? [sourceLanguage, true, writingArea] : [sourceLanguage, true]
         : languageHint
         ? [languageHint]
         : [];

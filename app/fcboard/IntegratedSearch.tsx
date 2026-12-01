@@ -1,13 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
+import { Capacitor } from "@capacitor/core";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
-import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
-
 import { classroomCommands } from "./commands";
-import { searchPage, searchUrl } from "./searchService";
-import { insertWebSelection } from "./webSelection";
-import { SearchMediaStrip } from "./SearchMediaStrip";
+import { Classroom } from "./native";
+import { searchAddress } from "./searchService";
+import type { SearchKind } from "./searchService";
 import switchIcon from "./factory-search-icons/switch.svg";
 import hideIcon from "./factory-search-icons/hide.svg";
 import closeIcon from "./factory-search-icons/close.svg";
@@ -16,56 +21,35 @@ import searchIcon from "./factory-search-icons/search.svg";
 import wordIcon from "./factory-search-icons/word.svg";
 import photoIcon from "./factory-search-icons/photo.svg";
 import videoIcon from "./factory-search-icons/video.svg";
-import loadingIcon from "./factory-search-icons/loading.svg";
 import "./IntegratedSearch.scss";
 
-import type { SearchKind, SearchMedia } from "./searchService";
-
-type Channel = {
-  text: string;
-  items: SearchMedia[];
-  page: number;
-  loading: boolean;
-  more: boolean;
-  error: string;
-};
-const emptyChannel = (): Channel => ({
-  text: "",
-  items: [],
-  page: 0,
-  loading: false,
-  more: true,
-  error: "",
-});
-const empty = (): Record<SearchKind, Channel> => ({
-  word: emptyChannel(),
-  photo: emptyChannel(),
-  video: emptyChannel(),
-});
+const native = () => Capacitor.getPlatform() === "android";
+const kinds = {
+  web: ["fcboard.search_web", wordIcon],
+  photo: ["fcboard.search_images", photoIcon],
+  video: ["fcboard.search_videos", videoIcon],
+} as const;
 const SearchWindow = ({
-  api,
   keyword,
   hidden,
+  onShow,
   onClose,
   onHide,
 }: {
-  api: FcboardImperativeAPI;
   keyword: string;
   hidden: boolean;
+  onShow: () => void;
   onClose: () => void;
   onHide: () => void;
 }) => {
   useI18n();
+  const [id] = useState(() => crypto.randomUUID());
   const [query, setQuery] = useState(keyword);
-  const [channels, setChannels] = useState(empty);
-  const current = useRef(channels);
-  const request = useRef<
-    { id: number; keyword: string; controller: AbortController } | undefined
-  >(undefined);
-  const insertion = useRef<AbortController | undefined>(undefined);
-  const queryId = useRef(0);
-  const [inserting, setInserting] = useState(false);
-  const [error, setError] = useState("");
+  const [submitted, setSubmitted] = useState(keyword.trim());
+  const [kind, setKind] = useState<SearchKind>("web");
+  const [address, setAddress] = useState(
+    keyword.trim() ? searchAddress("web", keyword) : "",
+  );
   const [side, setSide] = useState(() => {
     try {
       return localStorage.getItem("fcboard.search.side") === "left"
@@ -75,231 +59,166 @@ const SearchWindow = ({
       return "right";
     }
   });
-  const panel = useRef<HTMLElement>(null);
-  const update = useCallback(
-    (kind: SearchKind, fn: (old: Channel) => Channel) => {
-      current.current = {
-        ...current.current,
-        [kind]: fn(current.current[kind]),
-      };
-      setChannels(current.current);
-    },
-    [],
-  );
-  const load = useCallback(
-    async (kind: SearchKind, job: NonNullable<typeof request.current>) => {
-      if (
-        job.controller.signal.aborted ||
-        request.current !== job ||
-        current.current[kind].loading
-      ) {
-        return;
-      }
-      const page = current.current[kind].page + 1;
-      update(kind, (old) => ({ ...old, loading: true, error: "" }));
-      try {
-        const result = await searchPage(
-          kind,
-          job.keyword,
-          page,
-          job.controller.signal,
-        );
-        if (request.current !== job || job.controller.signal.aborted) {
-          return;
-        }
-        update(kind, (old) => {
-          const urls = new Set(old.items.map((item) => item.url));
-          return {
-            ...old,
-            text: result.text,
-            page,
-            items: [
-              ...old.items,
-              ...result.items.filter((item) => !urls.has(item.url)),
-            ],
-            more:
-              kind !== "word" &&
-              result.items.some((item) => !urls.has(item.url)),
-          };
-        });
-      } catch (failure) {
-        if (request.current === job && !job.controller.signal.aborted) {
-          update(kind, (old) => ({
-            ...old,
-            error: failure instanceof Error ? failure.message : String(failure),
-          }));
-        }
-      } finally {
-        if (request.current === job && !job.controller.signal.aborted) {
-          update(kind, (old) => ({ ...old, loading: false }));
-        }
-      }
-    },
-    [update],
-  );
-  const start = useCallback(
-    (value: string) => {
-      request.current?.controller.abort();
-      insertion.current?.abort();
-      setInserting(false);
-      setError("");
-      current.current = empty();
-      setChannels(current.current);
-      const job = {
-        id: ++queryId.current,
-        keyword: value.trim(),
-        controller: new AbortController(),
-      };
-      request.current = job;
-      if (!job.keyword) {
-        return;
-      }
-      if (navigator.onLine === false) {
-        for (const kind of ["word", "photo", "video"] as const) {
-          update(kind, (old) => ({
-            ...old,
-            error: t("fcboard.search_offline"),
-          }));
-        }
-        return;
-      }
-      for (const kind of ["word", "photo", "video"] as const) {
-        void load(kind, job);
-      }
-    },
-    [load, update],
-  );
+  const [state, setState] = useState({
+    back: false,
+    forward: false,
+    loading: false,
+    error: "",
+  });
+  const slot = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  const report = useCallback((error: unknown) => {
+    setState((previous) => ({
+      ...previous,
+      loading: false,
+      error: String(error),
+    }));
+  }, []);
   useEffect(() => {
-    start(keyword);
+    if (!native()) return;
+    let active = true;
+    const listener = Classroom.addListener("searchBrowserState", (event) => {
+      if (!active || event.id !== id) return;
+      setState(event);
+      if (event.url) {
+        const url = new URL(event.url);
+        const category =
+          url.hostname === "image.baidu.com"
+            ? "photo"
+            : url.pathname === "/sf/vsearch" &&
+              url.searchParams.get("pd") === "video"
+            ? "video"
+            : "web";
+        setKind(category);
+        const term =
+          url.hostname.endsWith(".baidu.com") &&
+          (url.searchParams.get("wd") || url.searchParams.get("word"));
+        if (term) setSubmitted(term);
+      }
+    });
+    void listener
+      .then(async () => {
+        if (!active) return;
+        await Classroom.searchBrowser({ id, action: "open" });
+        if (active) setReady(true);
+      })
+      .catch((error) => {
+        if (active) report(error);
+      });
     return () => {
-      request.current?.controller.abort();
-      insertion.current?.abort();
+      active = false;
+      void listener.then((handle) => handle.remove()).catch(() => {});
+      void Classroom.searchBrowser({ id, action: "close" }).catch(() => {});
     };
-  }, [keyword, start]);
-  const insert = async (selection: {
-    kind: "text" | "image";
-    value: string;
-    sourceUrl?: string;
-    position?: { x: number; y: number };
-  }) => {
-    insertion.current?.abort();
-    const controller = new AbortController();
-    insertion.current = controller;
-    setInserting(true);
-    setError("");
-    try {
-      await insertWebSelection(api, selection, controller.signal);
-    } catch (failure) {
-      if (!controller.signal.aborted) {
-        setError(failure instanceof Error ? failure.message : String(failure));
+  }, [id, report]);
+  useEffect(() => {
+    if (ready && address)
+      void Classroom.searchBrowser({
+        id,
+        action: "navigate",
+        url: address,
+      }).catch(report);
+  }, [ready, id, address, report]);
+  useLayoutEffect(() => {
+    if (!ready) return;
+    const place = () => {
+      const rect = slot.current?.getBoundingClientRect();
+      if (!rect || hidden || !address || !rect.width || !rect.height) {
+        void Classroom.searchBrowser({ id, action: "hide" }).catch(report);
+        return;
       }
-    } finally {
-      if (insertion.current === controller && !controller.signal.aborted) {
-        setInserting(false);
-      }
+      void Classroom.searchBrowser({
+        id,
+        action: "layout",
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        viewportWidth: innerWidth,
+      }).catch(report);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    if (slot.current) observer.observe(slot.current);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [ready, hidden, side, id, address, state.error, state.loading, report]);
+  const navigate = (category: SearchKind, value: string) => {
+    const term = value.trim();
+    setKind(category);
+    setSubmitted(term);
+    const url = term ? searchAddress(category, term) : "";
+    if (ready && url && url === address) {
+      void Classroom.searchBrowser({ id, action: "navigate", url }).catch(
+        report,
+      );
     }
+    setAddress(url);
   };
-  const outside = (x: number, y: number) => {
-    const bounds = panel.current?.getBoundingClientRect();
-    return (
-      !!bounds &&
-      (x < bounds.left ||
-        x > bounds.right ||
-        y < bounds.top ||
-        y > bounds.bottom)
-    );
-  };
-  const busy = Object.values(channels).some(
-    (channel) => channel.loading && channel.page === 0,
-  );
-  const section = (kind: "photo" | "video", icon: string, label: string) => {
-    const value = channels[kind];
-    return (
-      <section className={`fc-search-section fc-search-${kind}`}>
-        <h3>
-          <img src={icon} alt="" />
-          {label}
-        </h3>
-        <SearchMediaStrip
-          key={`${request.current?.id}:${kind}`}
-          kind={kind}
-          items={value.items}
-          loading={value.loading}
-          error={value.error}
-          hasMore={value.more}
-          onMore={() => {
-            if (request.current) {
-              void load(kind, request.current);
-            }
-          }}
-          outside={outside}
-          onImage={(item, position) =>
-            void insert({
-              kind: "image",
-              value: item.url,
-              sourceUrl: searchUrl(item.from) || undefined,
-              position,
-            })
-          }
-          onVideo={(item) => {
-            setError("");
-            void classroomCommands
-              .execute({ name: "web.open", args: { url: item.url } })
-              .catch((failure) => setError(String(failure)));
-          }}
-        />
-      </section>
-    );
+  const swap = () => {
+    const next = side === "right" ? "left" : "right";
+    try {
+      localStorage.setItem("fcboard.search.side", next);
+    } catch {}
+    setSide(next);
   };
   return createPortal(
     <section
-      ref={panel}
-      className={`fc-integrated-search fc-search-on-${side}`}
+      className={`fc-integrated-search fc-search-on-${side}${
+        hidden ? " fc-search-collapsed" : ""
+      }`}
       role="dialog"
       aria-label={t("fcboard.search")}
-      aria-modal="false"
-      hidden={hidden}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape") {
-          onClose();
-        }
+        if (event.key === "Escape") onClose();
       }}
     >
-      <aside className="fc-search-action-bar">
+      {hidden && (
         <button
-          type="button"
-          aria-label={t("fcboard.search_switch_side")}
-          onClick={() =>
-            setSide((previous) => {
-              const next = previous === "right" ? "left" : "right";
-              try {
-                localStorage.setItem("fcboard.search.side", next);
-              } catch {}
-              return next;
-            })
-          }
+          className="fc-search-restore"
+          aria-label={t("fcboard.search")}
+          onClick={onShow}
         >
+          <img src={searchIcon} alt="" />
+        </button>
+      )}
+      <aside className="fc-search-action-bar" hidden={hidden}>
+        <button aria-label={t("fcboard.search_switch_side")} onClick={swap}>
           <img src={switchIcon} alt="" />
         </button>
-        <button
-          type="button"
-          aria-label={t("fcboard.search_hide")}
-          onClick={onHide}
-        >
+        <button aria-label={t("fcboard.search_hide")} onClick={onHide}>
           <img src={hideIcon} alt="" />
         </button>
-        <button type="button" aria-label={t("buttons.close")} onClick={onClose}>
+        {native() &&
+          (["back", "forward", "reload"] as const).map((action, i) => (
+            <button
+              key={action}
+              aria-label={t(`fcboard.search_${action}`)}
+              disabled={
+                !ready || !address || (action !== "reload" && !state[action])
+              }
+              onClick={() =>
+                void Classroom.searchBrowser({ id, action }).catch(report)
+              }
+            >
+              {["‹", "›", "⟳"][i]}
+            </button>
+          ))}
+        <button aria-label={t("buttons.close")} onClick={onClose}>
           <img src={closeIcon} alt="" />
         </button>
       </aside>
-      <div className="fc-search-content">
+      <div className="fc-search-content" hidden={hidden}>
         <form
           className="fc-search-input"
           onSubmit={(event) => {
             event.preventDefault();
-            start(query);
+            navigate("web", query);
           }}
         >
           <input
@@ -314,7 +233,7 @@ const SearchWindow = ({
               aria-label={t("buttons.clear")}
               onClick={() => {
                 setQuery("");
-                start("");
+                navigate("web", "");
               }}
             >
               <img src={clearIcon} alt="" />
@@ -328,53 +247,44 @@ const SearchWindow = ({
             <img src={searchIcon} alt="" />
           </button>
         </form>
-        <section
-          className="fc-search-definition"
-          aria-label={t("fcboard.search_definition")}
-        >
-          <h3>
-            <img src={wordIcon} alt="" />
-            {t("fcboard.search_definition")}
-            <button
-              type="button"
-              disabled={inserting || !channels.word.text}
-              onClick={() =>
-                void insert({ kind: "text", value: channels.word.text })
-              }
-            >
-              {t("fcboard.search_insert")}
-            </button>
-          </h3>
-          <div className="fc-search-definition-text">
-            {channels.word.text ||
-              (channels.word.error ? (
-                <span role="alert">
-                  {channels.word.error}
-                  <button type="button" onClick={() => start(query)}>
-                    {t("chat.retry")}
-                  </button>
-                </span>
-              ) : (
-                t("fcboard.search_empty")
-              ))}
-          </div>
-        </section>
-        {section("photo", photoIcon, t("fcboard.search_images"))}
-        {section("video", videoIcon, t("fcboard.search_videos"))}
-        {busy && (
-          <div className="fc-search-status" role="status">
-            <img src={loadingIcon} alt="" />
-            {t("fcboard.search_loading")}
-          </div>
+        <h3>
+          <img src={kinds[kind][1]} alt="" />
+          {t(kinds[kind][0])}
+        </h3>
+        {state.error && address && <span role="alert">{state.error}</span>}
+        {state.loading && address && (
+          <span role="status">{t("fcboard.search_loading")}</span>
         )}
-        {(error || inserting) && (
-          <p
-            className="fc-search-insertion-status"
-            role={error ? "alert" : "status"}
-          >
-            {error || t("fcboard.search_inserting")}
-          </p>
+        <div ref={slot} className="fc-search-results">
+          {!address
+            ? t("fcboard.search_empty")
+            : !native() && (
+                <iframe
+                  title={t(kinds[kind][0])}
+                  src={address}
+                  sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+                />
+              )}
+        </div>
+        {!native() && address && (
+          <a href={address} target="_blank" rel="noreferrer">
+            {t("fcboard.search_open_page")}
+          </a>
         )}
+        <nav>
+          {(Object.keys(kinds) as SearchKind[])
+            .filter((category) => category !== kind)
+            .map((category) => (
+              <button
+                key={category}
+                disabled={!submitted}
+                onClick={() => navigate(category, submitted)}
+              >
+                <img src={kinds[category][1]} alt="" />
+                {t(kinds[category][0])}
+              </button>
+            ))}
+        </nav>
       </div>
     </section>,
     document.body,
@@ -382,7 +292,7 @@ const SearchWindow = ({
 };
 
 /** One in-app search surface shared by selected handwriting and typed queries. */
-export const IntegratedSearch = ({ api }: { api: FcboardImperativeAPI }) => {
+export const IntegratedSearch = () => {
   const [session, setSession] = useState<{
     id: number;
     keyword: string;
@@ -393,7 +303,7 @@ export const IntegratedSearch = ({ api }: { api: FcboardImperativeAPI }) => {
     const stops = [
       classroomCommands.register(
         "search.open",
-        "Search definitions, images and videos inside the app; optional args.keyword, otherwise ask through the search input.",
+        "Browse Baidu web, image and video results inside the app; optional args.keyword, otherwise ask through the search input.",
         (args) => {
           if (
             args.keyword !== undefined &&
@@ -426,7 +336,7 @@ export const IntegratedSearch = ({ api }: { api: FcboardImperativeAPI }) => {
   return session ? (
     <SearchWindow
       key={session.id}
-      api={api}
+      onShow={() => setSession((old) => old && { ...old, visible: true })}
       keyword={session.keyword}
       hidden={!session.visible}
       onClose={() => setSession(undefined)}

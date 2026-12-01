@@ -780,8 +780,11 @@
     font-size: calc(14 * var(--fc-unit));
   }
   .fc-pen-types {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: calc(6 * var(--fc-unit));
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(calc(44 * var(--fc-unit)), 1fr)
+    );
+    gap: calc(12 * var(--fc-unit));
     min-height: calc(144 * var(--fc-unit));
     margin-top: calc(8 * var(--fc-unit));
     button {
@@ -793,6 +796,7 @@
       gap: calc(4 * var(--fc-unit));
       background: transparent;
       color: #010101;
+      border: 0;
       border-radius: 0;
       > span:last-child {
         font: 400 calc(11 * var(--fc-unit)) / calc(18 * var(--fc-unit))
@@ -802,6 +806,7 @@
         white-space: nowrap;
         text-align: center;
         line-height: 1.2;
+        > span { font: inherit; }
       }
       &[aria-pressed="true"] {
         background: transparent;
@@ -813,18 +818,18 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        width: calc(46 * var(--fc-unit));
-        height: calc(46 * var(--fc-unit));
+        width: calc(44 * var(--fc-unit));
+        height: calc(44 * var(--fc-unit));
         border: calc(1 * var(--fc-unit)) solid transparent;
         border-radius: calc(12 * var(--fc-unit));
         background: #f6f6f8;
         svg:first-child {
           width: calc(34 * var(--fc-unit));
-          height: calc(11 * var(--fc-unit));
+          height: calc(12 * var(--fc-unit));
         }
         svg:last-child {
           width: calc(34 * var(--fc-unit));
-          height: calc(21 * var(--fc-unit));
+          height: calc(23 * var(--fc-unit));
         }
       }
       &[aria-pressed="true"] .fc-native-pen-graphic {
@@ -905,4 +910,19 @@
 // Collapsed handle occupies only itself, including in the phone layout.
 .app .fcboard .fc-unified-toolbar.fc-toolbar-collapsed {
   height: calc(20 * var(--fc-unit));
+}
+
+.fc-sticky-note.fc-floating-tool {
+  pointer-events: auto;
+  background: #eecf00;
+  color: #171717;
+  textarea {
+    height: 110px;
+    padding: 0 12px 12px;
+    resize: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: 16px/1.35 system-ui;
+  }
 }

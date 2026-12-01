@@ -29,7 +29,6 @@ import { insertText } from "./board";
 import { languageInkSignature } from "./languageStudy";
 import { LiveTableWriting } from "./liveTableWriting";
 import { shrinkBoardErasure } from "./insertionWritingTables";
-import { chooseInsertionCandidate } from "./InsertionCandidates";
 import { renderInsertion } from "./insertObjects";
 import {
   latestShapeInk,
@@ -190,7 +189,7 @@ export const observeInkAssistance = (
         ? boardInk([element])[0]?.[0]
         : [element.x + element.points[0][0], element.y + element.points[0][1]];
       const target =
-        !mode || mode === "text"
+        mode === "text"
           ? insertionWritingAt(targets, point)
           : undefined;
       targetCache.set(element.id, target);
@@ -211,10 +210,7 @@ export const observeInkAssistance = (
         ) {
           return false;
         }
-        if (
-          inkAssistMode(element.customData?.fcInk?.assist) ||
-          targetFor(element)
-        ) {
+        if (inkAssistMode(element.customData?.fcInk?.assist)) {
           return true;
         }
         seen.add(element.id);
@@ -228,9 +224,7 @@ export const observeInkAssistance = (
     }
     noteLocalInferenceActivity();
     const target = last ? targetFor(last) : undefined;
-    const mode = target
-      ? "text"
-      : inkAssistMode(last?.customData?.fcInk?.assist);
+    const mode = inkAssistMode(last.customData?.fcInk?.assist);
     let source = pending.filter((element) =>
       target
         ? targetFor(element)?.key === target.key
@@ -358,25 +352,6 @@ export const observeInkAssistance = (
             boardInk(source),
             request.signal,
             undefined,
-            target
-              ? (candidates) => {
-                  const state = api.getAppState();
-                  return chooseInsertionCandidate(
-                    candidates,
-                    {
-                      x:
-                        (target.x + state.scrollX) * state.zoom.value +
-                        (state.offsetLeft || 0),
-                      y:
-                        (target.y + target.height + state.scrollY) *
-                          state.zoom.value +
-                        (state.offsetTop || 0) +
-                        8,
-                    },
-                    request.signal,
-                  );
-                }
-              : undefined,
             {width: Math.max(1, rightEdge-leftEdge), height: inkLineHeight(source)},
           );
           await settleInkRecognition(

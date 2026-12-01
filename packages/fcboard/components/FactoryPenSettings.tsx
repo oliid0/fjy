@@ -19,14 +19,14 @@ import type { FcboardImperativeAPI, UIAppState } from "../types";
 // menu_pen_select.xml icons and spacing, extended to the requested 12 pens.
 const pens = [
   ["hard", "normal_brush", "penCommonBody", "penNormalNib"],
-  ["brush", "fountain", "penCommonBody", "penInkNib"],
-  ["highlighter", "highlighter", "penCommonBody", "penMarkerNib"],
+  ["brush", "fountain", "penBrushBody", "penInkNib"],
+  ["highlighter", "highlighter", "penMarkerBody", "penMarkerNib"],
   ["text", "text_pen", "penTextBody", "penNormalNib"],
   ["shape", "shape_pen", "penShapeBody", "penNormalNib"],
   ["laser", "laser_pen", "penLaserBody", "penLaserNib"],
   ["magic", "magic_pen", "penMagicBody", "penMagicNib"],
-  ["dashed", "dashed_pen", "penCommonBody", "penNormalNib"],
-  ["rainbow", "rainbow_pen", "penCommonBody", "penNormalNib"],
+  ["dashed", "dashed_pen", "penDashedBody", "penNormalNib"],
+  ["rainbow", "rainbow_pen", "penRainbowBody", "penNormalNib"],
   ["function", "function_pen", "penShapeBody", "penNormalNib"],
   ["calculation", "calculation_pen", "penTextBody", "penNormalNib"],
   ["language", "language_pen", "penTextBody", "penNormalNib"],

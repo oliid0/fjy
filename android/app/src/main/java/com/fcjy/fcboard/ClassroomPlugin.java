@@ -175,6 +175,32 @@ public class ClassroomPlugin extends Plugin {
     public void cancelAIStream(PluginCall call) { aiTransport.cancel(call.getString("id")); call.resolve(); }
 
     private WebResourceDialog webResource;
+    private SearchBrowser searchBrowser;
+
+    @PluginMethod
+    public void searchBrowser(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                String id = call.getString("id", "");
+                String action = call.getString("action", "");
+                if ("open".equals(action)) {
+                    if (searchBrowser != null) searchBrowser.close();
+                    searchBrowser = new SearchBrowser(getBridge().getWebView(), id,
+                        state -> notifyListeners("searchBrowserState", state));
+                } else if (searchBrowser != null && searchBrowser.id.equals(id)) {
+                    if ("close".equals(action)) {
+                        searchBrowser.close();
+                        searchBrowser = null;
+                    } else {
+                        searchBrowser.apply(action, call);
+                    }
+                }
+                call.resolve();
+            } catch (Exception failure) {
+                call.reject(failure.getMessage(), failure);
+            }
+        });
+    }
 
     @PluginMethod
     public void openWebResource(PluginCall call) {
@@ -599,6 +625,10 @@ public class ClassroomPlugin extends Plugin {
 
     @Override
     protected synchronized void handleOnDestroy() {
+        getActivity().runOnUiThread(() -> {
+            if (searchBrowser != null) searchBrowser.close();
+            searchBrowser = null;
+        });
         aiTransport.close();
         closeSignalResource();
         WebResourceDialog resource = webResource;

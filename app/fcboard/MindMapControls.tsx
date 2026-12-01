@@ -16,6 +16,11 @@ import {
   insertionWritingTargets,
   insertionWritingAt,
 } from "./insertionWriting";
+import { createNarrator } from "./narration";
+import { boardInk } from "./digitalInk";
+import { recognizeHandwriting } from "./ocr";
+import { boardContext } from "./ai";
+import { inkSnapshot } from "./documents";
 import { TransientMessage } from "./TransientMessage";
 import deleteIcon from "./mindmap-assets/g_delete_note.svg?url";
 import moveIcon from "./mindmap-assets/note_move.svg?url";
@@ -66,6 +71,22 @@ export const MindMapControls = ({
   inkProfile?: UIOptions["inkProfile"];
 }) => {
   useI18n();
+  const [narrator] = useState(createNarrator);
+  const reading = useRef<AbortController | undefined>(undefined);
+  const [papers, setPapers] = useState<
+    {
+      key: string;
+      id: string;
+      text: string;
+      hasInk: boolean;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      left: number;
+      top: number;
+    }[]
+  >([]);
   const [view, setView] = useState<NodeView>();
   const [error, setError] = useState("");
   const selected = useRef<SelectedNode | undefined>(undefined);
@@ -110,6 +131,66 @@ export const MindMapControls = ({
       const choice = selected.current;
       const current = surface();
       const state = api.getAppState();
+      const doc = current.document;
+      const scene = api.getSceneElements();
+      const gridParts = doc
+        ? documentWritingParts(
+            (doc.ink || []).filter(
+              (stroke) => stroke.insertion?.kind === "fourline",
+            ),
+          )
+        : boardWritingParts(
+            scene.filter(
+              (item) => item.customData?.fcInsertion?.kind === "fourline",
+            ),
+          );
+      const grids = state.toolbarHidden
+        ? []
+        : insertionWritingTargets(gridParts).map((grid) => {
+            const zoom = doc ? doc.viewport.width / 1000 : state.zoom.value;
+            const id = grid.insertion.id;
+            const cx = grid.x + grid.width / 2;
+            const cy = grid.y + grid.height / 2;
+            const x =
+              cx +
+              (grid.width * Math.cos(grid.angle) +
+                grid.height * Math.sin(grid.angle)) /
+                2;
+            const y =
+              cy +
+              (grid.width * Math.sin(grid.angle) -
+                grid.height * Math.cos(grid.angle)) /
+                2;
+            return {
+              key: current.key,
+              id,
+              text: grid.text || "",
+              x: grid.x,
+              y: grid.y,
+              width: grid.width,
+              height: grid.height,
+              hasInk: doc
+                ? doc.ink.some(
+                    (stroke) =>
+                      stroke.insertion?.id === id &&
+                      stroke.insertion.inkCell === grid.index,
+                  )
+                : scene.some(
+                    (item) =>
+                      item.type === "freedraw" &&
+                      item.customData?.fcInsertion?.id === id,
+                  ),
+              left: doc
+                ? doc.viewport.left + x * zoom
+                : (x + state.scrollX) * zoom + (state.offsetLeft || 0),
+              top: doc
+                ? doc.viewport.top + (y - doc.viewport.scroll) * zoom
+                : (y + state.scrollY) * zoom + (state.offsetTop || 0),
+            };
+          });
+      setPapers((previous) =>
+        JSON.stringify(previous) === JSON.stringify(grids) ? previous : grids,
+      );
       if (
         !choice ||
         choice.surface !== current.key ||
@@ -176,13 +257,11 @@ export const MindMapControls = ({
       );
     };
     refreshRef.current = refresh;
+    refresh();
     const down = (event: PointerEvent) => {
       const element =
         event.target instanceof Element ? event.target : undefined;
-      if (
-        !element ||
-        element.closest("[data-mindmap-controls], [data-insertion-candidates]")
-      ) {
+      if (!element || element.closest("[data-mindmap-controls]")) {
         return;
       }
       if (drag.current) {
@@ -381,6 +460,8 @@ export const MindMapControls = ({
     window.addEventListener("keydown", key);
     return () => {
       disposed = true;
+      reading.current?.abort();
+      narrator.stop();
       void cancelDrag().catch(() => {});
       stop();
       stopDocument();
@@ -395,7 +476,7 @@ export const MindMapControls = ({
       window.removeEventListener("resize", cancel);
       window.removeEventListener("keydown", key);
     };
-  }, [api, surface, cancelDrag, fail, inkProfile]);
+  }, [api, surface, cancelDrag, fail, inkProfile, narrator]);
   const act = async (action: "add" | "clear" | "delete") => {
     const choice = selected.current;
     if (!choice || surface().key !== choice.surface) {
@@ -454,10 +535,90 @@ export const MindMapControls = ({
     }
     refreshRef.current();
   };
+  const readPaper = async (paper: typeof papers[number]) => {
+    reading.current?.abort();
+    narrator.stop();
+    const request = new AbortController();
+    reading.current = request;
+    const doc = surface().document;
+    const strokes =
+      doc?.ink.filter(
+        (stroke) =>
+          stroke.insertion?.id === paper.id &&
+          stroke.insertion.inkCell !== undefined,
+      ) || [];
+    const elements = api
+      .getSceneElements()
+      .filter(
+        (item) =>
+          item.type === "freedraw" &&
+          item.customData?.fcInsertion?.id === paper.id,
+      );
+    const points = doc
+      ? strokes.map((stroke) => stroke.points)
+      : boardInk(elements);
+    try {
+      const handwriting = points.length
+        ? await recognizeHandwriting(
+            () =>
+              doc
+                ? inkSnapshot(strokes, paper.height, undefined, paper.y, {
+                    left: paper.x,
+                    width: paper.width,
+                  })
+                : boardContext(api, false, elements).then(
+                    (value) => value.image || "",
+                  ),
+            request.signal,
+            () => {},
+            "text",
+            undefined,
+            points,
+          )
+        : "";
+      if (request.signal.aborted || surface().key !== paper.key) return;
+      const text = [paper.text, handwriting].filter(Boolean).join(" ");
+      if (text) {
+        await narrator.speak(text, {
+          language: /^[a-z\s'-]+$/i.test(text) ? "en-US" : undefined,
+        });
+        await narrator.finished;
+      }
+    } catch (error) {
+      if (!request.signal.aborted) fail(error);
+    }
+  };
   const uiUnit =
     api.getAppState().width < 620 ? 1.1 : 1 / (window.devicePixelRatio || 1);
   return (
     <>
+      {papers.map((paper) => (
+        <ButtonBase
+          key={paper.id}
+          type="button"
+          aria-label={t("fcboard.pronunciation")}
+          disabled={!paper.text && !paper.hasInk}
+          style={{
+            position: "fixed",
+            pointerEvents: "auto",
+            zIndex: 45,
+            left: paper.left,
+            top: paper.top,
+            transform: "translateX(-100%)",
+          }}
+          onClick={() => void readPaper(paper)}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
+            <path
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              d="M15 8q4 4 0 8m3-11q7 7 0 14"
+            />
+          </svg>
+        </ButtonBase>
+      ))}
       {view && (
         <div
           data-mindmap-controls

@@ -17,7 +17,7 @@ import {
 
 import { render } from "./test/render";
 import { sceneAPI } from "./test/scene";
-import { InsertionCandidates } from "./InsertionCandidates";
+import { MagicCandidates } from "./MagicCandidates";
 import { insertMagicInk } from "./magicPen";
 import { selectionSignature } from "./selection";
 import { classroomCommands } from "./commands";
@@ -68,7 +68,7 @@ it("replaces main-board ink with the chosen emoji as one undoable change in the 
   await renderEditor(
     <EditorJotaiProvider store={editorJotaiStore}>
       <Fcboard UIOptions={{ unifiedToolbar: true }} />
-      <InsertionCandidates />
+      <MagicCandidates />
     </EditorJotaiProvider>,
   );
   const api = window.h.app.api;
@@ -113,7 +113,7 @@ it("replaces main-board ink with the chosen emoji as one undoable change in the 
 it("only loads real emoji candidates and never starts a cloud generation job", async () => {
   const generate = vi.spyOn(images, "generateImage");
   const chat = vi.spyOn(ai, "chat");
-  render(<InsertionCandidates />);
+  render(<MagicCandidates />);
   const { api, placement } = sourceAPI();
   let pending!: Promise<void>;
   act(() => {
@@ -149,7 +149,7 @@ it.each(["cancel", "escape", "abort", "page"])(
       signal = request;
       return new Promise(() => {});
     });
-    render(<InsertionCandidates />);
+    render(<MagicCandidates />);
     const { api, source, placement } = sourceAPI();
     let pending!: Promise<unknown>;
     act(() => {
@@ -183,7 +183,7 @@ it.each(["cancel", "escape", "abort", "page"])(
 
 it("shows a classifier error without adding a paid generation fallback", async () => {
   native.mockRejectedValue(new Error("emoji engine unavailable"));
-  render(<InsertionCandidates />);
+  render(<MagicCandidates />);
   const { api, source, placement } = sourceAPI();
   let pending!: Promise<unknown>;
   act(() => {

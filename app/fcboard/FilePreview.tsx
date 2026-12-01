@@ -161,7 +161,6 @@ import {
   tableWritingNeedsGrowth,
 } from "./insertionWritingTables";
 
-import { chooseInsertionCandidate } from "./InsertionCandidates";
 import { drawPlot } from "./board";
 import { insertMagicInk } from "./magicPen";
 import { extendsInkRequest, InkRequests } from "./inkRequests";
@@ -3069,7 +3068,7 @@ export const FilePreview = ({
     requests.prune(currentInk.map((stroke) => stroke.id));
     const targets = insertionWritingTargets(documentWritingParts(currentInk));
     const targetFor = (stroke: InkStroke) =>
-      !stroke.fcInk?.assist || stroke.fcInk.assist === "text"
+      stroke.fcInk?.assist === "text"
         ? insertionWritingAt(targets, stroke.points[0])
         : undefined;
     const pending = currentInk.filter((stroke) => {
@@ -3084,7 +3083,7 @@ export const FilePreview = ({
       ) {
         return false;
       }
-      if (stroke.fcInk.assist || targetFor(stroke)) {
+      if (stroke.fcInk.assist) {
         return true;
       }
       recognized.current.add(stroke.id);
@@ -3114,7 +3113,7 @@ export const FilePreview = ({
       }
     }
     const target = last ? targetFor(last) : undefined;
-    const assistMode = target ? "text" : last?.fcInk?.assist;
+    const assistMode = last?.fcInk?.assist;
     let source = pending.filter((stroke) =>
       target
         ? targetFor(stroke)?.key === target.key
@@ -3244,23 +3243,6 @@ export const FilePreview = ({
             source.map((stroke) => stroke.points),
             request.signal,
             undefined,
-            target
-              ? (candidates) => {
-                  const rect = stage.current?.getBoundingClientRect();
-                  const scale = (rect?.width || 1000) / 1000;
-                  return chooseInsertionCandidate(
-                    candidates,
-                    {
-                      x: (rect?.left || 0) + target.x * scale,
-                      y:
-                        (rect?.top || 0) +
-                        (target.y + target.height - scroll) * scale +
-                        8,
-                    },
-                    request.signal,
-                  );
-                }
-              : undefined,
             {width: Math.max(1,right-left), height: inkLineHeight(source.map(documentInkElement))},
           );
           await settleInkRecognition(

@@ -11,6 +11,7 @@ import { t } from "@fcboard/fcboard/i18n";
 import type { AppState, FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import type { FcboardElement } from "@fcboard/element/types";
 
+import { NativeToolbarItems } from "./NativeToolbarItems";
 import { BoardSwitcher } from "./BoardSwitcher";
 import { classroomCommands } from "./commands";
 import { render } from "./test/render";
@@ -391,4 +392,39 @@ it("keeps the original list after persistence failure and cancels a pending dest
   } finally {
     view.unmount();
   }
+});
+
+it("keeps an editable floating note when switching boards", async () => {
+  const { api, pressCanvas } = await setup();
+  act(pressCanvas);
+  const tools = render(<NativeToolbarItems api={api} />);
+  fireEvent.click(
+    screen.getAllByRole("button", { name: t("fcboard.sticky_notes") })[0],
+  );
+  const note = screen.getByRole("textbox", { name: t("fcboard.sticky_notes") });
+  fireEvent.change(note, { target: { value: "study" } });
+  await act(async () =>
+    classroomCommands.execute({ name: "board.switch", args: { id: "second" } }),
+  );
+  expect(
+    screen.getByRole("textbox", { name: t("fcboard.sticky_notes") }),
+  ).toHaveValue("study");
+  expect(
+    api
+      .getSceneElements()
+      .some((item) => item.type === "text" && item.text === "second"),
+  ).toBe(true);
+  tools.unmount();
+  render(<NativeToolbarItems api={api} />);
+  expect(
+    screen.getByRole("textbox", { name: t("fcboard.sticky_notes") }),
+  ).toHaveValue("study");
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: t("fcboard.sticky_notes") }),
+    ).getByRole("button", { name: t("buttons.close") }),
+  );
+  expect(
+    screen.queryByRole("textbox", { name: t("fcboard.sticky_notes") }),
+  ).toBeNull();
 });

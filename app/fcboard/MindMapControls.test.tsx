@@ -10,6 +10,8 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { render as renderControls } from "./test/render";
 import { observeInkAssistance } from "./inkAssistance";
+import * as narration from "./narration";
+import * as ocr from "./ocr";
 import { MindMapControls } from "./MindMapControls";
 import {
   configureInsertion,
@@ -328,4 +330,51 @@ it("lets the operation frame own the next node-interior drag and corner scale af
   pointer(canvas, "pointermove", box.right + 60, box.bottom + 60);
   pointer(canvas, "pointerup", box.right + 60, box.bottom + 60);
   expect(targets()[0].width).toBeGreaterThan(width);
+});
+
+it("reads four-line text and transcribes ordinary ink only on a speaker click", async () => {
+  const narrator = narration.createNarrator();
+  const speak = vi.spyOn(narrator, "speak").mockResolvedValue(undefined);
+  vi.spyOn(narration, "createNarrator").mockReturnValue(narrator);
+  const recognize = vi
+    .spyOn(ocr, "recognizeHandwriting")
+    .mockResolvedValue("today");
+  const { api, canvas, pointer, targets } = await setup();
+  const stop = observeInkAssistance(api, vi.fn(), vi.fn());
+  try {
+    await act(async () =>
+      renderInsertion(
+        api,
+        configureInsertion(insertionDefaults("fourline", { x: 500, y: 400 }), {
+          text: "study",
+        }),
+      ),
+    );
+    const button = screen.getByRole("button", {
+      name: t("fcboard.pronunciation"),
+    });
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(speak).toHaveBeenCalledWith("study", { language: "en-US" }),
+    );
+    const grid = targets().find(
+      (target) => target.insertion.kind === "fourline",
+    )!;
+    const x = grid.x + 10,
+      y = grid.y + 10;
+    pointer(canvas, "pointerdown", x, y);
+    pointer(canvas, "pointermove", x + 10, y + 4);
+    pointer(canvas, "pointerup", x + 20, y + 4);
+    expect(recognize).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(speak).toHaveBeenCalledWith("study today", { language: "en-US" }),
+    );
+    expect(
+      api.getSceneElements().some((item) => item.type === "freedraw"),
+    ).toBe(true);
+  } finally {
+    stop();
+    vi.restoreAllMocks();
+  }
 });

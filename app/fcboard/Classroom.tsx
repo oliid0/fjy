@@ -59,7 +59,7 @@ import { BoardShare } from "./BoardShare";
 import { InsertMenu } from "./InsertMenu";
 import { TeachingResources } from "./TeachingResources";
 import { observeInkAssistance } from "./inkAssistance";
-import { InsertionCandidates } from "./InsertionCandidates";
+import { MagicCandidates } from "./MagicCandidates";
 import { MindMapControls } from "./MindMapControls";
 
 import { LanSession } from "./LanSession";
@@ -3040,11 +3040,11 @@ export const Classroom = ({
 
   return (
     <div className="fc-classroom">
-      <InsertionCandidates />
+      <MagicCandidates />
       <MindMapControls api={api} inkProfile={inkProfile} />
       <LanguagePanel api={api} />
       <SelectionActions api={api} />
-      <IntegratedSearch api={api} />
+      <IntegratedSearch />
       <BoardSwitcher api={api} />
       <FunctionGraphInteraction api={api} />
       <BottomBarActions api={api} />

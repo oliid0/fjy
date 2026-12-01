@@ -140,7 +140,7 @@ it("keeps local language recognition independent of cloud OCR and forwards text 
     ],
     new AbortController().signal,
   );
-  expect(recognize.mock.calls[0][8]).toBe(true);
+  expect(recognize.mock.calls[0][7]).toBe(true);
   expect(capture).not.toHaveBeenCalled();
   expect(translate.mock.calls[0][0]).toBe("Buenos días");
 });

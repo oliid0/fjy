@@ -410,6 +410,8 @@ it("translates courseware ink on the visible page, opens and hides its card, and
     .spyOn(ai, "chat")
     .mockResolvedValueOnce(languageStudy.translation)
     .mockResolvedValue(JSON.stringify(languageStudy));
+  vi.spyOn(documentTools, "inkSnapshot").mockResolvedValue("data:image/png;base64,document" as DataURL);
+  vi.spyOn(ai,"cropImage").mockResolvedValue("data:image/png;base64,word");
   const { api, draw, svg, unmount } = await setup("language");
   const stopTranslate = registerLanguageCommands(api);
   const panel = render(<LanguagePanel api={api} />);
@@ -1252,7 +1254,7 @@ it.each(["calculation", "function", "text"] as const)(
           visible.ink.some((stroke) =>
             mode === "function"
               ? stroke.plot?.plot.expression === "x^2"
-              : stroke.text === (mode === "text" ? "课堂笔记" : "0.3"),
+              : mode === "text" ? stroke.text === "课堂笔记" : stroke.generated && stroke.shapeType === "freedraw",
           ),
         ).toBe(true);
       });
@@ -1274,13 +1276,12 @@ it.each(["calculation", "function", "text"] as const)(
       expect(ink.some((stroke) => stroke.plot?.plot.expression === "x^2")).toBe(
         true,
       );
+    } else if (mode === "text") {
+      expect(ink.find(stroke => stroke.text)?.text).toBe("课堂笔记");
+      expect(ink.filter(stroke => stroke.fcInk)).toHaveLength(0);
     } else {
-      expect(ink.find((stroke) => stroke.text)?.text).toBe(
-        mode === "text" ? "课堂笔记" : "0.3",
-      );
-      expect(ink.filter((stroke) => stroke.fcInk)).toHaveLength(
-        mode === "text" ? 0 : 1,
-      );
+      expect(ink.filter(stroke => stroke.generated).length).toBeGreaterThan(1);
+      expect(ink.filter(stroke => stroke.fcInk && !stroke.generated)).toHaveLength(1);
     }
     expect(update).not.toHaveBeenCalled();
   },
@@ -1305,8 +1306,10 @@ it("writes a completed calculation on courseware without the additional math pau
     ink: import("./documents").InkStroke[];
   };
   expect(recognize).toHaveBeenCalledTimes(1);
-  expect(ink.find((stroke) => stroke.text)?.text).toBe("22");
-  expect(ink.filter((stroke) => stroke.fcInk)).toHaveLength(4);
+  const answer = ink.filter(stroke => stroke.generated);
+  expect(answer.length).toBeGreaterThan(1);
+  expect(answer.every(stroke => stroke.shapeType === "freedraw" && stroke.points.length > 1)).toBe(true);
+  expect(ink.filter(stroke => stroke.fcInk && !stroke.generated)).toHaveLength(4);
   expect(update).not.toHaveBeenCalled();
 });
 
@@ -3175,10 +3178,10 @@ it("uses the actual courseware circle for a word card while keeping whole-object
       screen.getByRole("button", { name: t("fcboard.learning_card") }),
     );
     await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
-    expect(snapshot).toHaveBeenCalledWith([sentence], 17, undefined, 108);
+    expect(snapshot).toHaveBeenCalledWith([sentence], 600, expect.any(Blob), 0, {uncropped:true});
     expect(crop).toHaveBeenCalledWith(
       "data:image/png;base64,full",
-      { left: 0.12, right: 0.2, top: 0, bottom: 1 },
+      { left: 0.12, right: 0.2, top: 108/600, bottom: 125/600 },
       expect.any(AbortSignal),
     );
     expect(screen.getByRole("dialog")).toHaveTextContent("Force");

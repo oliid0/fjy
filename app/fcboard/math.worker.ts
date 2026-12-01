@@ -55,7 +55,8 @@ const evaluateLatex = async (latex: string) => {
   } catch (error) {
     // The finite-value engine cannot represent e.g. an indefinite integral.
     // Use the same bounded symbolic syntax as a handwritten plain-text request.
-    if (!prepareCalculation(latex).symbolic) {
+    const prepared = prepareCalculation(latex);
+    if (prepared.node && !prepared.symbolic) {
       throw error;
     }
     return calculateLocal(latex);

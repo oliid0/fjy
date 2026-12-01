@@ -105,7 +105,7 @@ export const translateLanguageImage = async (
       {
         maxTokens: 4096,
         timeoutMs: 15000,
-        useVisionModel: true,
+
         quickVision: true,
       },
     )
@@ -128,10 +128,11 @@ export const explainLanguage = async (
   targetLanguage = getLanguage().code,
   image?: string,
   requireAI = false,
+  sourceLanguage?: string,
 ): Promise<LanguageStudy> => {
   const settings = currentSettings();
   const local = async (): Promise<LanguageStudy> => {
-    const result = await translateLocally(selection, targetLanguage, signal);
+    const result = await translateLocally(selection, targetLanguage, signal, sourceLanguage);
     return {
       ...result,
       backend: "local",
@@ -187,7 +188,7 @@ export const explainLanguage = async (
       },
       {
         maxTokens: 1536,
-        useVisionModel: !!image,
+
         quickVision: true,
       },
     );

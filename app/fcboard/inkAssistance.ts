@@ -23,6 +23,7 @@ import { noteLocalInferenceActivity } from "./localInferenceQueue";
 import { boardContext } from "./ai";
 import { classroomCommands } from "./commands";
 import { selectionSignature } from "./selection";
+import { inkLineHeight } from "./handwriting";
 import { boardInk } from "./digitalInk";
 import { insertText } from "./board";
 import { languageInkSignature } from "./languageStudy";
@@ -62,9 +63,9 @@ export const observeInkAssistance = (
   const settled = new Set<string>();
   const writing = new Set<string>();
   const requests = new InkRequests();
-  const calculations = new Map<
+  const provisionalResults = new Map<
     string,
-    { source: string[]; answers: Set<string>; ink: ReturnType<typeof boardInk> }
+    { mode: "function" | "calculation"; source: string[]; answers: Set<string>; ink: ReturnType<typeof boardInk> }
   >();
   let previous = "";
   let disposed = false;
@@ -75,26 +76,28 @@ export const observeInkAssistance = (
   let recognitionLocale = getLanguage().code;
   // A pause can produce an answer before the user finishes a longer chain.
   // Nearby continuation retires that answer and resubmits the complete source.
-  const continueCalculation = (
+  const continueExpression = (
     stroke: import("@fcboard/element/types").FcboardFreeDrawElement,
   ) => {
+    const mode = stroke.customData?.fcInk?.assist;
     if (
       stroke.customData?.fcGenerated ||
-      stroke.customData?.fcInk?.assist !== "calculation"
+      (mode !== "calculation" && mode !== "function")
     ) {
       return;
     }
-    for (const [signature, calculation] of calculations) {
+    for (const [signature, calculation] of provisionalResults) {
       if (
+        calculation.mode !== stroke.customData?.fcInk?.assist ||
         calculation.source.includes(stroke.id) ||
         !extendsInkRequest(
-          { ink: calculation.ink, mode: "calculation", started: true },
+          { ink: calculation.ink, mode: calculation.mode, started: true },
           boardInk([stroke]),
         )
       ) {
         continue;
       }
-      calculations.delete(signature);
+      provisionalResults.delete(signature);
       const scene = api.getSceneElements();
       const source = scene.filter((item) =>
         calculation.source.includes(item.id),
@@ -129,9 +132,9 @@ export const observeInkAssistance = (
     if (currentScene !== observedScene || rescan) {
       const present = new Set(currentScene.map((element) => element.id));
       requests.prune(present);
-      for (const [key, calculation] of calculations) {
+      for (const [key, calculation] of provisionalResults) {
         if (calculation.source.some((id) => !present.has(id))) {
-          calculations.delete(key);
+          provisionalResults.delete(key);
         }
       }
       for (const id of settled) {
@@ -344,9 +347,14 @@ export const observeInkAssistance = (
             );
             return;
           }
+          const [leftEdge, topEdge, rightEdge, bottomEdge] = getCommonBounds(source);
+          const padding = 8 / api.getAppState().zoom.value;
           const result = await recognizeInkContent(
             mode,
-            async () => (await boardContext(api, false, source)).image || "",
+            async () => (await boardContext(api, false, source, {
+              left: leftEdge - padding, top: topEdge - padding,
+              right: rightEdge + padding, bottom: bottomEdge + padding,
+            })).image || "",
             boardInk(source),
             request.signal,
             undefined,
@@ -369,6 +377,7 @@ export const observeInkAssistance = (
                   );
                 }
               : undefined,
+            {width: Math.max(1, rightEdge-leftEdge), height: inkLineHeight(source)},
           );
           await settleInkRecognition(
             mode,
@@ -398,7 +407,6 @@ export const observeInkAssistance = (
               currentSettings().answerStyle,
               {
                 mode: "below",
-                textOnly: true,
                 sourceLines: result.text?.split("\n").length,
                 sourceUpdates: source.map((element, index) => ({
                   id: element.id,
@@ -413,17 +421,23 @@ export const observeInkAssistance = (
           }
           if (result.kind === "function" || result.kind === "calculation") {
             if (result.kind === "function") {
-              await classroomCommands.execute({
+              const graph = await classroomCommands.execute({
                 name: "math.plot",
                 args: {
                   ...result.plot,
                   quiet: true,
-                  useVega: result.cloud === true,
+                  useVega: true,
                   sourceIds: source.map((element) => element.id),
                   sourceSignature: signature,
                   signal: request.signal,
                 },
-              });
+              }) as { ids?: string[] };
+              if (graph?.ids?.length) {
+                provisionalResults.set(signature, {
+                  mode: "function", source: source.map((element) => element.id),
+                  answers: new Set(graph.ids), ink: boardInk(source),
+                });
+              }
             } else {
               const before = new Set(
                 api.getSceneElements().map((element) => element.id),
@@ -434,9 +448,8 @@ export const observeInkAssistance = (
                 undefined,
                 { fcSelectionSource: signature },
                 source,
-                result.cloud ? currentSettings().answerStyle : "match",
+                currentSettings().answerStyle,
                 {
-                  textOnly: result.cloud === true,
                   mode: result.layout?.mode || "inline",
                   sourceLines:
                     result.layout?.lines || result.text?.split("\n").length,
@@ -446,8 +459,8 @@ export const observeInkAssistance = (
                 !calculationInk(boardInk(source)).complete &&
                 !/[=＝]\s*$/.test(result.text || "")
               ) {
-                calculations.set(signature, {
-                  source: source.map((element) => element.id),
+                provisionalResults.set(signature, {
+                  mode: "calculation", source: source.map((element) => element.id),
                   answers: new Set(
                     api
                       .getSceneElements()
@@ -573,22 +586,10 @@ export const observeInkAssistance = (
                   failure.message === "Shape incomplete"
                 )
               ) {
-                const noOcr = t(
-                  "fcboard.no_content_recognized_select_the_area_again",
-                );
-                onError(
-                  failure instanceof Error &&
-                    failure.message === noOcr &&
-                    (mode === "function" || mode === "calculation")
-                    ? new Error(
-                        t(
-                          mode === "function"
-                            ? "fcboard.functionGraph.invalid"
-                            : "fcboard.could_not_recognize_the_expression_check_your_input_or_recognize_the_handwriting",
-                        ),
-                      )
-                    : failure,
-                );
+                // An unfinished expression stays editable and will be retried on the next stroke.
+                if (mode !== "function" && mode !== "calculation") {
+                  onError(failure);
+                }
               }
             }
           })
@@ -617,7 +618,7 @@ export const observeInkAssistance = (
   const inkProgress = api.onInkProgress?.((stroke, phase) => {
     if (phase === "start" || phase === "update") {
       writing.add(stroke.id);
-      continueCalculation(stroke);
+      continueExpression(stroke);
       const mode = inkAssistMode(stroke.customData?.fcInk?.assist);
       if (mode) {
         noteLocalInferenceActivity();
@@ -639,7 +640,7 @@ export const observeInkAssistance = (
     if (classroomCommands.has("document.draw")) {
       return;
     }
-    continueCalculation(stroke);
+    continueExpression(stroke);
     settled.add(stroke.id);
     queueMicrotask(() => refresh(true));
     tables.commit(stroke);
@@ -687,7 +688,7 @@ export const observeInkAssistance = (
     }
   });
   const invalidate = classroomCommands.onInvalidate(() => {
-    calculations.clear();
+    provisionalResults.clear();
     settled.clear();
     writing.clear();
     requests.cancelAll();
@@ -702,7 +703,7 @@ export const observeInkAssistance = (
         ?.active || "";
     if (active !== board) {
       board = active;
-      calculations.clear();
+      provisionalResults.clear();
       settled.clear();
       writing.clear();
       requests.cancelAll();

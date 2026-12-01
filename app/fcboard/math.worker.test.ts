@@ -23,6 +23,8 @@ it.each([
   [{ expression: "1/2 + 1/2" }, "1"],
   [{ latex: String.raw`\log_{2}4` }, "2"],
   [{ latex: String.raw`\int x\,dx` }, "(1/2)*x^2 + C"],
+  [{ latex: String.raw`\frac{x}{2}=3` }, "x = 6"],
+  [{ expression: "2^12" }, "4096"],
   [{ expression: "cos90°" }, "0"],
   [{ expression: "log_3(9)" }, "2"],
   [{ expression: "2^sqrt(4)" }, "4"],

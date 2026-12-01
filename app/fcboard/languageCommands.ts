@@ -2,14 +2,15 @@ import { getLanguage, t } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
-import { boardContext, cropImage, selectedBoardElements } from "./ai";
+import { boardContext, selectedBoardElements } from "./ai";
 import {
   classroomCommands,
   commandObjectIds,
   executeBoardCommand,
 } from "./commands";
 import { boardInk, clipInk } from "./digitalInk";
-import { documentStrokeBounds, inkSnapshot } from "./documents";
+import { captureDocumentRegion } from "./documentCapture";
+import { documentStrokeBounds } from "./documents";
 import { handwritingText } from "./handwriting";
 import { explainLanguage } from "./languageStudy";
 import { recognizeHandwriting } from "./ocr";
@@ -143,6 +144,15 @@ export const registerLanguageCommands = (api: FcboardImperativeAPI) => {
             const known: string[] = [];
             let capture: (() => Promise<string>) | undefined;
             let strokes: ReturnType<typeof boardInk> | undefined;
+            const captureWriting = (items: InkStroke[]) => {
+              const boxes = items.map(documentStrokeBounds);
+              return captureDocumentRegion({
+                left: Math.min(...boxes.map(box => box.left)) - 16,
+                top: Math.min(...boxes.map(box => box.top)) - 16,
+                right: Math.max(...boxes.map(box => box.right)) + 16,
+                bottom: Math.max(...boxes.map(box => box.bottom)) + 16,
+              }, request.signal);
+            };
             if (doc) {
               known.push(
                 ...documentSource
@@ -158,14 +168,7 @@ export const registerLanguageCommands = (api: FcboardImperativeAPI) => {
                   !stroke.resource,
               );
               if (unknown.length) {
-                const boxes = unknown.map(documentStrokeBounds);
-                const top = Math.max(
-                  0,
-                  Math.min(...boxes.map((box) => box.top)) - 16,
-                );
-                const bottom = Math.max(...boxes.map((box) => box.bottom)) + 16;
-                capture = () =>
-                  inkSnapshot(unknown, bottom - top, undefined, top);
+                capture = () => captureWriting(unknown);
                 strokes = unknown.some((stroke) => stroke.image)
                   ? undefined
                   : unknown.map((stroke) => stroke.points);
@@ -216,14 +219,7 @@ export const registerLanguageCommands = (api: FcboardImperativeAPI) => {
                 );
               }
               if (doc) {
-                const boxes = documentSource.map(documentStrokeBounds);
-                const top = Math.max(
-                  0,
-                  Math.min(...boxes.map((box) => box.top)) - 16,
-                );
-                const bottom = Math.max(...boxes.map((box) => box.bottom)) + 16;
-                capture = () =>
-                  inkSnapshot(documentSource, bottom - top, undefined, top);
+                capture = () => captureWriting(documentSource);
               } else {
                 capture = async () =>
                   (await boardContext(api, false, boardSource)).image || "";
@@ -232,22 +228,7 @@ export const registerLanguageCommands = (api: FcboardImperativeAPI) => {
             if (region) {
               known.length = 0;
               if (doc) {
-                capture = async () =>
-                  cropImage(
-                    await inkSnapshot(
-                      documentSource,
-                      region.bottom - region.top,
-                      undefined,
-                      region.top,
-                    ),
-                    {
-                      left: region.left / 1000,
-                      right: region.right / 1000,
-                      top: 0,
-                      bottom: 1,
-                    },
-                    request.signal,
-                  );
+                capture = () => captureDocumentRegion(region, request.signal);
                 strokes = clipInk(
                   documentSource
                     .filter((stroke) => !stroke.text && !stroke.image)

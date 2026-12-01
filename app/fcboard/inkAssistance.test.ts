@@ -476,6 +476,7 @@ it.each([
         undefined,
         undefined,
         true,
+        {width: 100, height: 60},
       );
       expect(vi.mocked(ocr.recognizeHandwriting).mock.calls[1][5]).toHaveLength(
         1,
@@ -553,7 +554,7 @@ it("keeps the original calculation strokes after an evaluation failure", async (
   try {
     draw();
     await act(async () => vi.advanceTimersByTimeAsync(1200));
-    expect(error).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
     expect(api.updateScene).not.toHaveBeenCalled();
     expect(api.getSceneElements()).toEqual([ink]);
   } finally {
@@ -593,7 +594,7 @@ it("draws a committed function after switching from the function pen to the eras
   }
 });
 
-it("reports an invalid function while preserving its ink and discards late math after erasing", async () => {
+it("preserves unreadable function ink quietly and discards late math after erasing", async () => {
   vi.useFakeTimers();
   const { api, ink, draw, erase } = setup("function");
   saveSettings({ ...defaults, apiKey: "", model: "" }, false);
@@ -609,8 +610,7 @@ it("reports an invalid function while preserving its ink and discards late math 
     });
     expect(api.getSceneElements()).toEqual([ink]);
     expect(api.updateScene).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledTimes(1);
-    expect(error.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect(error).not.toHaveBeenCalled();
     erase();
     let finish!: (value: string) => void;
     recognize.mockImplementation(
@@ -722,6 +722,7 @@ it.each(
   async ({ mode, placement }) => {
     vi.useFakeTimers();
     const { api, ink, draw } = setup(mode);
+    saveSettings({...defaults, apiKey:""}, false);
     let failFirst!: (error: Error) => void;
     let firstSignal!: AbortSignal;
     const recognize = vi
@@ -937,4 +938,23 @@ it("recomputes a longer sum when writing resumes after a provisional answer", as
   } finally {
     stop();
   }
+});
+
+it("replaces a provisional function graph when another stroke extends the expression", async () => {
+  vi.useFakeTimers();
+  const {api, draw, append} = setup("function");
+  vi.spyOn(ocr,"recognizeHandwriting").mockResolvedValueOnce("y=x").mockResolvedValueOnce("y=x+1");
+  const route = vi.fn((args) => ({ids: drawPlot(api, validatedPlot(args), {x:500,y:420})}));
+  const unregister = classroomCommands.register("math.plot","test",route);
+  const stop = observeInkAssistance(api,vi.fn(),vi.fn());
+  try {
+    draw();
+    await act(async () => vi.advanceTimersByTimeAsync(700));
+    const first = new Set(route.mock.results[0].value.ids);
+    expect(first.size).toBeGreaterThan(0);
+    append(209);
+    await act(async () => vi.advanceTimersByTimeAsync(700));
+    expect(route.mock.calls.map(([args])=>args.expression)).toEqual(["x","x+1"]);
+    expect(api.getSceneElements().some(item=>first.has(item.id))).toBe(false);
+  } finally {stop(); unregister();}
 });

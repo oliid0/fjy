@@ -144,12 +144,13 @@ describe("incremental AI transport", () => {
         ],
         undefined,
         settings,
+        { onDelta: vi.fn() },
       );
     }
     await chat([{ role: "system", content: "stable rules" }], undefined, {
       ...settings,
       model: "other-model",
-    });
+    }, {onDelta: vi.fn()});
     const bodies = fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
     expect(bodies[0]).toMatchObject({
       model: "doubao-seed-2-1-lite-260915",
@@ -216,7 +217,7 @@ it("retries rejected fast requests once without changing the model or adding tun
       await chat([{ role: "user", content: "测试" }], undefined, {
         ...defaults,
         apiKey: "test",
-      }),
+      }, {onDelta: vi.fn()}),
     ).toBe("成功");
     const bodies = fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
     expect(bodies[0].service_tier).toBe("fast");
@@ -240,15 +241,7 @@ it("routes attached images to the configured vision model with ordinary paramete
     status: 200,
     text: async () =>
       JSON.stringify({
-        id: crypto.randomUUID(),
-        status: "completed",
-        output: [
-          {
-            type: "message",
-            role: "assistant",
-            content: [{ type: "output_text", text: "图画" }],
-          },
-        ],
+        choices: [{ finish_reason: "stop", message: { content: "图画" } }],
       }),
   });
   vi.stubGlobal("fetch", fetcher);
@@ -270,8 +263,8 @@ it("routes attached images to the configured vision model with ordinary paramete
     );
     expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({
       model: "vision-model",
-      input: expect.any(Array),
-      stream: true,
+      messages: expect.any(Array),
+      stream: false,
     });
     expect(fetcher.mock.calls[0][1].headers).toEqual({
       "Content-Type": "application/json",
@@ -369,7 +362,7 @@ it("cancels a stalled fast attempt and reserves the remaining deadline for ordin
       [{ role: "user", content: "hello" }],
       undefined,
       { ...defaults, apiKey: "test" },
-      { timeoutMs: 2000 },
+      { timeoutMs: 2000, onDelta: vi.fn() },
     );
     await vi.advanceTimersByTimeAsync(1000);
     expect(await result).toBe("recovered");
@@ -427,7 +420,7 @@ it("retains a healthy fast stream past the initial timeout while chunks keep arr
       [{ role: "user", content: "Generate a long answer" }],
       undefined,
       { ...defaults, apiKey: "test" },
-      { timeoutMs: 4000 },
+      { timeoutMs: 4000, onDelta: vi.fn() },
     );
     await vi.advanceTimersByTimeAsync(0);
     writer.enqueue(new TextEncoder().encode(delta("first")));

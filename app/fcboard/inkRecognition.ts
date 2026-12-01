@@ -5,7 +5,6 @@ import { recognizeHandwriting } from "./ocr";
 import { localFunctionResult, recognizeMath } from "./mathRecognition";
 import { prepareCalculation } from "./math";
 import { currentSettings } from "./settings";
-import { mathNotation } from "./mathNotation";
 import { explainLanguage, translateLanguageImage } from "./languageStudy";
 import { columnCalculation } from "./columnCalculation";
 import {
@@ -13,7 +12,6 @@ import {
   columnInkRows,
   numericSumCandidate,
 } from "./calculationInk";
-import { calculateAsync } from "./mathComputation";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import { hasDigitalInk, recognizeNativeInk } from "./digitalInk";
 
@@ -47,11 +45,10 @@ export type InkRecognitionResult =
       targetLanguage: string;
     }
   | RecognizedShape
-  | (Extract<MathResult, { kind: "function" }> & { text: string; cloud?: true })
+  | (Extract<MathResult, { kind: "function" }> & { text: string })
   | (Omit<Extract<MathResult, { kind: "calculation" }>, "expression"> & {
       expression?: string;
       text?: string;
-      cloud?: true;
     });
 
 /** The source owns its equals sign; never synthesize another one. */
@@ -121,21 +118,27 @@ export async function recognizeInkContent(
   signal: AbortSignal,
   languageHint?: string,
   chooseCandidate?: (candidates: readonly string[]) => Promise<string>,
+  writingArea?: {width: number; height: number},
 ): Promise<InkRecognitionResult> {
   const settings = currentSettings();
-  if (
-    (mode === "function" || mode === "calculation") &&
-    settings.mathTranscription === "cloud"
-  ) {
-    if (!settings.apiKey.trim()) {
-      throw new Error(
-        t(
-          "fcboard.set_an_api_key_and_a_vision_model_or_endpoint_id_in_ai_settings",
-        ),
-      );
-    }
-    const image = await capture();
+  const cloudMath = async (mode: "function" | "calculation"): Promise<InkRecognitionResult> => {
     signal.throwIfAborted();
+    const assertProvider = () => {
+      signal.throwIfAborted();
+      const active = currentSettings();
+      if (
+        active.mathTranscription !== settings.mathTranscription ||
+        active.apiKey !== settings.apiKey ||
+        active.endpoint !== settings.endpoint ||
+        active.ocrModel !== settings.ocrModel ||
+        active.model !== settings.model
+      ) {
+        throw new DOMException("Math provider changed", "AbortError");
+      }
+    };
+    assertProvider();
+    const image = await capture();
+    assertProvider();
     if (!image.startsWith("data:image/")) {
       throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
     }
@@ -164,24 +167,14 @@ export async function recognizeInkContent(
         {
           maxTokens: mode === "calculation" ? 512 : 2048,
           timeoutMs: 20000,
-          useVisionModel: true,
+
           quickVision: true,
         },
       )
     ).trim();
-    signal.throwIfAborted();
-    const active = currentSettings();
-    if (
-      active.mathTranscription !== settings.mathTranscription ||
-      active.apiKey !== settings.apiKey ||
-      active.endpoint !== settings.endpoint ||
-      active.ocrModel !== settings.ocrModel ||
-      active.model !== settings.model
-    ) {
-      throw new DOMException("Math provider changed", "AbortError");
-    }
+    assertProvider();
     if (mode === "function") {
-      return { ...localFunctionResult(output), text: output, cloud: true };
+      return { ...localFunctionResult(output), text: output };
     }
     if (!output || output === "∅" || output.length > 2000) {
       throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
@@ -189,9 +182,12 @@ export async function recognizeInkContent(
     return {
       kind: "calculation",
       answer: output.replace(/^[=＝]+\s*/, ""),
-      cloud: true,
       ...(rows ? { layout: { mode: "column", lines: rows.length } } : {}),
     };
+  };
+  const mathPen = mode === "function" || mode === "calculation";
+  if (mathPen && settings.mathTranscription === "cloud" && settings.apiKey.trim()) {
+    return cloudMath(mode);
   }
   if (
     mode === "text" ||
@@ -249,58 +245,64 @@ export async function recognizeInkContent(
       };
     }
     const results = new Map<string, MathResult>();
+    const sourceLanguage = languageHint || (mode === "language" && settings.inkLanguage !== "auto"
+      ? settings.inkLanguage : undefined);
     const recognitionOptions: [
       language?: string,
       choose?: (candidates: readonly string[]) => Promise<string>,
       localOnly?: boolean,
+      writingArea?: {width: number; height: number},
     ] =
       mode === "language" || mode === "function" || mode === "calculation"
-        ? [languageHint, chooseCandidate, true]
+        ? writingArea ? [sourceLanguage, chooseCandidate, true, writingArea] : [sourceLanguage, chooseCandidate, true]
         : chooseCandidate
         ? [languageHint, chooseCandidate]
         : languageHint
         ? [languageHint]
         : [];
-    const transcription = await recognizeHandwriting(
-      capture,
-      signal,
-      () => {},
-      mode === "text" || mode === "language" ? "text" : "math",
-      mode === "text" || mode === "language"
-        ? undefined
-        : async (candidate) => {
-            try {
-              if (mode === "calculation") {
-                candidate = numericSumCandidate(strokes, candidate);
-                const latex = /\\[A-Za-z]+/.test(candidate);
-                const parsed = latex
-                  ? undefined
-                  : prepareCalculation(candidate);
-                // A partial or truncated numeral is not a complete automatic
-                // calculation. Let OCR try its configured fallback instead of
-                // confidently writing that same numeral as the answer.
-                if (
-                  parsed?.node?.type === "ConstantNode" &&
-                  !/[=＝]/.test(candidate)
-                ) {
-                  return false;
+    let transcription: string;
+    try {
+      transcription = await recognizeHandwriting(
+        capture,
+        signal,
+        () => {},
+        mode === "text" || mode === "language" ? "text" : "math",
+        mode === "text" || mode === "language"
+          ? undefined
+          : async (candidate) => {
+              try {
+                if (mode === "calculation") {
+                  candidate = numericSumCandidate(strokes, candidate);
+                  const latex = /\\[A-Za-z]+/.test(candidate);
+                  const parsed = latex
+                    ? undefined
+                    : prepareCalculation(candidate);
+                  // A partial or truncated numeral is not a complete automatic
+                  // calculation. Let OCR try its configured fallback instead of
+                  // confidently writing that same numeral as the answer.
+                  if (
+                    parsed?.node?.type === "ConstantNode" &&
+                    !/[=＝]/.test(candidate)
+                  ) {
+                    return false;
+                  }
                 }
-                results.set(candidate, {
-                  kind: "calculation",
-                  expression: latex ? candidate : mathNotation(candidate),
-                  answer: await calculateAsync(candidate, signal),
-                });
-              } else {
-                results.set(candidate, localFunctionResult(candidate));
+                results.set(candidate, await recognizeMath(candidate, mode, signal));
+                return true;
+              } catch {
+                return false;
               }
-              return true;
-            } catch {
-              return false;
-            }
-          },
-      strokes,
-      ...recognitionOptions,
-    );
+            },
+        strokes,
+        ...recognitionOptions,
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!mathPen || !settings.apiKey.trim() || (error as Error)?.name === "AbortError") {
+        throw error;
+      }
+      return cloudMath(mode);
+    }
     signal.throwIfAborted();
     const text =
       mode === "calculation"
@@ -314,14 +316,16 @@ export async function recognizeInkContent(
     }
     if (mode === "language") {
       assertLanguageCurrent();
-      const source = /[\u3400-\u9fff]/.test(text)
+      const source = sourceLanguage?.split("-")[0] || (/[\u3400-\u9fff]/.test(text)
         ? "zh"
         : /^\p{ASCII}+$/u.test(text)
         ? "en"
-        : undefined;
+        : undefined);
       const translationTarget =
-        source === "zh" ? "en" : source === "en" ? "zh" : targetLanguage;
-      const study = await explainLanguage(text, signal, translationTarget);
+        source === targetLanguage.split("-")[0] && (source === "zh" || source === "en")
+          ? source === "zh" ? "en" : "zh"
+          : targetLanguage;
+      const study = await explainLanguage(text, signal, translationTarget, undefined, false, sourceLanguage);
       assertLanguageCurrent();
       return {
         kind: "language",

@@ -886,15 +886,6 @@ describe("selection-driven classroom controls", () => {
     saveSettings({ ...defaults, speech: "cloud", apiKey: "test" }, false);
     let deliver!: (text: string) => void;
     const cancelCapture = vi.fn().mockResolvedValue(undefined);
-    vi.spyOn(cloudSpeech, "startCloudSpeech").mockImplementation(
-      async (onLine) => {
-        deliver = (text) => onLine({ text, time: 1 });
-        return {
-          stop: vi.fn().mockResolvedValue(undefined),
-          cancel: cancelCapture,
-        };
-      },
-    );
     const view = render(<Classroom api={api} />);
     const platform = vi
       .spyOn(Capacitor, "isNativePlatform")
@@ -914,6 +905,10 @@ describe("selection-driven classroom controls", () => {
           state("speaking");
         };
         return {
+          listen: async (transcript) => {
+            deliver = (text) => transcript(text, true);
+            return { stop: vi.fn().mockResolvedValue(undefined), cancel: cancelCapture };
+          },
           reply: () => ({
             update,
             finish: async (value) => update(value),
@@ -1089,15 +1084,6 @@ describe("selection-driven classroom controls", () => {
     saveSettings({ ...defaults, speech: "cloud", apiKey: "test" }, false);
     let deliver!: (text: string) => void;
     const cancelCapture = vi.fn().mockResolvedValue(undefined);
-    vi.spyOn(cloudSpeech, "startCloudSpeech").mockImplementation(
-      async (onLine) => {
-        deliver = (text) => onLine({ text, time: 1 });
-        return {
-          stop: vi.fn().mockResolvedValue(undefined),
-          cancel: cancelCapture,
-        };
-      },
-    );
     const view = render(<Classroom api={api} />);
     const platform = vi
       .spyOn(Capacitor, "isNativePlatform")
@@ -1144,6 +1130,10 @@ describe("selection-driven classroom controls", () => {
           idle?.();
         };
         return {
+          listen: async (transcript) => {
+            deliver = (text) => transcript(text, true);
+            return { stop: vi.fn().mockResolvedValue(undefined), cancel: cancelCapture };
+          },
           speak,
           reply: () => ({ update: vi.fn(), finish: speak, cancel: vi.fn() }),
           busy: () => autoplay,
@@ -1154,10 +1144,6 @@ describe("selection-driven classroom controls", () => {
     );
     let completeQuestion!: () => void;
     const receipts = vi.fn();
-    const message = (text: string) => ({
-      type: "message",
-      content: [{ type: "output_text", text }],
-    });
     const response = (id: string, output: unknown[]) => ({
       status: 200,
       stream: false,
@@ -1166,10 +1152,8 @@ describe("selection-driven classroom controls", () => {
     vi.spyOn(transport, "postAI").mockImplementation(
       async (_url, _key, body) => {
         if (!body.tools) {
-          receipts(body.input);
-          return response("presented", [
-            message('{"text":"示意线已经落在白板上，可以沿它观察变化。"}'),
-          ]);
+          receipts(body.messages);
+          return {status: 200, stream: false, data: JSON.stringify({choices: [{finish_reason: "stop", message: {content: '{"text":"示意线已经落在白板上，可以沿它观察变化。"}'}}]})};
         }
         if (body.previous_response_id === "task-start") {
           return response("task-started", []);
@@ -1178,7 +1162,7 @@ describe("selection-driven classroom controls", () => {
           await new Promise<void>((resolve) => {
             completeQuestion = resolve;
           });
-          return response("question", [message("物体会保持原有的运动状态。")]);
+          return response("question", [{type:"function_call",name:"voice_answer",call_id:"chitchat",arguments:JSON.stringify({text:""})}]);
         }
         return response("task-start", [
           {
@@ -1208,7 +1192,9 @@ describe("selection-driven classroom controls", () => {
       expect(drawingReady).toBeDefined();
       expect(api.getSceneElements()).toHaveLength(0);
 
+      autoplay = true;
       act(() => deliver("为什么有惯性"));
+      heard.push("物体会保持原有的运动状态。"); // Already spoken by the live conversation.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
@@ -2037,7 +2023,10 @@ describe("selection-driven classroom controls", () => {
         selection: strokes.map((stroke) => stroke.id),
       };
       const text = vi.fn();
-      const snapshot = vi.fn();
+      const snapshot = vi.fn(() => ({
+        image:"data:image/png;base64,document", imageViewport:{left:0,top:0,right:1000,bottom:800},
+      }));
+      const crop = vi.spyOn(ai, "cropImage").mockResolvedValue("data:image/png;base64,column");
       const stops =
         surface === "document"
           ? [
@@ -2085,7 +2074,10 @@ describe("selection-driven classroom controls", () => {
           expect(bounds[1]).toBeGreaterThan(225);
           expect(bounds[2]).toBeCloseTo(200);
         }
-        expect(snapshot).not.toHaveBeenCalled();
+        const captureCount = backend === "cloud" && surface === "document" ? 1 : 0;
+        expect(snapshot).toHaveBeenCalledTimes(captureCount);
+        expect(crop).toHaveBeenCalledTimes(captureCount);
+        if (captureCount) expect(JSON.stringify(chat.mock.calls[0][0])).toContain("data:image/png;base64,column");
         if (backend === "local") {
           expect(native).toHaveBeenCalledTimes(2);
           expect(chat).not.toHaveBeenCalled();
@@ -3805,7 +3797,7 @@ describe("selection-driven classroom controls", () => {
         viewport: { left: 0, top: 0, width: 1000, height: 600, scroll: 0 },
       };
       const release = classroomCommands.context("document", () => doc);
-      const snapshot = vi.fn(() => ({ image: "data:image/png;base64,page" }));
+      const snapshot = vi.fn(() => ({ image: "data:image/png;base64,page", imageViewport: {left:0,top:0,right:1000,bottom:1200} }));
       const stopSnapshot = classroomCommands.register(
         "document.snapshot",
         "@internal",

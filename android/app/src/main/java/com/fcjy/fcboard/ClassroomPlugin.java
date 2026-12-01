@@ -22,6 +22,13 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.view.View;
+import android.view.ViewGroup;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.os.Handler;
@@ -429,7 +436,17 @@ public class ClassroomPlugin extends Plugin {
     static void copyWindowPixels(android.view.View view, android.view.Window window, Rect area,
                                  Bitmap bitmap, java.util.function.IntConsumer captured) {
         if (view.isHardwareAccelerated()) {
-            PixelCopy.request(window, new Rect(area), bitmap, captured::accept, new Handler(Looper.getMainLooper()));
+            Handler main = new Handler(Looper.getMainLooper());
+            PixelCopy.request(window, new Rect(area), bitmap, status -> {
+                if (status != PixelCopy.SUCCESS) {
+                    captured.accept(status);
+                    return;
+                }
+                // The window has transparent holes where SurfaceFlinger displays retained ink.
+                List<NativeCanvasView> scenes = new ArrayList<>();
+                collectSceneSurfaces(window.getDecorView(), scenes);
+                copySceneSurfaces(scenes, area, bitmap, captured, main);
+            }, main);
         } else {
             int[] location = new int[2];
             view.getLocationInWindow(location);
@@ -437,8 +454,63 @@ public class ClassroomPlugin extends Plugin {
             canvas.scale((float) bitmap.getWidth() / area.width(), (float) bitmap.getHeight() / area.height());
             canvas.translate(-(area.left - location[0]), -(area.top - location[1]));
             view.draw(canvas);
+            canvas.drawColor(android.graphics.Color.WHITE, PorterDuff.Mode.DST_OVER);
             captured.accept(PixelCopy.SUCCESS);
         }
+    }
+
+    private static void collectSceneSurfaces(View view, List<NativeCanvasView> scenes) {
+        if (!view.isShown()) return;
+        if (view instanceof NativeCanvasView) scenes.add((NativeCanvasView) view);
+        else if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) collectSceneSurfaces(group.getChildAt(i), scenes);
+        }
+    }
+
+    private static void copySceneSurfaces(List<NativeCanvasView> scenes, Rect area, Bitmap image,
+                                          java.util.function.IntConsumer done, Handler main) {
+        while (!scenes.isEmpty()) {
+            NativeCanvasView scene = scenes.remove(scenes.size() - 1);
+            Rect source = new Rect();
+            if (!scene.getLocalVisibleRect(source)) continue;
+            int[] origin = new int[2];
+            scene.getLocationInWindow(origin);
+            source.offset(origin[0], origin[1]);
+            if (!source.intersect(area)) continue;
+            float sx = (float) image.getWidth() / area.width();
+            float sy = (float) image.getHeight() / area.height();
+            RectF dest = new RectF((source.left - area.left) * sx, (source.top - area.top) * sy,
+                (source.right - area.left) * sx, (source.bottom - area.top) * sy);
+            source.offset(-origin[0], -origin[1]);
+            Bitmap layer = null;
+            try {
+                layer = Bitmap.createBitmap(Math.max(1, Math.round(dest.width())),
+                    Math.max(1, Math.round(dest.height())), Bitmap.Config.ARGB_8888);
+                Bitmap pixels = layer;
+                PixelCopy.request(scene, source, pixels, status -> {
+                    try {
+                        if (status == PixelCopy.SUCCESS) {
+                            Paint behind = new Paint(Paint.FILTER_BITMAP_FLAG);
+                            behind.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OVER));
+                            new Canvas(image).drawBitmap(pixels, null, dest, behind);
+                        }
+                    } catch (RuntimeException | OutOfMemoryError failure) {
+                        done.accept(PixelCopy.ERROR_UNKNOWN);
+                        return;
+                    } finally { pixels.recycle(); }
+                    if (status == PixelCopy.SUCCESS) copySceneSurfaces(scenes, area, image, done, main);
+                    else done.accept(status);
+                }, main);
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                if (layer != null) layer.recycle();
+                done.accept(PixelCopy.ERROR_SOURCE_INVALID);
+            }
+            return;
+        }
+        // JPEG drops alpha. Resolve any transparent gaps against the app window background.
+        new Canvas(image).drawColor(android.graphics.Color.WHITE, PorterDuff.Mode.DST_OVER);
+        done.accept(PixelCopy.SUCCESS);
     }
 
     private File directory() {

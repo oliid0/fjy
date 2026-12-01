@@ -93,7 +93,7 @@ export const createVoiceTurns = (
         timer = setTimeout(flush, delay);
       }
     },
-    pending: () => requests.size > 0 || fragments.length > 0,
+    inputPending: () => fragments.length > 0,
     reset,
     stop() {
       stopped = true;

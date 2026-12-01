@@ -47,7 +47,6 @@ export const chat = async (
     onReset?: () => void;
     timeoutMs?: number;
     webSearch?: boolean;
-    useVisionModel?: boolean;
     quickVision?: boolean;
   } = {},
 ): Promise<string> => {
@@ -65,17 +64,21 @@ export const chat = async (
       ),
     );
   }
-  const url = responsesEndpoint(settings.endpoint);
+  const streaming = !!options.onDelta || !!options.webSearch;
+  const endpoint = new URL(responsesEndpoint(settings.endpoint));
+  if (!streaming) {
+    endpoint.pathname = endpoint.pathname.replace(/\/responses$/, "/chat/completions");
+  }
+  const url = endpoint.href;
   const ark = new URL(url).hostname === "ark.cn-beijing.volces.com";
   const model = (
     visual
       ? settings.ocrModel.trim() ||
-        (options.useVisionModel && ark && settings.model === defaults.model
+        (ark && settings.model === defaults.model
           ? ARK_VISION_MODEL
           : settings.model)
       : settings.model
   ).trim();
-  const streaming = true;
   // Only the shipped text model opts into fast. Vision and custom models use
   // the provider's ordinary schema, without model-specific tuning parameters.
   const fast = ark && !visual && model === defaults.model && streaming;
@@ -85,17 +88,18 @@ export const chat = async (
   );
   const body = {
     model,
-    input: localizedMessages.map((message) => ({
-      role: message.role,
-      content:
-        typeof message.content === "string"
-          ? message.content
-          : message.content.map((part) =>
-              part.type === "text"
+    ...(streaming
+      ? {
+          input: localizedMessages.map((message) => ({
+            role: message.role,
+            content: typeof message.content === "string"
+              ? message.content
+              : message.content.map((part) => part.type === "text"
                 ? { type: "input_text", text: part.text }
-                : { type: "input_image", image_url: part.image_url.url },
-            ),
-    })),
+                : { type: "input_image", image_url: part.image_url.url }),
+          })),
+        }
+      : { messages: localizedMessages }),
     stream: streaming,
     ...(options.quickVision &&
     visual &&
@@ -104,7 +108,7 @@ export const chat = async (
       ? { thinking: { type: "disabled" } }
       : {}),
     ...(options.webSearch ? { tools: [{ type: "web_search" }] } : {}),
-    ...(options.maxTokens ? { max_output_tokens: options.maxTokens } : {}),
+    ...(options.maxTokens ? { [streaming ? "max_output_tokens" : "max_tokens"]: options.maxTokens } : {}),
   };
   const controller = new AbortController();
   const cancel = () => controller.abort(signal?.reason);
@@ -190,7 +194,7 @@ export const chat = async (
         }
         const result = response.stream
           ? output.finish()
-          : readAIResult(response.data);
+          : readAIResult(response.data, streaming ? "responses" : "chat");
         if (deferPreview) {
           options.onDelta?.(result);
         }
@@ -245,13 +249,11 @@ export const boardContext = async (
       .map((el) => (el.type === "text" ? el.text : "")),
     ...handwritingText(elements),
   ].join("\n");
-  if (!elements.length || !captureImage) {
+  if (!captureImage || (!elements.length && !wholeBoard && !region)) {
     return { elements, text, image: undefined };
   }
   if (
-    background &&
-    Capacitor.isNativePlatform() &&
-    document.documentElement.classList.contains("fc-native-scene")
+    background && Capacitor.isNativePlatform()
   ) {
     const state = api.getAppState();
     const zoom = state.zoom.value;
@@ -305,7 +307,7 @@ export const boardContext = async (
     };
   }
   if (
-    region &&
+    (region || wholeBoard) &&
     background &&
     !document.documentElement.classList.contains("fc-native-scene")
   ) {
@@ -315,19 +317,10 @@ export const boardContext = async (
     );
     if (canvas) {
       const scale = canvas.width / state.width;
-      const left = Math.max(
-        0,
-        (region.left + state.scrollX) * state.zoom.value,
-      );
-      const top = Math.max(0, (region.top + state.scrollY) * state.zoom.value);
-      const right = Math.min(
-        state.width,
-        (region.right + state.scrollX) * state.zoom.value,
-      );
-      const bottom = Math.min(
-        state.height,
-        (region.bottom + state.scrollY) * state.zoom.value,
-      );
+      const left = region ? Math.max(0, (region.left + state.scrollX) * state.zoom.value) : 0;
+      const top = region ? Math.max(0, (region.top + state.scrollY) * state.zoom.value) : 0;
+      const right = region ? Math.min(state.width, (region.right + state.scrollX) * state.zoom.value) : state.width;
+      const bottom = region ? Math.min(state.height, (region.bottom + state.scrollY) * state.zoom.value) : state.height;
       if (right > left && bottom > top) {
         const output = document.createElement("canvas");
         const factor = Math.min(
@@ -337,16 +330,23 @@ export const boardContext = async (
         output.width = Math.max(1, Math.ceil((right - left) * factor));
         output.height = Math.max(1, Math.ceil((bottom - top) * factor));
         const context = output.getContext("2d")!;
+        context.fillStyle = "#fff";
+        context.fillRect(0, 0, output.width, output.height);
+        context.fillStyle = state.viewBackgroundColor || "#fff";
+        context.fillRect(0, 0, output.width, output.height);
         const layers = document.querySelectorAll<HTMLCanvasElement>(
           `.fcboard[data-fcboard-id="${api.id}"] canvas.fcboard__canvas.static, .fcboard[data-fcboard-id="${api.id}"] canvas.fcboard__canvas.new-element`,
         );
         for (const layer of layers) {
+          if (!layer.width || !layer.height) continue;
+          const scaleX = layer.width / state.width;
+          const scaleY = layer.height / state.height;
           context.drawImage(
             layer,
-            left * scale,
-            top * scale,
-            (right - left) * scale,
-            (bottom - top) * scale,
+            left * scaleX,
+            top * scaleY,
+            (right - left) * scaleX,
+            (bottom - top) * scaleY,
             0,
             0,
             output.width,
@@ -366,8 +366,10 @@ export const boardContext = async (
           imageViewport,
         };
       }
+      throw new Error(t("fcboard.selection_is_outside_the_visible_document_circle_the_area_again"));
     }
   }
+  if (!elements.length) return { elements, text };
   const [left, top, right, bottom] = getCommonBounds(elements);
   const blob = await exportToBlob({
     elements,
@@ -400,6 +402,17 @@ export const visualMessage = (text: string, image?: string): Message => ({
       ]
     : text,
 });
+
+export const imageCropRegion = (bounds: ContentRect, imageViewport: ContentRect): ContentRect => {
+  const width = imageViewport.right - imageViewport.left;
+  const height = imageViewport.bottom - imageViewport.top;
+  return {
+    left: (bounds.left - imageViewport.left) / width,
+    right: (bounds.right - imageViewport.left) / width,
+    top: (bounds.top - imageViewport.top) / height,
+    bottom: (bounds.bottom - imageViewport.top) / height,
+  };
+};
 
 export const cropImage = async (
   dataURL: string,

@@ -3,7 +3,7 @@ import { getDefaultAppState } from "@fcboard/fcboard/appState";
 import { newFreeDrawElement } from "@fcboard/element";
 import { pointFrom } from "@fcboard/math";
 
-import type { DataURL, FcboardImperativeAPI } from "@fcboard/fcboard/types";
+import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import type { FcboardElement } from "@fcboard/element/types";
 
@@ -13,7 +13,6 @@ import { registerLanguageCommands } from "./languageCommands";
 import { languageStudy } from "./test/language";
 import * as language from "./languageStudy";
 import * as ocr from "./ocr";
-import * as documents from "./documents";
 import * as ai from "./ai";
 import { inkLineHeight } from "./handwriting";
 
@@ -90,9 +89,11 @@ it("captures only the circled document word with the actual ink snapshot and nor
     page: 1,
     ink,
   }));
-  const snapshot = vi
-    .spyOn(documents, "inkSnapshot")
-    .mockResolvedValue("data:image/png;base64,source" as DataURL);
+  const snapshot = vi.fn(() => ({
+    image: "data:image/png;base64,source",
+    imageViewport: {left:0, top:0, right:1000, bottom:800},
+  }));
+  const stopSnapshot = classroomCommands.register("document.snapshot", "@internal", snapshot);
   const crop = vi
     .spyOn(ai, "cropImage")
     .mockResolvedValue("data:image/png;base64,cropped");
@@ -112,15 +113,16 @@ it("captures only the circled document word with the actual ink snapshot and nor
         insert: false,
       },
     });
-    expect(snapshot).toHaveBeenCalledWith(ink, 40, undefined, 100);
+    expect(snapshot).toHaveBeenCalledTimes(1);
     expect(crop).toHaveBeenCalledWith(
       "data:image/png;base64,source",
-      { left: 0.1, top: 0, right: 0.2, bottom: 1 },
+      { left: 0.1, top: 100/800, right: 0.2, bottom: 140/800 },
       expect.any(AbortSignal),
     );
     expect(host.explain.mock.calls[0][0]).toBe("inertia");
     expect(host.api.updateScene).not.toHaveBeenCalled();
   } finally {
+    stopSnapshot();
     unread();
     host.stop();
   }
@@ -352,9 +354,11 @@ it("sends a cropped courseware learning card screenshot directly to AI without t
     page: 1,
     ink,
   }));
-  const snapshot = vi
-    .spyOn(documents, "inkSnapshot")
-    .mockResolvedValue("data:image/png;base64,source" as DataURL);
+  const snapshot = vi.fn(() => ({
+    image: "data:image/png;base64,source",
+    imageViewport: {left:0, top:0, right:1000, bottom:800},
+  }));
+  const stopSnapshot = classroomCommands.register("document.snapshot", "@internal", snapshot);
   const crop = vi
     .spyOn(ai, "cropImage")
     .mockResolvedValue("data:image/png;base64,cropped");
@@ -370,10 +374,10 @@ it("sends a cropped courseware learning card screenshot directly to AI without t
       },
     });
     expect(host.recognize).not.toHaveBeenCalled();
-    expect(snapshot).toHaveBeenCalledWith(ink, 40, undefined, 100);
+    expect(snapshot).toHaveBeenCalledTimes(1);
     expect(crop).toHaveBeenCalledWith(
       "data:image/png;base64,source",
-      { left: 0.1, top: 0, right: 0.2, bottom: 1 },
+      { left: 0.1, top: 100/800, right: 0.2, bottom: 140/800 },
       expect.any(AbortSignal),
     );
     expect(host.explain).toHaveBeenCalledWith(
@@ -385,6 +389,7 @@ it("sends a cropped courseware learning card screenshot directly to AI without t
     );
     expect(host.api.updateScene).not.toHaveBeenCalled();
   } finally {
+    stopSnapshot();
     unread();
     host.stop();
   }

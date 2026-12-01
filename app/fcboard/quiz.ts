@@ -226,7 +226,7 @@ export const generateQuiz = async (
                 getLanguage().code
               }. The app renders fixed HTML cards; return compact JSON only: {"type":"${
                 task.type || quizTypes.join("|")
-              }","question":"complete question","options":["choice without letter"],"answer":["answer"]}. Options are only for choice questions. Single has one A-H answer, multiple at least two; true_false uses ["true"] or ["false"]. Fill uses ____ and ordered answers. Other types need question and answer only; explanation and steps are optional. Use escaped LaTeX where useful. Follow ALL text in the supplied screenshot as the user's quiz requirements and use its diagrams as source evidence. A necessary scientific/mathematical diagram MUST be returned in this SAME JSON as "figure": {"caption":"...","mode":"vega|vega-lite","spec":{inline Vega specification}} or {"caption":"...","mode":"jsxgraph","boundingbox":[-5,5,5,-5],"axis":false,"elements":[{"id":"A","type":"point","parents":[0,0],"attributes":{"name":"A"}}]}. JSXGraph supports point,line,segment,arrow,polygon,circle,angle,curve,text; use earlier element IDs as parents, numeric coordinate arrays for curves; no JavaScript/functions. Use only inline data and meaningful labels, units and geometry. Figure data must exactly match the question without revealing its answer. NEVER request generated images, photographs, pictorial counting questions such as counting apples, HTML, image URLs or a separate drawing task. Prefer self-contained text questions when no schematic is needed. Do not search, review, or call another model. ${
+              }","question":"complete question","options":["choice without letter"],"answer":["answer"]}. Options are only for choice questions. Single has one A-H answer, multiple at least two; true_false uses ["true"] or ["false"]. Fill uses ____ and ordered answers. Other types need question and answer only; explanation and steps are optional. Use escaped LaTeX where useful. Read the supplied screenshot directly. Follow handwritten quiz requirements, and use its visible lesson text, equations and diagrams as source evidence. Do not invent labels or source facts that are illegible. A necessary scientific/mathematical diagram MUST be returned in this SAME JSON as "figure": {"caption":"...","mode":"vega|vega-lite","spec":{inline Vega specification}} or {"caption":"...","mode":"jsxgraph","boundingbox":[-5,5,5,-5],"axis":false,"elements":[{"id":"A","type":"point","parents":[0,0],"attributes":{"name":"A"}}]}. JSXGraph supports point,line,segment,arrow,polygon,circle,angle,curve,text; use earlier element IDs as parents, numeric coordinate arrays for curves; no JavaScript/functions. Use only inline data and meaningful labels, units and geometry. Figure data must exactly match the question without revealing its answer. NEVER request generated images, photographs, pictorial counting questions such as counting apples, HTML, image URLs or a separate drawing task. Prefer self-contained text questions when no schematic is needed. Do not search, review, or call another model. ${
                 task.type
                   ? `Use type ${task.type}.`
                   : "Choose the appropriate type."
@@ -246,7 +246,7 @@ export const generateQuiz = async (
           ];
           const response = await chat(messages, signal, modelSettings, {
             maxTokens: 3000,
-            useVisionModel: true,
+
             quickVision: true,
           });
           signal.throwIfAborted();

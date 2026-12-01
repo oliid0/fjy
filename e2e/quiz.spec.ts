@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import { submitQuiz, openQuizResult } from "./quiz";
 
-const endpoint = "https://quiz-test.example/v1/responses";
+const endpoint = "https://quiz-test.example/v1/chat/completions";
 const figure = {
   mode: "jsxgraph",
   caption: "小车受力示意图",
@@ -103,13 +103,13 @@ for (const viewport of [
     let questionRequests = 0;
     await page.route(endpoint, async (route) => {
       const body = route.request().postDataJSON();
-      const system = String(body.input[0].content);
+      const system = String(body.messages[0].content);
       let result: unknown;
       if (
         system.startsWith("Generate ONE original independent quiz question")
       ) {
         questionRequests++;
-        const content = body.input[1].content;
+        const content = body.messages[1].content;
         const text =
           typeof content === "string"
             ? content
@@ -125,23 +125,7 @@ for (const viewport of [
       }
       await route.fulfill({
         json: {
-          id: crypto.randomUUID(),
-          status: "completed",
-          output: [
-            {
-              type: "message",
-              role: "assistant",
-              content: [
-                {
-                  type: "output_text",
-                  text:
-                    typeof result === "string"
-                      ? result
-                      : JSON.stringify(result),
-                },
-              ],
-            },
-          ],
+          choices: [{finish_reason: "stop", message: {content: typeof result === "string" ? result : JSON.stringify(result)}}],
         },
       });
     });

@@ -192,6 +192,9 @@ public class DigitalInkPlugin extends Plugin {
                 ink.addStroke(stroke.build());
             }
             if (ink.isEmpty()) throw new IllegalArgumentException("No handwriting in selection");
+            JSObject area = call.getObject("writingArea");
+            RecognitionContext context = area == null ? null : RecognitionContext.builder()
+                .setWritingArea(new WritingArea((float)area.getDouble("width"), (float)area.getDouble("height"))).build();
             model(request.language).addOnCompleteListener(DIRECT, ready -> dispatch(request, new Action() {
                 public void run() throws Exception {
                 if (!ready.isSuccessful()) throw failure(ready);
@@ -208,7 +211,7 @@ public class DigitalInkPlugin extends Plugin {
                 try { lease = clients.acquire(request.language, () -> createRecognizer(ready.getResult())); }
                 catch (Exception | LinkageError error) { inference.release(); throw error; }
                 Task<RecognitionResult> actual;
-                try { actual = lease.value().recognize(ink.build()); }
+                try { actual = context == null ? lease.value().recognize(ink.build()) : lease.value().recognize(ink.build(), context); }
                 catch (Exception | LinkageError error) { lease.release(false); inference.release(); throw error; }
                 // A timeout does not cancel the underlying Task. Keep its client alive
                 // until actual completion, even after deletion, timeout or plugin unload.

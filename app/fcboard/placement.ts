@@ -183,3 +183,22 @@ export const findContentPosition = (
   }
   return outside;
 };
+
+/** Translate a complete object group together, preserving its internal layers and spacing. */
+export const freeGroupOffset = (
+  group: readonly ContentRect[], dx: number, dy: number, viewport: ContentRect,
+  obstacles: readonly ContentRect[], gap: number,
+) => {
+  if (!group.length) return {dx, dy};
+  const left = Math.min(...group.map(box => box.left));
+  const top = Math.min(...group.map(box => box.top));
+  const width = Math.max(...group.map(box => box.right)) - left;
+  const height = Math.max(...group.map(box => box.bottom)) - top;
+  const preferred = {x:left+dx, y:top+dy};
+  // Explicit coordinates may be outside the viewport. Only relocate when ink would overlap.
+  if (!obstacles.some(box => preferred.x < box.right + gap && preferred.x + width > box.left - gap &&
+    preferred.y < box.bottom + gap && preferred.y + height > box.top - gap)) return {dx,dy};
+  const free = findVisibleContentPosition(preferred,{width,height},viewport,obstacles,gap);
+  if (!free) throw new NoVisibleSpaceError("No visible space for this object");
+  return {dx:free.x-left,dy:free.y-top};
+};

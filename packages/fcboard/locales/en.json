@@ -1869,7 +1869,7 @@
     "this_expression_contains_unsupported_operations": "This expression contains unsupported operations",
     "this_function_cannot_be_plotted_numerically_use_calculate_instead": "This function cannot be plotted numerically. Use Calculate instead.",
     "unknown_variable_supported_x_y_z_a_b_c": "Unknown variable. Supported: x, y, z, a, b, c.",
-    "could_not_recognize_the_expression_check_your_input_or_recognize_the_handwriting": "Could not recognize the expression. Check your input or recognize the handwriting.",
+    "could_not_recognize_the_expression_check_your_input_or_recognize_the_handwriting": "Could not recognize the expression. Check the expression.",
     "this_expression_has_no_available_result": "This expression has no available result",
     "coordinate_range_must_be_between_0_and_1000": "Coordinate range must be between 0 and 1000",
     "no_real_valued_plot_in_this_range": "No real-valued plot in this range",

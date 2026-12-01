@@ -8,20 +8,21 @@ export const translateLocally = async (
   text: string,
   targetLanguage: string,
   signal: AbortSignal,
+  sourceHint?: string,
 ) => {
   signal.throwIfAborted();
   if (!text.trim() || text.length > 4000) {
     throw new Error(t("fcboard.text_is_empty_or_too_long"));
   }
   const target = targetLanguage.toLowerCase().split("-")[0];
-  const source = /[\u3400-\u9fff]/.test(text)
+  const source = sourceHint?.toLowerCase().split("-")[0] || (/[\u3400-\u9fff]/.test(text)
     ? "zh"
     : /^\p{ASCII}+$/u.test(text)
     ? "en"
-    : undefined;
-  if (!source || (target !== "zh" && target !== "en")) {
+    : undefined);
+  if ((source !== "en" && source !== "zh") || (target !== "zh" && target !== "en")) {
     if (hasNativeTranslation()) {
-      return translateNatively(text, targetLanguage, signal);
+      return translateNatively(text, targetLanguage, signal, source);
     }
     throw new Error(t("fcboard.local_translation_pair_unavailable"));
   }

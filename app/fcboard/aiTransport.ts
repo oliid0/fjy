@@ -17,7 +17,7 @@ const abortable = <T>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
       .finally(() => signal.removeEventListener("abort", abort));
   });
 
-export const readAIResult = (data: string): string => {
+export const readAIResult = (data: string, protocol: "responses" | "chat" = "responses"): string => {
   let value;
   try {
     value = JSON.parse(data);
@@ -26,17 +26,23 @@ export const readAIResult = (data: string): string => {
       t("fcboard.the_ai_endpoint_returned_invalid_json_check_its_address"),
     );
   }
-  if (value.error || value.status === "failed") {
-    throw new Error(value.error?.message || t("fcboard.ai_request_failed"));
+  if (!value || value.error || value.status === "failed") {
+    throw new Error(value?.error?.message || t("fcboard.ai_request_failed"));
   }
-  if (value.status === "incomplete") {
+  const choice = protocol === "chat" ? value.choices?.[0] : undefined;
+  if (value.status === "incomplete" || choice?.finish_reason === "length") {
     throw new Error(
       t(
         "fcboard.the_ai_reply_reached_its_length_limit_narrow_your_question_and_try_again",
       ),
     );
   }
-  const result = value.output
+  const content = choice?.message?.content;
+  const result = protocol === "chat"
+    ? choice?.finish_reason === "stop" && (Array.isArray(content)
+      ? content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("")
+      : content)
+    : value.output
     ?.filter((item: { type: string }) => item.type === "message")
     .flatMap(
       (item: { content?: { type: string; text: string }[] }) =>
@@ -48,7 +54,7 @@ export const readAIResult = (data: string): string => {
     )
     .map((part: { text: string }) => part.text)
     .join("\n");
-  if (!result?.trim()) {
+  if (typeof result !== "string" || !result.trim()) {
     throw new Error(
       t(
         "fcboard.ai_returned_no_content_check_that_the_model_supports_this_task",

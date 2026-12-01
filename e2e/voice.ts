@@ -48,8 +48,10 @@ export const routeModelResponses = (
   }) => unknown | Promise<unknown>,
 ) => {
   const contexts = new Map<string, { system: string; user: string }>();
-  return page.route(endpoint, async (route) => {
-    const request = route.request().postDataJSON() as ModelRequest;
+  const chatEndpoint = endpoint.replace(/\/responses$/, "/chat/completions");
+  return page.route(url => url.href === endpoint || url.href === chatEndpoint, async (route) => {
+    const body = route.request().postDataJSON();
+    const request: ModelRequest = body.messages ? {...body, input: body.messages} : body;
     const context = contexts.get(request.previous_response_id || "") || {
       system: messageText(
         request.input.find(({ role }) => role === "system")?.content,
@@ -64,6 +66,10 @@ export const routeModelResponses = (
         status: 500,
         json: { error: { message: "Test provider rejected the request" } },
       });
+      return;
+    }
+    if (body.messages) {
+      await route.fulfill({json:{choices:[{finish_reason:"stop",message:{content:typeof decision === "string" ? decision : JSON.stringify(decision)}}]}});
       return;
     }
     const model = decision as ModelDecision;

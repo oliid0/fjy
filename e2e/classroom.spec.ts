@@ -448,33 +448,25 @@ test("selected handwriting sends its PNG only after asking AI", async ({
   });
   let requests = 0;
   await page.route(
-    "https://ark.cn-beijing.volces.com/api/v3/responses",
+    "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
     async (route) => {
-      const messages = route.request().postDataJSON().input;
+      const messages = route.request().postDataJSON().messages;
       expect(
         messages.some(
           (message: { role: string; content: unknown }) =>
             message.role === "user" &&
             Array.isArray(message.content) &&
             message.content.some(
-              (part: { type: string; image_url?: string }) =>
-                part.type === "input_image" &&
-                part.image_url?.startsWith("data:image/png;base64,"),
+              (part: { type: string; image_url?: {url:string} }) =>
+                part.type === "image_url" &&
+                part.image_url?.url.startsWith("data:image/png;base64,"),
             ),
         ),
       ).toBe(true);
       requests++;
       await route.fulfill({
         json: {
-          id: crypto.randomUUID(),
-          status: "completed",
-          output: [
-            {
-              type: "message",
-              role: "assistant",
-              content: [{ type: "output_text", text: "64" }],
-            },
-          ],
+          choices: [{finish_reason: "stop", message: {content: "64"}}],
         },
       });
     },

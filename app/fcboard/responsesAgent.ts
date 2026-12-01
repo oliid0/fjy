@@ -236,7 +236,9 @@ export const runResponsesAgent = async (options: {
   updates?: () => string[];
   requireActions?: boolean;
   answerTool?: boolean;
+  liveDialogue?: boolean;
   requireMutation?: boolean;
+  userRequest?: string;
   verifyToolFailures?: boolean;
   responseLanguage?: AIResponseLanguage;
   observeAfterTools?: () => Promise<Message>;
@@ -267,7 +269,7 @@ export const runResponsesAgent = async (options: {
         type: "function",
         name: "voice_answer",
         description:
-          "Answer a purely conversational or explanatory question, or report actual tool results. Never use this instead of a requested board operation. A success claim requires a successful action receipt. A running task or file picker is pending, never complete.",
+          (options.liveDialogue ? 'For ordinary conversation already handled by the live speech session call this with empty text. ' : "") + "Answer a purely conversational or explanatory question, or report actual tool results. Never use this instead of a requested board operation. A success claim requires a successful action receipt. A running task or file picker is pending, never complete.",
         parameters: {
           type: "object",
           properties: { text: { type: "string" } },
@@ -304,6 +306,23 @@ export const runResponsesAgent = async (options: {
     string,
     { result: unknown; state: string; ids: string[] }
   >();
+  let lastMutation: {
+    key: string;
+    scope: string;
+    receipts: Map<number, unknown>;
+  } | undefined;
+  const repeatLimit = (request: string, gestures = false) => {
+    const words: Record<string,number> = {two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,两:2,兩:2,二:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,十:10};
+    const pattern = gestures
+      ? /(\d+|[两兩二三四五六七八九十])\s*(?:次|遍|下)|\b(two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:times|clicks|taps)\b/gi
+      : /(\d+|[两兩二三四五六七八九十])\s*[次个個遍张張幅份下]|\b(two|three|four|five|six|seven|eight|nine|ten|\d+)\s+(?:times|copies|[a-z]+s)\b/gi;
+    const amounts = [...request.matchAll(pattern)]
+      .map(match => {const n = (match[1] || match[2]).toLowerCase(); return words[n] ?? Number(n);});
+    return Math.min(100,Math.max(/\b(?:twice|double[- ](?:tap|click))\b|双击|雙擊/i.test(request) ? 2 : 1,...amounts));
+  };
+  const requestText = options.userRequest || "";
+  const limit = repeatLimit(requestText);
+  const gestureLimit = repeatLimit(requestText, true);
   const state = () =>
     agentContext({
       canvas: classroomCommands.read("canvas"),
@@ -332,8 +351,12 @@ export const runResponsesAgent = async (options: {
     command: import("./commands").Command,
     observedViewport: { value: string },
     owner: AbortSignal = signal,
+    occurrence: unknown = 1,
   ) => {
     check();
+    if (typeof occurrence !== "number" || !Number.isInteger(occurrence) || occurrence < 1 || occurrence > limit) {
+      throw new Error("The user did not request that many repetitions of this operation");
+    }
     if (!allowed(command.name)) {
       throw new Error(
         t("fcboard.command_unavailable_command", { command: command.name }),
@@ -347,12 +370,31 @@ export const runResponsesAgent = async (options: {
     if (normalizedInk && inkViewport() !== observedViewport.value) {
       throw new Error(t("fcboard.invalid_annotation_coordinates"));
     }
-    const key = canonical([
-      command.name,
-      command.args || {},
-      surface(),
-      normalizedInk ? observedViewport.value : undefined,
-    ]);
+    const effectArgs = {...command.args};
+    delete effectArgs.revision;
+    let count = 1;
+    if (command.name === screenTouch) {
+      delete effectArgs.frameId;
+      const paths = effectArgs.paths;
+      const tap = Array.isArray(paths) && paths.length === 1 && Array.isArray(paths[0]) && paths[0].length === 1;
+      if (effectArgs.taps === 2 && tap) count = 2;
+      if (effectArgs.taps === 1 || (tap && count === 2)) delete effectArgs.taps;
+      if (effectArgs.durationMs === (tap ? 48 : 350)) delete effectArgs.durationMs;
+    }
+    const clicking = command.name === screenTouch || (command.name === "ui.interact" && command.args?.action === "click");
+    if (clicking && occurrence + count - 1 > gestureLimit) {
+      throw new Error("The requested tap count exceeds the user instruction");
+    }
+    if (command.name === "ui.interact") delete effectArgs.version;
+    const effect = canonical([command.name, effectArgs]);
+    const sameOperation = !read && lastMutation?.key === effect && lastMutation.scope === canonical(surface());
+    const receipts = sameOperation ? lastMutation!.receipts : new Map<number, unknown>();
+    const ordinals = Array.from({length: count}, (_, index) => occurrence + index);
+    if (ordinals.every(index => receipts.has(index))) return receipts.get(occurrence);
+    if (ordinals.some(index => receipts.has(index))) {
+      throw new Error("Some of these taps already ran. Request only the remaining occurrence.");
+    }
+    const key = canonical([effect, occurrence, surface(), normalizedInk ? observedViewport.value : undefined]);
     const observedIds = new Set(
       (
         (
@@ -363,7 +405,7 @@ export const runResponsesAgent = async (options: {
       ).map((element) => element.id),
     );
     const insertion =
-      /^(?:canvas\.(?:ink|text|shapes|resource)|shapes\.insert|insert\.object|tools\.insert|resources\.(?:generate|use))$/.test(
+      /^(?:canvas\.(?:ink|text|shapes|resource)|shapes\.insert|insert\.object|tools\.insert|resources\.(?:generate|use)|agent\.start|canvas\.animate|[\w.]+\.generate)$/.test(
         command.name,
       ) && !command.args?.id;
     const cached = insertion && committed.get(key);
@@ -380,6 +422,9 @@ export const runResponsesAgent = async (options: {
         command.name === screenInspect
           ? executeBoardCommand
           : options.dispatch || executeBoardCommand;
+      if (["canvas.ink","canvas.shapes","canvas.text"].includes(command.name)) {
+        command = {...command, args:{...command.args, avoidOverlap:true}};
+      }
       result = await dispatch(command, owner);
       if (options.verifyToolFailures) {
         verifyBoardCommandResult(command, result);
@@ -404,6 +449,10 @@ export const runResponsesAgent = async (options: {
           });
         }
       }
+    }
+    if (!read) {
+      for (const index of ordinals) receipts.set(index, result);
+      lastMutation = {key:effect, scope:canonical(surface()), receipts};
     }
     return result;
   };
@@ -511,6 +560,7 @@ export const runResponsesAgent = async (options: {
           realtimeCommand(item),
           observedViewport,
           request.signal,
+          JSON.parse(item.arguments as string).occurrence,
         );
       });
       entry.result = result;
@@ -525,6 +575,7 @@ export const runResponsesAgent = async (options: {
     const preview =
       options.onTextPreview &&
       !errors.size &&
+      (!options.liveDialogue || mutations || executed.size) &&
       (!options.answerTool || mutations || !options.requireMutation)
         ? (delta?: string) => {
             if (delta) {
@@ -544,7 +595,7 @@ export const runResponsesAgent = async (options: {
         model: settings.model,
         input,
         tools: tools(),
-        ...(options.requireMutation && !mutations
+        ...((options.requireMutation || options.liveDialogue) && !mutations
           ? { tool_choice: "required" }
           : {}),
         stream: true,
@@ -634,6 +685,10 @@ export const runResponsesAgent = async (options: {
         )
         .map((part) => part.text)
         .join("\n");
+      if (options.liveDialogue && !options.requireMutation && !mutations && !executed.size && !errors.size) {
+        // Unsolicited model text on an actionless turn would duplicate the live voice reply.
+        return {summary: undefined, canvas: classroomCommands.read("canvas")};
+      }
       if (
         (mutations ||
           (options.requireActions === false &&
@@ -736,12 +791,12 @@ export const runResponsesAgent = async (options: {
             (options.requireMutation && !mutations) ||
             errors.size ||
             typeof answer?.text !== "string" ||
-            !answer.text.trim()
+            (!answer.text.trim() && (!options.liveDialogue || mutations || options.requireMutation))
           ) {
             throw new Error(t("fcboard.invalid_ai_follow_up_action"));
           }
           return {
-            summary: answer.text,
+            summary: answer.text || undefined,
             canvas: classroomCommands.read("canvas"),
           };
         }
@@ -768,7 +823,7 @@ export const runResponsesAgent = async (options: {
             );
           }
           result = await (streamed?.result ||
-            runCommand(command, observedViewport));
+            runCommand(command, observedViewport, signal, JSON.parse(item.arguments as string).occurrence));
           errors.delete(errorKey);
           if (command.name === screenInspect || command.name === screenTouch) {
             const frame =

@@ -200,63 +200,11 @@ it("never calls AI for a supported local formula", async () => {
   expect(cloud).not.toHaveBeenCalled();
 });
 
-it("accepts only source-matching JSON, locally draws it and rejects invented values/images/points", async () => {
-  saveSettings(
-    { ...defaults, apiKey: "key", model: "parser", mathTranscription: "cloud" },
-    false,
-  );
-  const text = "y = sine(x) + 2";
-  const json = {
-    version: 1,
-    kind: "function",
-    source: text,
-    expression: "sin(x)+2",
-    surface: false,
-  };
-  const cloud = vi.spyOn(ai, "chat").mockResolvedValue(JSON.stringify(json));
-  expect(
-    await recognizeMath(text, "function", new AbortController().signal),
-  ).toMatchObject({ kind: "function", plot: { expression: "sin(x)+2" } });
-  const messages = cloud.mock.calls[0][0];
-  expect(messages.every((message) => typeof message.content === "string")).toBe(
-    true,
-  );
-  for (const bad of [
-    { expression: "sin(x)+3" },
-    { source: "other" },
-    {
-      points: [
-        [0, 0],
-        [1, 1],
-      ],
-    },
-    { image: "data:image/png;base64,AA" },
-    { expression: "x+y+2" },
-  ]) {
-    cloud.mockResolvedValueOnce(JSON.stringify({ ...json, ...bad }));
-    await expect(
-      recognizeMath(text, "function", new AbortController().signal),
-    ).rejects.toThrow();
-  }
-});
-
-it("transcribes a calculation without requiring function-only surface metadata", async () => {
-  saveSettings(
-    { ...defaults, apiKey: "key", model: "parser", mathTranscription: "cloud" },
-    false,
-  );
-  const text = "2 plus 3";
-  vi.spyOn(ai, "chat").mockResolvedValue(
-    JSON.stringify({
-      version: 1,
-      kind: "calculation",
-      source: text,
-      expression: "2+3",
-    }),
-  );
-  await expect(
-    recognizeMath(text, "calculation", new AbortController().signal),
-  ).resolves.toEqual({ kind: "calculation", expression: "2+3", answer: "5" });
+it("leaves ambiguous OCR text to the pen's image fallback even in cloud mode", async () => {
+  saveSettings({ ...defaults, apiKey: "key", mathTranscription: "cloud" }, false);
+  const cloud = vi.spyOn(ai, "chat");
+  await expect(recognizeMath("y=sine(x)+2", "function", new AbortController().signal)).rejects.toThrow();
+  expect(cloud).not.toHaveBeenCalled();
 });
 
 it("does not turn a configured AI key into an implicit math dependency", async () => {

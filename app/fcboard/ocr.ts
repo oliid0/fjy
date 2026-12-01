@@ -43,6 +43,7 @@ export const recognizeHandwriting = async (
   languageHint?: string,
   chooseCandidate?: (candidates: readonly string[]) => Promise<string>,
   localOnly = false,
+  writingArea?: {width: number; height: number},
 ) => {
   signal.throwIfAborted();
   const settings = currentSettings();
@@ -203,6 +204,7 @@ export const recognizeHandwriting = async (
         signal,
         kind,
         languageHint,
+        ...(writingArea ? [writingArea] as const : []),
       );
       const text = await selectCandidate(candidates);
       signal.throwIfAborted();

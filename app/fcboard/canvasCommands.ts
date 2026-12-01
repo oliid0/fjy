@@ -51,8 +51,10 @@ import {
   inkRegion,
   inkStrokeStyle,
   prepareInkWriting,
+  placeInkWriting,
 } from "./inkWriting";
 import { handwritingText, inkLineHeight } from "./handwriting";
+import { freeGroupOffset } from "./placement";
 import { resourcePlacement } from "./resourcePlacement";
 import { shrinkBoardErasure } from "./insertionWritingTables";
 import { registerResourceCommands } from "./resourceControls";
@@ -162,6 +164,14 @@ export const registerCanvasCommands = (
       }
     }
     return ids;
+  };
+  const moveOffset = (elements: readonly FcboardElement[], ids: Set<string>, dx: number, dy: number) => {
+    const box = (element: FcboardElement) => {
+      const [left, top, right, bottom] = getCommonBounds([element]);
+      return {left, top, right, bottom};
+    };
+    return freeGroupOffset(elements.filter(item => ids.has(item.id)).map(box), dx, dy,
+      contentViewport(api), elements.filter(item => !ids.has(item.id)).map(box), 8 / api.getAppState().zoom.value);
   };
   const inspectScene = () => {
     const document = classroomCommands.read("document") as
@@ -365,6 +375,34 @@ export const registerCanvasCommands = (
       elements: elements.slice(offset, offset + limit),
     };
   };
+  let recentWriting: Promise<{ids:string[]}> | undefined;
+  let recentTitle: typeof recentWriting;
+  let recentSurface = classroomCommands.revision;
+  const trackWriting = (writeText: (args: Record<string, unknown>) => Promise<{ids:string[]}>) =>
+    async (args: Record<string, unknown>) => {
+        const scope = classroomCommands.revision;
+        const previous = recentSurface === scope ? recentWriting : undefined;
+        const previousTitle = recentSurface === scope ? recentTitle : undefined;
+        const title = args.role === "title" || (args.replaceRecent === true && previous && previous === previousTitle);
+        const write = async () => {
+          if (args.replaceRecent === true && !args.id) {
+            const prior = await (title ? previousTitle : previous);
+            if (!prior?.ids.length || scope !== classroomCommands.revision) throw new Error(t("fcboard.text_to_edit_not_found"));
+            return writeText({...args, id:prior.ids[0]});
+          }
+          return writeText(args);
+        };
+        const result = write();
+        recentSurface = scope;
+        recentWriting = result;
+        recentTitle = title ? result : previousTitle;
+        try { return await result; }
+        catch (failure) {
+          if (recentWriting === result) recentWriting = previous;
+          if (recentTitle === result) recentTitle = previousTitle;
+          throw failure;
+        }
+      };
   const registrations = [
     registerPenAgent(api),
     classroomCommands.register("canvas.snapshot", "@internal", async (args) => {
@@ -910,7 +948,7 @@ export const registerCanvasCommands = (
             api.getSceneElements().filter((item) => replaced.has(item.id)),
           );
         const before = signature();
-        const elements = await prepareInkWriting(args, () => {
+        let elements = await prepareInkWriting(args, () => {
           if (
             classroomCommands.has("document.draw") ||
             board() !== target ||
@@ -952,6 +990,11 @@ export const registerCanvasCommands = (
         ) {
           throw new DOMException("Question target changed", "AbortError");
         }
+        if (args.avoidOverlap) {
+          elements = placeInkWriting(elements,contentViewport(api),api.getSceneElements().filter(el=>!replaced.has(el.id)).map(el=>{
+            const [left,top,right,bottom] = getCommonBounds([el]); return {left,top,right,bottom};
+          }),api.getAppState().zoom.value);
+        }
         api.updateScene({
           elements: [
             ...api
@@ -974,7 +1017,7 @@ export const registerCanvasCommands = (
     classroomCommands.register(
       "canvas.text",
       'Insert or update any editable text; args.text is required. Optional position=[x,y] sets the exact top-left without auto-layout (coordinateSpace=scene or normalized viewport 0..1000, optional revision). fontSize=8..200 in scene units overrides inherited size. args.id updates the existing text object or the complete generated handwriting group containing that stroke. Without id, insert beside the selection using its color/size. args.presentation=match|handwritten|text; placement=center finds space in the current visible canvas independently of previous selection. For titles use {"text":"complete title","role":"title","presentation":"handwritten","placement":"center","sourceIds":[]}, laid out at 36 screen pixels; body text follows nearby handwriting. Returns the actual written object IDs, which may change when strokes are replaced.',
-      async (args) => {
+      trackWriting(async (args) => {
         if (args.signal instanceof AbortSignal) {
           args.signal.throwIfAborted();
         }
@@ -995,7 +1038,7 @@ export const registerCanvasCommands = (
           throw new Error(t("fcboard.invalid_style_parameters"));
         }
         if (classroomCommands.has("document.draw")) {
-          return classroomCommands.execute({ name: "document.text", args });
+          return await classroomCommands.execute({ name: "document.text", args }) as {ids:string[]};
         }
         if (
           args.fontSize !== undefined &&
@@ -1056,9 +1099,10 @@ export const registerCanvasCommands = (
             throw new Error(t("fcboard.selection_unlock_first"));
           }
           if (position) {
-            return classroomCommands.execute({
+            return await classroomCommands.execute({
               name: "canvas.ink",
               args: {
+                avoidOverlap: args.avoidOverlap,
                 labels: [
                   {
                     text: args.text,
@@ -1084,7 +1128,7 @@ export const registerCanvasCommands = (
                 replaceIds: group.map((element) => element.id),
                 signal: args.signal,
               },
-            });
+            }) as {ids:string[]};
           }
           const ids = insertText(
             api,
@@ -1141,9 +1185,10 @@ export const registerCanvasCommands = (
           throw new Error(t("fcboard.text_to_edit_not_found"));
         }
         if (position) {
-          return classroomCommands.execute({
+          return await classroomCommands.execute({
             name: "canvas.ink",
             args: {
+              avoidOverlap: args.avoidOverlap,
               labels: [
                 {
                   text: args.text,
@@ -1154,7 +1199,7 @@ export const registerCanvasCommands = (
               ],
               signal: args.signal,
             },
-          });
+          }) as {ids:string[]};
         }
         const source =
           args.sourceIds !== undefined
@@ -1192,7 +1237,7 @@ export const registerCanvasCommands = (
           },
         );
         return { ids };
-      },
+      }),
     ),
     classroomCommands.register(
       "image.generate",
@@ -1291,6 +1336,7 @@ export const registerCanvasCommands = (
           name: "canvas.ink",
           args: {
             shapes: args.shapes,
+            avoidOverlap: args.avoidOverlap,
             replaceIds: args.replaceIds,
             select: args.select === true,
             signal: args.signal,
@@ -1500,20 +1546,20 @@ export const registerCanvasCommands = (
           return classroomCommands.execute({ name: "document.align", args });
         }
         const elements = api.getSceneElements();
-        const ids = commandObjectIds(
+        const ids = objectIds(
           args.ids === undefined
             ? selectedBoardElements(api).map((element) => element.id)
             : args.ids,
-          elements,
         );
         const [left, top, right, bottom] = getCommonBounds(
           elements.filter((element) => ids.has(element.id)),
         );
-        const { dx, dy } = alignmentOffset(
+        const desired = alignmentOffset(
           args,
           { left, top, right, bottom },
           contentViewport(api),
         );
+        const { dx, dy } = moveOffset(elements, ids, desired.dx, desired.dy);
         const next = elements.map((element) =>
           ids.has(element.id)
             ? transformBoardElement(element, { x: 0, y: 0 }, 1, dx, dy)
@@ -1552,20 +1598,20 @@ export const registerCanvasCommands = (
           throw new Error(t("fcboard.invalid_movement_distance"));
         }
         const elements = api.getSceneElements();
-        const ids = commandObjectIds(
+        const ids = objectIds(
           args.ids === undefined
             ? selectedBoardElements(api).map((el) => el.id)
             : args.ids,
-          elements,
         );
+        const {dx,dy} = moveOffset(elements,ids,args.dx,args.dy);
         const next = elements.map((element) =>
           ids.has(element.id)
             ? transformBoardElement(
                 element,
                 { x: 0, y: 0 },
                 1,
-                args.dx as number,
-                args.dy as number,
+                dx,
+                dy,
               )
             : element,
         );
@@ -1573,9 +1619,11 @@ export const registerCanvasCommands = (
           elements: next,
           captureUpdate: CaptureUpdateAction.IMMEDIATELY,
         });
-        return { ids: [...ids], dx: args.dx, dy: args.dy };
+        return { ids: [...ids], dx, dy };
       },
     ),
+    classroomCommands.context("canvas.recentTitle", () => !!recentTitle && recentSurface === classroomCommands.revision),
+    classroomCommands.context("canvas.recentWriting", () => !!recentWriting && recentSurface === classroomCommands.revision),
     classroomCommands.context("canvas", inspect),
     classroomCommands.context("canvas.ids", () =>
       inspectScene().elements.map((element) => element.id),
@@ -1590,6 +1638,8 @@ export const registerCanvasCommands = (
         : contentViewport(api),
     ),
     classroomCommands.onInvalidate(() => {
+      recentWriting = undefined;
+      recentTitle = undefined;
       configurations.forEach((request) => request.abort());
       animations.forEach((animation) => animation.cancel());
       animations.clear();

@@ -7,7 +7,8 @@ import { selectedBoardElements, boardContext } from "./ai";
 import { drawPlot, objectSelection } from "./board";
 import { classroomCommands } from "./commands";
 import { boardInk } from "./digitalInk";
-import { documentStrokeBounds, inkSnapshot } from "./documents";
+import { captureDocumentRegion } from "./documentCapture";
+import { documentStrokeBounds } from "./documents";
 import { latestFunctionInk } from "./functionInk";
 import { recognizeInkContent } from "./inkRecognition";
 import { localFunctionResult, validatedPlot } from "./mathRecognition";
@@ -248,25 +249,15 @@ export const mergeFunctions = async (
       const result = await recognizeInkContent(
         "function",
         async () => {
-          if (source.doc) {
-            return inkSnapshot(
-              source.doc.ink.filter((stroke) => ids.has(stroke.id)),
-              bounds.bottom - bounds.top + 16,
-              undefined,
-              bounds.top - 8,
-              {
-                left: bounds.left - 8,
-                width: bounds.right - bounds.left + 16,
-                transparent: true,
-              },
-            );
-          }
+          const region = {left: bounds.left - 8, top: bounds.top - 8, right: bounds.right + 8, bottom: bounds.bottom + 8};
+          if (source.doc) return captureDocumentRegion(region, signal);
           return (
             (
               await boardContext(
                 api,
                 false,
                 api.getSceneElements().filter((element) => ids.has(element.id)),
+                region,
               )
             ).image || ""
           );

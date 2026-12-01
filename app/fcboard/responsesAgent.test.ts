@@ -101,6 +101,29 @@ it("continues native function calls using real call_id results and never replays
   }
 });
 
+it("draws two explicitly requested triangles in separate spaces and reuses the second receipt on retry", async () => {
+  const api = sceneAPI();
+  const stop = registerCanvasCommands(api);
+  const strokes = [[[400, 300], [430, 260], [460, 300], [400, 300]]];
+  vi.spyOn(transport, "postAI")
+    .mockResolvedValueOnce(response("drawing", [
+      call("first", "board_draw", {strokes}),
+      call("second", "board_draw", {strokes, occurrence: 2}),
+      call("retry", "board_draw", {strokes, occurrence: 2}),
+    ]))
+    .mockResolvedValueOnce(response("complete", [done]));
+  try {
+    await runResponsesAgent({...options(), userRequest:"画两个三角形"});
+    const shapes = api.getSceneElements().filter(element => element.type === "freedraw");
+    expect(shapes).toHaveLength(2);
+    const [a,b] = shapes;
+    expect(a.x + a.width <= b.x || b.x + b.width <= a.x ||
+      a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true);
+  } finally {
+    stop();
+  }
+});
+
 it("returns actual tool errors to the model and keeps running until the corrected operation succeeds", async () => {
   const api = sceneAPI();
   const stop = registerCanvasCommands(api);
@@ -666,6 +689,33 @@ it("streams voice_answer function text before its completed response without exe
   expect(caption).toHaveBeenLastCalledWith("已经画好了。");
   finish();
   await expect(pending).resolves.toMatchObject({ summary: "已经画好了。" });
+});
+
+it.each([
+  {request:"画两个三角形并点一下工具箱", sequence:[[1,2],[1,1]], dispatched:[1]},
+  {request:"点两次工具箱", sequence:[[1,2],[2,1],[1,1]], dispatched:[2]},
+  {request:"double-click the toolbox", sequence:[[1,1],[2,1],[1,2]], dispatched:[1,1]},
+])("dispatches only the requested physical clicks for $request despite overlapping retries", async ({request, sequence, dispatched}) => {
+  const taps: number[] = [];
+  const stop = classroomCommands.register("ui.screen.touch", "Touch a control", args => {
+    taps.push(Number(args.taps ?? 1));
+    return {dispatched:true};
+  });
+  vi.spyOn(transport, "postAI")
+    .mockResolvedValueOnce(response("gestures", sequence.map(([occurrence, count], index) =>
+      call(String(index), "board_command", {
+        name:"ui.screen.touch", occurrence,
+        args:{frameId:String(index), paths:[[[500,500]]],
+          ...(index ? {durationMs:48} : {}), ...(count === 2 || index ? {taps:count} : {})},
+      }),
+    )))
+    .mockResolvedValueOnce(response("done", [done]));
+  try {
+    await runResponsesAgent({...options(), userRequest:request, allowed:name=>name === "ui.screen.touch"});
+    expect(taps).toEqual(dispatched);
+  } finally {
+    stop();
+  }
 });
 
 it("grounds native touch on the observed app frame and sends the changed screen back as an image", async () => {

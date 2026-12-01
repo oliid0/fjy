@@ -1,5 +1,3 @@
-import { chat, parseJSON } from "./ai";
-import { currentSettings } from "./settings";
 import {
   compileExpression,
   defaultPlot,
@@ -181,97 +179,14 @@ export const localFunctionResult = (
   };
 };
 
-const numbers = (input: string) =>
-  input.match(/\d+(?:\.\d+)?/g)?.join(",") || "";
-
-/** AI may transcribe notation; the local engine alone supplies values and plot geometry. */
+/** Only verified local expressions reach the plotter or the calculation engine. */
 export const recognizeMath = async (
   text: string,
   mode: MathPenMode,
   signal: AbortSignal,
 ): Promise<MathResult> => {
   signal.throwIfAborted();
-  try {
-    if (mode === "calculation") {
-      // Keep two-dimensional LaTeX intact for the structural parser. Flattening
-      // before parsing loses limits, fractional bases and nested scripts.
-      const expression = /\\[A-Za-z]+/.test(text)
-        ? text.trim()
-        : mathNotation(text);
-      return {
-        kind: mode,
-        expression,
-        answer: await calculateAsync(expression, signal),
-      };
-    }
-    return localFunctionResult(text);
-  } catch (failure) {
-    const settings = currentSettings();
-    if (
-      settings.mathTranscription !== "cloud" ||
-      !settings.apiKey ||
-      !settings.model.trim() ||
-      (mode === "function" && !hasIndependentX(text))
-    ) {
-      throw failure;
-    }
-  }
-  const result = parseJSON(
-    await chat(
-      [
-        {
-          role: "system",
-          content: `Transcribe mathematical notation, never solve or draw. Return only JSON {"version":1,"kind":"${mode}","source":"the exact input","expression":"mathjs expression"${
-            mode === "function" ? ',"surface":false' : ""
-          }} or {"none":true} when ambiguous, incomplete or unreadable. Preserve every number, sign, operation, variable, bound, row and column. Do not correct the question or infer missing terms. For functions return the RHS only; surface true only for explicit z=f(x,y). Inequalities require an additional "relation":">|>=|<|<=" copied exactly from the source; never replace an inequality with equality. For matrices use [a,b;c,d]. For calculus use integrate(expr,x), defint(expr,lo,hi,x), diff(expr,x), limit(expr,x,a). No answers, coordinates, images, code or tool calls.`,
-        },
-        { role: "user", content: text },
-      ],
-      signal,
-      currentSettings(),
-      { maxTokens: 800, timeoutMs: 6000 },
-    ),
-  ) as Record<string, unknown>;
-  signal.throwIfAborted();
-  const relation = text
-    .replace(/≥/g, ">=")
-    .replace(/≤/g, "<=")
-    .match(/>=|<=|>|</)?.[0];
-  const surface = /^(?:z\s*=|[fgh]\s*\(\s*x,\s*y\s*\)\s*=)/i.test(text.trim());
-  if (
-    mode === "function" &&
-    (result?.relation !== relation || result?.surface !== surface)
-  ) {
-    throw new Error("Function relationship changed during transcription");
-  }
-  if (
-    !result ||
-    result.version !== 1 ||
-    result.kind !== mode ||
-    result.source !== text ||
-    typeof result.expression !== "string" ||
-    Object.keys(result).some(
-      (key) =>
-        ![
-          "version",
-          "kind",
-          "source",
-          "expression",
-          "surface",
-          "relation",
-        ].includes(key),
-    ) ||
-    numbers(result.expression) !==
-      numbers(text.replace(/²/g, "2").replace(/³/g, "3"))
-  ) {
-    throw new Error("Ambiguous mathematical transcription");
-  }
-  if (mode === "function") {
-    return { kind: mode, plot: validatedPlot(result) };
-  }
-  return {
-    kind: mode,
-    expression: result.expression,
-    answer: await calculateAsync(result.expression, signal),
-  };
+  if (mode === "function") return localFunctionResult(text);
+  const expression = /\\[A-Za-z]+/.test(text) ? text.trim() : mathNotation(text);
+  return { kind: mode, expression, answer: await calculateAsync(expression, signal) };
 };

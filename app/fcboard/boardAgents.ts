@@ -42,6 +42,7 @@ export type BoardTaskOutcome = {
   goal: string;
   receipts: { name: string; result: unknown }[];
   narration?: string;
+  error?: string;
 };
 
 export const boardAgentRole = (name: string) => name.split(".")[0] || "board";
@@ -55,8 +56,9 @@ const workerCommand = (name: string) =>
 /** Defer slow independent work while executing dependent UI and scene operations in order. */
 export const voiceBoardCommand = (
   command: Command,
-  cloud = currentSettings().speech !== "local",
+  spokenRequest?: string,
 ): Command => {
+  const cloud = currentSettings().speech !== "local";
   if (currentSettings().speech === "cloud" && command.name === "record.start") {
     return { name: "record.open" };
   }
@@ -87,7 +89,7 @@ export const voiceBoardCommand = (
   return {
     name: "agent.start",
     args: {
-      prompt: String(command.args?.prompt || command.name),
+      prompt: String(command.args?.prompt || spokenRequest || command.name),
       role: boardAgentRole(command.name),
       command: { ...command, args: command.args || {} },
     },
@@ -254,6 +256,7 @@ export const registerBoardAgents = (
         current,
         allowed: permitted,
         updates,
+        userRequest: task.prompt,
         dispatch,
         requireActions: command && results[0]?.ok ? false : undefined,
         verifyToolFailures,
@@ -565,13 +568,14 @@ export const registerBoardAgents = (
             }
             task.finishedAt = Date.now();
             changed();
-            if (task.state === "completed" && receipts.length) {
+            if ((task.state === "completed" && receipts.length) || task.state === "failed") {
               onOutcome?.(
                 {
                   id: task.id,
                   goal: task.prompt,
                   receipts,
                   narration: task.speech?.text,
+                  ...(task.state === "failed" && {error: task.error}),
                 },
                 parent,
               );

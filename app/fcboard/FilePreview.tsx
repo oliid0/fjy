@@ -123,6 +123,7 @@ import {
   persistOfficeDraft,
 } from "./documentWindows";
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
+import { captureDocumentRegion } from "./documentCapture";
 import { chat, visualMessage } from "./ai";
 
 import { ARK_VISION_MODEL, currentSettings } from "./settings";
@@ -133,7 +134,11 @@ import {
   inkRegion,
   inkStrokeStyle,
   prepareInkWriting,
+  placeInkWriting,
 } from "./inkWriting";
+import { freeGroupOffset } from "./placement";
+import { prepareLessonText } from "./lessonWriting";
+import { inkLineHeight, supportsHandwriting } from "./handwriting";
 import { documentInkElement, documentStrokeGeometry } from "./documentInk";
 import {
   calculationAnswerText,
@@ -159,7 +164,7 @@ import {
 import { chooseInsertionCandidate } from "./InsertionCandidates";
 import { drawPlot } from "./board";
 import { insertMagicInk } from "./magicPen";
-import { InkRequests } from "./inkRequests";
+import { extendsInkRequest, InkRequests } from "./inkRequests";
 import { changeQuestionAnswer } from "./questionAnswer";
 import { resourcePlacement } from "./resourcePlacement";
 import {
@@ -473,6 +478,9 @@ export const FilePreview = ({
   const [pageUrl, setPageUrl] = useState("");
   const inkRef = useRef<DocumentInk>({});
   const documentId = useRef(crypto.randomUUID());
+  const provisionalMath = useRef(new Map<string, {
+    mode: string; source: string[]; answers: string[];
+  }>());
   const recognized = useRef(new Set<string>());
   const failedRecognition = useRef(new Set<string>());
   const assistRequests = useRef(new InkRequests());
@@ -1176,18 +1184,22 @@ export const FilePreview = ({
     if (!active) {
       return;
     }
+    const documentObjectIds = (args: Record<string, unknown>, current: InkStroke[]) => {
+      const ids = commandObjectIds(args.ids === undefined ? selectedInkRef.current : args.ids, current);
+      const groupKey = (stroke: InkStroke) => stroke.widget?.id || stroke.insertion?.id || stroke.plot?.id || (stroke.generated && stroke.lesson);
+      const groups = new Set(current.filter(stroke => ids.has(stroke.id)).map(groupKey).filter(Boolean));
+      for (const stroke of current) {
+        if (groups.has(groupKey(stroke))) ids.add(stroke.id);
+      }
+      if (current.some(stroke => ids.has(stroke.id) && stroke.locked)) throw new Error(t("fcboard.selection_unlock_first"));
+      return ids;
+    };
     const transformSelection = (
       args: Record<string, unknown>,
       resize: boolean,
     ) => {
       const all = inkRef.current[pageRef.current] || [];
-      const ids = commandObjectIds(
-        args.ids === undefined ? selectedInkRef.current : args.ids,
-        all,
-      );
-      if (all.some((stroke) => ids.has(stroke.id) && stroke.locked)) {
-        throw new Error(t("fcboard.selection_unlock_first"));
-      }
+      const ids = documentObjectIds(args, all);
       const bounds = all
         .filter((stroke) => ids.has(stroke.id))
         .map(documentStrokeBounds);
@@ -1198,14 +1210,10 @@ export const FilePreview = ({
         bottom: Math.max(...bounds.map((box) => box.bottom)),
       };
       const anchor = resize ? resizeAnchor(args, selection) : undefined;
-      const offset = resize
-        ? { dx: 0, dy: 0 }
-        : alignmentOffset(
-            args,
-            selection,
-            visibleDocumentArea(stage.current, size, zoomRef.current, scroll)
-              .viewport,
-          );
+      const {viewport, scale} = visibleDocumentArea(stage.current, size, zoomRef.current, scroll);
+      const desired = resize ? {dx:0,dy:0} : alignmentOffset(args, selection, viewport);
+      const offset = resize ? desired : freeGroupOffset(bounds, desired.dx, desired.dy, viewport,
+        all.filter(stroke => !ids.has(stroke.id)).map(documentStrokeBounds), 8/scale);
       if (
         resize &&
         all.some(
@@ -2133,6 +2141,16 @@ export const FilePreview = ({
                 : {}),
             };
         const targetPage = pageRef.current;
+        const penOutput = args.penResult === true && !existing && supportsHandwriting(args.text) &&
+          (presentation === "handwritten" || (presentation === "match" && source?.fcInk));
+        const written = penOutput ? prepareLessonText(layout.text, {
+          source: selected.filter(stroke => stroke.fcInk).map(documentInkElement),
+          viewport, scale, fontSize: layout.fontSize, color: next.color,
+          width: source?.width || next.width, opacity: next.opacity ?? 100,
+          obstacles: strokes.filter(stroke => !replaceIds.has(stroke.id)).map(documentStrokeBounds),
+        }, layout, next.color, {fcLanguage: next.language})
+          .map(element => shapeInk(element, next.id)) : [next];
+        if (!penOutput) {
         await Fonts.loadElementsFonts(
           convertToFcboardElements([
             {
@@ -2145,6 +2163,7 @@ export const FilePreview = ({
             },
           ]),
         );
+        }
         if (
           (args.signal instanceof AbortSignal && args.signal.aborted) ||
           (translated && interfaceLanguage !== getLanguage().code) ||
@@ -2188,10 +2207,10 @@ export const FilePreview = ({
                     }
                   : stroke,
               ),
-            next,
+            ...written,
           ],
         });
-        return { ids: [next.id] };
+        return { ids: written.map(item => item.id) };
       }),
       classroomCommands.register("document.resize", "@internal", (args) =>
         transformSelection(args, true),
@@ -2210,10 +2229,11 @@ export const FilePreview = ({
         ) {
           throw new Error(t("fcboard.invalid_movement_distance"));
         }
-        const ids = commandObjectIds(
-          args.ids === undefined ? selectedInkRef.current : args.ids,
-          inkRef.current[pageRef.current] || [],
-        );
+        const current = inkRef.current[pageRef.current] || [];
+        const ids = documentObjectIds(args, current);
+        const {viewport,scale} = visibleDocumentArea(stage.current,size,zoomRef.current,scroll);
+        const {dx,dy} = freeGroupOffset(current.filter(stroke=>ids.has(stroke.id)).map(documentStrokeBounds),
+          args.dx,args.dy,viewport,current.filter(stroke=>!ids.has(stroke.id)).map(documentStrokeBounds),8/scale);
         commitInk({
           ...inkRef.current,
           [pageRef.current]: (inkRef.current[pageRef.current] || []).map(
@@ -2221,13 +2241,13 @@ export const FilePreview = ({
               ids.has(stroke.id)
                 ? moveDocumentStroke(
                     stroke,
-                    args.dx as number,
-                    args.dy as number,
+                    dx,
+                    dy,
                   )
                 : stroke,
           ),
         });
-        return { ids: [...ids], dx: args.dx, dy: args.dy };
+        return { ids: [...ids], dx, dy };
       }),
       classroomCommands.register(
         "document.close",
@@ -2369,11 +2389,12 @@ export const FilePreview = ({
                 `<html><body>${word.innerHTML}</body></html>`,
               )
             : undefined;
+          const height = markup?.height ?? (size.height / Math.max(1, size.width)) * 1000;
           const image = await inkSnapshot(
             snapshotInk,
-            markup?.height ?? (size.height / Math.max(1, size.width)) * 1000,
+            height,
             pageImage ?? markup?.image,
-            scroll,
+            0,
             { uncropped: true },
           );
           return {
@@ -2381,6 +2402,7 @@ export const FilePreview = ({
             name: file.name,
             page: pageRef.current + 1,
             image,
+            imageViewport: {left: 0, top: 0, right: Math.max(1000, height / 16), bottom: Math.max(1000 / 16, height)},
             ink: snapshotInk,
           };
         },
@@ -2490,7 +2512,7 @@ export const FilePreview = ({
               ),
             );
           const before = signature();
-          const elements = await prepareInkWriting(args, () => {
+          let elements = await prepareInkWriting(args, () => {
             const current = classroomCommands.read("document") as
               | { id?: string }
               | undefined;
@@ -2538,6 +2560,10 @@ export const FilePreview = ({
             before !== signature()
           ) {
             throw new DOMException("Question target changed", "AbortError");
+          }
+          if (args.avoidOverlap) {
+            const {viewport,scale}=visibleDocumentArea(stage.current,size,zoomRef.current,scroll);
+            elements=placeInkWriting(elements,viewport,(inkRef.current[page]||[]).filter(stroke=>!replaced.has(stroke.id)).map(documentStrokeBounds),scale);
           }
           const strokes = elements.map((element) => {
             if (
@@ -3028,7 +3054,10 @@ export const FilePreview = ({
   }, [penConfiguration]);
   useEffect(() => {
     const requests = assistRequests.current;
-    return () => requests.cancelAll();
+    return () => {
+      requests.cancelAll();
+      provisionalMath.current.clear();
+    };
   }, [file, page]);
   const drawing = !!draft;
   useEffect(() => {
@@ -3064,6 +3093,26 @@ export const FilePreview = ({
     const last = pending
       .filter((stroke) => requests.available(stroke.id))
       .at(-1);
+    if (last && (last.fcInk?.assist === "function" || last.fcInk?.assist === "calculation")) {
+      const remove = new Set<string>();
+      for (const [signature, result] of provisionalMath.current) {
+        const original = currentInk.filter(stroke => result.source.includes(stroke.id));
+        if (documentSourceSignature(original) !== signature || !currentInk.some(stroke => result.answers.includes(stroke.id))) {
+          provisionalMath.current.delete(signature);
+          continue;
+        }
+        if (result.mode === last.fcInk.assist && !result.source.includes(last.id) &&
+            extendsInkRequest({ink: original.map(stroke => stroke.points), mode: result.mode, started: true}, [last.points])) {
+          result.source.forEach(id => recognized.current.delete(id));
+          result.answers.forEach(id => remove.add(id));
+          provisionalMath.current.delete(signature);
+        }
+      }
+      if (remove.size) {
+        commitInk({...inkRef.current, [page]: currentInk.filter(stroke => !remove.has(stroke.id))});
+        return;
+      }
+    }
     const target = last ? targetFor(last) : undefined;
     const assistMode = target ? "text" : last?.fcInk?.assist;
     let source = pending.filter((stroke) =>
@@ -3189,7 +3238,9 @@ export const FilePreview = ({
           }
           const result = await recognizeInkContent(
             assistMode,
-            () => inkSnapshot(source, bottom - top + 32, undefined, top - 16),
+            () => captureDocumentRegion({
+                left: left - 8, top: top - 8, right: right + 8, bottom: bottom + 8,
+            }, request.signal),
             source.map((stroke) => stroke.points),
             request.signal,
             undefined,
@@ -3210,6 +3261,7 @@ export const FilePreview = ({
                   );
                 }
               : undefined,
+            {width: Math.max(1,right-left), height: inkLineHeight(source.map(documentInkElement))},
           );
           await settleInkRecognition(
             assistMode,
@@ -3271,6 +3323,7 @@ export const FilePreview = ({
               name: "document.text",
               args: {
                 text: result.translation,
+                penResult: true,
                 presentation: currentSettings().answerStyle,
                 placement: "below",
                 sourceIds,
@@ -3286,11 +3339,12 @@ export const FilePreview = ({
               result.kind === "text"
                 ? result.text
                 : calculationAnswerText(result);
-            await classroomCommands.execute({
+            const receipt = await classroomCommands.execute({
               name: "document.text",
               args: {
                 text,
-                presentation: result.kind === "text" ? "text" : "match",
+                penResult: result.kind === "calculation",
+                presentation: result.kind === "text" ? "text" : currentSettings().answerStyle,
                 placement:
                   result.kind === "text"
                     ? "replace"
@@ -3304,15 +3358,18 @@ export const FilePreview = ({
                 signal: request.signal,
               },
             });
+            if (result.kind === "calculation" && current()) {
+              provisionalMath.current.set(signature, {mode: result.kind, source: sourceIds, answers: (receipt as {ids:string[]}).ids});
+            }
           } else if (result.kind === "function") {
             const preview =
-              result.cloud && !result.plot.surface && !result.plot.relation
+              !result.plot.surface && !result.plot.relation
                 ? await vegaFunctionImage(result.plot)
                 : undefined;
             if (!current()) {
               return;
             }
-            drawPlot(
+            const answers = drawPlot(
               api,
               result.plot,
               { x: right + 240, y: top + 230 },
@@ -3323,6 +3380,7 @@ export const FilePreview = ({
               sourceIds,
               preview,
             );
+            provisionalMath.current.set(signature, {mode: result.kind, source: sourceIds, answers});
           } else {
             const shape = recognizedShapeSkeleton(
               result,

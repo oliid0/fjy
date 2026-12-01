@@ -425,7 +425,7 @@ it.each(["calculation", "function"] as const)(
     expect(model).toHaveBeenCalledTimes(1);
     expect(model.mock.calls[0][3]).toMatchObject({
       quickVision: true,
-      useVisionModel: true,
+
     });
     expect(ocrCall).not.toHaveBeenCalled();
   },
@@ -456,3 +456,15 @@ it.each(["2", "= 2", "＝2", "x = 2, y = 3", "sin(π/7) + ln(2)"])(
     expect(calculate).not.toHaveBeenCalled();
   },
 );
+
+it.each(["function", "calculation"] as const)("falls back once to the original crop for unreadable local %s ink", async mode => {
+  saveSettings({...defaults, apiKey:"configured", mathTranscription:"local"}, false);
+  vi.spyOn(ocr,"recognizeHandwriting").mockRejectedValue(new Error("unreadable"));
+  const model = vi.spyOn(ai,"chat").mockResolvedValue(mode === "function" ? "f(x)=x^2" : "12");
+  const capture = vi.fn().mockResolvedValue("data:image/png;base64,original");
+  const result = await recognizeInkContent(mode, capture, [], new AbortController().signal);
+  expect(result.kind).toBe(mode);
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(capture).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify(model.mock.calls[0][0])).toContain("base64,original");
+});

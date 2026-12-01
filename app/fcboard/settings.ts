@@ -49,7 +49,7 @@ export const defaults: Settings = {
   speechResource: "volc.seedasr.sauc.duration",
   speechEndpoint: "",
   speechKey: "",
-  speechVoice: "zh_female_vv_jupiter_bigtts",
+  speechVoice: "zh_female_vv_uranus_bigtts",
   speechSpeed: 0,
   speechModel: "whisper-1",
   speechLanguage: "auto",

@@ -30,7 +30,7 @@ public class DuplexSpeechPlugin extends Plugin {
     private final java.util.Set<String> opening = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final class Session {
         final String id;
-        volatile boolean replyAllowed;
+        volatile boolean replyAllowed, listening, cancelling;
         final CountDownLatch ready = new CountDownLatch(1);
         volatile boolean closed;
         volatile String error;
@@ -97,6 +97,13 @@ public class DuplexSpeechPlugin extends Plugin {
                             JSONObject event = new JSONObject(text);
                             String type = event.optString("type");
                             if ("response.done".equals(type)) session.replyAllowed = false;
+                            if ("response.canceled".equals(type)) {
+                                muteReply(session);
+                                session.cancelling = false;
+                            }
+                            if ("response.output_audio.started".equals(type) && session.listening && !session.cancelling) {
+                                session.replyAllowed = true;
+                            }
                             if (session.audio != null) {
                                 if ("response.output_audio.delta".equals(type)) {
                                     synchronized (session) {
@@ -156,9 +163,10 @@ public class DuplexSpeechPlugin extends Plugin {
                 JSObject event = call.getObject("event");
                 if (event == null || event.toString().length() > 1024 * 1024) throw new IOException("Invalid live speech event");
                 String type = event.optString("type");
-                if (!("input_audio_mute.commit".equals(type) || "response.cancel".equals(type) ||
+                if (!("input_audio_mute.commit".equals(type) || "input_audio_unmute.commit".equals(type) ||
+                      "input_audio_buffer.append".equals(type) || "response.cancel".equals(type) ||
                       "speech_text_buffer.replacement.append".equals(type) || "speech_text_buffer.replacement.commit".equals(type))) {
-                    throw new IOException("Only text speech output events are supported");
+                    throw new IOException("Unsupported live speech event");
                 }
                 send(session, event); call.resolve();
             } catch (Exception error) { call.reject(error.getMessage()); }
@@ -167,7 +175,12 @@ public class DuplexSpeechPlugin extends Plugin {
     private void send(Session session, JSONObject event) throws IOException {
         if (session != active || session.closed || session.error != null) throw new IOException("The live speech session ended");
         String type = event.optString("type");
-        if ("response.cancel".equals(type)) muteReply(session);
+        if ("response.cancel".equals(type)) {
+            session.cancelling = true;
+            muteReply(session);
+        }
+        if ("input_audio_mute.commit".equals(type)) session.listening = false;
+        if ("input_audio_unmute.commit".equals(type) || "input_audio_buffer.append".equals(type)) session.listening = true;
         if ("speech_text_buffer.replacement.append".equals(type)) session.replyAllowed = true;
         if (session.socket.queueSize() > 320000 || !session.socket.send(event.toString())) throw new IOException("Live speech upload is too slow");
     }

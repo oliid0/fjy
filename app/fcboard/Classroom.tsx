@@ -73,7 +73,6 @@ import {
 import {
   documentStrokeBounds,
   documentSourceSignature,
-  inkSnapshot,
 } from "./documents";
 import { focusDocument, openDocumentWindow } from "./documentWindows";
 import { isNativeDocumentInput } from "./documentInput";
@@ -140,6 +139,8 @@ import type { DocumentInput } from "./documentInput";
 
 import type { SettingsPage } from "./SettingsNavigation";
 import type { DuplexSpeechHandle, SpeechReply } from "./duplexSpeech";
+import { captureDocumentRegion } from "./documentCapture";
+import type { ContentRect } from "./placement";
 import type { InkStroke } from "./documents";
 import type { Message } from "./ai";
 import type { Plot } from "./math";
@@ -256,6 +257,7 @@ export const Classroom = ({
   const cloudRecordingSpeech = useRef<LocalSpeechHandle | null>(null);
   const recordingSpeakers = useRef(new Map<string, string>());
   const recordUsesCloud = useRef(false);
+  const duplexListening = useRef(false);
   const duplexSpeech = useRef<DuplexSpeechHandle | null>(null);
   const agentSpeaker = useRef<((text: string) => Promise<void>) | null>(null);
   const duplexOpening = useRef<Promise<void> | null>(null);
@@ -467,6 +469,7 @@ export const Classroom = ({
   );
   const invalidateVoice = useCallback(() => {
     cancelAssistantRequests();
+    duplexListening.current = false;
     voiceGeneration.current++;
     voicePlayback.current++;
     activeVoice.current = undefined;
@@ -874,6 +877,7 @@ export const Classroom = ({
                 ink?: InkStroke[];
                 selection?: string[];
                 region?: [number, number][];
+                selectionRegion?: ContentRect;
               }
             | undefined;
           const ink = document?.ink || [];
@@ -890,7 +894,7 @@ export const Classroom = ({
               document?.page,
               ...(sourceIds?.length || committing
                 ? []
-                : [document?.selection, document?.region]),
+                : [document?.selection, document?.region, document?.selectionRegion]),
               chosen,
             ]),
           };
@@ -918,7 +922,13 @@ export const Classroom = ({
                 : source.signature === latest.signature))
           );
         };
-        const region = source.document?.region;
+        const region = sourceIds?.length ? undefined : source.document?.region;
+        const selectedRegion = sourceIds?.length ? undefined : source.document?.selectionRegion || (region?.length ? {
+          left: Math.min(...region.map(([x]) => x)),
+          right: Math.max(...region.map(([x]) => x)),
+          top: Math.min(...region.map(([, y]) => y)),
+          bottom: Math.max(...region.map(([, y]) => y)),
+        } : undefined);
         const strokes =
           source.chosen.length &&
           source.chosen.every(
@@ -931,14 +941,7 @@ export const Classroom = ({
           )
             ? clipInk(
                 source.chosen.map((stroke) => stroke.points),
-                region?.length
-                  ? {
-                      left: Math.min(...region.map(([x]) => x)),
-                      right: Math.max(...region.map(([x]) => x)),
-                      top: Math.min(...region.map(([, y]) => y)),
-                      bottom: Math.max(...region.map(([, y]) => y)),
-                    }
-                  : undefined,
+                selectedRegion,
               )
             : [];
         const request = startRequest(sourceCurrent, true);
@@ -959,14 +962,11 @@ export const Classroom = ({
                   const top = Math.min(...bounds.map((box) => box.top));
                   const right = Math.max(...bounds.map((box) => box.right));
                   const bottom = Math.max(...bounds.map((box) => box.bottom));
-                  const image = source.chosen.length
-                    ? await inkSnapshot(
-                        source.chosen,
-                        bottom - top + 16,
-                        undefined,
-                        top - 8,
-                        { left: left - 8, width: right - left + 16 },
-                      )
+                  const boundsToCapture = selectedRegion || ((sourceIds?.length || source.document?.selection?.length) && source.chosen.length
+                    ? {left:left-8, top:top-8, right:right+8, bottom:bottom+8}
+                    : undefined);
+                  const image = boundsToCapture
+                    ? await captureDocumentRegion(boundsToCapture, request.signal)
                     : (
                         (await classroomCommands.execute({
                           name: "document.snapshot",
@@ -1406,6 +1406,9 @@ export const Classroom = ({
             duplexSpeech.current = handle;
           }
         })
+        .catch((failure) => {
+          if (!controller.signal.aborted) setError(errorMessage(failure));
+        })
         .finally(() => {
           if (duplexOpening.current === opening) {
             duplexOpening.current = null;
@@ -1492,7 +1495,7 @@ export const Classroom = ({
     const direct = cloud ? null : directCommand(text);
     if (direct) {
       const routed =
-        direct.name === "record.start" ? direct : voiceBoardCommand(direct);
+        direct.name === "record.start" ? direct : voiceBoardCommand(direct, text);
       const result = await executeBoardCommand(
         routed,
         routed.name === "agent.start" ? taskSignal : signal,
@@ -1584,6 +1587,11 @@ export const Classroom = ({
           session.delivery.consumed(id);
         }
       },
+      duplexListening.current,
+      (outcome) => {
+        const session = voiceTaskResults.current;
+        if (session?.owner === taskSignal) session.delivery.enqueue(outcome);
+      },
     );
     try {
       const reply = await result;
@@ -1665,7 +1673,7 @@ export const Classroom = ({
         !taskScope.signal.aborted &&
         !!voiceTurns.current &&
         !voicePausedRef.current &&
-        !voiceTurns.current.pending() &&
+        !voiceTurns.current.inputPending() &&
         !voicePlaying.current &&
         !duplexSpeech.current?.busy(),
       respond: (outcomes, signal) =>
@@ -1714,9 +1722,6 @@ export const Classroom = ({
     };
     voiceTurns.current = session;
     voiceTaskResults.current = { owner: taskScope.signal, delivery };
-    void ensureVoiceOutput().catch((failure) =>
-      setError(errorMessage(failure)),
-    );
     setVoiceState("listening");
     setListening(true);
     return session;
@@ -1807,6 +1812,7 @@ export const Classroom = ({
     }
     if (voiceTurns.current && resumeExisting !== true) {
       voiceGeneration.current++;
+      duplexListening.current = false;
       voicePausedRef.current = true;
       voiceTaskResults.current?.delivery.activity();
       setVoicePaused(true);
@@ -1852,46 +1858,34 @@ export const Classroom = ({
           : t("fcboard.preparing_offline_chinese_speech"),
       );
       try {
-        const handle = await startRealtimeSpeech(
-          (line) => {
-            if (generation === voiceGeneration.current) {
-              if (!isNarrationEcho(line.text)) {
-                if (!voicePlaying.current) {
-                  setVoiceCaption(line.text);
-                }
-                turns.push(line.text);
-              }
-            }
-          },
-          (message) => {
-            if (generation === voiceGeneration.current) {
-              invalidateVoice();
-              localSpeech.current = null;
-              setListening(false);
-              setError(message);
-            }
-          },
-          undefined,
-          () => {
-            if (generation === voiceGeneration.current) {
-              turns.activity();
-            }
-          },
-          (line) => {
-            if (
-              generation === voiceGeneration.current &&
-              line &&
-              !voicePlaying.current
-            ) {
-              setVoiceCaption(line.text);
-            }
-          },
-          (message) => {
-            if (generation === voiceGeneration.current) {
-              setStatus(message);
-            }
-          },
-        );
+        const receive = (text: string, final: boolean) => {
+          if (generation !== voiceGeneration.current || isNarrationEcho(text)) return;
+          if (!voicePlaying.current && text) setVoiceCaption(text);
+          if (final) turns.push(text);
+          else turns.activity();
+        };
+        const failInput = (message: string) => {
+          if (generation === voiceGeneration.current) {
+            invalidateVoice();
+            localSpeech.current = null;
+            setListening(false);
+            setError(message);
+          }
+        };
+        const duplex = cloud && Capacitor.isNativePlatform() && navigator.onLine !== false
+          ? await ensureVoiceOutput() : undefined;
+        if (generation !== voiceGeneration.current) return;
+        duplexListening.current = !!duplex;
+        const handle = duplex
+          ? await duplex.listen(receive, failInput)
+          : await startRealtimeSpeech(
+              (line) => receive(line.text, true),
+              failInput,
+              undefined,
+              () => receive("", false),
+              (line) => { if (line) receive(line.text, false); },
+              (message) => { if (generation === voiceGeneration.current) setStatus(message); },
+            );
         if (generation !== voiceGeneration.current) {
           await handle.cancel();
           return;
@@ -2279,6 +2273,7 @@ export const Classroom = ({
       throw new Error(t("fcboard.stop_voice_input_before_recording"));
     }
     if (handoff) {
+      duplexListening.current = false;
       voiceGeneration.current++;
       stopSpeech.current?.();
       stopSpeech.current = null;

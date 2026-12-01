@@ -898,7 +898,7 @@ export const inkBitmap = async (
   if (background) {
     const url = URL.createObjectURL(background);
     try {
-      await drawImage(url, 0, 0, 1000 * snapshotScale, canvas.height);
+      await drawImage(url, 0, 0, 1000 * snapshotScale, options?.uncropped ? height * snapshotScale : canvas.height);
     } finally {
       URL.revokeObjectURL(url);
     }

@@ -1,4 +1,5 @@
 import { t, useI18n } from "@fcboard/fcboard/i18n";
+import { captureDocumentRegion } from "./documentCapture";
 import { useEffect, useRef, useState } from "react";
 import Paper from "@mui/material/Paper";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -23,7 +24,6 @@ import {
   boardContext,
   chat,
   visualMessage,
-  cropImage,
   selectedBoardElements,
 } from "./ai";
 import { classroomCommands } from "./commands";
@@ -79,7 +79,6 @@ type Target = {
   width: number;
   region?: Region;
   document?: {
-    crop: Region;
     hasObjects: boolean;
     ids: string[];
     bounds: Region;
@@ -279,19 +278,6 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           bottom: Math.max(...points.map((p) => p[1])),
         };
         const viewport = doc.viewport;
-        const captureBounds = doc.selectionRegion || box;
-        const crop = {
-          left: captureBounds.left / 1000,
-          right: captureBounds.right / 1000,
-          top:
-            ((captureBounds.top - viewport.scroll) * viewport.width) /
-            1000 /
-            viewport.height,
-          bottom:
-            ((captureBounds.bottom - viewport.scroll) * viewport.width) /
-            1000 /
-            viewport.height,
-        };
         setTarget((old) =>
           old?.signature === signature && old.canAI === canAI
             ? old
@@ -346,7 +332,6 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
                     (answerAnchor ? 1 : 0),
                 ),
                 document: {
-                  crop,
                   hasObjects: !!selected.length,
                   ids: selected.map((stroke) => stroke.id),
                   bounds: box,
@@ -592,18 +577,8 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         if (!context) {
           setMessage(t("fcboard.capturing_selection"));
           if (snapshot.document) {
-            const page = (await classroomCommands.execute({
-              name: "document.snapshot",
-            })) as { image: string };
-            context = {
-              elements: [],
-              text: selectedDocumentText || "",
-              image: await cropImage(
-                page.image,
-                snapshot.document.crop,
-                signal,
-              ),
-            };
+            const image = await captureDocumentRegion(snapshot.studyRegion || snapshot.document.bounds, signal);
+            context = {elements: [], text: selectedDocumentText || "", image};
           } else {
             context = await boardContext(
               api,
@@ -643,7 +618,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               {
                 role: "system",
                 content:
-                  "Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. Return the actual answer only, with no OCR transcript, preface, Markdown, JSON, HTML or image. The app presents the answer using the selected handwriting style.",
+                  "Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. If the question is absent or illegible, return ∅. Return the actual answer only, with no OCR transcript, preface, Markdown, JSON, HTML or image. The app presents the answer using the selected handwriting style.",
               },
               visualMessage(
                 "Answer the question inside this exact selected region.",
@@ -652,9 +627,10 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             ],
             signal,
             settings,
-            { useVisionModel: true, quickVision: true, maxTokens: 1536 },
+            { quickVision: true, maxTokens: 1536 },
           );
           signal.throwIfAborted();
+          if (answer.trim() === "∅") throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
           const written = snapshot.document
             ? await classroomCommands.execute({
                 name: "canvas.text",

@@ -8,7 +8,7 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { registerCanvasCommands } from "./canvasCommands";
-import { classroomCommands } from "./commands";
+import { classroomCommands, directCommand } from "./commands";
 import { currentSettings } from "./settings";
 import { contentViewport, drawPlot, selectedPlot } from "./board";
 import { defaultPlot } from "./math";
@@ -146,10 +146,9 @@ it("rewrites a moved and resized handwritten title as one editable group", async
       .getSceneElements()
       .filter((element) => ids.includes(element.id));
     const [left, top] = getCommonBounds(title);
-    const replacement = (await classroomCommands.execute({
-      name: "canvas.text",
-      args: { id: ids[0], text: "Motion" },
-    })) as { ids: string[] };
+    const correction = directCommand("把标题改成 Motion", true);
+    expect(correction?.name).toBe("canvas.text");
+    const replacement = (await classroomCommands.execute(correction!)) as { ids: string[] };
     const scene = api.getSceneElements();
     const revised = scene.filter((element) =>
       replacement.ids.includes(element.id),
@@ -170,12 +169,23 @@ it("rewrites a moved and resized handwritten title as one editable group", async
     expect(new Set(group.map((element) => element.writtenGroup)).size).toBe(1);
     const aligned = (await classroomCommands.execute({
       name: "canvas.align",
-      args: { ids: replacement.ids, horizontal: "center" },
+      args: { ids: [replacement.ids[0]], horizontal: "center" },
     })) as { bounds: number[] };
     const viewport = contentViewport(api);
     expect((aligned.bounds[0] + aligned.bounds[2]) / 2).toBeCloseTo(
       (viewport.left + viewport.right) / 2,
     );
+    const obstacle = {...original, x: viewport.right - original.width, y: viewport.top};
+    api.updateScene({elements:[obstacle, ...revised]});
+    const moved = await classroomCommands.execute({
+      name: "canvas.align",
+      args: {ids:[replacement.ids[0]], horizontal:"right", vertical:"top"},
+    }) as {bounds:number[]; ids:string[]};
+    const [x1,y1,x2,y2] = moved.bounds;
+    expect(moved.ids).toEqual(replacement.ids);
+    expect(x2 <= obstacle.x || y1 >= obstacle.y + obstacle.height ||
+      x1 >= obstacle.x + obstacle.width || y2 <= obstacle.y).toBe(true);
+    expect(api.getSceneElements()[0]).toEqual(obstacle);
   } finally {
     stop();
   }

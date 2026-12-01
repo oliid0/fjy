@@ -442,6 +442,15 @@ export const directCommand = (text: string, cloud = false): Command | null => {
     }
     const value = match[1]?.trim() || "";
     switch (rule.kind) {
+      case "correction": {
+        const prefix = request.slice(0, request.lastIndexOf(match[1] || ""));
+        const title = /标题|標題|\b(?:title|heading)\b/i.test(prefix);
+        const target = title ? "canvas.recentTitle" : "canvas.recentWriting";
+        if (value && classroomCommands.read(target) && !compoundRequests.some(pattern => pattern.test(request))) {
+          return {name:"canvas.text",args:{text:value,replaceRecent:true,avoidOverlap:true,...(title ? {role:"title"} : {})}};
+        }
+        return null;
+      }
       case "title":
       case "write":
         if (value) {

@@ -135,6 +135,11 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
   pdf.GlobalWorkerOptions.workerSrc = worker.default;
   const rangeChunkSize = 262144;
   let transferError: unknown;
+  let failTransfer!: (failure: unknown) => void;
+  const transferFailed = new Promise<never>((_resolve, reject) => {
+    failTransfer = reject;
+  });
+  void transferFailed.catch(() => {});
   let stop = () => {};
   let input:
     | { data: ArrayBuffer }
@@ -144,8 +149,9 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
     const { size } = source;
     const transfer = new AbortController();
     const part = async (begin: number, end: number) => {
-      const reply = await fetch(url, {
-        headers: { Range: `bytes=${begin}-${end - 1}` },
+      // WebView applies a Range header to intercepted streams a second time.
+      // Native storage seeks once; keep the byte window out of that header.
+      const reply = await fetch(`${url}?range=${begin}-${end - 1}`, {
         signal: transfer.signal,
       });
       if (
@@ -172,6 +178,7 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
           .catch((failure) => {
             if (!transfer.signal.aborted) {
               transferError = failure;
+              failTransfer(failure);
               stop();
             }
           });
@@ -197,7 +204,7 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
   });
   stop = () => void loading.destroy().catch(() => {});
   try {
-    const document = await loading.promise;
+    const document = await Promise.race([loading.promise, transferFailed]);
     const optionalContent = document.getOptionalContentConfig();
     void optionalContent.catch(() => {});
     const textOf = async (page: Awaited<ReturnType<typeof document.getPage>>) =>

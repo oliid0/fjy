@@ -836,7 +836,9 @@ export const Classroom = ({
       try {
         await operation();
       } catch (failure) {
-        setError(errorMessage(failure));
+        if (!(failure instanceof Error && failure.name === "AbortError")) {
+          setError(errorMessage(failure));
+        }
       } finally {
         if (!independent) {
           actionBusy.current = false;
@@ -2691,7 +2693,7 @@ export const Classroom = ({
             name: args.command,
             args: args.args as Record<string, unknown> | undefined,
           });
-        }, args.command === "voice.toggle");
+        }, args.command === "voice.toggle" || args.command === "files.pick");
       }),
       classroomCommands.register(
         "voice.speak",

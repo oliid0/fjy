@@ -333,67 +333,76 @@ it("lets the operation frame own the next node-interior drag and corner scale af
   expect(targets()[0].width).toBeGreaterThan(width);
 });
 
-it("reads four-line text and transcribes ordinary ink only on a speaker click", async () => {
-  const narrator = narration.createNarrator();
-  const speak = vi.spyOn(narrator, "speak").mockResolvedValue(undefined);
-  vi.spyOn(narration, "createNarrator").mockReturnValue(narrator);
-  const recognize = vi
-    .spyOn(ocr, "recognizeHandwriting")
-    .mockResolvedValue("today");
-  const { api, canvas, pointer, targets } = await setup();
-  const stop = observeInkAssistance(api, vi.fn(), vi.fn());
-  try {
-    await act(async () =>
-      renderInsertion(
-        api,
-        configureInsertion(insertionDefaults("fourline", { x: 500, y: 400 }), {
-          text: "study",
-        }),
-      ),
-    );
-    const button = screen.getByRole("button", {
-      name: t("fcboard.pronunciation"),
-    });
-    fireEvent.click(button);
-    await waitFor(() =>
-      expect(speak).toHaveBeenCalledWith("study", { language: "en-US" }),
-    );
-    const grid = targets().find(
-      (target) => target.insertion.kind === "fourline",
-    )!;
-    await waitFor(() => expect(button).toBeEnabled());
-    const { x, y } = sceneCoordsToViewportCoords(
-      {
-        sceneX: grid.x + grid.width / 2,
-        sceneY: grid.y + grid.height / 2,
-      },
-      api.getAppState(),
-    );
-    pointer(canvas, "pointerdown", x, y);
-    pointer(canvas, "pointermove", x + 20, y + 8);
-    pointer(canvas, "pointerup", x + 40, y + 8);
-    await waitFor(() =>
-      expect(
-        api
-          .getSceneElements()
-          .find(
-            (item) =>
-              item.type === "freedraw" &&
-              item.customData?.fcInsertion?.id === grid.insertion.id,
+it.each([
+  { text: "study", ink: "today", language: "en-US" },
+  { text: "你好", ink: "世界", language: "zh-CN" },
+])(
+  "reads four-line $text and transcribes ordinary ink only on a speaker click",
+  async ({ text, ink, language }) => {
+    const narrator = narration.createNarrator();
+    const speak = vi.spyOn(narrator, "speak").mockResolvedValue(undefined);
+    vi.spyOn(narration, "createNarrator").mockReturnValue(narrator);
+    const recognize = vi
+      .spyOn(ocr, "recognizeHandwriting")
+      .mockResolvedValue(ink);
+    const { api, canvas, pointer, targets } = await setup();
+    const stop = observeInkAssistance(api, vi.fn(), vi.fn());
+    try {
+      await act(async () =>
+        renderInsertion(
+          api,
+          configureInsertion(
+            insertionDefaults("fourline", { x: 500, y: 400 }),
+            {
+              text,
+            },
           ),
-      ).toBeDefined(),
-    );
-    expect(recognize).not.toHaveBeenCalled();
-    fireEvent.click(button);
-    await waitFor(() =>
-      expect(speak).toHaveBeenCalledWith("study today", { language: "en-US" }),
-    );
-    expect(recognize.mock.calls[0][6]).toBe("en-US");
-    expect(
-      api.getSceneElements().some((item) => item.type === "freedraw"),
-    ).toBe(true);
-  } finally {
-    stop();
-    vi.restoreAllMocks();
-  }
-});
+        ),
+      );
+      const button = screen.getByRole("button", {
+        name: t("fcboard.pronunciation"),
+      });
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(speak).toHaveBeenCalledWith(text, { language }),
+      );
+      const grid = targets().find(
+        (target) => target.insertion.kind === "fourline",
+      )!;
+      await waitFor(() => expect(button).toBeEnabled());
+      const { x, y } = sceneCoordsToViewportCoords(
+        {
+          sceneX: grid.x + grid.width / 2,
+          sceneY: grid.y + grid.height / 2,
+        },
+        api.getAppState(),
+      );
+      pointer(canvas, "pointerdown", x, y);
+      pointer(canvas, "pointermove", x + 20, y + 8);
+      pointer(canvas, "pointerup", x + 40, y + 8);
+      await waitFor(() =>
+        expect(
+          api
+            .getSceneElements()
+            .find(
+              (item) =>
+                item.type === "freedraw" &&
+                item.customData?.fcInsertion?.id === grid.insertion.id,
+            ),
+        ).toBeDefined(),
+      );
+      expect(recognize).not.toHaveBeenCalled();
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(speak).toHaveBeenCalledWith(`${text} ${ink}`, { language }),
+      );
+      expect(recognize.mock.calls[0][6]).toBeUndefined();
+      expect(
+        api.getSceneElements().some((item) => item.type === "freedraw"),
+      ).toBe(true);
+    } finally {
+      stop();
+      vi.restoreAllMocks();
+    }
+  },
+);

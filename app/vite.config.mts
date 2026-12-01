@@ -14,6 +14,7 @@ import Sitemap from "vite-plugin-sitemap";
 import { resourceAssetAliases } from "../config/resourceAssets.mjs";
 import { assertClientRuntimeBoundary } from "../config/clientRuntimeBoundary";
 import { assertNativeInferenceBoundary } from "../config/nativeInferenceBoundary";
+import { isolatePptxFileReader } from "../config/pptxRuntimeBoundary";
 
 import { woff2BrowserPlugin } from "../scripts/woff2/woff2-vite-plugins";
 const require = createRequire(import.meta.url);
@@ -164,6 +165,15 @@ export default defineConfig(({ mode, command }) => {
       assetsInlineLimit: 8192,
     },
     plugins: [
+      {
+        name: "fcboard-pptx-browser-globals",
+        enforce: "pre",
+        transform(code, id) {
+          if (id.split("?")[0].endsWith("/pptxviewjs/dist/PptxViewJS.es.js")) {
+            return { code: isolatePptxFileReader(code), map: null };
+          }
+        },
+      },
       {
         name: "fcboard-client-runtime-boundary",
         apply: "build",

@@ -66,7 +66,6 @@
 
   .fc-calculator {
     box-sizing: border-box;
-    container-type: size;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -89,7 +88,10 @@
       max-width: 100%;
       overflow: auto;
       white-space: nowrap;
-      font-size: min(12cqw, 13cqh);
+      font-size: min(
+        calc(12 * var(--calculator-cqw, 1px)),
+        calc(13 * var(--calculator-cqh, 1px))
+      );
       font-variant-numeric: tabular-nums;
       letter-spacing: -0.045em;
       line-height: 1.2;
@@ -135,13 +137,18 @@
   }
 
   .fc-calculator-keys {
-    container-type: size;
     place-items: center;
 
     button {
-      width: min(23cqw, 18cqh);
+      width: min(
+        calc(23 * var(--calculator-cqw, 1px)),
+        calc(18 * var(--calculator-cqh, 1px))
+      );
       aspect-ratio: 1;
-      font-size: min(7cqw, 7cqh);
+      font-size: min(
+        calc(7 * var(--calculator-cqw, 1px)),
+        calc(7 * var(--calculator-cqh, 1px))
+      );
     }
 
     [data-calculator-key="operator"],
@@ -172,7 +179,10 @@
 
     button {
       border-radius: calc(10 * var(--resource-unit, 1px));
-      font-size: min(5cqw, calc(16 * var(--resource-unit, 1px)));
+      font-size: min(
+        calc(5 * var(--calculator-cqw, 1px)),
+        calc(16 * var(--resource-unit, 1px))
+      );
     }
   }
 }

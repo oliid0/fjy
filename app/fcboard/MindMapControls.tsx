@@ -590,7 +590,7 @@ export const MindMapControls = ({
             "text",
             undefined,
             points,
-            "en-US",
+            undefined,
             false,
             { width: paper.width, height: paper.height },
           )
@@ -601,7 +601,11 @@ export const MindMapControls = ({
       const text = [paper.text, handwriting].filter(Boolean).join(" ");
       if (text) {
         await narrator.speak(text, {
-          language: /^[a-z\s'-]+$/i.test(text) ? "en-US" : undefined,
+          language: /[\u3400-\u9fff]/.test(text)
+            ? "zh-CN"
+            : /^[a-z\s'-]+$/i.test(text)
+            ? "en-US"
+            : undefined,
         });
         await narrator.finished;
       }

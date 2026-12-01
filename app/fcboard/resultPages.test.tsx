@@ -351,3 +351,38 @@ it("fits the transferred group inside the actual resized board above its taller 
   expect(right).toBeLessThanOrEqual(-page.view.scrollX + 784 / zoom + 0.01);
   expect(bottom).toBeLessThanOrEqual(-page.view.scrollY + 404 / zoom + 0.01);
 });
+
+it("keeps a handwritten function and its fitted graph visible on a short screen", async () => {
+  const source = newFreeDrawElement({
+    type: "freedraw",
+    x: 140,
+    y: 90,
+    points: [pointFrom(0, 0), pointFrom(100, 65)],
+    simulatePressure: true,
+  });
+  let ids: string[] = [];
+  act(() => {
+    api.updateScene({
+      elements: [source],
+      appState: { width: 773, height: 360 },
+    });
+    ids = drawPlot(
+      api,
+      validatedPlot({ expression: "y=x" }),
+      { x: 490, y: 410 },
+      [],
+      undefined,
+      true,
+      { left: 140, top: 90, right: 240, bottom: 155 },
+      [source.id],
+    );
+  });
+  expect((await pages()).boards).toHaveLength(1);
+  expect(api.getSceneElements().some((item) => item.id === source.id)).toBe(
+    true,
+  );
+  expect(ids.length).toBeGreaterThan(0);
+  expect(
+    ids.every((id) => api.getSceneElements().some((item) => item.id === id)),
+  ).toBe(true);
+});

@@ -186,9 +186,7 @@ it.each(["mindmap", "fourline"] as const)(
       });
       expect(recognize).toHaveBeenCalledTimes(1);
       expect(recognize.mock.calls[0][5]).toHaveLength(1);
-      expect(recognize.mock.calls[0][6]).toBe(
-        kind === "fourline" ? "en-US" : undefined,
-      );
+      expect(recognize.mock.calls[0][6]).toBeUndefined();
       expect(
         api.getSceneElements().some((element) => element.id === handwriting.id),
       ).toBe(false);

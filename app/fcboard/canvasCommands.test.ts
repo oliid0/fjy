@@ -1088,3 +1088,41 @@ it("draws and partially erases ink at inspected viewport coordinates on a panned
     release();
   }
 });
+
+it("replaces a document in its existing object without changing its identity or bounds", async () => {
+  const api = sceneAPI();
+  const stop = registerCanvasCommands(api);
+  try {
+    const open = (title: string) =>
+      classroomCommands.execute({
+        name: "canvas.resource",
+        args: {
+          resource: {
+            id: "builtin-document",
+            title,
+            document: { key: crypto.randomUUID() },
+          },
+        },
+      }) as Promise<{ ids: string[] }>;
+    const first = await open("lesson.pdf");
+    const original = api
+      .getSceneElements()
+      .find((element) => element.id === first.ids[0])!;
+    const second = await open("lesson.docx");
+    expect(second.ids).toEqual(first.ids);
+    const documents = api
+      .getSceneElements()
+      .filter((element) => element.customData?.fcInteractiveResource?.document);
+    expect(documents).toHaveLength(1);
+    expect(documents[0]).toMatchObject({
+      id: original.id,
+      x: original.x,
+      y: original.y,
+      width: original.width,
+      height: original.height,
+      customData: { fcInteractiveResource: { title: "lesson.docx" } },
+    });
+  } finally {
+    stop();
+  }
+});

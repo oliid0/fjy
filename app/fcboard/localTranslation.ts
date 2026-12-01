@@ -27,7 +27,7 @@ export const translateLocally = async (
     (target !== "zh" && target !== "en")
   ) {
     if (hasNativeTranslation()) {
-      return translateNatively(text, targetLanguage, signal, source);
+      return translateNatively(text, targetLanguage, signal, sourceHint);
     }
     throw new Error(t("fcboard.local_translation_pair_unavailable"));
   }

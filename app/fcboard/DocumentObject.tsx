@@ -38,9 +38,14 @@ export const DocumentObject = ({
 }: InteractiveResourceFrameProps) => {
   const api = useFcboardAPI();
   const active = useSyncExternalStore(watchDocumentFocus, focusedDocument);
-  const [file, setFile] = useState<DocumentInput>();
-  const [error, setError] = useState("");
+  const [source, setSource] = useState<{
+    key: string;
+    file?: DocumentInput;
+    error?: string;
+  }>();
   const key = resource.document!.key;
+  const file = source?.key === key ? source.file : undefined;
+  const error = source?.key === key ? source.error : undefined;
   const root = useRef<HTMLDivElement>(null);
   const windowRef = useRef(window);
   windowRef.current = window;
@@ -74,14 +79,14 @@ export const DocumentObject = ({
           throw new Error(t("fcboard.no_document_is_open"));
         }
         if (mounted) {
-          setFile(source);
+          setSource({ key, file: source });
         }
       })
       .catch((failure: unknown) => {
         const message =
           failure instanceof Error ? failure.message : String(failure);
         if (mounted) {
-          setError(message);
+          setSource({ key, error: message });
           documentWindowReady(key, message);
         }
       });
@@ -154,6 +159,7 @@ export const DocumentObject = ({
               fallback={pending(t("fcboard.processing"), "status", drag)}
             >
               <FilePreview
+                key={key}
                 api={api}
                 file={file}
                 objectId={objectId}

@@ -56,6 +56,9 @@ export const OfficeControlIcon = ({ name }: { name: keyof typeof icons }) => (
   <span
     className="fc-office-control-icon"
     aria-hidden="true"
-    style={{ maskImage: `url("${icons[name]}")` }}
+    style={{
+      WebkitMaskImage: `url("${icons[name]}")`,
+      maskImage: `url("${icons[name]}")`,
+    }}
   />
 );

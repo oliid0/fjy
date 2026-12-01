@@ -587,3 +587,35 @@ test("voice draws into the visible PPT and internal pinch updates its borderless
     )
     .toBe("undefined");
 });
+
+test("reuses one document object across PPTX, DOCX, DOC, image import and PDF without restarting", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await openFile(page, "testPPT.pptx");
+  const object = page.locator(".fc-document-object");
+  await object.evaluate((element) =>
+    element.setAttribute("data-fixture-object", "retained"),
+  );
+  await expect
+    .poll(() => page.evaluate(() => typeof new FileReader().readAsArrayBuffer))
+    .toBe("function");
+  for (const name of ["SampleDoc.docx", "simple.doc"]) {
+    await openFile(page, name);
+    await expect(
+      page.locator(".fc-document-object > .fc-resource-window"),
+    ).toHaveAttribute("aria-label", name);
+    await expect(object).toHaveCount(1);
+    await expect(object).toHaveAttribute("data-fixture-object", "retained");
+    await expect(
+      object.locator(".docx-editor__scroll-container"),
+    ).toBeVisible();
+  }
+  const choose = page.waitForEvent("filechooser");
+  await selectMenu(page, "打开");
+  await (await choose).setFiles(path.resolve("public/favicon-32x32.png"));
+  await openFile(page, "helloworld.pdf");
+  await expect(object).toHaveCount(1);
+  await expect(object).toHaveAttribute("data-fixture-object", "retained");
+  await expect(page.locator(".fc-document-surface > img")).toBeVisible();
+});

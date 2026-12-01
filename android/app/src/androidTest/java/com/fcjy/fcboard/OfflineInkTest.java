@@ -215,6 +215,18 @@ public class OfflineInkTest {
         assertEquals("十", call.result.get().getJSONArray("candidates").getString(0).trim());
         assertEquals(1, call.completions.get());
     }
+    @Test public void writingAreaRecognizesChineseThroughThePluginContext() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            ControlledInkPlugin plugin = new ControlledInkPlugin(false, false);
+            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
+            try {
+                InkCall call = new InkCall("recognize", chineseSelection()
+                    .put("writingArea", new JSObject().put("width", 120).put("height", 120)));
+                plugin.recognize(call);
+                assertChineseResult(call);
+            } finally { plugin.handleOnDestroy(); }
+        }
+    }
     private void awaitCloses(ControlledInkPlugin plugin, int expected) throws Exception {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
         synchronized(plugin.closes){

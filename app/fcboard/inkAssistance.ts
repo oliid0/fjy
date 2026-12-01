@@ -360,7 +360,7 @@ export const observeInkAssistance = (
               ).image || "",
             boardInk(source),
             request.signal,
-            target?.insertion.kind === "fourline" ? "en-US" : undefined,
+            undefined,
             {
               width: Math.max(1, rightEdge - leftEdge),
               height: inkLineHeight(source),

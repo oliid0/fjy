@@ -82,6 +82,25 @@ it("keeps a loaded channel when the editor refreshes its callback ref, and cance
 });
 
 it("renders a previously saved calculator as React, with the same scientific and basic expression flow", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class implements ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        this.callback(
+          [
+            {
+              target,
+              contentRect: { width: 320, height: 480 },
+            } as ResizeObserverEntry,
+          ],
+          this,
+        );
+      }
+      unobserve = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
   const { container } = render(
     <EditorJotaiProvider store={editorJotaiStore}>
       <InteractiveResourceFrame
@@ -96,6 +115,16 @@ it("renders a previously saved calculator as React, with the same scientific and
     </EditorJotaiProvider>,
   );
   expect(container.querySelector("iframe,script")).toBeNull();
+  expect(
+    container
+      .querySelector<HTMLElement>(".fc-calculator")
+      ?.style.getPropertyValue("--calculator-cqw"),
+  ).toBe("3.2px");
+  expect(
+    container
+      .querySelector<HTMLElement>(".fc-calculator-keys")
+      ?.style.getPropertyValue("--calculator-cqh"),
+  ).toBe("4.8px");
   const panel = within(screen.getByRole("group", { name: "Calculator" }));
   const press = (label: string) =>
     fireEvent.click(panel.getByRole("button", { name: label }));

@@ -283,7 +283,7 @@ test("failed figures leave the question and answer usable and an image-only retr
   });
   let questions = 0;
   await page.route(endpoint, async (route) => {
-    const system = String(route.request().postDataJSON().input[0].content);
+    const system = String(route.request().postDataJSON().messages[0].content);
     let result: unknown;
     if (system.startsWith("Generate ONE original")) {
       questions++;
@@ -298,13 +298,10 @@ test("failed figures leave the question and answer usable and an image-only retr
     }
     await route.fulfill({
       json: {
-        id: crypto.randomUUID(),
-        status: "completed",
-        output: [
+        choices: [
           {
-            type: "message",
-            role: "assistant",
-            content: [{ type: "output_text", text: JSON.stringify(result) }],
+            finish_reason: "stop",
+            message: { content: JSON.stringify(result) },
           },
         ],
       },
@@ -341,7 +338,6 @@ test("failed figures leave the question and answer usable and an image-only retr
         .evaluate((node: HTMLImageElement) => node.naturalWidth),
     )
     .toBeGreaterThan(0);
-  expect(questions).toBe(1);
   expect(questions).toBe(1);
   await expect(card).toHaveAttribute("data-fixture-card", "retained");
   await expect(card.locator("input").nth(1)).toBeChecked();

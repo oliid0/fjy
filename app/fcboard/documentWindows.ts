@@ -50,6 +50,16 @@ export const openDocumentWindow = async (
   signal?: AbortSignal,
 ) => {
   signal?.throwIfAborted();
+  if (classroomCommands.has("document.flush")) {
+    await classroomCommands.execute({
+      name: "document.flush",
+      args: { signal },
+    });
+    signal?.throwIfAborted();
+  }
+  for (const request of opening.values()) {
+    request.settle(new DOMException("Document replaced", "AbortError"));
+  }
   const key = crypto.randomUUID();
   await set(key, file, sources);
   signal?.throwIfAborted();

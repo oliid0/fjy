@@ -1075,6 +1075,38 @@ export const FilePreview = ({
     [pages.length, navigate],
   );
 
+  const persistDocument = useCallback(
+    async (source?: AbortSignal) => {
+      source?.throwIfAborted();
+      await flushWord();
+      const editedMarkdown = markdownDraft.current?.();
+      if (editedMarkdown !== undefined) {
+        markdownEdit.current = editedMarkdown;
+      }
+      await saveDrafts();
+      await saveQueue.current.catch(() => {});
+      if (key && ready) {
+        await saveInk(key, savedInk());
+      }
+      source?.throwIfAborted();
+    },
+    [key, ready, savedInk, flushWord, saveDrafts],
+  );
+  useEffect(
+    () =>
+      active
+        ? classroomCommands.register(
+            "document.flush",
+            "@internal",
+            ({ signal }) =>
+              persistDocument(
+                signal instanceof AbortSignal ? signal : undefined,
+              ),
+          )
+        : undefined,
+    [active, persistDocument],
+  );
+
   const close = useCallback(
     async (advance = true, source?: AbortSignal, shared = false) => {
       try {
@@ -1089,17 +1121,7 @@ export const FilePreview = ({
         if (classroomCommands.has("mindmap.dismiss")) {
           await classroomCommands.execute({ name: "mindmap.dismiss" });
         }
-        await flushWord();
-        const editedMarkdown = markdownDraft.current?.();
-        if (editedMarkdown !== undefined) {
-          markdownEdit.current = editedMarkdown;
-        }
-        await saveDrafts();
-        await saveQueue.current.catch(() => {});
-        if (key && ready) {
-          await saveInk(key, savedInk());
-        }
-        source?.throwIfAborted();
+        await persistDocument(source);
         onClose(advance, source);
       } catch {
         setNotice(
@@ -1110,7 +1132,7 @@ export const FilePreview = ({
         );
       }
     },
-    [onClose, key, ready, savedInk, flushWord, saveDrafts],
+    [onClose, persistDocument],
   );
   const undoInk = useCallback(
     (redo = false) => {
@@ -3365,7 +3387,7 @@ export const FilePreview = ({
               ),
             source.map((stroke) => stroke.points),
             request.signal,
-            target?.insertion.kind === "fourline" ? "en-US" : undefined,
+            undefined,
             {
               width: Math.max(1, right - left),
               height: inkLineHeight(source.map(documentInkElement)),

@@ -59,6 +59,7 @@ import { resourcePlacement } from "./resourcePlacement";
 import { shrinkBoardErasure } from "./insertionWritingTables";
 import { registerResourceCommands } from "./resourceControls";
 import { registerLanguageCommands } from "./languageCommands";
+import { focusedDocument } from "./documentWindows";
 import { registerPenAgent } from "./penAgent";
 import { inkAssistMode } from "./inkRecognition";
 import {
@@ -1321,6 +1322,35 @@ export const registerCanvasCommands = (
           args.signal.throwIfAborted();
         }
         const resource = validateInteractiveResource(args.resource);
+        if (resource.document) {
+          const documents = api
+            .getSceneElements()
+            .filter(
+              (element) =>
+                element.type === "iframe" &&
+                !element.isDeleted &&
+                element.customData?.fcInteractiveResource?.document,
+            );
+          const existing =
+            documents.find((element) => element.id === focusedDocument()) ||
+            documents.at(-1);
+          if (existing) {
+            api.updateScene({
+              elements: api.getSceneElementsIncludingDeleted().map((element) =>
+                element.id === existing.id
+                  ? newElementWith(element, {
+                      customData: {
+                        ...element.customData,
+                        fcInteractiveResource: resource,
+                      },
+                    })
+                  : element,
+              ),
+              captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+            });
+            return { ids: [existing.id] };
+          }
+        }
         if (
           !resource.document &&
           !resource.media &&

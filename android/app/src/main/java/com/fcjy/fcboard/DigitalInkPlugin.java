@@ -194,6 +194,7 @@ public class DigitalInkPlugin extends Plugin {
             if (ink.isEmpty()) throw new IllegalArgumentException("No handwriting in selection");
             JSObject area = call.getObject("writingArea");
             RecognitionContext context = area == null ? null : RecognitionContext.builder()
+                .setPreContext("")
                 .setWritingArea(new WritingArea((float)area.getDouble("width"), (float)area.getDouble("height"))).build();
             model(request.language).addOnCompleteListener(DIRECT, ready -> dispatch(request, new Action() {
                 public void run() throws Exception {

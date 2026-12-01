@@ -113,6 +113,25 @@ export const CalculatorPanel = ({
   const [state, setState] = useState(() => restoreCalculatorState(snapshot));
   const latest = useRef(state);
   useLayoutEffect(() => {
+    const observer = new ResizeObserver((entries) => {
+      for (const { target, contentRect } of entries) {
+        const element = target as HTMLElement;
+        element.style.setProperty(
+          "--calculator-cqw",
+          `${contentRect.width / 100}px`,
+        );
+        element.style.setProperty(
+          "--calculator-cqh",
+          `${contentRect.height / 100}px`,
+        );
+      }
+    });
+    root.current
+      ?.querySelectorAll(".fc-calculator, .fc-calculator-keys")
+      .forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
     if (snapshot !== latest.current) {
       const restored = restoreCalculatorState(snapshot);
       latest.current = restored;

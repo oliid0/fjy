@@ -19,6 +19,53 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public class CoursewareSourceTest {
+    public static final class ByteWindowResult {
+        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        volatile String json;
+        @android.webkit.JavascriptInterface public void complete(String value) {
+            json = value;
+            done.countDown();
+        }
+    }
+
+    @Test public void webViewFetchesMiddleAndTailByteWindowsExactlyOnce() throws Exception {
+        android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File root = new File(context.getFilesDir(), "courseware");
+        assertTrue(root.isDirectory() || root.mkdirs());
+        String key = java.util.UUID.randomUUID().toString();
+        File file = new File(root, key);
+        Files.write(file.toPath(), "%PDF-abcdefghij".getBytes(StandardCharsets.UTF_8));
+        ByteWindowResult result = new ByteWindowResult();
+        java.util.concurrent.atomic.AtomicReference<android.webkit.WebView> web = new java.util.concurrent.atomic.AtomicReference<>();
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                android.webkit.WebView view = new android.webkit.WebView(context);
+                web.set(view);
+                view.getSettings().setJavaScriptEnabled(true);
+                view.addJavascriptInterface(result, "fcByteWindowResult");
+                view.setWebViewClient(new android.webkit.WebViewClient() {
+                    @Override public WebResourceResponse shouldInterceptRequest(android.webkit.WebView owner, android.webkit.WebResourceRequest request) {
+                        return CoursewareSource.intercept(context, android.net.Uri.parse("https://localhost"), request);
+                    }
+                });
+                String script = "Promise.all(['0-4','5-7','13-14'].map(async range=>{const r=await fetch('/_fc_courseware/" + key
+                    + "?range='+range);return {status:r.status,text:await r.text()}}))"
+                    + ".then(value=>fcByteWindowResult.complete(JSON.stringify(value)))"
+                    + ".catch(error=>fcByteWindowResult.complete(JSON.stringify({error:String(error)})));";
+                view.loadDataWithBaseURL("https://localhost/", "<html><script>" + script + "</script></html>", "text/html", "UTF-8", null);
+            });
+            assertTrue("Byte-window fetch did not complete", result.done.await(30, java.util.concurrent.TimeUnit.SECONDS));
+            org.json.JSONArray windows = new org.json.JSONArray(result.json);
+            for (int index = 0; index < windows.length(); index++) assertEquals(206, windows.getJSONObject(index).getInt("status"));
+            assertEquals("%PDF-", windows.getJSONObject(0).getString("text"));
+            assertEquals("abc", windows.getJSONObject(1).getString("text"));
+            assertEquals("ij", windows.getJSONObject(2).getString("text"));
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> { if (web.get() != null) web.get().destroy(); });
+            assertTrue(file.delete());
+        }
+    }
+
     private static String text(WebResourceResponse response) throws Exception {
         try (InputStream input = response.getData()) {
             java.io.ByteArrayOutputStream result = new java.io.ByteArrayOutputStream();

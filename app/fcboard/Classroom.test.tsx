@@ -232,6 +232,36 @@ describe("selection-driven classroom controls", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("reopens the unified file picker while the previous file is still loading", async () => {
+    const view = render(<Classroom api={api} />);
+    const finish: (() => void)[] = [];
+    const pick = vi.fn(
+      () => new Promise<void>((resolve) => finish.push(resolve)),
+    );
+    const release = classroomCommands.register("files.pick", "@internal", pick);
+    const pending: Promise<unknown>[] = [];
+    try {
+      for (let index = 0; index < 2; index++) {
+        act(() => {
+          pending.push(
+            classroomCommands.execute({
+              name: "ui.invoke",
+              args: { command: "files.pick" },
+            }),
+          );
+        });
+      }
+      expect(pick).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => {
+        finish.forEach((resolve) => resolve());
+        await Promise.all(pending);
+      });
+      release();
+      view.unmount();
+    }
+  });
+
   it.each([false, true])(
     "submits a quiz builder request with current context and preserves the board (whole=%s)",
     async (whole) => {

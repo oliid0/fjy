@@ -494,9 +494,7 @@ it.each(["mindmap", "fourline"] as const)(
       { timeout: 2000 },
     );
     expect(recognize.mock.calls[0][5]).toHaveLength(1);
-    expect(recognize.mock.calls[0][6]).toBe(
-      kind === "fourline" ? "en-US" : undefined,
-    );
+    expect(recognize.mock.calls[0][6]).toBeUndefined();
     expect(read().some((stroke) => stroke.id === written)).toBe(false);
     expect(
       readInsertions(api)[0][kind === "fourline" ? "text" : "outline"],

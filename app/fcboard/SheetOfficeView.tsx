@@ -298,7 +298,7 @@ const layout = `
   .x-spreadsheet-toolbar-btn:has(.x-spreadsheet-icon-img.print) { display:none; }
   .x-spreadsheet-toolbar-btn[data-office-save] { border:0; padding:0; display:inline-grid; place-items:center; color:#696b6e; background:transparent; }
   .x-spreadsheet-toolbar-btn[data-office-save]:hover { background:#e1e3e5; }
-  .x-spreadsheet-toolbar-btn[data-office-save] span { width:16px; height:16px; mask-size:contain; mask-repeat:no-repeat; mask-position:center; background:currentColor; }
+  .x-spreadsheet-toolbar-btn[data-office-save] span { width:16px; height:16px; -webkit-mask-size:contain; -webkit-mask-repeat:no-repeat; -webkit-mask-position:center; mask-size:contain; mask-repeat:no-repeat; mask-position:center; background:currentColor; }
   .x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format,.fc-sheet-style-font,.fc-sheet-style-size) { height:26px; border:1px solid #d3d4d5; border-radius:7px; background:transparent; color:#292929; }
   .x-spreadsheet-toolbar-btn.fc-sheet-style-font { border-start-end-radius:0; border-end-end-radius:0; margin-inline-end:0; }
   .x-spreadsheet-toolbar-btn.fc-sheet-style-size { border-start-start-radius:0; border-end-start-radius:0; border-inline-start:0; margin-inline-start:0; }
@@ -306,7 +306,7 @@ const layout = `
   .x-spreadsheet-contextmenu [role="menuitem"] { position:relative; padding-inline-start:31px; min-height:28px; box-sizing:border-box; }
   .x-spreadsheet-contextmenu [role="menuitem"]:focus-visible { outline-offset:-2px; }
   .x-spreadsheet-contextmenu .label { padding-inline-start:12px; }
-  .fc-sheet-menu-icon { position:absolute; inset-inline-start:9px; top:50%; width:14px; height:14px; transform:translateY(-50%); mask-size:contain; mask-position:center; mask-repeat:no-repeat; background:currentColor; }
+  .fc-sheet-menu-icon { position:absolute; inset-inline-start:9px; top:50%; width:14px; height:14px; transform:translateY(-50%); -webkit-mask-size:contain; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; mask-size:contain; mask-position:center; mask-repeat:no-repeat; background:currentColor; }
   .x-spreadsheet-contextmenu [data-fc-hyperlink] { display:block; width:100%; border:0; background:transparent; color:inherit; text-align:start; font:inherit; }
   .fc-sheet-media { position:absolute; z-index:11; overflow:hidden; pointer-events:none; }
   .fc-sheet-picture { position:absolute; box-sizing:border-box; }
@@ -361,6 +361,7 @@ const sheetContextMenu = (root: HTMLElement) => {
     icon.className = "fc-sheet-menu-icon";
     icon.setAttribute("aria-hidden", "true");
     icon.style.maskImage = `url("${url}")`;
+    icon.style.setProperty("-webkit-mask-image", `url("${url}")`);
     item.prepend(icon);
     item.setAttribute("role", "menuitem");
   };
@@ -407,6 +408,7 @@ const mountSaveCommands = (
     button.setAttribute("aria-label", label);
     const glyph = doc.createElement("span");
     glyph.style.maskImage = `url("${icon}")`;
+    glyph.style.setProperty("-webkit-mask-image", `url("${icon}")`);
     button.append(glyph);
     button.addEventListener("click", run);
     return new tool.btns.constructor(button);

@@ -77,7 +77,7 @@ const pasteContent = async () => {
   return content;
 };
 const toolbarGlyph = (src: string) =>
-  `<span class="fc-editor-icon" aria-hidden="true" style="mask-image:url('${src}')"></span>`;
+  `<span class="fc-editor-icon" aria-hidden="true" style="-webkit-mask-image:url('${src}');mask-image:url('${src}')"></span>`;
 const editorGlyph = (name: string) => toolbarGlyph(officeEditorIcon(name));
 const glyphItem = (name: string) => ({
   name,
@@ -93,7 +93,7 @@ const layout = `
   .vditor-toolbar { order:1; border-top:1px solid var(--border-color); border-bottom:0; }
   .vditor-toolbar__item .vditor-hint { top:auto; bottom:100%; max-height:50vh; overflow:auto; }
   .vditor-toolbar__item .vditor-panel--arrow::before { display:none; }
-  .fc-editor-icon { display:inline-block; width:16px; height:16px; vertical-align:middle; mask-position:center; mask-repeat:no-repeat; mask-size:contain; background:currentColor; }
+  .fc-editor-icon { display:inline-block; width:16px; height:16px; vertical-align:middle; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; -webkit-mask-size:contain; mask-position:center; mask-repeat:no-repeat; mask-size:contain; background:currentColor; }
   .fc-markdown-context { position:fixed; z-index:10000; width:min(212px,calc(100vw - 8px)); max-height:calc(100vh - 8px); overflow:auto; padding:4px 0; box-sizing:border-box; border:1px solid var(--border-color); border-radius:6px; box-shadow:0 3px 10px #0003; background:var(--second-bg-color,#fff); color:var(--front-color,#242932); font:13px/1.5 system-ui,sans-serif; }
   .fc-markdown-context[hidden] { display:none; }
   .fc-markdown-context button { display:flex; align-items:center; gap:8px; width:100%; min-height:29px; padding:3px 10px; border:0; background:transparent; color:inherit; font:inherit; text-align:start; cursor:pointer; }

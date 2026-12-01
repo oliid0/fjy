@@ -100,10 +100,10 @@ final class CoursewareSource {
             if ("HEAD".equals(method)) return empty(405, "Method Not Allowed", new HashMap<>());
             return pageResponse(context, file, parts);
         }
-        String range = null;
-        for (Map.Entry<String, String> header : request.getRequestHeaders().entrySet()) {
-            if ("Range".equalsIgnoreCase(header.getKey())) range = header.getValue();
-        }
+        // Chromium reapplies HTTP Range to shouldInterceptRequest streams.
+        // The viewer supplies this private byte window as a query instead.
+        String window = url.getQueryParameter("range");
+        String range = window == null ? null : "bytes=" + window;
         return serve(file, range, "HEAD".equals(method));
     }
 
@@ -226,7 +226,6 @@ final class CoursewareSource {
         Map<String, String> headers = new HashMap<>();
         headers.put("Accept-Ranges", "bytes");
         headers.put("Cache-Control", "no-store");
-        headers.put("Content-Type", "application/octet-stream");
         long start = 0, end = size - 1;
         if (range != null) {
             Matcher matcher = RANGE.matcher(range.trim());
@@ -286,6 +285,10 @@ final class CoursewareSource {
             int value = source.read();
             if (value != -1) remaining--;
             return value;
+        }
+
+        @Override public int available() {
+            return (int)Math.min(remaining, Integer.MAX_VALUE);
         }
 
         @Override public int read(byte[] bytes, int offset, int length) throws IOException {

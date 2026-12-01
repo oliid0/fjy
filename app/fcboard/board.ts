@@ -888,7 +888,7 @@ const insertPlot = (
             }),
       8 / (documentLayout?.scale || api.getAppState().zoom.value),
       sourceBounds,
-      !hasResultPages(api),
+      true,
     );
   } catch (failure) {
     if (!(failure instanceof NoVisibleSpaceError)) {

@@ -148,7 +148,9 @@ it("rewrites a moved and resized handwritten title as one editable group", async
     const [left, top] = getCommonBounds(title);
     const correction = directCommand("把标题改成 Motion", true);
     expect(correction?.name).toBe("canvas.text");
-    const replacement = (await classroomCommands.execute(correction!)) as { ids: string[] };
+    const replacement = (await classroomCommands.execute(correction!)) as {
+      ids: string[];
+    };
     const scene = api.getSceneElements();
     const revised = scene.filter((element) =>
       replacement.ids.includes(element.id),
@@ -175,16 +177,24 @@ it("rewrites a moved and resized handwritten title as one editable group", async
     expect((aligned.bounds[0] + aligned.bounds[2]) / 2).toBeCloseTo(
       (viewport.left + viewport.right) / 2,
     );
-    const obstacle = {...original, x: viewport.right - original.width, y: viewport.top};
-    api.updateScene({elements:[obstacle, ...revised]});
-    const moved = await classroomCommands.execute({
+    const obstacle = {
+      ...original,
+      x: viewport.right - original.width,
+      y: viewport.top,
+    };
+    api.updateScene({ elements: [obstacle, ...revised] });
+    const moved = (await classroomCommands.execute({
       name: "canvas.align",
-      args: {ids:[replacement.ids[0]], horizontal:"right", vertical:"top"},
-    }) as {bounds:number[]; ids:string[]};
-    const [x1,y1,x2,y2] = moved.bounds;
+      args: { ids: [replacement.ids[0]], horizontal: "right", vertical: "top" },
+    })) as { bounds: number[]; ids: string[] };
+    const [x1, y1, x2, y2] = moved.bounds;
     expect(moved.ids).toEqual(replacement.ids);
-    expect(x2 <= obstacle.x || y1 >= obstacle.y + obstacle.height ||
-      x1 >= obstacle.x + obstacle.width || y2 <= obstacle.y).toBe(true);
+    expect(
+      x2 <= obstacle.x ||
+        y1 >= obstacle.y + obstacle.height ||
+        x1 >= obstacle.x + obstacle.width ||
+        y2 <= obstacle.y,
+    ).toBe(true);
     expect(api.getSceneElements()[0]).toEqual(obstacle);
   } finally {
     stop();

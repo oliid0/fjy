@@ -1,5 +1,5 @@
 import { t, useI18n } from "@fcboard/fcboard/i18n";
-import { captureDocumentRegion } from "./documentCapture";
+
 import { useEffect, useRef, useState } from "react";
 import Paper from "@mui/material/Paper";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -16,16 +16,13 @@ import type { DataURL } from "@fcboard/fcboard/types";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
+import { captureDocumentRegion } from "./documentCapture";
+
 import { SelectionImageCrop } from "./SelectionImageCrop";
 
 import { TransientMessage } from "./TransientMessage";
 
-import {
-  boardContext,
-  chat,
-  visualMessage,
-  selectedBoardElements,
-} from "./ai";
+import { boardContext, chat, visualMessage, selectedBoardElements } from "./ai";
 import { classroomCommands } from "./commands";
 import {
   selectionPathBounds,
@@ -577,8 +574,11 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         if (!context) {
           setMessage(t("fcboard.capturing_selection"));
           if (snapshot.document) {
-            const image = await captureDocumentRegion(snapshot.studyRegion || snapshot.document.bounds, signal);
-            context = {elements: [], text: selectedDocumentText || "", image};
+            const image = await captureDocumentRegion(
+              snapshot.studyRegion || snapshot.document.bounds,
+              signal,
+            );
+            context = { elements: [], text: selectedDocumentText || "", image };
           } else {
             context = await boardContext(
               api,
@@ -630,7 +630,11 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             { quickVision: true, maxTokens: 1536 },
           );
           signal.throwIfAborted();
-          if (answer.trim() === "∅") throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
+          if (answer.trim() === "∅") {
+            throw new Error(
+              t("fcboard.no_content_recognized_select_the_area_again"),
+            );
+          }
           const written = snapshot.document
             ? await classroomCommands.execute({
                 name: "canvas.text",

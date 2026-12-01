@@ -73,6 +73,8 @@ export const MindMapControls = ({
   useI18n();
   const [narrator] = useState(createNarrator);
   const reading = useRef<AbortController | undefined>(undefined);
+  const readingSurface = useRef<string | undefined>(undefined);
+  const [readingId, setReadingId] = useState<string>();
   const [papers, setPapers] = useState<
     {
       key: string;
@@ -130,6 +132,12 @@ export const MindMapControls = ({
     const refresh = () => {
       const choice = selected.current;
       const current = surface();
+      if (reading.current && readingSurface.current !== current.key) {
+        reading.current.abort();
+        reading.current = undefined;
+        narrator.stop();
+        setReadingId(undefined);
+      }
       const state = api.getAppState();
       const doc = current.document;
       const scene = api.getSceneElements();
@@ -540,6 +548,9 @@ export const MindMapControls = ({
     narrator.stop();
     const request = new AbortController();
     reading.current = request;
+    readingSurface.current = paper.key;
+    setReadingId(paper.id);
+    setError("");
     const doc = surface().document;
     const strokes =
       doc?.ink.filter(
@@ -566,17 +577,27 @@ export const MindMapControls = ({
                     left: paper.x,
                     width: paper.width,
                   })
-                : boardContext(api, false, elements).then(
-                    (value) => value.image || "",
-                  ),
+                : boardContext(
+                    api,
+                    false,
+                    elements,
+                    undefined,
+                    true,
+                    false,
+                  ).then((value) => value.image || ""),
             request.signal,
             () => {},
             "text",
             undefined,
             points,
+            "en-US",
+            false,
+            { width: paper.width, height: paper.height },
           )
         : "";
-      if (request.signal.aborted || surface().key !== paper.key) return;
+      if (request.signal.aborted || surface().key !== paper.key) {
+        return;
+      }
       const text = [paper.text, handwriting].filter(Boolean).join(" ");
       if (text) {
         await narrator.speak(text, {
@@ -585,7 +606,14 @@ export const MindMapControls = ({
         await narrator.finished;
       }
     } catch (error) {
-      if (!request.signal.aborted) fail(error);
+      if (!request.signal.aborted) {
+        fail(error);
+      }
+    } finally {
+      if (reading.current === request) {
+        reading.current = undefined;
+        setReadingId(undefined);
+      }
     }
   };
   const uiUnit =
@@ -597,7 +625,8 @@ export const MindMapControls = ({
           key={paper.id}
           type="button"
           aria-label={t("fcboard.pronunciation")}
-          disabled={!paper.text && !paper.hasInk}
+          aria-busy={paper.id === readingId}
+          disabled={paper.id === readingId || (!paper.text && !paper.hasInk)}
           style={{
             position: "fixed",
             pointerEvents: "auto",
@@ -605,6 +634,9 @@ export const MindMapControls = ({
             left: paper.left,
             top: paper.top,
             transform: "translateX(-100%)",
+            width: 24,
+            height: 24,
+            color: "#174b3e",
           }}
           onClick={() => void readPaper(paper)}
         >

@@ -907,7 +907,10 @@ describe("selection-driven classroom controls", () => {
         return {
           listen: async (transcript) => {
             deliver = (text) => transcript(text, true);
-            return { stop: vi.fn().mockResolvedValue(undefined), cancel: cancelCapture };
+            return {
+              stop: vi.fn().mockResolvedValue(undefined),
+              cancel: cancelCapture,
+            };
           },
           reply: () => ({
             update,
@@ -1132,7 +1135,10 @@ describe("selection-driven classroom controls", () => {
         return {
           listen: async (transcript) => {
             deliver = (text) => transcript(text, true);
-            return { stop: vi.fn().mockResolvedValue(undefined), cancel: cancelCapture };
+            return {
+              stop: vi.fn().mockResolvedValue(undefined),
+              cancel: cancelCapture,
+            };
           },
           speak,
           reply: () => ({ update: vi.fn(), finish: speak, cancel: vi.fn() }),
@@ -1153,7 +1159,21 @@ describe("selection-driven classroom controls", () => {
       async (_url, _key, body) => {
         if (!body.tools) {
           receipts(body.messages);
-          return {status: 200, stream: false, data: JSON.stringify({choices: [{finish_reason: "stop", message: {content: '{"text":"示意线已经落在白板上，可以沿它观察变化。"}'}}]})};
+          return {
+            status: 200,
+            stream: false,
+            data: JSON.stringify({
+              choices: [
+                {
+                  finish_reason: "stop",
+                  message: {
+                    content:
+                      '{"text":"示意线已经落在白板上，可以沿它观察变化。"}',
+                  },
+                },
+              ],
+            }),
+          };
         }
         if (body.previous_response_id === "task-start") {
           return response("task-started", []);
@@ -1162,7 +1182,14 @@ describe("selection-driven classroom controls", () => {
           await new Promise<void>((resolve) => {
             completeQuestion = resolve;
           });
-          return response("question", [{type:"function_call",name:"voice_answer",call_id:"chitchat",arguments:JSON.stringify({text:""})}]);
+          return response("question", [
+            {
+              type: "function_call",
+              name: "voice_answer",
+              call_id: "chitchat",
+              arguments: JSON.stringify({ text: "" }),
+            },
+          ]);
         }
         return response("task-start", [
           {
@@ -2024,9 +2051,12 @@ describe("selection-driven classroom controls", () => {
       };
       const text = vi.fn();
       const snapshot = vi.fn(() => ({
-        image:"data:image/png;base64,document", imageViewport:{left:0,top:0,right:1000,bottom:800},
+        image: "data:image/png;base64,document",
+        imageViewport: { left: 0, top: 0, right: 1000, bottom: 800 },
       }));
-      const crop = vi.spyOn(ai, "cropImage").mockResolvedValue("data:image/png;base64,column");
+      const crop = vi
+        .spyOn(ai, "cropImage")
+        .mockResolvedValue("data:image/png;base64,column");
       const stops =
         surface === "document"
           ? [
@@ -2074,10 +2104,15 @@ describe("selection-driven classroom controls", () => {
           expect(bounds[1]).toBeGreaterThan(225);
           expect(bounds[2]).toBeCloseTo(200);
         }
-        const captureCount = backend === "cloud" && surface === "document" ? 1 : 0;
+        const captureCount =
+          backend === "cloud" && surface === "document" ? 1 : 0;
         expect(snapshot).toHaveBeenCalledTimes(captureCount);
         expect(crop).toHaveBeenCalledTimes(captureCount);
-        if (captureCount) expect(JSON.stringify(chat.mock.calls[0][0])).toContain("data:image/png;base64,column");
+        if (captureCount) {
+          expect(JSON.stringify(chat.mock.calls[0][0])).toContain(
+            "data:image/png;base64,column",
+          );
+        }
         if (backend === "local") {
           expect(native).toHaveBeenCalledTimes(2);
           expect(chat).not.toHaveBeenCalled();
@@ -3797,7 +3832,10 @@ describe("selection-driven classroom controls", () => {
         viewport: { left: 0, top: 0, width: 1000, height: 600, scroll: 0 },
       };
       const release = classroomCommands.context("document", () => doc);
-      const snapshot = vi.fn(() => ({ image: "data:image/png;base64,page", imageViewport: {left:0,top:0,right:1000,bottom:1200} }));
+      const snapshot = vi.fn(() => ({
+        image: "data:image/png;base64,page",
+        imageViewport: { left: 0, top: 0, right: 1000, bottom: 1200 },
+      }));
       const stopSnapshot = classroomCommands.register(
         "document.snapshot",
         "@internal",

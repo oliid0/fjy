@@ -186,7 +186,9 @@ it.each(["mindmap", "fourline"] as const)(
       });
       expect(recognize).toHaveBeenCalledTimes(1);
       expect(recognize.mock.calls[0][5]).toHaveLength(1);
-      expect(recognize.mock.calls[0][6]).toBe(undefined);
+      expect(recognize.mock.calls[0][6]).toBe(
+        kind === "fourline" ? "en-US" : undefined,
+      );
       expect(
         api.getSceneElements().some((element) => element.id === handwriting.id),
       ).toBe(false);
@@ -476,7 +478,7 @@ it.each([
         expect.any(Array),
         undefined,
         true,
-        {width: 100, height: 60},
+        { width: 100, height: 60 },
       );
       expect(vi.mocked(ocr.recognizeHandwriting).mock.calls[1][5]).toHaveLength(
         1,
@@ -722,7 +724,7 @@ it.each(
   async ({ mode, placement }) => {
     vi.useFakeTimers();
     const { api, ink, draw } = setup(mode);
-    saveSettings({...defaults, apiKey:""}, false);
+    saveSettings({ ...defaults, apiKey: "" }, false);
     let failFirst!: (error: Error) => void;
     let firstSignal!: AbortSignal;
     const recognize = vi
@@ -942,11 +944,15 @@ it("recomputes a longer sum when writing resumes after a provisional answer", as
 
 it("replaces a provisional function graph when another stroke extends the expression", async () => {
   vi.useFakeTimers();
-  const {api, draw, append} = setup("function");
-  vi.spyOn(ocr,"recognizeHandwriting").mockResolvedValueOnce("y=x").mockResolvedValueOnce("y=x+1");
-  const route = vi.fn((args) => ({ids: drawPlot(api, validatedPlot(args), {x:500,y:420})}));
-  const unregister = classroomCommands.register("math.plot","test",route);
-  const stop = observeInkAssistance(api,vi.fn(),vi.fn());
+  const { api, draw, append } = setup("function");
+  vi.spyOn(ocr, "recognizeHandwriting")
+    .mockResolvedValueOnce("y=x")
+    .mockResolvedValueOnce("y=x+1");
+  const route = vi.fn((args) => ({
+    ids: drawPlot(api, validatedPlot(args), { x: 500, y: 420 }),
+  }));
+  const unregister = classroomCommands.register("math.plot", "test", route);
+  const stop = observeInkAssistance(api, vi.fn(), vi.fn());
   try {
     draw();
     await act(async () => vi.advanceTimersByTimeAsync(700));
@@ -954,7 +960,15 @@ it("replaces a provisional function graph when another stroke extends the expres
     expect(first.size).toBeGreaterThan(0);
     append(209);
     await act(async () => vi.advanceTimersByTimeAsync(700));
-    expect(route.mock.calls.map(([args])=>args.expression)).toEqual(["x","x+1"]);
-    expect(api.getSceneElements().some(item=>first.has(item.id))).toBe(false);
-  } finally {stop(); unregister();}
+    expect(route.mock.calls.map(([args]) => args.expression)).toEqual([
+      "x",
+      "x+1",
+    ]);
+    expect(api.getSceneElements().some((item) => first.has(item.id))).toBe(
+      false,
+    );
+  } finally {
+    stop();
+    unregister();
+  }
 });

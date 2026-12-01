@@ -117,10 +117,12 @@ export async function recognizeInkContent(
   strokes: InkInput,
   signal: AbortSignal,
   languageHint?: string,
-  writingArea?: {width: number; height: number},
+  writingArea?: { width: number; height: number },
 ): Promise<InkRecognitionResult> {
   const settings = currentSettings();
-  const cloudMath = async (mode: "function" | "calculation"): Promise<InkRecognitionResult> => {
+  const cloudMath = async (
+    mode: "function" | "calculation",
+  ): Promise<InkRecognitionResult> => {
     signal.throwIfAborted();
     const assertProvider = () => {
       signal.throwIfAborted();
@@ -185,7 +187,11 @@ export async function recognizeInkContent(
     };
   };
   const mathPen = mode === "function" || mode === "calculation";
-  if (mathPen && settings.mathTranscription === "cloud" && settings.apiKey.trim()) {
+  if (
+    mathPen &&
+    settings.mathTranscription === "cloud" &&
+    settings.apiKey.trim()
+  ) {
     return cloudMath(mode);
   }
   if (
@@ -244,15 +250,20 @@ export async function recognizeInkContent(
       };
     }
     const results = new Map<string, MathResult>();
-    const sourceLanguage = languageHint || (mode === "language" && settings.inkLanguage !== "auto"
-      ? settings.inkLanguage : undefined);
+    const sourceLanguage =
+      languageHint ||
+      (mode === "language" && settings.inkLanguage !== "auto"
+        ? settings.inkLanguage
+        : undefined);
     const recognitionOptions: [
       language?: string,
       localOnly?: boolean,
-      writingArea?: {width: number; height: number},
+      writingArea?: { width: number; height: number },
     ] =
       mode === "language" || mode === "function" || mode === "calculation"
-        ? writingArea ? [sourceLanguage, true, writingArea] : [sourceLanguage, true]
+        ? writingArea
+          ? [sourceLanguage, true, writingArea]
+          : [sourceLanguage, true]
         : languageHint
         ? [languageHint]
         : [];
@@ -283,7 +294,10 @@ export async function recognizeInkContent(
                     return false;
                   }
                 }
-                results.set(candidate, await recognizeMath(candidate, mode, signal));
+                results.set(
+                  candidate,
+                  await recognizeMath(candidate, mode, signal),
+                );
                 return true;
               } catch {
                 return false;
@@ -294,7 +308,11 @@ export async function recognizeInkContent(
       );
     } catch (error) {
       signal.throwIfAborted();
-      if (!mathPen || !settings.apiKey.trim() || (error as Error)?.name === "AbortError") {
+      if (
+        !mathPen ||
+        !settings.apiKey.trim() ||
+        (error as Error)?.name === "AbortError"
+      ) {
         throw error;
       }
       return cloudMath(mode);
@@ -312,16 +330,28 @@ export async function recognizeInkContent(
     }
     if (mode === "language") {
       assertLanguageCurrent();
-      const source = sourceLanguage?.split("-")[0] || (/[\u3400-\u9fff]/.test(text)
-        ? "zh"
-        : /^\p{ASCII}+$/u.test(text)
-        ? "en"
-        : undefined);
+      const source =
+        sourceLanguage?.split("-")[0] ||
+        (/[\u3400-\u9fff]/.test(text)
+          ? "zh"
+          : /^\p{ASCII}+$/u.test(text)
+          ? "en"
+          : undefined);
       const translationTarget =
-        source === targetLanguage.split("-")[0] && (source === "zh" || source === "en")
-          ? source === "zh" ? "en" : "zh"
+        source === targetLanguage.split("-")[0] &&
+        (source === "zh" || source === "en")
+          ? source === "zh"
+            ? "en"
+            : "zh"
           : targetLanguage;
-      const study = await explainLanguage(text, signal, translationTarget, undefined, false, sourceLanguage);
+      const study = await explainLanguage(
+        text,
+        signal,
+        translationTarget,
+        undefined,
+        false,
+        sourceLanguage,
+      );
       assertLanguageCurrent();
       return {
         kind: "language",

@@ -184,7 +184,10 @@ describe("AI configuration and transport", () => {
         {
           role: "user",
           content: [
-            { type: "image_url", image_url: {url:"data:image/png;base64,test"} },
+            {
+              type: "image_url",
+              image_url: { url: "data:image/png;base64,test" },
+            },
             { type: "text", text: "识别文字" },
           ],
         },
@@ -297,7 +300,12 @@ describe("AI configuration and transport", () => {
       status: 200,
       text: async () =>
         JSON.stringify({
-          choices: [{finish_reason: "stop", message: {content: [{type: "text", text: "answer"}]}}],
+          choices: [
+            {
+              finish_reason: "stop",
+              message: { content: [{ type: "text", text: "answer" }] },
+            },
+          ],
         }),
     });
     expect(await chat([], undefined, settings)).toBe("answer");
@@ -346,7 +354,9 @@ it.each(["chat/completions", "responses"])(
       status: 200,
       text: async () =>
         JSON.stringify({
-          choices: [{ finish_reason: "stop", message: { content: "respuesta" } }],
+          choices: [
+            { finish_reason: "stop", message: { content: "respuesta" } },
+          ],
         }),
     });
     vi.stubGlobal("fetch", fetcher);
@@ -432,30 +442,45 @@ it("encodes an opaque board crop with committed and live ink at different layer 
   const { createCanvas, loadImage } = await import("@napi-rs/canvas");
   const api = sceneAPI();
   const state = api.getAppState();
-  vi.spyOn(api,"getAppState").mockReturnValue({...state, width:100, height:80, viewBackgroundColor:"transparent"});
-  const base = createCanvas(200,160);
+  vi.spyOn(api, "getAppState").mockReturnValue({
+    ...state,
+    width: 100,
+    height: 80,
+    viewBackgroundColor: "transparent",
+  });
+  const base = createCanvas(200, 160);
   const baseContext = base.getContext("2d");
   baseContext.fillStyle = "red";
-  baseContext.fillRect(40,40,40,40);
-  const live = createCanvas(100,80);
+  baseContext.fillRect(40, 40, 40, 40);
+  const live = createCanvas(100, 80);
   const liveContext = live.getContext("2d");
   liveContext.fillStyle = "blue";
-  liveContext.fillRect(25,25,10,10);
+  liveContext.fillRect(25, 25, 10, 10);
   const canvas = (value: typeof base) => value as unknown as HTMLCanvasElement;
-  const output = createCanvas(1,1);
-  vi.spyOn(document,"querySelector").mockReturnValueOnce(canvas(base));
-  vi.spyOn(document,"querySelectorAll").mockReturnValueOnce([canvas(base),canvas(live)] as unknown as NodeListOf<HTMLCanvasElement>);
-  vi.spyOn(document,"createElement").mockReturnValueOnce(canvas(output));
+  const output = createCanvas(1, 1);
+  vi.spyOn(document, "querySelector").mockReturnValueOnce(canvas(base));
+  vi.spyOn(document, "querySelectorAll").mockReturnValueOnce([
+    canvas(base),
+    canvas(live),
+  ] as unknown as NodeListOf<HTMLCanvasElement>);
+  vi.spyOn(document, "createElement").mockReturnValueOnce(canvas(output));
   try {
-    const frame = await boardContext(api, false, api.getSceneElements(), {left:10,top:10,right:50,bottom:50});
+    const frame = await boardContext(api, false, api.getSceneElements(), {
+      left: 10,
+      top: 10,
+      right: 50,
+      bottom: 50,
+    });
     const png = await loadImage(frame.image!);
-    expect([png.width,png.height]).toEqual([80,80]);
-    const decoded = createCanvas(80,80).getContext("2d");
-    decoded.drawImage(png,0,0);
-    const rgba = (x:number,y:number) => [...decoded.getImageData(x,y,1,1).data];
-    expect(rgba(5,5)).toEqual([255,255,255,255]);
-    expect(rgba(24,24)).toEqual([255,0,0,255]);
-    expect(rgba(40,40)).toEqual([0,0,255,255]);
+    expect([png.width, png.height]).toEqual([80, 80]);
+    const decoded = createCanvas(80, 80).getContext("2d");
+    decoded.drawImage(png, 0, 0);
+    const rgba = (x: number, y: number) => [
+      ...decoded.getImageData(x, y, 1, 1).data,
+    ];
+    expect(rgba(5, 5)).toEqual([255, 255, 255, 255]);
+    expect(rgba(24, 24)).toEqual([255, 0, 0, 255]);
+    expect(rgba(40, 40)).toEqual([0, 0, 255, 255]);
   } finally {
     vi.restoreAllMocks();
   }

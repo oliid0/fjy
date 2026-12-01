@@ -64,7 +64,12 @@ export const observeInkAssistance = (
   const requests = new InkRequests();
   const provisionalResults = new Map<
     string,
-    { mode: "function" | "calculation"; source: string[]; answers: Set<string>; ink: ReturnType<typeof boardInk> }
+    {
+      mode: "function" | "calculation";
+      source: string[];
+      answers: Set<string>;
+      ink: ReturnType<typeof boardInk>;
+    }
   >();
   let previous = "";
   let disposed = false;
@@ -189,9 +194,7 @@ export const observeInkAssistance = (
         ? boardInk([element])[0]?.[0]
         : [element.x + element.points[0][0], element.y + element.points[0][1]];
       const target =
-        mode === "text"
-          ? insertionWritingAt(targets, point)
-          : undefined;
+        mode === "text" ? insertionWritingAt(targets, point) : undefined;
       targetCache.set(element.id, target);
       return target;
     };
@@ -341,18 +344,27 @@ export const observeInkAssistance = (
             );
             return;
           }
-          const [leftEdge, topEdge, rightEdge, bottomEdge] = getCommonBounds(source);
+          const [leftEdge, topEdge, rightEdge, bottomEdge] =
+            getCommonBounds(source);
           const padding = 8 / api.getAppState().zoom.value;
           const result = await recognizeInkContent(
             mode,
-            async () => (await boardContext(api, false, source, {
-              left: leftEdge - padding, top: topEdge - padding,
-              right: rightEdge + padding, bottom: bottomEdge + padding,
-            })).image || "",
+            async () =>
+              (
+                await boardContext(api, false, source, {
+                  left: leftEdge - padding,
+                  top: topEdge - padding,
+                  right: rightEdge + padding,
+                  bottom: bottomEdge + padding,
+                })
+              ).image || "",
             boardInk(source),
             request.signal,
-            undefined,
-            {width: Math.max(1, rightEdge-leftEdge), height: inkLineHeight(source)},
+            target?.insertion.kind === "fourline" ? "en-US" : undefined,
+            {
+              width: Math.max(1, rightEdge - leftEdge),
+              height: inkLineHeight(source),
+            },
           );
           await settleInkRecognition(
             mode,
@@ -396,7 +408,7 @@ export const observeInkAssistance = (
           }
           if (result.kind === "function" || result.kind === "calculation") {
             if (result.kind === "function") {
-              const graph = await classroomCommands.execute({
+              const graph = (await classroomCommands.execute({
                 name: "math.plot",
                 args: {
                   ...result.plot,
@@ -406,11 +418,13 @@ export const observeInkAssistance = (
                   sourceSignature: signature,
                   signal: request.signal,
                 },
-              }) as { ids?: string[] };
+              })) as { ids?: string[] };
               if (graph?.ids?.length) {
                 provisionalResults.set(signature, {
-                  mode: "function", source: source.map((element) => element.id),
-                  answers: new Set(graph.ids), ink: boardInk(source),
+                  mode: "function",
+                  source: source.map((element) => element.id),
+                  answers: new Set(graph.ids),
+                  ink: boardInk(source),
                 });
               }
             } else {
@@ -435,7 +449,8 @@ export const observeInkAssistance = (
                 !/[=＝]\s*$/.test(result.text || "")
               ) {
                 provisionalResults.set(signature, {
-                  mode: "calculation", source: source.map((element) => element.id),
+                  mode: "calculation",
+                  source: source.map((element) => element.id),
                   answers: new Set(
                     api
                       .getSceneElements()

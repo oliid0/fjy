@@ -12,7 +12,6 @@ import { t, useI18n } from "@fcboard/fcboard/i18n";
 import { classroomCommands } from "./commands";
 import { Classroom } from "./native";
 import { searchAddress } from "./searchService";
-import type { SearchKind } from "./searchService";
 import switchIcon from "./factory-search-icons/switch.svg";
 import hideIcon from "./factory-search-icons/hide.svg";
 import closeIcon from "./factory-search-icons/close.svg";
@@ -23,20 +22,24 @@ import photoIcon from "./factory-search-icons/photo.svg";
 import videoIcon from "./factory-search-icons/video.svg";
 import "./IntegratedSearch.scss";
 
+import type { SearchKind } from "./searchService";
+
 const native = () => Capacitor.getPlatform() === "android";
 const kinds = {
   web: ["fcboard.search_web", wordIcon],
   photo: ["fcboard.search_images", photoIcon],
   video: ["fcboard.search_videos", videoIcon],
 } as const;
+type SearchRequest = { keyword: string };
+
 const SearchWindow = ({
-  keyword,
+  request,
   hidden,
   onShow,
   onClose,
   onHide,
 }: {
-  keyword: string;
+  request: SearchRequest;
   hidden: boolean;
   onShow: () => void;
   onClose: () => void;
@@ -44,12 +47,13 @@ const SearchWindow = ({
 }) => {
   useI18n();
   const [id] = useState(() => crypto.randomUUID());
-  const [query, setQuery] = useState(keyword);
-  const [submitted, setSubmitted] = useState(keyword.trim());
+  const [query, setQuery] = useState(request.keyword);
+  const [submitted, setSubmitted] = useState(request.keyword.trim());
   const [kind, setKind] = useState<SearchKind>("web");
-  const [address, setAddress] = useState(
-    keyword.trim() ? searchAddress("web", keyword) : "",
-  );
+  const [navigation, setNavigation] = useState(() => ({
+    url: request.keyword.trim() ? searchAddress("web", request.keyword) : "",
+  }));
+  const address = navigation.url;
   const [side, setSide] = useState(() => {
     try {
       return localStorage.getItem("fcboard.search.side") === "left"
@@ -75,35 +79,52 @@ const SearchWindow = ({
     }));
   }, []);
   useEffect(() => {
-    if (!native()) return;
+    if (!native()) {
+      return;
+    }
     let active = true;
     const listener = Classroom.addListener("searchBrowserState", (event) => {
-      if (!active || event.id !== id) return;
+      if (!active || event.id !== id) {
+        return;
+      }
       setState(event);
       if (event.url) {
         const url = new URL(event.url);
         const category =
           url.hostname === "image.baidu.com"
             ? "photo"
-            : url.pathname === "/sf/vsearch" &&
+            : url.hostname === "www.baidu.com" &&
+              url.pathname === "/sf/vsearch" &&
               url.searchParams.get("pd") === "video"
             ? "video"
-            : "web";
-        setKind(category);
-        const term =
-          url.hostname.endsWith(".baidu.com") &&
-          (url.searchParams.get("wd") || url.searchParams.get("word"));
-        if (term) setSubmitted(term);
+            : ["www.baidu.com", "m.baidu.com"].includes(url.hostname) &&
+              url.pathname === "/s"
+            ? "web"
+            : undefined;
+        if (category) {
+          setKind(category);
+          const term =
+            url.searchParams.get("wd") || url.searchParams.get("word");
+          if (term) {
+            setSubmitted(term);
+          }
+        }
       }
     });
     void listener
       .then(async () => {
-        if (!active) return;
+        if (!active) {
+          return;
+        }
         await Classroom.searchBrowser({ id, action: "open" });
-        if (active) setReady(true);
+        if (active) {
+          setReady(true);
+        }
       })
       .catch((error) => {
-        if (active) report(error);
+        if (active) {
+          report(error);
+        }
       });
     return () => {
       active = false;
@@ -112,15 +133,18 @@ const SearchWindow = ({
     };
   }, [id, report]);
   useEffect(() => {
-    if (ready && address)
+    if (ready && navigation.url) {
       void Classroom.searchBrowser({
         id,
         action: "navigate",
-        url: address,
+        url: navigation.url,
       }).catch(report);
-  }, [ready, id, address, report]);
+    }
+  }, [ready, id, navigation, report]);
   useLayoutEffect(() => {
-    if (!ready) return;
+    if (!ready) {
+      return;
+    }
     const place = () => {
       const rect = slot.current?.getBoundingClientRect();
       if (!rect || hidden || !address || !rect.width || !rect.height) {
@@ -138,26 +162,35 @@ const SearchWindow = ({
       }).catch(report);
     };
     place();
-    const observer = new ResizeObserver(place);
-    if (slot.current) observer.observe(slot.current);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(place);
+    if (slot.current) {
+      observer?.observe(slot.current);
+    }
+    window.visualViewport?.addEventListener("resize", place);
     window.addEventListener("resize", place);
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
+      window.visualViewport?.removeEventListener("resize", place);
       window.removeEventListener("resize", place);
     };
   }, [ready, hidden, side, id, address, state.error, state.loading, report]);
-  const navigate = (category: SearchKind, value: string) => {
+  const navigate = useCallback((category: SearchKind, value: string) => {
     const term = value.trim();
     setKind(category);
     setSubmitted(term);
-    const url = term ? searchAddress(category, term) : "";
-    if (ready && url && url === address) {
-      void Classroom.searchBrowser({ id, action: "navigate", url }).catch(
-        report,
-      );
+    setNavigation({ url: term ? searchAddress(category, term) : "" });
+  }, []);
+  const previousRequest = useRef(request);
+  useEffect(() => {
+    if (request !== previousRequest.current) {
+      previousRequest.current = request;
+      setQuery(request.keyword);
+      navigate("web", request.keyword);
     }
-    setAddress(url);
-  };
+  }, [navigate, request]);
   const swap = () => {
     const next = side === "right" ? "left" : "right";
     try {
@@ -175,7 +208,9 @@ const SearchWindow = ({
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape") onClose();
+        if (event.key === "Escape") {
+          onClose();
+        }
       }}
     >
       {hidden && (
@@ -271,19 +306,19 @@ const SearchWindow = ({
             {t("fcboard.search_open_page")}
           </a>
         )}
-        <nav>
-          {(Object.keys(kinds) as SearchKind[])
-            .filter((category) => category !== kind)
-            .map((category) => (
-              <button
-                key={category}
-                disabled={!submitted}
-                onClick={() => navigate(category, submitted)}
-              >
-                <img src={kinds[category][1]} alt="" />
-                {t(kinds[category][0])}
-              </button>
-            ))}
+        <nav aria-label={t("fcboard.search")}>
+          {(Object.keys(kinds) as SearchKind[]).map((category) => (
+            <button
+              key={category}
+              type="button"
+              aria-pressed={category === kind}
+              disabled={!submitted || category === kind}
+              onClick={() => navigate(category, submitted)}
+            >
+              <img src={kinds[category][1]} alt="" />
+              {t(kinds[category][0])}
+            </button>
+          ))}
         </nav>
       </div>
     </section>,
@@ -294,11 +329,9 @@ const SearchWindow = ({
 /** One in-app search surface shared by selected handwriting and typed queries. */
 export const IntegratedSearch = () => {
   const [session, setSession] = useState<{
-    id: number;
-    keyword: string;
+    request: SearchRequest;
     visible: boolean;
   }>();
-  const next = useRef(0);
   useEffect(() => {
     const stops = [
       classroomCommands.register(
@@ -311,19 +344,14 @@ export const IntegratedSearch = () => {
           ) {
             throw Error(t("fcboard.invalid_style_parameters"));
           }
-          if (args.keyword === undefined) {
-            setSession((old) =>
-              old
-                ? { ...old, visible: true }
-                : { id: ++next.current, keyword: "", visible: true },
-            );
-          } else {
-            setSession({
-              id: ++next.current,
-              keyword: args.keyword as string,
-              visible: true,
-            });
-          }
+          const keyword = args.keyword;
+          setSession((previous) => ({
+            request:
+              typeof keyword === "string"
+                ? { keyword }
+                : previous?.request ?? { keyword: "" },
+            visible: true,
+          }));
           return { open: true };
         },
       ),
@@ -335,9 +363,8 @@ export const IntegratedSearch = () => {
   }, []);
   return session ? (
     <SearchWindow
-      key={session.id}
       onShow={() => setSession((old) => old && { ...old, visible: true })}
-      keyword={session.keyword}
+      request={session.request}
       hidden={!session.visible}
       onClose={() => setSession(undefined)}
       onHide={() => setSession((old) => old && { ...old, visible: false })}

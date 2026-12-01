@@ -440,7 +440,7 @@ export const describeBoardTools = (
           (binding
             ? {
                 type: "object",
-                properties: {...binding.properties, occurrence},
+                properties: { ...binding.properties, occurrence },
                 required: binding.required,
                 additionalProperties: false,
               }
@@ -459,7 +459,13 @@ export const describeBoardTools = (
   };
 };
 
-const occurrence = {type:"integer", minimum:1, maximum:100, description:"For an explicitly requested repetition only, number each occurrence of the identical action starting at 1. Retries keep their original number."};
+const occurrence = {
+  type: "integer",
+  minimum: 1,
+  maximum: 100,
+  description:
+    "For an explicitly requested repetition only, number each occurrence of the identical action starting at 1. Retries keep their original number.",
+};
 export const realtimeTools = (
   allowed: (name: string) => boolean = (name) =>
     !["agent.say", "agent.wait", "agent.checkpoint"].includes(name),
@@ -475,7 +481,7 @@ export const realtimeTools = (
       description: tool.description,
       parameters: {
         type: "object",
-        properties: {...tool.properties, occurrence},
+        properties: { ...tool.properties, occurrence },
         required: tool.required,
         additionalProperties: false,
       },
@@ -509,8 +515,10 @@ export const realtimeCommand = (item: Record<string, unknown>): Command => {
   const name = item.name || fn?.name;
   const raw = item.arguments ?? fn?.arguments;
   const args = typeof raw === "string" ? JSON.parse(raw) : raw;
-  if (args != null && (typeof args !== "object" || Array.isArray(args))) throw new Error("Invalid tool parameters");
-  const parameters = {...args};
+  if (args != null && (typeof args !== "object" || Array.isArray(args))) {
+    throw new Error("Invalid tool parameters");
+  }
+  const parameters = { ...args };
   delete parameters.occurrence;
   const binding = bindings.find((tool) => tool.name === name);
   const command =

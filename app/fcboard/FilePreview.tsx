@@ -477,9 +477,16 @@ export const FilePreview = ({
   const [pageUrl, setPageUrl] = useState("");
   const inkRef = useRef<DocumentInk>({});
   const documentId = useRef(crypto.randomUUID());
-  const provisionalMath = useRef(new Map<string, {
-    mode: string; source: string[]; answers: string[];
-  }>());
+  const provisionalMath = useRef(
+    new Map<
+      string,
+      {
+        mode: string;
+        source: string[];
+        answers: string[];
+      }
+    >(),
+  );
   const recognized = useRef(new Set<string>());
   const failedRecognition = useRef(new Set<string>());
   const assistRequests = useRef(new InkRequests());
@@ -1183,14 +1190,33 @@ export const FilePreview = ({
     if (!active) {
       return;
     }
-    const documentObjectIds = (args: Record<string, unknown>, current: InkStroke[]) => {
-      const ids = commandObjectIds(args.ids === undefined ? selectedInkRef.current : args.ids, current);
-      const groupKey = (stroke: InkStroke) => stroke.widget?.id || stroke.insertion?.id || stroke.plot?.id || (stroke.generated && stroke.lesson);
-      const groups = new Set(current.filter(stroke => ids.has(stroke.id)).map(groupKey).filter(Boolean));
+    const documentObjectIds = (
+      args: Record<string, unknown>,
+      current: InkStroke[],
+    ) => {
+      const ids = commandObjectIds(
+        args.ids === undefined ? selectedInkRef.current : args.ids,
+        current,
+      );
+      const groupKey = (stroke: InkStroke) =>
+        stroke.widget?.id ||
+        stroke.insertion?.id ||
+        stroke.plot?.id ||
+        (stroke.generated && stroke.lesson);
+      const groups = new Set(
+        current
+          .filter((stroke) => ids.has(stroke.id))
+          .map(groupKey)
+          .filter(Boolean),
+      );
       for (const stroke of current) {
-        if (groups.has(groupKey(stroke))) ids.add(stroke.id);
+        if (groups.has(groupKey(stroke))) {
+          ids.add(stroke.id);
+        }
       }
-      if (current.some(stroke => ids.has(stroke.id) && stroke.locked)) throw new Error(t("fcboard.selection_unlock_first"));
+      if (current.some((stroke) => ids.has(stroke.id) && stroke.locked)) {
+        throw new Error(t("fcboard.selection_unlock_first"));
+      }
       return ids;
     };
     const transformSelection = (
@@ -1209,10 +1235,27 @@ export const FilePreview = ({
         bottom: Math.max(...bounds.map((box) => box.bottom)),
       };
       const anchor = resize ? resizeAnchor(args, selection) : undefined;
-      const {viewport, scale} = visibleDocumentArea(stage.current, size, zoomRef.current, scroll);
-      const desired = resize ? {dx:0,dy:0} : alignmentOffset(args, selection, viewport);
-      const offset = resize ? desired : freeGroupOffset(bounds, desired.dx, desired.dy, viewport,
-        all.filter(stroke => !ids.has(stroke.id)).map(documentStrokeBounds), 8/scale);
+      const { viewport, scale } = visibleDocumentArea(
+        stage.current,
+        size,
+        zoomRef.current,
+        scroll,
+      );
+      const desired = resize
+        ? { dx: 0, dy: 0 }
+        : alignmentOffset(args, selection, viewport);
+      const offset = resize
+        ? desired
+        : freeGroupOffset(
+            bounds,
+            desired.dx,
+            desired.dy,
+            viewport,
+            all
+              .filter((stroke) => !ids.has(stroke.id))
+              .map(documentStrokeBounds),
+            8 / scale,
+          );
       if (
         resize &&
         all.some(
@@ -2140,28 +2183,51 @@ export const FilePreview = ({
                 : {}),
             };
         const targetPage = pageRef.current;
-        const penOutput = args.penResult === true && !existing && supportsHandwriting(args.text) &&
-          (presentation === "handwritten" || (presentation === "match" && source?.fcInk));
-        const written = penOutput ? prepareLessonText(layout.text, {
-          source: selected.filter(stroke => stroke.fcInk).map(documentInkElement),
-          viewport, scale, fontSize: layout.fontSize, color: next.color,
-          width: source?.width || next.width, opacity: next.opacity ?? 100,
-          obstacles: strokes.filter(stroke => !replaceIds.has(stroke.id)).map(documentStrokeBounds),
-        }, layout, next.color, {fcLanguage: next.language})
-          .map(element => shapeInk(element, next.id)) : [next];
+        const penOutput =
+          args.penResult === true &&
+          !existing &&
+          supportsHandwriting(args.text) &&
+          (presentation === "handwritten" ||
+            (presentation === "match" && source?.fcInk));
+        const written = penOutput
+          ? prepareLessonText(
+              layout.text,
+              {
+                source: selected
+                  .filter((stroke) => stroke.fcInk)
+                  .map(documentInkElement),
+                viewport,
+                scale,
+                fontSize: layout.fontSize,
+                color: next.color,
+                width: source?.width || next.width,
+                opacity: next.opacity ?? 100,
+                obstacles: strokes
+                  .filter((stroke) => !replaceIds.has(stroke.id))
+                  .map(documentStrokeBounds),
+              },
+              layout,
+              next.color,
+              { fcLanguage: next.language },
+            ).flatMap((element) =>
+              element.type === "freedraw" || element.type === "text"
+                ? [shapeInk(element, next.id)]
+                : [],
+            )
+          : [next];
         if (!penOutput) {
-        await Fonts.loadElementsFonts(
-          convertToFcboardElements([
-            {
-              type: "text",
-              x: 0,
-              y: 0,
-              text: args.text,
-              fontFamily: next.fontFamily,
-              fontSize: next.fontSize,
-            },
-          ]),
-        );
+          await Fonts.loadElementsFonts(
+            convertToFcboardElements([
+              {
+                type: "text",
+                x: 0,
+                y: 0,
+                text: args.text,
+                fontFamily: next.fontFamily,
+                fontSize: next.fontSize,
+              },
+            ]),
+          );
         }
         if (
           (args.signal instanceof AbortSignal && args.signal.aborted) ||
@@ -2209,7 +2275,7 @@ export const FilePreview = ({
             ...written,
           ],
         });
-        return { ids: written.map(item => item.id) };
+        return { ids: written.map((item) => item.id) };
       }),
       classroomCommands.register("document.resize", "@internal", (args) =>
         transformSelection(args, true),
@@ -2230,20 +2296,29 @@ export const FilePreview = ({
         }
         const current = inkRef.current[pageRef.current] || [];
         const ids = documentObjectIds(args, current);
-        const {viewport,scale} = visibleDocumentArea(stage.current,size,zoomRef.current,scroll);
-        const {dx,dy} = freeGroupOffset(current.filter(stroke=>ids.has(stroke.id)).map(documentStrokeBounds),
-          args.dx,args.dy,viewport,current.filter(stroke=>!ids.has(stroke.id)).map(documentStrokeBounds),8/scale);
+        const { viewport, scale } = visibleDocumentArea(
+          stage.current,
+          size,
+          zoomRef.current,
+          scroll,
+        );
+        const { dx, dy } = freeGroupOffset(
+          current
+            .filter((stroke) => ids.has(stroke.id))
+            .map(documentStrokeBounds),
+          args.dx,
+          args.dy,
+          viewport,
+          current
+            .filter((stroke) => !ids.has(stroke.id))
+            .map(documentStrokeBounds),
+          8 / scale,
+        );
         commitInk({
           ...inkRef.current,
           [pageRef.current]: (inkRef.current[pageRef.current] || []).map(
             (stroke) =>
-              ids.has(stroke.id)
-                ? moveDocumentStroke(
-                    stroke,
-                    dx,
-                    dy,
-                  )
-                : stroke,
+              ids.has(stroke.id) ? moveDocumentStroke(stroke, dx, dy) : stroke,
           ),
         });
         return { ids: [...ids], dx, dy };
@@ -2388,7 +2463,8 @@ export const FilePreview = ({
                 `<html><body>${word.innerHTML}</body></html>`,
               )
             : undefined;
-          const height = markup?.height ?? (size.height / Math.max(1, size.width)) * 1000;
+          const height =
+            markup?.height ?? (size.height / Math.max(1, size.width)) * 1000;
           const image = await inkSnapshot(
             snapshotInk,
             height,
@@ -2401,7 +2477,12 @@ export const FilePreview = ({
             name: file.name,
             page: pageRef.current + 1,
             image,
-            imageViewport: {left: 0, top: 0, right: Math.max(1000, height / 16), bottom: Math.max(1000 / 16, height)},
+            imageViewport: {
+              left: 0,
+              top: 0,
+              right: Math.max(1000, height / 16),
+              bottom: Math.max(1000 / 16, height),
+            },
             ink: snapshotInk,
           };
         },
@@ -2561,8 +2642,20 @@ export const FilePreview = ({
             throw new DOMException("Question target changed", "AbortError");
           }
           if (args.avoidOverlap) {
-            const {viewport,scale}=visibleDocumentArea(stage.current,size,zoomRef.current,scroll);
-            elements=placeInkWriting(elements,viewport,(inkRef.current[page]||[]).filter(stroke=>!replaced.has(stroke.id)).map(documentStrokeBounds),scale);
+            const { viewport, scale } = visibleDocumentArea(
+              stage.current,
+              size,
+              zoomRef.current,
+              scroll,
+            );
+            elements = placeInkWriting(
+              elements,
+              viewport,
+              (inkRef.current[page] || [])
+                .filter((stroke) => !replaced.has(stroke.id))
+                .map(documentStrokeBounds),
+              scale,
+            );
           }
           const strokes = elements.map((element) => {
             if (
@@ -3053,9 +3146,10 @@ export const FilePreview = ({
   }, [penConfiguration]);
   useEffect(() => {
     const requests = assistRequests.current;
+    const results = provisionalMath.current;
     return () => {
       requests.cancelAll();
-      provisionalMath.current.clear();
+      results.clear();
     };
   }, [file, page]);
   const drawing = !!draft;
@@ -3092,23 +3186,45 @@ export const FilePreview = ({
     const last = pending
       .filter((stroke) => requests.available(stroke.id))
       .at(-1);
-    if (last && (last.fcInk?.assist === "function" || last.fcInk?.assist === "calculation")) {
+    if (
+      last &&
+      (last.fcInk?.assist === "function" ||
+        last.fcInk?.assist === "calculation")
+    ) {
       const remove = new Set<string>();
       for (const [signature, result] of provisionalMath.current) {
-        const original = currentInk.filter(stroke => result.source.includes(stroke.id));
-        if (documentSourceSignature(original) !== signature || !currentInk.some(stroke => result.answers.includes(stroke.id))) {
+        const original = currentInk.filter((stroke) =>
+          result.source.includes(stroke.id),
+        );
+        if (
+          documentSourceSignature(original) !== signature ||
+          !currentInk.some((stroke) => result.answers.includes(stroke.id))
+        ) {
           provisionalMath.current.delete(signature);
           continue;
         }
-        if (result.mode === last.fcInk.assist && !result.source.includes(last.id) &&
-            extendsInkRequest({ink: original.map(stroke => stroke.points), mode: result.mode, started: true}, [last.points])) {
-          result.source.forEach(id => recognized.current.delete(id));
-          result.answers.forEach(id => remove.add(id));
+        if (
+          result.mode === last.fcInk.assist &&
+          !result.source.includes(last.id) &&
+          extendsInkRequest(
+            {
+              ink: original.map((stroke) => stroke.points),
+              mode: result.mode,
+              started: true,
+            },
+            [last.points],
+          )
+        ) {
+          result.source.forEach((id) => recognized.current.delete(id));
+          result.answers.forEach((id) => remove.add(id));
           provisionalMath.current.delete(signature);
         }
       }
       if (remove.size) {
-        commitInk({...inkRef.current, [page]: currentInk.filter(stroke => !remove.has(stroke.id))});
+        commitInk({
+          ...inkRef.current,
+          [page]: currentInk.filter((stroke) => !remove.has(stroke.id)),
+        });
         return;
       }
     }
@@ -3237,13 +3353,23 @@ export const FilePreview = ({
           }
           const result = await recognizeInkContent(
             assistMode,
-            () => captureDocumentRegion({
-                left: left - 8, top: top - 8, right: right + 8, bottom: bottom + 8,
-            }, request.signal),
+            () =>
+              captureDocumentRegion(
+                {
+                  left: left - 8,
+                  top: top - 8,
+                  right: right + 8,
+                  bottom: bottom + 8,
+                },
+                request.signal,
+              ),
             source.map((stroke) => stroke.points),
             request.signal,
-            undefined,
-            {width: Math.max(1,right-left), height: inkLineHeight(source.map(documentInkElement))},
+            target?.insertion.kind === "fourline" ? "en-US" : undefined,
+            {
+              width: Math.max(1, right - left),
+              height: inkLineHeight(source.map(documentInkElement)),
+            },
           );
           await settleInkRecognition(
             assistMode,
@@ -3326,7 +3452,10 @@ export const FilePreview = ({
               args: {
                 text,
                 penResult: result.kind === "calculation",
-                presentation: result.kind === "text" ? "text" : currentSettings().answerStyle,
+                presentation:
+                  result.kind === "text"
+                    ? "text"
+                    : currentSettings().answerStyle,
                 placement:
                   result.kind === "text"
                     ? "replace"
@@ -3341,7 +3470,11 @@ export const FilePreview = ({
               },
             });
             if (result.kind === "calculation" && current()) {
-              provisionalMath.current.set(signature, {mode: result.kind, source: sourceIds, answers: (receipt as {ids:string[]}).ids});
+              provisionalMath.current.set(signature, {
+                mode: result.kind,
+                source: sourceIds,
+                answers: (receipt as { ids: string[] }).ids,
+              });
             }
           } else if (result.kind === "function") {
             const preview =
@@ -3362,7 +3495,11 @@ export const FilePreview = ({
               sourceIds,
               preview,
             );
-            provisionalMath.current.set(signature, {mode: result.kind, source: sourceIds, answers});
+            provisionalMath.current.set(signature, {
+              mode: result.kind,
+              source: sourceIds,
+              answers,
+            });
           } else {
             const shape = recognizedShapeSkeleton(
               result,

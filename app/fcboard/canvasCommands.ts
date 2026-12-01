@@ -165,13 +165,24 @@ export const registerCanvasCommands = (
     }
     return ids;
   };
-  const moveOffset = (elements: readonly FcboardElement[], ids: Set<string>, dx: number, dy: number) => {
+  const moveOffset = (
+    elements: readonly FcboardElement[],
+    ids: Set<string>,
+    dx: number,
+    dy: number,
+  ) => {
     const box = (element: FcboardElement) => {
       const [left, top, right, bottom] = getCommonBounds([element]);
-      return {left, top, right, bottom};
+      return { left, top, right, bottom };
     };
-    return freeGroupOffset(elements.filter(item => ids.has(item.id)).map(box), dx, dy,
-      contentViewport(api), elements.filter(item => !ids.has(item.id)).map(box), 8 / api.getAppState().zoom.value);
+    return freeGroupOffset(
+      elements.filter((item) => ids.has(item.id)).map(box),
+      dx,
+      dy,
+      contentViewport(api),
+      elements.filter((item) => !ids.has(item.id)).map(box),
+      8 / api.getAppState().zoom.value,
+    );
   };
   const inspectScene = () => {
     const document = classroomCommands.read("document") as
@@ -375,34 +386,46 @@ export const registerCanvasCommands = (
       elements: elements.slice(offset, offset + limit),
     };
   };
-  let recentWriting: Promise<{ids:string[]}> | undefined;
+  let recentWriting: Promise<{ ids: string[] }> | undefined;
   let recentTitle: typeof recentWriting;
   let recentSurface = classroomCommands.revision;
-  const trackWriting = (writeText: (args: Record<string, unknown>) => Promise<{ids:string[]}>) =>
+  const trackWriting =
+    (
+      writeText: (args: Record<string, unknown>) => Promise<{ ids: string[] }>,
+    ) =>
     async (args: Record<string, unknown>) => {
-        const scope = classroomCommands.revision;
-        const previous = recentSurface === scope ? recentWriting : undefined;
-        const previousTitle = recentSurface === scope ? recentTitle : undefined;
-        const title = args.role === "title" || (args.replaceRecent === true && previous && previous === previousTitle);
-        const write = async () => {
-          if (args.replaceRecent === true && !args.id) {
-            const prior = await (title ? previousTitle : previous);
-            if (!prior?.ids.length || scope !== classroomCommands.revision) throw new Error(t("fcboard.text_to_edit_not_found"));
-            return writeText({...args, id:prior.ids[0]});
+      const scope = classroomCommands.revision;
+      const previous = recentSurface === scope ? recentWriting : undefined;
+      const previousTitle = recentSurface === scope ? recentTitle : undefined;
+      const title =
+        args.role === "title" ||
+        (args.replaceRecent === true && previous && previous === previousTitle);
+      const write = async () => {
+        if (args.replaceRecent === true && !args.id) {
+          const prior = await (title ? previousTitle : previous);
+          if (!prior?.ids.length || scope !== classroomCommands.revision) {
+            throw new Error(t("fcboard.text_to_edit_not_found"));
           }
-          return writeText(args);
-        };
-        const result = write();
-        recentSurface = scope;
-        recentWriting = result;
-        recentTitle = title ? result : previousTitle;
-        try { return await result; }
-        catch (failure) {
-          if (recentWriting === result) recentWriting = previous;
-          if (recentTitle === result) recentTitle = previousTitle;
-          throw failure;
+          return writeText({ ...args, id: prior.ids[0] });
         }
+        return writeText(args);
       };
+      const result = write();
+      recentSurface = scope;
+      recentWriting = result;
+      recentTitle = title ? result : previousTitle;
+      try {
+        return await result;
+      } catch (failure) {
+        if (recentWriting === result) {
+          recentWriting = previous;
+        }
+        if (recentTitle === result) {
+          recentTitle = previousTitle;
+        }
+        throw failure;
+      }
+    };
   const registrations = [
     registerPenAgent(api),
     classroomCommands.register("canvas.snapshot", "@internal", async (args) => {
@@ -991,9 +1014,18 @@ export const registerCanvasCommands = (
           throw new DOMException("Question target changed", "AbortError");
         }
         if (args.avoidOverlap) {
-          elements = placeInkWriting(elements,contentViewport(api),api.getSceneElements().filter(el=>!replaced.has(el.id)).map(el=>{
-            const [left,top,right,bottom] = getCommonBounds([el]); return {left,top,right,bottom};
-          }),api.getAppState().zoom.value);
+          elements = placeInkWriting(
+            elements,
+            contentViewport(api),
+            api
+              .getSceneElements()
+              .filter((el) => !replaced.has(el.id))
+              .map((el) => {
+                const [left, top, right, bottom] = getCommonBounds([el]);
+                return { left, top, right, bottom };
+              }),
+            api.getAppState().zoom.value,
+          );
         }
         api.updateScene({
           elements: [
@@ -1038,7 +1070,10 @@ export const registerCanvasCommands = (
           throw new Error(t("fcboard.invalid_style_parameters"));
         }
         if (classroomCommands.has("document.draw")) {
-          return await classroomCommands.execute({ name: "document.text", args }) as {ids:string[]};
+          return (await classroomCommands.execute({
+            name: "document.text",
+            args,
+          })) as { ids: string[] };
         }
         if (
           args.fontSize !== undefined &&
@@ -1099,7 +1134,7 @@ export const registerCanvasCommands = (
             throw new Error(t("fcboard.selection_unlock_first"));
           }
           if (position) {
-            return await classroomCommands.execute({
+            return (await classroomCommands.execute({
               name: "canvas.ink",
               args: {
                 avoidOverlap: args.avoidOverlap,
@@ -1128,7 +1163,7 @@ export const registerCanvasCommands = (
                 replaceIds: group.map((element) => element.id),
                 signal: args.signal,
               },
-            }) as {ids:string[]};
+            })) as { ids: string[] };
           }
           const ids = insertText(
             api,
@@ -1185,7 +1220,7 @@ export const registerCanvasCommands = (
           throw new Error(t("fcboard.text_to_edit_not_found"));
         }
         if (position) {
-          return await classroomCommands.execute({
+          return (await classroomCommands.execute({
             name: "canvas.ink",
             args: {
               avoidOverlap: args.avoidOverlap,
@@ -1199,7 +1234,7 @@ export const registerCanvasCommands = (
               ],
               signal: args.signal,
             },
-          }) as {ids:string[]};
+          })) as { ids: string[] };
         }
         const source =
           args.sourceIds !== undefined
@@ -1603,16 +1638,10 @@ export const registerCanvasCommands = (
             ? selectedBoardElements(api).map((el) => el.id)
             : args.ids,
         );
-        const {dx,dy} = moveOffset(elements,ids,args.dx,args.dy);
+        const { dx, dy } = moveOffset(elements, ids, args.dx, args.dy);
         const next = elements.map((element) =>
           ids.has(element.id)
-            ? transformBoardElement(
-                element,
-                { x: 0, y: 0 },
-                1,
-                dx,
-                dy,
-              )
+            ? transformBoardElement(element, { x: 0, y: 0 }, 1, dx, dy)
             : element,
         );
         api.updateScene({
@@ -1622,8 +1651,14 @@ export const registerCanvasCommands = (
         return { ids: [...ids], dx, dy };
       },
     ),
-    classroomCommands.context("canvas.recentTitle", () => !!recentTitle && recentSurface === classroomCommands.revision),
-    classroomCommands.context("canvas.recentWriting", () => !!recentWriting && recentSurface === classroomCommands.revision),
+    classroomCommands.context(
+      "canvas.recentTitle",
+      () => !!recentTitle && recentSurface === classroomCommands.revision,
+    ),
+    classroomCommands.context(
+      "canvas.recentWriting",
+      () => !!recentWriting && recentSurface === classroomCommands.revision,
+    ),
     classroomCommands.context("canvas", inspect),
     classroomCommands.context("canvas.ids", () =>
       inspectScene().elements.map((element) => element.id),

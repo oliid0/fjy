@@ -28,7 +28,9 @@ for (const viewport of [
           recognitions++;
           await route.fulfill({
             json: {
-              choices: [{finish_reason: "stop", message: {content: "Hello"}}],
+              choices: [
+                { finish_reason: "stop", message: { content: "Hello" } },
+              ],
             },
           });
         },
@@ -95,13 +97,31 @@ for (const viewport of [
       await page.mouse.move(point.x + 20, point.y + 12, { steps: 6 });
       await page.mouse.move(point.x + 38, point.y + 5, { steps: 6 });
       await page.mouse.up();
-      await expect.poll(() => page.evaluate((kind) =>
-        JSON.parse(localStorage.getItem("fcboard") || "[]").some((item: {
-          type: string; isDeleted?: boolean; customData?: {fcInsertion?: {kind: string; inkCell?: number}};
-        }) => !item.isDeleted && item.type === "freedraw" &&
-          item.customData?.fcInsertion?.kind === kind && item.customData.fcInsertion.inkCell === 0), kind)).toBe(true);
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (kind) =>
+              JSON.parse(localStorage.getItem("fcboard") || "[]").some(
+                (item: {
+                  type: string;
+                  isDeleted?: boolean;
+                  customData?: {
+                    fcInsertion?: { kind: string; inkCell?: number };
+                  };
+                }) =>
+                  !item.isDeleted &&
+                  item.type === "freedraw" &&
+                  item.customData?.fcInsertion?.kind === kind &&
+                  item.customData.fcInsertion.inkCell === 0,
+              ),
+            kind,
+          ),
+        )
+        .toBe(true);
       expect(recognitions).toBe(0);
-      await expect(page.getByRole("toolbar", {name: "手写识别", exact: true})).toBeHidden();
+      await expect(
+        page.getByRole("toolbar", { name: "手写识别", exact: true }),
+      ).toBeHidden();
       await page.screenshot({
         path: info.outputPath(`${kind}-handwriting.png`),
       });

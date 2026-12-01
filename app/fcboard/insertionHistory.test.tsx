@@ -211,7 +211,7 @@ it.each(["web", "native"] as const)(
   },
 );
 
-it("undoes a handwriting conversion in the real editor without losing the surface or restarting recognition", async () => {
+it("undoes a text-pen conversion in the real editor without losing the surface or restarting recognition", async () => {
   let api!: FcboardImperativeAPI;
   const view = await render(
     <Fcboard
@@ -243,6 +243,7 @@ it("undoes a handwriting conversion in the real editor without losing the surfac
       y: body.y + 12,
       points: [pointFrom(0, 0), pointFrom(40, 30)],
       simulatePressure: true,
+      customData: { fcInk: { version: 2, pen: "hard", assist: "text" } },
     });
     await act(async () => {
       api.updateScene({
@@ -296,6 +297,12 @@ it("undoes a language translation and its metadata together while preserving the
   const recognize = vi
     .spyOn(ocr, "recognizeHandwriting")
     .mockResolvedValue(languageStudy.term);
+  const capture = vi.spyOn(ai, "boardContext").mockResolvedValue({
+    elements: [],
+    text: "",
+    image:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==",
+  });
   const chat = vi
     .spyOn(ai, "chat")
     .mockResolvedValue(languageStudy.translation);
@@ -354,6 +361,7 @@ it("undoes a language translation and its metadata together while preserving the
     release();
     recognize.mockRestore();
     chat.mockRestore();
+    capture.mockRestore();
     view.unmount();
   }
 });

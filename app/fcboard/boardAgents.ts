@@ -568,14 +568,17 @@ export const registerBoardAgents = (
             }
             task.finishedAt = Date.now();
             changed();
-            if ((task.state === "completed" && receipts.length) || task.state === "failed") {
+            if (
+              (task.state === "completed" && receipts.length) ||
+              task.state === "failed"
+            ) {
               onOutcome?.(
                 {
                   id: task.id,
                   goal: task.prompt,
                   receipts,
                   narration: task.speech?.text,
-                  ...(task.state === "failed" && {error: task.error}),
+                  ...(task.state === "failed" && { error: task.error }),
                 },
                 parent,
               );

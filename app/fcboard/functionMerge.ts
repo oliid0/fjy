@@ -249,8 +249,15 @@ export const mergeFunctions = async (
       const result = await recognizeInkContent(
         "function",
         async () => {
-          const region = {left: bounds.left - 8, top: bounds.top - 8, right: bounds.right + 8, bottom: bounds.bottom + 8};
-          if (source.doc) return captureDocumentRegion(region, signal);
+          const region = {
+            left: bounds.left - 8,
+            top: bounds.top - 8,
+            right: bounds.right + 8,
+            bottom: bounds.bottom + 8,
+          };
+          if (source.doc) {
+            return captureDocumentRegion(region, signal);
+          }
           return (
             (
               await boardContext(

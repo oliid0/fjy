@@ -23,7 +23,7 @@ export const digitalInkEngine = registerPlugin<{
     strokes: InkInput;
     language: string;
     id?: string;
-    writingArea?: {width: number; height: number};
+    writingArea?: { width: number; height: number };
   }): Promise<{ candidates: string[]; engine: string }>;
   cancel(options: { id: string }): Promise<void>;
   listPacks(): Promise<HandwritingPacks>;
@@ -36,7 +36,11 @@ export const digitalInkEngine = registerPlugin<{
 }>("FcboardDigitalInk");
 
 export const recognizeNativeInk = (
-  options: { strokes: InkInput; language: string; writingArea?: {width: number; height: number} },
+  options: {
+    strokes: InkInput;
+    language: string;
+    writingArea?: { width: number; height: number };
+  },
   signal: AbortSignal,
 ) => {
   signal.throwIfAborted();
@@ -181,7 +185,7 @@ export const recognizeDigitalInk = async (
   signal: AbortSignal,
   kind: "text" | "math",
   languageHint?: string,
-  writingArea?: {width: number; height: number},
+  writingArea?: { width: number; height: number },
 ) => {
   signal.throwIfAborted();
   const language = languageHint || currentTextInkLanguage();
@@ -191,7 +195,7 @@ export const recognizeDigitalInk = async (
       {
         strokes,
         language: kind === "math" ? "en-US" : language,
-        ...(writingArea && {writingArea}),
+        ...(writingArea && { writingArea }),
       },
       signal,
     );

@@ -457,7 +457,7 @@ test("selected handwriting sends its PNG only after asking AI", async ({
             message.role === "user" &&
             Array.isArray(message.content) &&
             message.content.some(
-              (part: { type: string; image_url?: {url:string} }) =>
+              (part: { type: string; image_url?: { url: string } }) =>
                 part.type === "image_url" &&
                 part.image_url?.url.startsWith("data:image/png;base64,"),
             ),
@@ -466,7 +466,7 @@ test("selected handwriting sends its PNG only after asking AI", async ({
       requests++;
       await route.fulfill({
         json: {
-          choices: [{finish_reason: "stop", message: {content: "64"}}],
+          choices: [{ finish_reason: "stop", message: { content: "64" } }],
         },
       });
     },

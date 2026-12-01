@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor } from "@capacitor/core";
+
 import { render } from "./test/render";
 import { IntegratedSearch } from "./IntegratedSearch";
 import { classroomCommands } from "./commands";
@@ -67,6 +68,17 @@ it("reuses the Android WebView session for navigation and releases it on close",
     ),
   );
   const id = bridge.mock.calls[0][0].id;
+  await act(async () =>
+    classroomCommands.execute({
+      name: "search.open",
+      args: { keyword: "second" },
+    }),
+  );
+  expect(bridge).toHaveBeenCalledWith({
+    id,
+    action: "navigate",
+    url: "https://www.baidu.com/s?wd=second",
+  });
   expect(bridge).toHaveBeenCalledWith(
     expect.objectContaining({
       id,

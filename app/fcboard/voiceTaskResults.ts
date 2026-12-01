@@ -12,20 +12,35 @@ export const respondToVoiceTaskResults = async (
   conversation: Message[],
   signal: AbortSignal,
 ) => {
-  const receiptReply = () => outcomes.flatMap(({goal, receipts, error, narration}) => {
-    if (error) return [error];
-    if (narration || !receipts.length) return [];
-    const {name, result} = receipts[receipts.length - 1];
-    const value = result as {answer?: unknown; state?: string} | null;
-    if (value?.state === "running") return [];
-    if (name === "math.calculate" && (typeof value?.answer === "string" || typeof value?.answer === "number")) {
-      return [String(value.answer)];
-    }
-    return [goal + " — " + t("fcboard.assistant_completed")];
-  }).join("\n");
+  const receiptReply = () =>
+    outcomes
+      .flatMap(({ goal, receipts, error, narration }) => {
+        if (error) {
+          return [error];
+        }
+        if (narration || !receipts.length) {
+          return [];
+        }
+        const { name, result } = receipts[receipts.length - 1];
+        const value = result as { answer?: unknown; state?: string } | null;
+        if (value?.state === "running") {
+          return [];
+        }
+        if (
+          name === "math.calculate" &&
+          (typeof value?.answer === "string" ||
+            typeof value?.answer === "number")
+        ) {
+          return [String(value.answer)];
+        }
+        return [`${goal} — ${t("fcboard.assistant_completed")}`];
+      })
+      .join("\n");
   signal.throwIfAborted();
   const settings = currentSettings();
-  if (!settings.apiKey) return receiptReply();
+  if (!settings.apiKey) {
+    return receiptReply();
+  }
   try {
     const reply = parseJSON(
       await chat(

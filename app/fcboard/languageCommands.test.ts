@@ -91,9 +91,13 @@ it("captures only the circled document word with the actual ink snapshot and nor
   }));
   const snapshot = vi.fn(() => ({
     image: "data:image/png;base64,source",
-    imageViewport: {left:0, top:0, right:1000, bottom:800},
+    imageViewport: { left: 0, top: 0, right: 1000, bottom: 800 },
   }));
-  const stopSnapshot = classroomCommands.register("document.snapshot", "@internal", snapshot);
+  const stopSnapshot = classroomCommands.register(
+    "document.snapshot",
+    "@internal",
+    snapshot,
+  );
   const crop = vi
     .spyOn(ai, "cropImage")
     .mockResolvedValue("data:image/png;base64,cropped");
@@ -116,7 +120,7 @@ it("captures only the circled document word with the actual ink snapshot and nor
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(crop).toHaveBeenCalledWith(
       "data:image/png;base64,source",
-      { left: 0.1, top: 100/800, right: 0.2, bottom: 140/800 },
+      { left: 0.1, top: 100 / 800, right: 0.2, bottom: 140 / 800 },
       expect.any(AbortSignal),
     );
     expect(host.explain.mock.calls[0][0]).toBe("inertia");
@@ -356,9 +360,13 @@ it("sends a cropped courseware learning card screenshot directly to AI without t
   }));
   const snapshot = vi.fn(() => ({
     image: "data:image/png;base64,source",
-    imageViewport: {left:0, top:0, right:1000, bottom:800},
+    imageViewport: { left: 0, top: 0, right: 1000, bottom: 800 },
   }));
-  const stopSnapshot = classroomCommands.register("document.snapshot", "@internal", snapshot);
+  const stopSnapshot = classroomCommands.register(
+    "document.snapshot",
+    "@internal",
+    snapshot,
+  );
   const crop = vi
     .spyOn(ai, "cropImage")
     .mockResolvedValue("data:image/png;base64,cropped");
@@ -377,7 +385,7 @@ it("sends a cropped courseware learning card screenshot directly to AI without t
     expect(snapshot).toHaveBeenCalledTimes(1);
     expect(crop).toHaveBeenCalledWith(
       "data:image/png;base64,source",
-      { left: 0.1, top: 100/800, right: 0.2, bottom: 140/800 },
+      { left: 0.1, top: 100 / 800, right: 0.2, bottom: 140 / 800 },
       expect.any(AbortSignal),
     );
     expect(host.explain).toHaveBeenCalledWith(

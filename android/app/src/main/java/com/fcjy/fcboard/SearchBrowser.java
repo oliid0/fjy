@@ -5,10 +5,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /** A separate browsing context over the result slot in the classroom sidebar. */
@@ -17,6 +19,11 @@ final class SearchBrowser {
     private final WebView host;
     private final WebView web;
     private final ViewGroup parent;
+    private static final String RESULTS_STYLE =
+        "#head,#s_tab,#content_right,#rs,#header,.se-head-tablink{display:none!important}"
+        + "body,#wrapper,#container,#content_left,#results{min-width:0!important;width:100%!important;"
+        + "margin:0!important;padding:0!important;transform:none!important}"
+        + "#content_left>*,#results>*{max-width:100%!important;box-sizing:border-box}";
     private final Consumer<JSObject> listener;
     private boolean loading;
     private String error = "";
@@ -32,6 +39,7 @@ final class SearchBrowser {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setSupportMultipleWindows(false);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 try { WebResourceDialog.checkedUrl(request.getUrl().toString()); return false; }
@@ -49,25 +57,36 @@ final class SearchBrowser {
             }
 
             @Override public void onPageFinished(WebView view, String url) {
+                if (!Objects.equals(view.getUrl(), url)) return;
                 loading = false;
-                // Only style the Baidu results document. Leave destination pages interactive.
-                web.evaluateJavascript("(()=>{if(!['www.baidu.com','m.baidu.com'].includes(location.hostname)||location.pathname!='/s')return;"
-                    + "if(!document.querySelector('#content_left,#results')||document.getElementById('fc-search-layout'))return;const s=document.createElement('style');s.id='fc-search-layout';"
-                    + "s.textContent='#head,#s_tab,#content_right,#rs,#header,.se-head-tablink{display:none!important}"
-                    + "body,#wrapper,#container,#content_left{min-width:0!important;width:100%!important;margin:0!important;padding:0!important;transform:none!important}"
-                    + "#content_left>*{max-width:100%!important;box-sizing:border-box}';document.head.appendChild(s)})()", null);
+                // Keep the results and their links live in the original browsing context.
+                view.evaluateJavascript("(() => {"
+                    + "const host = location.hostname; const path = location.pathname;"
+                    + "if (!(host === 'www.baidu.com' && (path === '/s' || path === '/sf/vsearch')"
+                    + " || host === 'm.baidu.com' && path === '/s')) return;"
+                    + "if (!document.querySelector('#content_left,#results')"
+                    + " || document.getElementById('fc-search-layout')) return;"
+                    + "const style = document.createElement('style'); style.id = 'fc-search-layout';"
+                    + "style.textContent = " + org.json.JSONObject.quote(RESULTS_STYLE) + ";"
+                    + "document.head.appendChild(style); })()", null);
                 publish();
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError failure) {
-                if (request.isForMainFrame()) {
-                    error = failure.getDescription().toString();
-                    loading = false;
-                    publish();
-                }
+                if (request.isForMainFrame()) reportFailure(failure.getDescription().toString());
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+                if (request.isForMainFrame()) reportFailure(response.getStatusCode() + " " + response.getReasonPhrase());
             }
         });
         parent.addView(web, new ViewGroup.LayoutParams(1, 1));
+    }
+
+    private void reportFailure(String message) {
+        error = message;
+        loading = false;
+        publish();
     }
 
     private void publish() {
@@ -80,9 +99,13 @@ final class SearchBrowser {
             case "layout":
                 float scale = host.getWidth() / call.getFloat("viewportWidth", 1f);
                 ViewGroup.LayoutParams bounds = web.getLayoutParams();
-                bounds.width = Math.max(1, Math.round(call.getFloat("width", 0f) * scale));
-                bounds.height = Math.max(1, Math.round(call.getFloat("height", 0f) * scale));
-                web.setLayoutParams(bounds);
+                int width = Math.max(1, Math.round(call.getFloat("width", 0f) * scale));
+                int height = Math.max(1, Math.round(call.getFloat("height", 0f) * scale));
+                if (bounds.width != width || bounds.height != height) {
+                    bounds.width = width;
+                    bounds.height = height;
+                    web.setLayoutParams(bounds);
+                }
                 web.setX(host.getX() + call.getFloat("x", 0f) * scale);
                 web.setY(host.getY() + call.getFloat("y", 0f) * scale);
                 web.setVisibility(View.VISIBLE);

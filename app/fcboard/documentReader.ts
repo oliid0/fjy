@@ -602,19 +602,19 @@ const convertedWord = async (
 const readBinaryWord = async (
   source: DocumentInput,
 ): Promise<DocumentReader> => {
-  const [{ default: decode }, blob] = await Promise.all([
-    import("legacy-word-binary"),
-    documentBlob(source),
-  ]);
-  const bytes = await blob.arrayBuffer();
-  const parsed = decode.html(bytes);
-  if (!parsed) {
-    throw unavailable();
-  }
-  const html = [parsed.body, parsed.footnotes, parsed.endnotes]
-    .filter(Boolean)
-    .join("<hr>");
-  return convertedWord(html, decode(bytes) || "", parsed.headers);
+  const [{ parseMsDoc, renderMsDoc, sanitizeMsDocHtml }, blob] =
+    await Promise.all([import("@file-viewer/doc"), documentBlob(source)]);
+  const parsed = parseMsDoc(await blob.arrayBuffer());
+  const { html } = renderMsDoc(parsed, {
+    externalLinkPolicy: "block",
+    externalResourcePolicy: "block",
+  });
+  const content = document.createElement("div");
+  content.append(sanitizeMsDocHtml(html, window));
+  const text = Array.from(content.querySelectorAll("p, h1, h2, h3, li"))
+    .map((element) => element.textContent)
+    .join("\n");
+  return convertedWord(content.innerHTML, text || content.textContent || "");
 };
 
 const readRichText = async (source: DocumentInput): Promise<DocumentReader> => {

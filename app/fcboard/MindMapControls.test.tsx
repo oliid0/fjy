@@ -1,4 +1,5 @@
 import { Fcboard } from "@fcboard/fcboard";
+import { sceneCoordsToViewportCoords } from "@fcboard/common";
 
 import { screen, waitFor } from "@testing-library/react";
 import { t } from "@fcboard/fcboard/i18n";
@@ -360,16 +361,34 @@ it("reads four-line text and transcribes ordinary ink only on a speaker click", 
     const grid = targets().find(
       (target) => target.insertion.kind === "fourline",
     )!;
-    const x = grid.x + 10,
-      y = grid.y + 10;
+    await waitFor(() => expect(button).toBeEnabled());
+    const { x, y } = sceneCoordsToViewportCoords(
+      {
+        sceneX: grid.x + grid.width / 2,
+        sceneY: grid.y + grid.height / 2,
+      },
+      api.getAppState(),
+    );
     pointer(canvas, "pointerdown", x, y);
-    pointer(canvas, "pointermove", x + 10, y + 4);
-    pointer(canvas, "pointerup", x + 20, y + 4);
+    pointer(canvas, "pointermove", x + 20, y + 8);
+    pointer(canvas, "pointerup", x + 40, y + 8);
+    await waitFor(() =>
+      expect(
+        api
+          .getSceneElements()
+          .find(
+            (item) =>
+              item.type === "freedraw" &&
+              item.customData?.fcInsertion?.id === grid.insertion.id,
+          ),
+      ).toBeDefined(),
+    );
     expect(recognize).not.toHaveBeenCalled();
     fireEvent.click(button);
     await waitFor(() =>
       expect(speak).toHaveBeenCalledWith("study today", { language: "en-US" }),
     );
+    expect(recognize.mock.calls[0][6]).toBe("en-US");
     expect(
       api.getSceneElements().some((item) => item.type === "freedraw"),
     ).toBe(true);

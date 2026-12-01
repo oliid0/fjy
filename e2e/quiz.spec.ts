@@ -125,7 +125,15 @@ for (const viewport of [
       }
       await route.fulfill({
         json: {
-          choices: [{finish_reason: "stop", message: {content: typeof result === "string" ? result : JSON.stringify(result)}}],
+          choices: [
+            {
+              finish_reason: "stop",
+              message: {
+                content:
+                  typeof result === "string" ? result : JSON.stringify(result),
+              },
+            },
+          ],
         },
       });
     });

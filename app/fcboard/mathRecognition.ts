@@ -186,7 +186,15 @@ export const recognizeMath = async (
   signal: AbortSignal,
 ): Promise<MathResult> => {
   signal.throwIfAborted();
-  if (mode === "function") return localFunctionResult(text);
-  const expression = /\\[A-Za-z]+/.test(text) ? text.trim() : mathNotation(text);
-  return { kind: mode, expression, answer: await calculateAsync(expression, signal) };
+  if (mode === "function") {
+    return localFunctionResult(text);
+  }
+  const expression = /\\[A-Za-z]+/.test(text)
+    ? text.trim()
+    : mathNotation(text);
+  return {
+    kind: mode,
+    expression,
+    answer: await calculateAsync(expression, signal),
+  };
 };

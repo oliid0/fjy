@@ -146,12 +146,15 @@ export const registerLanguageCommands = (api: FcboardImperativeAPI) => {
             let strokes: ReturnType<typeof boardInk> | undefined;
             const captureWriting = (items: InkStroke[]) => {
               const boxes = items.map(documentStrokeBounds);
-              return captureDocumentRegion({
-                left: Math.min(...boxes.map(box => box.left)) - 16,
-                top: Math.min(...boxes.map(box => box.top)) - 16,
-                right: Math.max(...boxes.map(box => box.right)) + 16,
-                bottom: Math.max(...boxes.map(box => box.bottom)) + 16,
-              }, request.signal);
+              return captureDocumentRegion(
+                {
+                  left: Math.min(...boxes.map((box) => box.left)) - 16,
+                  top: Math.min(...boxes.map((box) => box.top)) - 16,
+                  right: Math.max(...boxes.map((box) => box.right)) + 16,
+                  bottom: Math.max(...boxes.map((box) => box.bottom)) + 16,
+                },
+                request.signal,
+              );
             };
             if (doc) {
               known.push(

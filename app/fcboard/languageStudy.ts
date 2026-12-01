@@ -132,7 +132,12 @@ export const explainLanguage = async (
 ): Promise<LanguageStudy> => {
   const settings = currentSettings();
   const local = async (): Promise<LanguageStudy> => {
-    const result = await translateLocally(selection, targetLanguage, signal, sourceLanguage);
+    const result = await translateLocally(
+      selection,
+      targetLanguage,
+      signal,
+      sourceLanguage,
+    );
     return {
       ...result,
       backend: "local",

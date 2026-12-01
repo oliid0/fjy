@@ -176,6 +176,9 @@ importers:
       '@excalidraw/random-username':
         specifier: 1.0.0
         version: 1.0.0
+      '@file-viewer/doc':
+        specifier: 3.3.7
+        version: 3.3.7
       '@file-viewer/ppt':
         specifier: 1.0.2
         version: 1.0.2
@@ -230,9 +233,6 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
-      legacy-word-binary:
-        specifier: https://codeload.github.com/Alpaq92/JSDoc/tar.gz/821695a884e0c0bb8592a635d9524bb3e116cd67
-        version: jsdoc@https://codeload.github.com/Alpaq92/JSDoc/tar.gz/821695a884e0c0bb8592a635d9524bb3e116cd67
       mathjax-full:
         specifier: 3.2.2
         version: 3.2.2
@@ -1626,6 +1626,9 @@ packages:
   '@excalidraw/random-username@1.1.0':
     resolution: {integrity: sha512-nULYsQxkWHnbmHvcs+efMkJ4/9TtvNyFeLyHdeGxW0zHs6P+jYVqcRff9A6Vq9w9JXeDRnRh2VKvTtS19GW2qA==}
     engines: {node: '>=10'}
+
+  '@file-viewer/doc@3.3.7':
+    resolution: {integrity: sha512-X5kYkQc27WM3ztjtsqQAuO0/P0pXrjWtxBMmYXDxTVzWq5hHUvDph8OWp01br3KqEMby1EA+RIvLCShHoe7ieg==}
 
   '@file-viewer/ppt@1.0.2':
     resolution: {integrity: sha512-dyq341piRU3vjeImNwkyb+OWAn26SyUqhFNiOxyrsYfDMTGEZgVdk/AmCxlmbCXeIMGRM2zHdzUUWRBRxfSQdg==}
@@ -4953,6 +4956,9 @@ packages:
   dompurify@3.4.17:
     resolution: {integrity: sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==}
 
+  dompurify@3.4.18:
+    resolution: {integrity: sha512-ofe3wI/uNm68HInABYFJYqQxRw1EaKAjNdrFVKqjUY+UZurvNd2L/HuQe097s/4RivWiZyP6tT7aoT8atjfhwg==}
+
   domutils@2.8.0:
     resolution: {integrity: sha512-w96Cjofp72M5IIhpjgobBimYEfoPjx1Vx0BSX9P30WBdZW2WIKU0T1Bd0kz2eNZ9ikjKgHbEyKx8BB6H1L3h3A==}
 
@@ -6103,10 +6109,6 @@ packages:
   js-yaml@4.3.2:
     resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
     hasBin: true
-
-  jsdoc@https://codeload.github.com/Alpaq92/JSDoc/tar.gz/821695a884e0c0bb8592a635d9524bb3e116cd67:
-    resolution: {tarball: https://codeload.github.com/Alpaq92/JSDoc/tar.gz/821695a884e0c0bb8592a635d9524bb3e116cd67}
-    version: 0.1.0
 
   jsdom@22.1.0:
     resolution: {integrity: sha512-/9AVW7xNbsBv6GfWho4TTNjEo9fe6Zhf9O7s0Fhhr3u+awPwAJMKwAMXnkk5vBxflqLW9hTHX/0cs+P3gW+cQw==}
@@ -9797,6 +9799,10 @@ snapshots:
 
   '@excalidraw/random-username@1.1.0': {}
 
+  '@file-viewer/doc@3.3.7':
+    dependencies:
+      dompurify: 3.4.18
+
   '@file-viewer/ppt@1.0.2': {}
 
   '@firebase/analytics-compat@0.2.17(@firebase/app-compat@0.2.50)(@firebase/app@0.11.1)':
@@ -13323,6 +13329,10 @@ snapshots:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
+  dompurify@3.4.18:
+    optionalDependencies:
+      '@types/trusted-types': 2.0.7
+
   domutils@2.8.0:
     dependencies:
       dom-serializer: 1.4.1
@@ -14734,8 +14744,6 @@ snapshots:
   js-yaml@4.3.2:
     dependencies:
       argparse: 2.0.1
-
-  jsdoc@https://codeload.github.com/Alpaq92/JSDoc/tar.gz/821695a884e0c0bb8592a635d9524bb3e116cd67: {}
 
   jsdom@22.1.0:
     dependencies:

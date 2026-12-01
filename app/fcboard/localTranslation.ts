@@ -15,12 +15,17 @@ export const translateLocally = async (
     throw new Error(t("fcboard.text_is_empty_or_too_long"));
   }
   const target = targetLanguage.toLowerCase().split("-")[0];
-  const source = sourceHint?.toLowerCase().split("-")[0] || (/[\u3400-\u9fff]/.test(text)
-    ? "zh"
-    : /^\p{ASCII}+$/u.test(text)
-    ? "en"
-    : undefined);
-  if ((source !== "en" && source !== "zh") || (target !== "zh" && target !== "en")) {
+  const source =
+    sourceHint?.toLowerCase().split("-")[0] ||
+    (/[\u3400-\u9fff]/.test(text)
+      ? "zh"
+      : /^\p{ASCII}+$/u.test(text)
+      ? "en"
+      : undefined);
+  if (
+    (source !== "en" && source !== "zh") ||
+    (target !== "zh" && target !== "en")
+  ) {
     if (hasNativeTranslation()) {
       return translateNatively(text, targetLanguage, signal, source);
     }

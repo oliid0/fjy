@@ -67,7 +67,10 @@ export const chat = async (
   const streaming = !!options.onDelta || !!options.webSearch;
   const endpoint = new URL(responsesEndpoint(settings.endpoint));
   if (!streaming) {
-    endpoint.pathname = endpoint.pathname.replace(/\/responses$/, "/chat/completions");
+    endpoint.pathname = endpoint.pathname.replace(
+      /\/responses$/,
+      "/chat/completions",
+    );
   }
   const url = endpoint.href;
   const ark = new URL(url).hostname === "ark.cn-beijing.volces.com";
@@ -92,11 +95,14 @@ export const chat = async (
       ? {
           input: localizedMessages.map((message) => ({
             role: message.role,
-            content: typeof message.content === "string"
-              ? message.content
-              : message.content.map((part) => part.type === "text"
-                ? { type: "input_text", text: part.text }
-                : { type: "input_image", image_url: part.image_url.url }),
+            content:
+              typeof message.content === "string"
+                ? message.content
+                : message.content.map((part) =>
+                    part.type === "text"
+                      ? { type: "input_text", text: part.text }
+                      : { type: "input_image", image_url: part.image_url.url },
+                  ),
           })),
         }
       : { messages: localizedMessages }),
@@ -108,7 +114,9 @@ export const chat = async (
       ? { thinking: { type: "disabled" } }
       : {}),
     ...(options.webSearch ? { tools: [{ type: "web_search" }] } : {}),
-    ...(options.maxTokens ? { [streaming ? "max_output_tokens" : "max_tokens"]: options.maxTokens } : {}),
+    ...(options.maxTokens
+      ? { [streaming ? "max_output_tokens" : "max_tokens"]: options.maxTokens }
+      : {}),
   };
   const controller = new AbortController();
   const cancel = () => controller.abort(signal?.reason);
@@ -252,9 +260,7 @@ export const boardContext = async (
   if (!captureImage || (!elements.length && !wholeBoard && !region)) {
     return { elements, text, image: undefined };
   }
-  if (
-    background && Capacitor.isNativePlatform()
-  ) {
+  if (background && Capacitor.isNativePlatform()) {
     const state = api.getAppState();
     const zoom = state.zoom.value;
     const padding = 8 / zoom;
@@ -317,10 +323,24 @@ export const boardContext = async (
     );
     if (canvas) {
       const scale = canvas.width / state.width;
-      const left = region ? Math.max(0, (region.left + state.scrollX) * state.zoom.value) : 0;
-      const top = region ? Math.max(0, (region.top + state.scrollY) * state.zoom.value) : 0;
-      const right = region ? Math.min(state.width, (region.right + state.scrollX) * state.zoom.value) : state.width;
-      const bottom = region ? Math.min(state.height, (region.bottom + state.scrollY) * state.zoom.value) : state.height;
+      const left = region
+        ? Math.max(0, (region.left + state.scrollX) * state.zoom.value)
+        : 0;
+      const top = region
+        ? Math.max(0, (region.top + state.scrollY) * state.zoom.value)
+        : 0;
+      const right = region
+        ? Math.min(
+            state.width,
+            (region.right + state.scrollX) * state.zoom.value,
+          )
+        : state.width;
+      const bottom = region
+        ? Math.min(
+            state.height,
+            (region.bottom + state.scrollY) * state.zoom.value,
+          )
+        : state.height;
       if (right > left && bottom > top) {
         const output = document.createElement("canvas");
         const factor = Math.min(
@@ -338,7 +358,9 @@ export const boardContext = async (
           `.fcboard[data-fcboard-id="${api.id}"] canvas.fcboard__canvas.static, .fcboard[data-fcboard-id="${api.id}"] canvas.fcboard__canvas.new-element`,
         );
         for (const layer of layers) {
-          if (!layer.width || !layer.height) continue;
+          if (!layer.width || !layer.height) {
+            continue;
+          }
           const scaleX = layer.width / state.width;
           const scaleY = layer.height / state.height;
           context.drawImage(
@@ -366,10 +388,16 @@ export const boardContext = async (
           imageViewport,
         };
       }
-      throw new Error(t("fcboard.selection_is_outside_the_visible_document_circle_the_area_again"));
+      throw new Error(
+        t(
+          "fcboard.selection_is_outside_the_visible_document_circle_the_area_again",
+        ),
+      );
     }
   }
-  if (!elements.length) return { elements, text };
+  if (!elements.length) {
+    return { elements, text };
+  }
   const [left, top, right, bottom] = getCommonBounds(elements);
   const blob = await exportToBlob({
     elements,
@@ -403,7 +431,10 @@ export const visualMessage = (text: string, image?: string): Message => ({
     : text,
 });
 
-export const imageCropRegion = (bounds: ContentRect, imageViewport: ContentRect): ContentRect => {
+export const imageCropRegion = (
+  bounds: ContentRect,
+  imageViewport: ContentRect,
+): ContentRect => {
   const width = imageViewport.right - imageViewport.left;
   const height = imageViewport.bottom - imageViewport.top;
   return {

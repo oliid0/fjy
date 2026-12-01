@@ -115,7 +115,7 @@ it("streams exact agent text before completion and sends one commit without anot
       events().filter(
         (event) => event.type === "speech_text_buffer.replacement.commit",
       ),
-    ).toEqual([expect.objectContaining({text: "我已经画好了"})]);
+    ).toEqual([expect.objectContaining({ text: "我已经画好了" })]);
   } finally {
     await handle.cancel();
   }
@@ -304,30 +304,49 @@ it("reports a failed streamed append to the caller instead of silently committin
 
 it("keeps PCM input open during playback and submits each final transcript once", async () => {
   let pcm!: microphone.PCMSpeechTransport;
-  const mic = vi.spyOn(microphone, "startPCMSpeech").mockImplementation(async (transport) => {
-    pcm = transport;
-    await pcm.start();
-    const stop = async () => { await pcm.stop({session}); };
-    return {stop, cancel: stop};
-  });
+  const mic = vi
+    .spyOn(microphone, "startPCMSpeech")
+    .mockImplementation(async (transport) => {
+      pcm = transport;
+      await pcm.start();
+      const stop = async () => {
+        await pcm.stop({ session });
+      };
+      return { stop, cancel: stop };
+    });
   const handle = await startDuplexSpeech(view());
   const transcript = vi.fn();
   try {
     const capture = await handle.listen(transcript, vi.fn());
     await handle.speak("第一步完成");
-    emit({type:"response.output_audio.started"});
-    emit({type:"audio.playing", playing:true});
-    emit({type:"response.canceled"});
+    emit({ type: "response.output_audio.started" });
+    emit({ type: "audio.playing", playing: true });
+    emit({ type: "response.canceled" });
     expect(handle.busy()).toBe(true);
-    emit({type:"audio.playing", playing:false});
+    emit({ type: "audio.playing", playing: false });
     expect(handle.busy()).toBe(false);
-    await pcm.push({session, pcm:"AA==", sampleRate:16000});
-    expect(events()).toContainEqual(expect.objectContaining({type:"input_audio_buffer.append", audio:"AA=="}));
-    emit({type:"conversation.item.input_audio_transcription.delta", delta:"继续"});
-    const final = {type:"conversation.item.input_audio_transcription.completed", item_id:"one", transcript:"继续"};
+    await pcm.push({ session, pcm: "AA==", sampleRate: 16000 });
+    expect(events()).toContainEqual(
+      expect.objectContaining({
+        type: "input_audio_buffer.append",
+        audio: "AA==",
+      }),
+    );
+    emit({
+      type: "conversation.item.input_audio_transcription.delta",
+      delta: "继续",
+    });
+    const final = {
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "one",
+      transcript: "继续",
+    };
     emit(final);
     emit(final);
-    expect(transcript.mock.calls).toEqual([["继续",false], ["继续",true]]);
+    expect(transcript.mock.calls).toEqual([
+      ["继续", false],
+      ["继续", true],
+    ]);
     await capture.cancel();
     expect(events().at(-1)?.type).toBe("input_audio_mute.commit");
   } finally {

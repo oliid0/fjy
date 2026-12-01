@@ -28,9 +28,10 @@ import { validateShapes } from "./nativeShapes";
 import { compilePenDrawing } from "./penScene";
 import { transformBoardElement } from "./canvasTransform";
 
+import { freeGroupOffset } from "./placement";
+
 import type { InkInput } from "./digitalInk";
 
-import { freeGroupOffset } from "./placement";
 import type { ContentRect } from "./placement";
 import type { LessonWritingContext } from "./lessonWriting";
 
@@ -551,10 +552,24 @@ export const prepareInkWriting = async (
 
 /** Recheck placement against live obstacles synchronously at commit, after font/model awaits. */
 export const placeInkWriting = (
-  elements: FcboardElement[], viewport:ContentRect, obstacles:ContentRect[], scale:number,
+  elements: FcboardElement[],
+  viewport: ContentRect,
+  obstacles: ContentRect[],
+  scale: number,
 ) => {
-  if (!elements.length) return elements;
-  const [left,top,right,bottom] = getCommonBounds(elements);
-  const {dx,dy} = freeGroupOffset([{left,top,right,bottom}],0,0,viewport,obstacles,8/scale);
-  return dx || dy ? elements.map(el => transformBoardElement(el,{x:0,y:0},1,dx,dy)) : elements;
+  if (!elements.length) {
+    return elements;
+  }
+  const [left, top, right, bottom] = getCommonBounds(elements);
+  const { dx, dy } = freeGroupOffset(
+    [{ left, top, right, bottom }],
+    0,
+    0,
+    viewport,
+    obstacles,
+    8 / scale,
+  );
+  return dx || dy
+    ? elements.map((el) => transformBoardElement(el, { x: 0, y: 0 }, 1, dx, dy))
+    : elements;
 };

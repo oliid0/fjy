@@ -410,8 +410,10 @@ it("translates courseware ink on the visible page, opens and hides its card, and
     .spyOn(ai, "chat")
     .mockResolvedValueOnce(languageStudy.translation)
     .mockResolvedValue(JSON.stringify(languageStudy));
-  vi.spyOn(documentTools, "inkSnapshot").mockResolvedValue("data:image/png;base64,document" as DataURL);
-  vi.spyOn(ai,"cropImage").mockResolvedValue("data:image/png;base64,word");
+  vi.spyOn(documentTools, "inkSnapshot").mockResolvedValue(
+    "data:image/png;base64,document" as DataURL,
+  );
+  vi.spyOn(ai, "cropImage").mockResolvedValue("data:image/png;base64,word");
   const { api, draw, svg, unmount } = await setup("language");
   const stopTranslate = registerLanguageCommands(api);
   const panel = render(<LanguagePanel api={api} />);
@@ -492,7 +494,9 @@ it.each(["mindmap", "fourline"] as const)(
       { timeout: 2000 },
     );
     expect(recognize.mock.calls[0][5]).toHaveLength(1);
-    expect(recognize.mock.calls[0][6]).toBe(undefined);
+    expect(recognize.mock.calls[0][6]).toBe(
+      kind === "fourline" ? "en-US" : undefined,
+    );
     expect(read().some((stroke) => stroke.id === written)).toBe(false);
     expect(
       readInsertions(api)[0][kind === "fourline" ? "text" : "outline"],
@@ -841,7 +845,9 @@ it("selects and drags one courseware mind-map node, undoes once, then keeps ordi
   pointer("pointerup", target.x + 55, target.y + 25);
   await act(async () => vi.advanceTimersByTimeAsync(1200));
   expect(recognize).not.toHaveBeenCalled();
-  expect(currentInk().filter((stroke) => stroke.insertion?.inkCell === 1)).toHaveLength(2);
+  expect(
+    currentInk().filter((stroke) => stroke.insertion?.inkCell === 1),
+  ).toHaveLength(2);
   vi.useRealTimers();
   expect(update).not.toHaveBeenCalled();
   await act(async () => {
@@ -1235,7 +1241,9 @@ it.each(["calculation", "function", "text"] as const)(
           visible.ink.some((stroke) =>
             mode === "function"
               ? stroke.plot?.plot.expression === "x^2"
-              : mode === "text" ? stroke.text === "课堂笔记" : stroke.generated && stroke.shapeType === "freedraw",
+              : mode === "text"
+              ? stroke.text === "课堂笔记"
+              : stroke.generated && stroke.shapeType === "freedraw",
           ),
         ).toBe(true);
       });
@@ -1258,11 +1266,15 @@ it.each(["calculation", "function", "text"] as const)(
         true,
       );
     } else if (mode === "text") {
-      expect(ink.find(stroke => stroke.text)?.text).toBe("课堂笔记");
-      expect(ink.filter(stroke => stroke.fcInk)).toHaveLength(0);
+      expect(ink.find((stroke) => stroke.text)?.text).toBe("课堂笔记");
+      expect(ink.filter((stroke) => stroke.fcInk)).toHaveLength(0);
     } else {
-      expect(ink.filter(stroke => stroke.generated).length).toBeGreaterThan(1);
-      expect(ink.filter(stroke => stroke.fcInk && !stroke.generated)).toHaveLength(1);
+      expect(ink.filter((stroke) => stroke.generated).length).toBeGreaterThan(
+        1,
+      );
+      expect(
+        ink.filter((stroke) => stroke.fcInk && !stroke.generated),
+      ).toHaveLength(1);
     }
     expect(update).not.toHaveBeenCalled();
   },
@@ -1287,10 +1299,16 @@ it("writes a completed calculation on courseware without the additional math pau
     ink: import("./documents").InkStroke[];
   };
   expect(recognize).toHaveBeenCalledTimes(1);
-  const answer = ink.filter(stroke => stroke.generated);
+  const answer = ink.filter((stroke) => stroke.generated);
   expect(answer.length).toBeGreaterThan(1);
-  expect(answer.every(stroke => stroke.shapeType === "freedraw" && stroke.points.length > 1)).toBe(true);
-  expect(ink.filter(stroke => stroke.fcInk && !stroke.generated)).toHaveLength(4);
+  expect(
+    answer.every(
+      (stroke) => stroke.shapeType === "freedraw" && stroke.points.length > 1,
+    ),
+  ).toBe(true);
+  expect(
+    ink.filter((stroke) => stroke.fcInk && !stroke.generated),
+  ).toHaveLength(4);
   expect(update).not.toHaveBeenCalled();
 });
 
@@ -3159,10 +3177,16 @@ it("uses the actual courseware circle for a word card while keeping whole-object
       screen.getByRole("button", { name: t("fcboard.learning_card") }),
     );
     await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
-    expect(snapshot).toHaveBeenCalledWith([sentence], 600, expect.any(Blob), 0, {uncropped:true});
+    expect(snapshot).toHaveBeenCalledWith(
+      [sentence],
+      600,
+      expect.any(Blob),
+      0,
+      { uncropped: true },
+    );
     expect(crop).toHaveBeenCalledWith(
       "data:image/png;base64,full",
-      { left: 0.12, right: 0.2, top: 108/600, bottom: 125/600 },
+      { left: 0.12, right: 0.2, top: 108 / 600, bottom: 125 / 600 },
       expect.any(AbortSignal),
     );
     expect(screen.getByRole("dialog")).toHaveTextContent("Force");

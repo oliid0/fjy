@@ -39,11 +39,24 @@ export const runVoiceAgent = async (
     configured.speech !== "local" &&
     directCommand(text, configured.speech === "cloud");
   const executeDirect = async (command: Command) => {
-    const result = verifyBoardCommandResult(command, await executeBoardCommand(
-      command, command.name === "agent.start" ? taskSignal : signal,
-    ));
-    if (liveDialogue && result != null && command.name !== "agent.start" && !command.name.startsWith("voice.")) {
-      onReceipt?.({ id: crypto.randomUUID(), goal: text, receipts: [{ name: command.name, result }] });
+    const result = verifyBoardCommandResult(
+      command,
+      await executeBoardCommand(
+        command,
+        command.name === "agent.start" ? taskSignal : signal,
+      ),
+    );
+    if (
+      liveDialogue &&
+      result != null &&
+      command.name !== "agent.start" &&
+      !command.name.startsWith("voice.")
+    ) {
+      onReceipt?.({
+        id: crypto.randomUUID(),
+        goal: text,
+        receipts: [{ name: command.name, result }],
+      });
     }
   };
   if (shortcut) {
@@ -59,7 +72,9 @@ export const runVoiceAgent = async (
     await executeDirect(command);
     return;
   }
-  if (liveDialogue && !configured.apiKey.trim()) return;
+  if (liveDialogue && !configured.apiKey.trim()) {
+    return;
+  }
   const endpoint = agentResponsesEndpoint(configured.endpoint);
   const useVision = configured.speech !== "local" && !!configured.apiKey.trim();
   const revision = classroomCommands.revision;
@@ -111,7 +126,11 @@ export const runVoiceAgent = async (
   const messages: Message[] = [
     {
       role: "system",
-      content: `You are a continuously conversational whiteboard assistant. ${liveDialogue ? 'A separate live speech model already answers pure conversation. For a turn requiring no board evidence, work, or action, silently finish with voice_answer {"text":""}. For a board question or action supply the actual grounded result.' : ""} For corrections update the previously written object by its observed ID; never insert another title over it. Keep distinct new drawings in separate free areas. Use occurrence=2 only for a second identical operation explicitly requested by the user. Interpret the complete request, conversation and actual board in any language. Decide whether to answer, use tools or start independent background agents without a fixed keyword workflow. Keep talking while tasks run, and forward corrections with agent.update. Reply naturally with the requested conversation or explanation. When the conversation calls for a result, state what actually happened using the tool receipt. Keep task status bookkeeping internal and avoid scripted announcements. Follow actual results, never guess IDs or repeat completed operations. ${
+      content: `You are a continuously conversational whiteboard assistant. ${
+        liveDialogue
+          ? 'A separate live speech model already answers pure conversation. For a turn requiring no board evidence, work, or action, silently finish with voice_answer {"text":""}. For a board question or action supply the actual grounded result.'
+          : ""
+      } For corrections update the previously written object by its observed ID; never insert another title over it. Keep distinct new drawings in separate free areas. Use occurrence=2 only for a second identical operation explicitly requested by the user. Interpret the complete request, conversation and actual board in any language. Decide whether to answer, use tools or start independent background agents without a fixed keyword workflow. Keep talking while tasks run, and forward corrections with agent.update. Reply naturally with the requested conversation or explanation. When the conversation calls for a result, state what actually happened using the tool receipt. Keep task status bookkeeping internal and avoid scripted announcements. Follow actual results, never guess IDs or repeat completed operations. ${
         useVision
           ? `Use the current screenshot as evidence and scene data for IDs and coordinates. A screenshot with imageViewport matches the writable viewport, with its top-left at (0,0) and bottom-right at (1000,1000) in viewport mode. For explicitly given board coordinates use scene mode. When a screenshot has no imageViewport, use observed object bounds for coordinates. Observe again or explain what is missing if the view is absent or unreadable. Open files by actual name or use the real file picker and inspect the loaded page. Write ordinary words immediately with canvas.text; draw simple editable geometry immediately with canvas.ink. Delegate complex editable artwork and connected diagrams to pen.generate, whose streaming pen agent emits complete named-part batches. Use image.generate only for requested raster illustrations. Native shapes/3D objects use shapes.insert or tools.insert and their returned widget IDs. Interactive visualizations and teaching resources use the live resource tools; discover their actual schemas instead of inventing per-topic workflows. Read actual IDs and bounds to move, resize, style, order or erase objects. Use canvas.style target=pen for future pen settings and target=selection for object edits. Discover unfamiliar component actions with agent.tools. ${appScreenPolicy} Keep drawings at a sensible scale inside the observed viewport. Use record.open and let the user start the microphone. Delegate independent research or generation work. Execute dependent controls and edits in order. Never report a running task or a picker awaiting user input as complete.`
           : ""

@@ -1,5 +1,6 @@
 /** Trusted static com.xbh.whiteboard 5.2.461 APK vectors, preserving paths and clips. */
-const commonPenBody = '<path fill="#c4c4c4" d="M0,0h32v21h-32z" fill-opacity="0" /><path fill="#010101" d="M11.5,0L20.5,0C21.32,0 22,0.66 22,1.49L22,16.5C22,17.33 21.32,18 20.5,18L11.5,18C10.67,18 10,17.33 10,16.5L10,1.49C10,0.66 10.67,0 11.5,0Z" fill-rule="evenodd" /><path fill="#fcfcfe" d="M10,15.11L22,15.11L22,15.86L10,15.86L10,15.11Z" fill-rule="evenodd" />';
+const commonPenBody =
+  '<path fill="#c4c4c4" d="M0,0h32v21h-32z" fill-opacity="0" /><path fill="#010101" d="M11.5,0L20.5,0C21.32,0 22,0.66 22,1.49L22,16.5C22,17.33 21.32,18 20.5,18L11.5,18C10.67,18 10,17.33 10,16.5L10,1.49C10,0.66 10.67,0 11.5,0Z" fill-rule="evenodd" /><path fill="#fcfcfe" d="M10,15.11L22,15.11L22,15.86L10,15.86L10,15.11Z" fill-rule="evenodd" />';
 
 export const xbhToolbarIcons = {
   pen: {
@@ -236,19 +237,19 @@ export const xbhToolbarIcons = {
   },
   penBrushBody: {
     viewBox: "0 0 32 21",
-    body: commonPenBody + '<path fill="#fff" d="M12 11q2-6 8-7-1 5-8 7Z"/>',
+    body: `${commonPenBody}<path fill="#fff" d="M12 11q2-6 8-7-1 5-8 7Z"/>`,
   },
   penDashedBody: {
     viewBox: "0 0 32 21",
-    body: commonPenBody + '<path d="m12 11 8-7" stroke="#fff" stroke-width="1.5" stroke-dasharray="2 1"/>',
+    body: `${commonPenBody}<path d="m12 11 8-7" stroke="#fff" stroke-width="1.5" stroke-dasharray="2 1"/>`,
   },
   penMarkerBody: {
     viewBox: "0 0 32 21",
-    body: commonPenBody + '<path d="m12 10 7-5" stroke="#fff" stroke-width="3"/>',
+    body: `${commonPenBody}<path d="m12 10 7-5" stroke="#fff" stroke-width="3"/>`,
   },
   penRainbowBody: {
     viewBox: "0 0 32 21",
-    body: commonPenBody + '<path d="M12 11q4-11 8 0" fill="none" stroke="#ff9850"/><path d="M14 11q2-6 4 0" fill="none" stroke="#80ddff"/>',
+    body: `${commonPenBody}<path d="M12 11q4-11 8 0" fill="none" stroke="#ff9850"/><path d="M14 11q2-6 4 0" fill="none" stroke="#80ddff"/>`,
   },
   penTextBody: {
     viewBox: "0 0 32 21",

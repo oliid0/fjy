@@ -17,7 +17,10 @@ const abortable = <T>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
       .finally(() => signal.removeEventListener("abort", abort));
   });
 
-export const readAIResult = (data: string, protocol: "responses" | "chat" = "responses"): string => {
+export const readAIResult = (
+  data: string,
+  protocol: "responses" | "chat" = "responses",
+): string => {
   let value;
   try {
     value = JSON.parse(data);
@@ -38,22 +41,30 @@ export const readAIResult = (data: string, protocol: "responses" | "chat" = "res
     );
   }
   const content = choice?.message?.content;
-  const result = protocol === "chat"
-    ? choice?.finish_reason === "stop" && (Array.isArray(content)
-      ? content.filter((part) => part?.type === "text" && typeof part.text === "string").map((part) => part.text).join("")
-      : content)
-    : value.output
-    ?.filter((item: { type: string }) => item.type === "message")
-    .flatMap(
-      (item: { content?: { type: string; text: string }[] }) =>
-        item.content || [],
-    )
-    .filter(
-      (part: { type: string; text?: unknown }) =>
-        part.type === "output_text" && typeof part.text === "string",
-    )
-    .map((part: { text: string }) => part.text)
-    .join("\n");
+  const result =
+    protocol === "chat"
+      ? choice?.finish_reason === "stop" &&
+        (Array.isArray(content)
+          ? content
+              .filter(
+                (part) =>
+                  part?.type === "text" && typeof part.text === "string",
+              )
+              .map((part) => part.text)
+              .join("")
+          : content)
+      : value.output
+          ?.filter((item: { type: string }) => item.type === "message")
+          .flatMap(
+            (item: { content?: { type: string; text: string }[] }) =>
+              item.content || [],
+          )
+          .filter(
+            (part: { type: string; text?: unknown }) =>
+              part.type === "output_text" && typeof part.text === "string",
+          )
+          .map((part: { text: string }) => part.text)
+          .join("\n");
   if (typeof result !== "string" || !result.trim()) {
     throw new Error(
       t(

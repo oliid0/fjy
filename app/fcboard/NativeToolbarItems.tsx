@@ -61,9 +61,11 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
   const [error, setError] = useState("");
   useEffect(() => {
     try {
-      if (notes.length)
+      if (notes.length) {
         localStorage.setItem(noteStorage, JSON.stringify(notes));
-      else localStorage.removeItem(noteStorage);
+      } else {
+        localStorage.removeItem(noteStorage);
+      }
     } catch (failure) {
       setError(String(failure));
     }

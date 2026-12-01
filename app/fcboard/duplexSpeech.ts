@@ -2,8 +2,10 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { startPCMSpeech } from "./localSpeech";
-import type { LocalSpeechHandle } from "./localSpeech";
+
 import { currentSettings } from "./settings";
+
+import type { LocalSpeechHandle } from "./localSpeech";
 
 import type { PluginListenerHandle } from "@capacitor/core";
 
@@ -30,7 +32,10 @@ export type SpeechReply = {
 };
 type Transcript = (text: string, final: boolean) => void;
 export type DuplexSpeechHandle = {
-  listen(transcript: Transcript, failure: (message: string) => void): Promise<LocalSpeechHandle>;
+  listen(
+    transcript: Transcript,
+    failure: (message: string) => void,
+  ): Promise<LocalSpeechHandle>;
   reply(signal?: AbortSignal): SpeechReply;
   speak(text: string, signal?: AbortSignal): Promise<void>;
   busy(): boolean;
@@ -59,7 +64,16 @@ export const startDuplexSpeech = async (options: {
     );
   }
   let session = "";
-  let input: { transcript: Transcript; failure: (message: string) => void; active: boolean; lastFinal: string; partial: string; finals: Set<string> } | undefined;
+  let input:
+    | {
+        transcript: Transcript;
+        failure: (message: string) => void;
+        active: boolean;
+        lastFinal: string;
+        partial: string;
+        finals: Set<string>;
+      }
+    | undefined;
   let capture: LocalSpeechHandle | undefined;
   let closed = false;
   let ready = false;
@@ -191,31 +205,55 @@ export const startDuplexSpeech = async (options: {
           input.active = true;
           input.partial = "";
           input.transcript("", false);
-        } else if (type === "conversation.item.input_audio_transcription.delta" && typeof event.delta === "string") {
+        } else if (
+          type === "conversation.item.input_audio_transcription.delta" &&
+          typeof event.delta === "string"
+        ) {
           input.active = true;
           input.partial += event.delta;
           input.transcript(input.partial, false);
-        } else if (type === "conversation.item.input_audio_transcription.completed") {
+        } else if (
+          type === "conversation.item.input_audio_transcription.completed"
+        ) {
           const wasActive = input.active;
           input.active = false;
-          const text = typeof event.transcript === "string" && event.transcript.trim() ? event.transcript : input.partial;
+          const text =
+            typeof event.transcript === "string" && event.transcript.trim()
+              ? event.transcript
+              : input.partial;
           input.partial = "";
-          const id = typeof event.item_id === "string" ? event.item_id : event.event_id;
-          if (text.trim() && (wasActive || text.trim() !== input.lastFinal || typeof event.item_id === "string") && !(typeof id === "string" && input.finals.has(id))) {
+          const id =
+            typeof event.item_id === "string" ? event.item_id : event.event_id;
+          if (
+            text.trim() &&
+            (wasActive ||
+              text.trim() !== input.lastFinal ||
+              typeof event.item_id === "string") &&
+            !(typeof id === "string" && input.finals.has(id))
+          ) {
             input.lastFinal = text.trim();
             if (typeof id === "string") {
               input.finals.add(id);
-              if (input.finals.size > 64) input.finals.delete(input.finals.values().next().value!);
+              if (input.finals.size > 64) {
+                input.finals.delete(input.finals.values().next().value!);
+              }
             }
             input.transcript(text.trim(), true);
           }
           options.idle?.();
-        } else if (type === "conversation.item.input_audio_transcription.failed") {
+        } else if (
+          type === "conversation.item.input_audio_transcription.failed"
+        ) {
           input.partial = "";
           input.active = false;
           options.idle?.();
         }
-        if (!interrupting && !replyActive && (type === "response.output_text.delta" || type === "response.output_audio.started")) {
+        if (
+          !interrupting &&
+          !replyActive &&
+          (type === "response.output_text.delta" ||
+            type === "response.output_audio.started")
+        ) {
           replyActive = true;
           caption = "";
         }
@@ -232,7 +270,12 @@ export const startDuplexSpeech = async (options: {
       if (type === "response.done") {
         replyActive = false;
       }
-      if ((type === "audio.playing" || type === "response.done" || type === "response.canceled") && !busy()) {
+      if (
+        (type === "audio.playing" ||
+          type === "response.done" ||
+          type === "response.canceled") &&
+        !busy()
+      ) {
         options.idle?.();
       }
       // Service text follows actual synthesis segments, rather than raw agent token updates.
@@ -253,7 +296,10 @@ export const startDuplexSpeech = async (options: {
         showCaption(event.text, true);
       }
       if (type === "error" || type === "session.closed") {
-        if (input) { input.partial = ""; input.active = false; }
+        if (input) {
+          input.partial = "";
+          input.active = false;
+        }
         const reconnect = ready;
         ready = false;
         epoch++;
@@ -265,11 +311,14 @@ export const startDuplexSpeech = async (options: {
           options.state("listening");
           void ensure().catch((error) => {
             if (!closed) {
-              const message = error instanceof Error ? error.message : String(error);
+              const message =
+                error instanceof Error ? error.message : String(error);
               if (input) {
                 input.failure(message);
                 void capture?.cancel().catch(() => {});
-              } else options.error(message);
+              } else {
+                options.error(message);
+              }
             }
           });
         }
@@ -398,7 +447,10 @@ export const startDuplexSpeech = async (options: {
               throw failure;
             }
             if (version === epoch && text) {
-              await send({ type: "speech_text_buffer.replacement.commit", text });
+              await send({
+                type: "speech_text_buffer.replacement.commit",
+                text,
+              });
             }
           });
         } finally {
@@ -411,34 +463,59 @@ export const startDuplexSpeech = async (options: {
       },
     };
   };
-  const listen = async (transcript: Transcript, failure: (message: string) => void) => {
-    if (input || closed) throw new Error("Speech input unavailable");
-    const owner = { transcript, failure, active: false, lastFinal: "", partial: "", finals: new Set<string>() };
+  const listen = async (
+    transcript: Transcript,
+    failure: (message: string) => void,
+  ) => {
+    if (input || closed) {
+      throw new Error("Speech input unavailable");
+    }
+    const owner = {
+      transcript,
+      failure,
+      active: false,
+      lastFinal: "",
+      partial: "",
+      finals: new Set<string>(),
+    };
     input = owner;
     const mute = async () => {
       if (input === owner) {
         input = undefined;
         capture = undefined;
-        if (ready && !closed) await send({ type: "input_audio_mute.commit" });
+        if (ready && !closed) {
+          await send({ type: "input_audio_mute.commit" });
+        }
       }
       return { lines: [] };
     };
     try {
-      const handle = await startPCMSpeech({
-        start: async () => {
-          await ensure();
-          if (closed || input !== owner) throw new DOMException("Speech closed", "AbortError");
-          await send({ type: "input_audio_unmute.commit" });
-          return { session };
+      const handle = await startPCMSpeech(
+        {
+          start: async () => {
+            await ensure();
+            if (closed || input !== owner) {
+              throw new DOMException("Speech closed", "AbortError");
+            }
+            await send({ type: "input_audio_unmute.commit" });
+            return { session };
+          },
+          push: async ({ pcm }) => {
+            if (input === owner && ready && !closed) {
+              await send({ type: "input_audio_buffer.append", audio: pcm });
+            }
+            return { lines: [] };
+          },
+          stop: mute,
         },
-        push: async ({ pcm }) => {
-          if (input === owner && ready && !closed) {
-            await send({ type: "input_audio_buffer.append", audio: pcm });
-          }
-          return { lines: [] };
-        },
-        stop: mute,
-      }, () => {}, failure, undefined, true, undefined, undefined, { blockDuration: 0.02 });
+        () => {},
+        failure,
+        undefined,
+        true,
+        undefined,
+        undefined,
+        { blockDuration: 0.02 },
+      );
       if (closed || input !== owner) {
         await handle.cancel();
         throw new DOMException("Speech closed", "AbortError");

@@ -42,7 +42,7 @@ export const recognizeHandwriting = async (
   strokes?: InkInput,
   languageHint?: string,
   localOnly = false,
-  writingArea?: {width: number; height: number},
+  writingArea?: { width: number; height: number },
 ) => {
   signal.throwIfAborted();
   const settings = currentSettings();
@@ -196,7 +196,7 @@ export const recognizeHandwriting = async (
         signal,
         kind,
         languageHint,
-        ...(writingArea ? [writingArea] as const : []),
+        ...(writingArea ? ([writingArea] as const) : []),
       );
       const text = await selectCandidate(candidates);
       signal.throwIfAborted();

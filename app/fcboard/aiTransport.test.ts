@@ -147,10 +147,15 @@ describe("incremental AI transport", () => {
         { onDelta: vi.fn() },
       );
     }
-    await chat([{ role: "system", content: "stable rules" }], undefined, {
-      ...settings,
-      model: "other-model",
-    }, {onDelta: vi.fn()});
+    await chat(
+      [{ role: "system", content: "stable rules" }],
+      undefined,
+      {
+        ...settings,
+        model: "other-model",
+      },
+      { onDelta: vi.fn() },
+    );
     const bodies = fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
     expect(bodies[0]).toMatchObject({
       model: "doubao-seed-2-1-lite-260915",
@@ -214,10 +219,15 @@ it("retries rejected fast requests once without changing the model or adding tun
   vi.stubGlobal("fetch", fetcher);
   try {
     expect(
-      await chat([{ role: "user", content: "测试" }], undefined, {
-        ...defaults,
-        apiKey: "test",
-      }, {onDelta: vi.fn()}),
+      await chat(
+        [{ role: "user", content: "测试" }],
+        undefined,
+        {
+          ...defaults,
+          apiKey: "test",
+        },
+        { onDelta: vi.fn() },
+      ),
     ).toBe("成功");
     const bodies = fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
     expect(bodies[0].service_tier).toBe("fast");

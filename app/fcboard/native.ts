@@ -82,7 +82,15 @@ export const Classroom = registerPlugin<{
   ): Promise<PluginListenerHandle>;
   searchBrowser(options: {
     id: string;
-    action: "open" | "navigate" | "layout" | "hide" | "back" | "forward" | "reload" | "close";
+    action:
+      | "open"
+      | "navigate"
+      | "layout"
+      | "hide"
+      | "back"
+      | "forward"
+      | "reload"
+      | "close";
     url?: string;
     x?: number;
     y?: number;
@@ -90,9 +98,17 @@ export const Classroom = registerPlugin<{
     height?: number;
     viewportWidth?: number;
   }): Promise<void>;
-  addListener(event: "searchBrowserState", listener: (state: {
-    id: string; url?: string; back: boolean; forward: boolean; loading: boolean; error: string;
-  }) => void): Promise<PluginListenerHandle>;
+  addListener(
+    event: "searchBrowserState",
+    listener: (state: {
+      id: string;
+      url?: string;
+      back: boolean;
+      forward: boolean;
+      loading: boolean;
+      error: string;
+    }) => void,
+  ): Promise<PluginListenerHandle>;
   openWebResource(options: {
     url: string;
     language?: string;

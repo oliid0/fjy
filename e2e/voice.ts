@@ -49,65 +49,84 @@ export const routeModelResponses = (
 ) => {
   const contexts = new Map<string, { system: string; user: string }>();
   const chatEndpoint = endpoint.replace(/\/responses$/, "/chat/completions");
-  return page.route(url => url.href === endpoint || url.href === chatEndpoint, async (route) => {
-    const body = route.request().postDataJSON();
-    const request: ModelRequest = body.messages ? {...body, input: body.messages} : body;
-    const context = contexts.get(request.previous_response_id || "") || {
-      system: messageText(
-        request.input.find(({ role }) => role === "system")?.content,
-      ),
-      user: messageText(
-        request.input.filter(({ role }) => role === "user").at(-1)?.content,
-      ),
-    };
-    const decision = await decide({ request, ...context });
-    if (decision === undefined) {
-      await route.fulfill({
-        status: 500,
-        json: { error: { message: "Test provider rejected the request" } },
-      });
-      return;
-    }
-    if (body.messages) {
-      await route.fulfill({json:{choices:[{finish_reason:"stop",message:{content:typeof decision === "string" ? decision : JSON.stringify(decision)}}]}});
-      return;
-    }
-    const model = decision as ModelDecision;
-    const outputText = (text: string) => ({
-      type: "message",
-      role: "assistant",
-      content: [{ type: "output_text", text }],
-    });
-    const hasTools = request.tools?.some(
-      ({ name }) => name === "board_command",
-    );
-    let output: unknown[];
-    if (!hasTools) {
-      output = [
-        outputText(
-          typeof decision === "string" ? decision : JSON.stringify(decision),
+  return page.route(
+    (url) => url.href === endpoint || url.href === chatEndpoint,
+    async (route) => {
+      const body = route.request().postDataJSON();
+      const request: ModelRequest = body.messages
+        ? { ...body, input: body.messages }
+        : body;
+      const context = contexts.get(request.previous_response_id || "") || {
+        system: messageText(
+          request.input.find(({ role }) => role === "system")?.content,
         ),
-      ];
-    } else if (model.action === "commands" && model.commands) {
-      output = model.commands.map((command) => ({
-        type: "function_call",
-        name: "board_command",
-        call_id: crypto.randomUUID(),
-        arguments: JSON.stringify(command),
-      }));
-    } else if (model.action === "done") {
-      output = [];
-    } else if (model.action === "text" && typeof model.text === "string") {
-      output = [outputText(model.text)];
-    } else {
-      throw new Error(
-        "Expected an explicit tool or text decision for a Responses agent request",
+        user: messageText(
+          request.input.filter(({ role }) => role === "user").at(-1)?.content,
+        ),
+      };
+      const decision = await decide({ request, ...context });
+      if (decision === undefined) {
+        await route.fulfill({
+          status: 500,
+          json: { error: { message: "Test provider rejected the request" } },
+        });
+        return;
+      }
+      if (body.messages) {
+        await route.fulfill({
+          json: {
+            choices: [
+              {
+                finish_reason: "stop",
+                message: {
+                  content:
+                    typeof decision === "string"
+                      ? decision
+                      : JSON.stringify(decision),
+                },
+              },
+            ],
+          },
+        });
+        return;
+      }
+      const model = decision as ModelDecision;
+      const outputText = (text: string) => ({
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text }],
+      });
+      const hasTools = request.tools?.some(
+        ({ name }) => name === "board_command",
       );
-    }
-    const id = crypto.randomUUID();
-    contexts.set(id, context);
-    await route.fulfill({ json: { id, status: "completed", output } });
-  });
+      let output: unknown[];
+      if (!hasTools) {
+        output = [
+          outputText(
+            typeof decision === "string" ? decision : JSON.stringify(decision),
+          ),
+        ];
+      } else if (model.action === "commands" && model.commands) {
+        output = model.commands.map((command) => ({
+          type: "function_call",
+          name: "board_command",
+          call_id: crypto.randomUUID(),
+          arguments: JSON.stringify(command),
+        }));
+      } else if (model.action === "done") {
+        output = [];
+      } else if (model.action === "text" && typeof model.text === "string") {
+        output = [outputText(model.text)];
+      } else {
+        throw new Error(
+          "Expected an explicit tool or text decision for a Responses agent request",
+        );
+      }
+      const id = crypto.randomUUID();
+      contexts.set(id, context);
+      await route.fulfill({ json: { id, status: "completed", output } });
+    },
+  );
 };
 
 /** Mock only ASR/TTS provider boundaries; run the actual conversational/task/board adapters. */

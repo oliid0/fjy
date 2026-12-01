@@ -70,10 +70,7 @@ import {
   executeBoardCommand,
   verifyBoardCommandResult,
 } from "./commands";
-import {
-  documentStrokeBounds,
-  documentSourceSignature,
-} from "./documents";
+import { documentStrokeBounds, documentSourceSignature } from "./documents";
 import { focusDocument, openDocumentWindow } from "./documentWindows";
 import { isNativeDocumentInput } from "./documentInput";
 
@@ -135,11 +132,12 @@ import {
 
 import "./classroom.scss";
 
+import { captureDocumentRegion } from "./documentCapture";
+
 import type { DocumentInput } from "./documentInput";
 
 import type { SettingsPage } from "./SettingsNavigation";
 import type { DuplexSpeechHandle, SpeechReply } from "./duplexSpeech";
-import { captureDocumentRegion } from "./documentCapture";
 import type { ContentRect } from "./placement";
 import type { InkStroke } from "./documents";
 import type { Message } from "./ai";
@@ -894,7 +892,11 @@ export const Classroom = ({
               document?.page,
               ...(sourceIds?.length || committing
                 ? []
-                : [document?.selection, document?.region, document?.selectionRegion]),
+                : [
+                    document?.selection,
+                    document?.region,
+                    document?.selectionRegion,
+                  ]),
               chosen,
             ]),
           };
@@ -923,12 +925,17 @@ export const Classroom = ({
           );
         };
         const region = sourceIds?.length ? undefined : source.document?.region;
-        const selectedRegion = sourceIds?.length ? undefined : source.document?.selectionRegion || (region?.length ? {
-          left: Math.min(...region.map(([x]) => x)),
-          right: Math.max(...region.map(([x]) => x)),
-          top: Math.min(...region.map(([, y]) => y)),
-          bottom: Math.max(...region.map(([, y]) => y)),
-        } : undefined);
+        const selectedRegion = sourceIds?.length
+          ? undefined
+          : source.document?.selectionRegion ||
+            (region?.length
+              ? {
+                  left: Math.min(...region.map(([x]) => x)),
+                  right: Math.max(...region.map(([x]) => x)),
+                  top: Math.min(...region.map(([, y]) => y)),
+                  bottom: Math.max(...region.map(([, y]) => y)),
+                }
+              : undefined);
         const strokes =
           source.chosen.length &&
           source.chosen.every(
@@ -962,11 +969,23 @@ export const Classroom = ({
                   const top = Math.min(...bounds.map((box) => box.top));
                   const right = Math.max(...bounds.map((box) => box.right));
                   const bottom = Math.max(...bounds.map((box) => box.bottom));
-                  const boundsToCapture = selectedRegion || ((sourceIds?.length || source.document?.selection?.length) && source.chosen.length
-                    ? {left:left-8, top:top-8, right:right+8, bottom:bottom+8}
-                    : undefined);
+                  const boundsToCapture =
+                    selectedRegion ||
+                    ((sourceIds?.length ||
+                      source.document?.selection?.length) &&
+                    source.chosen.length
+                      ? {
+                          left: left - 8,
+                          top: top - 8,
+                          right: right + 8,
+                          bottom: bottom + 8,
+                        }
+                      : undefined);
                   const image = boundsToCapture
-                    ? await captureDocumentRegion(boundsToCapture, request.signal)
+                    ? await captureDocumentRegion(
+                        boundsToCapture,
+                        request.signal,
+                      )
                     : (
                         (await classroomCommands.execute({
                           name: "document.snapshot",
@@ -1407,7 +1426,9 @@ export const Classroom = ({
           }
         })
         .catch((failure) => {
-          if (!controller.signal.aborted) setError(errorMessage(failure));
+          if (!controller.signal.aborted) {
+            setError(errorMessage(failure));
+          }
         })
         .finally(() => {
           if (duplexOpening.current === opening) {
@@ -1495,7 +1516,9 @@ export const Classroom = ({
     const direct = cloud ? null : directCommand(text);
     if (direct) {
       const routed =
-        direct.name === "record.start" ? direct : voiceBoardCommand(direct, text);
+        direct.name === "record.start"
+          ? direct
+          : voiceBoardCommand(direct, text);
       const result = await executeBoardCommand(
         routed,
         routed.name === "agent.start" ? taskSignal : signal,
@@ -1590,7 +1613,9 @@ export const Classroom = ({
       duplexListening.current,
       (outcome) => {
         const session = voiceTaskResults.current;
-        if (session?.owner === taskSignal) session.delivery.enqueue(outcome);
+        if (session?.owner === taskSignal) {
+          session.delivery.enqueue(outcome);
+        }
       },
     );
     try {
@@ -1859,10 +1884,17 @@ export const Classroom = ({
       );
       try {
         const receive = (text: string, final: boolean) => {
-          if (generation !== voiceGeneration.current || isNarrationEcho(text)) return;
-          if (!voicePlaying.current && text) setVoiceCaption(text);
-          if (final) turns.push(text);
-          else turns.activity();
+          if (generation !== voiceGeneration.current || isNarrationEcho(text)) {
+            return;
+          }
+          if (!voicePlaying.current && text) {
+            setVoiceCaption(text);
+          }
+          if (final) {
+            turns.push(text);
+          } else {
+            turns.activity();
+          }
         };
         const failInput = (message: string) => {
           if (generation === voiceGeneration.current) {
@@ -1872,9 +1904,13 @@ export const Classroom = ({
             setError(message);
           }
         };
-        const duplex = cloud && Capacitor.isNativePlatform() && navigator.onLine !== false
-          ? await ensureVoiceOutput() : undefined;
-        if (generation !== voiceGeneration.current) return;
+        const duplex =
+          cloud && Capacitor.isNativePlatform() && navigator.onLine !== false
+            ? await ensureVoiceOutput()
+            : undefined;
+        if (generation !== voiceGeneration.current) {
+          return;
+        }
         duplexListening.current = !!duplex;
         const handle = duplex
           ? await duplex.listen(receive, failInput)
@@ -1883,8 +1919,16 @@ export const Classroom = ({
               failInput,
               undefined,
               () => receive("", false),
-              (line) => { if (line) receive(line.text, false); },
-              (message) => { if (generation === voiceGeneration.current) setStatus(message); },
+              (line) => {
+                if (line) {
+                  receive(line.text, false);
+                }
+              },
+              (message) => {
+                if (generation === voiceGeneration.current) {
+                  setStatus(message);
+                }
+              },
             );
         if (generation !== voiceGeneration.current) {
           await handle.cancel();

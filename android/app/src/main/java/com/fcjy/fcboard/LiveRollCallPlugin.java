@@ -39,11 +39,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.face.Face;
-import com.google.mlkit.vision.face.FaceDetection;
-import com.google.mlkit.vision.face.FaceDetector;
-import com.google.mlkit.vision.face.FaceDetectorOptions;
 
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
@@ -63,7 +58,7 @@ public class LiveRollCallPlugin extends Plugin {
     private ProcessCameraProvider provider;
     private Preview preview;
     private ImageAnalysis analysis;
-    private FaceDetector detector;
+    private FaceFrames detector;
     private boolean rolling;
     private ImageProxy displayed;
     private Rect selected;
@@ -144,8 +139,7 @@ public class LiveRollCallPlugin extends Plugin {
             analysis = new ImageAnalysis.Builder().setTargetResolution(new Size(640, 480))
                 .setTargetRotation(previewView.getDisplay().getRotation())
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
-            detector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
-                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST).enableTracking().build());
+            detector = new FaceFrames(getContext());
             analysis.setAnalyzer(ContextCompat.getMainExecutor(getActivity()), frame -> analyze(call, frame));
             provider.bindToLifecycle(getActivity(), camera, new UseCaseGroup.Builder()
                 .setViewPort(previewView.getViewPort()).addUseCase(preview).addUseCase(analysis).build());
@@ -159,32 +153,31 @@ public class LiveRollCallPlugin extends Plugin {
             return;
         }
         try {
-            detector.process(InputImage.fromMediaImage(frame.getImage(), frame.getImageInfo().getRotationDegrees()))
+            FaceFrames frames = detector;
+            com.google.android.gms.tasks.Tasks.call(encoder, () -> frames.detect(frame))
                 .addOnCompleteListener(task -> {
                     try {
                         if (owner != call) return;
-                        if (!task.isSuccessful()) {
-                            end(null, call.getString("unavailable"));
-                            return;
-                        }
+                        if (!task.isSuccessful()) { end(null, call.getString("unavailable")); return; }
                         OutputTransform target = previewView.getOutputTransform();
                         if (target == null) return;
                         ImageProxyTransformFactory factory = new ImageProxyTransformFactory();
                         // ML Kit returns box coordinates in the upright image.
                         factory.setUsingRotationDegrees(true);
                         CoordinateTransform transform = new CoordinateTransform(factory.getOutputTransform(frame), target);
-                        List<Face> visible = new ArrayList<>();
+                        List<Integer> visible = new ArrayList<>();
                         RectF area = new RectF(0, 0, stage.getWidth(), stage.getHeight());
-                        for (Face face : task.getResult()) {
-                            Rect faceBox = face.getBoundingBox();
+                        int[] faces = task.getResult();
+                        for (int i = 0; i < faces.length; i += 5) {
+                            Rect faceBox = new Rect(faces[i], faces[i+1], faces[i+2], faces[i+3]);
                             RectF mapped = new RectF(faceBox);
                             transform.mapRect(mapped);
-                            if (area.contains(mapped.centerX(), mapped.centerY())) visible.add(face);
+                            if (area.contains(mapped.centerX(), mapped.centerY())) visible.add(i);
                         }
-                        Face choice = null;
+                        Integer choice = null;
                         if (freeze) {
-                            for (Face face : visible) {
-                                if (selectedId != null && selectedId.equals(face.getTrackingId())) choice = face;
+                            for (int index : visible) {
+                                if (selectedId != null && selectedId == faces[index+4]) choice = index;
                             }
                         } else if (!visible.isEmpty()) {
                             choice = visible.get(ThreadLocalRandom.current().nextInt(visible.size()));
@@ -196,8 +189,8 @@ public class LiveRollCallPlugin extends Plugin {
                             hint.setText(call.getString("waiting"));
                             return;
                         }
-                        selected = choice.getBoundingBox();
-                        selectedId = choice.getTrackingId();
+                        selected = new Rect(faces[choice], faces[choice+1], faces[choice+2], faces[choice+3]);
+                        selectedId = faces[choice+4] < 0 ? null : faces[choice+4];
                         RectF mapped = new RectF(selected);
                         transform.mapRect(mapped);
                         box.setX(mapped.left);
@@ -309,7 +302,7 @@ public class LiveRollCallPlugin extends Plugin {
         freeze = false;
         if (analysis != null) analysis.clearAnalyzer();
         if (provider != null && analysis != null && preview != null) provider.unbind(analysis, preview);
-        if (detector != null) detector.close();
+        if (detector != null) encoder.execute(detector::close);
         if (stage != null && stage.getParent() instanceof FrameLayout) ((FrameLayout)stage.getParent()).removeView(stage);
         analysis = null;
         preview = null;

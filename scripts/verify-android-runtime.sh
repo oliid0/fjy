@@ -11,4 +11,10 @@ fcboard_logcat_pid=$!
 trap 'kill "$fcboard_logcat_pid" 2>/dev/null || true' EXIT
 
 cd "$fcboard_root/android"
-./gradlew :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.timeout_msec=90000
+fcboard_edition="${FCBOARD_EDITION:-normal}"
+case "$fcboard_edition" in
+  normal) fcboard_variant=Normal ;;
+  system) fcboard_variant=System ;;
+  *) exit 2 ;;
+esac
+./gradlew ":app:connected${fcboard_variant}DebugAndroidTest" --no-daemon -Pandroid.testInstrumentationRunnerArguments.timeout_msec=90000

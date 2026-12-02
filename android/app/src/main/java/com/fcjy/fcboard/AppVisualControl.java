@@ -158,6 +158,8 @@ final class AppVisualControl {
     void physicalTouch(Window window, MotionEvent event) {
         if (event.getDeviceId() == TOUCH_DEVICE) return;
         int action = event.getActionMasked();
+        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_UP &&
+                action != MotionEvent.ACTION_CANCEL) return;
         NativeInputStream stream = new NativeInputStream(event);
         if (action == MotionEvent.ACTION_DOWN) {
             touchRevision++;

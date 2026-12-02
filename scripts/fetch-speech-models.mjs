@@ -24,32 +24,34 @@ export const fetchSpeechModels = async () => {
   const manifest = JSON.parse(
     await readFile(new URL("./speech-models.json", import.meta.url), "utf8"),
   );
-  const target = path.join(root, "android/app/src/main/assets/speech/zh");
-  await mkdir(target, { recursive: true });
-  for (const file of manifest.files) {
-    const output = path.join(target, file.name);
-    try {
-      if (verifyModel(await readFile(output), file)) {
-        continue;
+  for (const [language, model] of Object.entries(manifest.models)) {
+    const target = path.join(root, "android/app/src/main/assets/speech", language);
+    await mkdir(target, { recursive: true });
+    for (const file of model.files) {
+      const output = path.join(target, file.name);
+      try {
+        if (verifyModel(await readFile(output), file)) {
+          continue;
+        }
+      } catch {
+        /* Not downloaded yet. */
       }
-    } catch {
-      /* Not downloaded yet. */
+      const response = await fetch(new URL(file.name, model.baseUrl), {
+        signal: AbortSignal.timeout(180000),
+      });
+      if (!response.ok) {
+        throw new Error(
+          `Model download failed: ${file.name} (${response.status})`,
+        );
+      }
+      const bytes = Buffer.from(await response.arrayBuffer());
+      if (!verifyModel(bytes, file)) {
+        throw new Error(`Model checksum mismatch: ${file.name}`);
+      }
+      await writeFile(`${output}.pending`, bytes);
+      await rename(`${output}.pending`, output);
+      console.info(`Verified ${file.name} (${bytes.length} bytes)`);
     }
-    const response = await fetch(new URL(file.name, manifest.baseUrl), {
-      signal: AbortSignal.timeout(180000),
-    });
-    if (!response.ok) {
-      throw new Error(
-        `Model download failed: ${file.name} (${response.status})`,
-      );
-    }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (!verifyModel(bytes, file)) {
-      throw new Error(`Model checksum mismatch: ${file.name}`);
-    }
-    await writeFile(`${output}.pending`, bytes);
-    await rename(`${output}.pending`, output);
-    console.info(`Verified ${file.name} (${bytes.length} bytes)`);
   }
 };
 

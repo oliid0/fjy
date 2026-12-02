@@ -1,6 +1,10 @@
 package com.fcjy.fcboard;
 
-import android.content.res.AssetManager;
+import android.content.Context;
+import android.os.ParcelFileDescriptor;
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.nio.channels.FileChannel;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -25,7 +29,7 @@ final class VoiceEnhancementProcessor extends BaseAudioProcessor {
         task -> new Thread(task, "fcboard-voice-model")
     );
 
-    private final AssetManager assets;
+    private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable statusChanged;
     private final Runnable releaseAfterFade = this::finishFade;
@@ -46,8 +50,8 @@ final class VoiceEnhancementProcessor extends BaseAudioProcessor {
     private int stream;
     private int phase;
 
-    VoiceEnhancementProcessor(AssetManager assets, Runnable statusChanged) {
-        this.assets = assets;
+    VoiceEnhancementProcessor(Context context, Runnable statusChanged) {
+        this.context = context.getApplicationContext();
         this.statusChanged = statusChanged;
     }
 
@@ -129,22 +133,22 @@ final class VoiceEnhancementProcessor extends BaseAudioProcessor {
             synchronized (lock) {
                 if (ticket != request) return;
             }
-            long handle = 0;
+            Session loaded = null;
             try {
-                handle = Native.load(assets);
-            } catch (LinkageError error) {
+                loaded = new Session(context);
+            } catch (Exception error) {
                 Log.e("VoiceEnhancement", "Native enhancement unavailable", error);
             }
             synchronized (lock) {
                 if (ticket == request) {
                     loading = false;
-                    failed = handle == 0;
-                    session = failed ? null : new Session(handle);
+                    failed = loaded == null;
+                    session = loaded;
                     publish();
                     return;
                 }
             }
-            if (handle != 0) Native.release(handle);
+            if (loaded != null) loaded.binding.close();
         });
     }
 
@@ -161,7 +165,7 @@ final class VoiceEnhancementProcessor extends BaseAudioProcessor {
     }
 
     private static void release(Session old) {
-        MODEL_WORKER.execute(() -> Native.release(old.handle));
+        MODEL_WORKER.execute(old.binding::close);
     }
 
     @Override protected AudioFormat onConfigure(AudioFormat format) {
@@ -265,9 +269,31 @@ final class VoiceEnhancementProcessor extends BaseAudioProcessor {
             target = level;
             current.borrowed = true;
         }
-        int keep = Native.process(current.handle, output, offset, frames, held.phase,
-            next.pcm, nextFrames, next.phase, next.pcm.limit() / inputAudioFormat.bytesPerFrame,
-            inputAudioFormat.channelCount, inputAudioFormat.sampleRate, target, current.stream != stream);
+        int keep = -1;
+        int end = output.position();
+        int limit = output.limit();
+        int nextLimit = next.pcm.limit();
+        try {
+            current.dry.clear();
+            output.limit(end).position(offset);
+            current.dry.put(output);
+            current.ahead.clear();
+            next.pcm.flip();
+            current.ahead.put(next.pcm);
+            next.pcm.limit(nextLimit);
+            keep = current.remote.process(frames, held.phase, nextFrames, next.phase,
+                nextLimit / inputAudioFormat.bytesPerFrame, inputAudioFormat.channelCount,
+                inputAudioFormat.sampleRate, target, current.stream != stream);
+            if (keep >= 0) {
+                current.dry.flip();
+                output.position(offset);
+                output.put(current.dry);
+            }
+        } catch (android.os.RemoteException | RuntimeException error) {
+            Log.e("VoiceEnhancement", "Enhancement session stopped", error);
+        } finally {
+            output.limit(limit).position(end);
+        }
         current.stream = stream;
         synchronized (lock) {
             current.borrowed = false;
@@ -297,24 +323,27 @@ final class VoiceEnhancementProcessor extends BaseAudioProcessor {
     }
 
     private static final class Session {
-        final long handle;
+        final WorkerBinding binding;
+        final IEnhancement remote;
+        final ByteBuffer dry, ahead;
         int stream = -1;
         boolean borrowed;
 
-        Session(long handle) {
-            this.handle = handle;
+        Session(Context context) throws Exception {
+            File file = File.createTempFile("fcboard-enhance-", ".pcm", context.getCacheDir());
+            binding = new WorkerBinding(context, EnhancementService.class);
+            try (RandomAccessFile shared = new RandomAccessFile(file, "rw");
+                    ParcelFileDescriptor fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE)) {
+                int block = EnhancementService.BLOCK_BYTES;
+                shared.setLength(2 * block);
+                dry = shared.getChannel().map(FileChannel.MapMode.READ_WRITE, 0, block);
+                ahead = shared.getChannel().map(FileChannel.MapMode.READ_WRITE, block, block);
+                remote = IEnhancement.Stub.asInterface(binding.await());
+                remote.load(fd);
+            } catch (Exception error) {
+                binding.close();
+                throw error;
+            } finally { file.delete(); }
         }
-    }
-
-    private static final class Native {
-        static {
-            System.loadLibrary("voice_enhancement");
-        }
-
-        static native long load(AssetManager assets);
-        static native int process(long handle, ByteBuffer dry, int offset, int frames, int phase,
-            ByteBuffer next, int nextFrames, int nextPhase, int nextCapacity, int channels, int rate,
-            int level, boolean reset);
-        static native void release(long handle);
     }
 }

@@ -872,17 +872,34 @@ export const openDocumentReader = async (
     case "ods":
       return readSheets(source);
     case "txt": {
-      const text = await (await documentBlob(source)).text();
-      const pre = document.createElement("pre");
-      pre.textContent = text;
+      const pageBytes = 64 * 1024;
+      const count = Math.max(1, Math.ceil(source.size / pageBytes));
+      const readPage = async (index: number, signal?: AbortSignal) => {
+        if (!Number.isInteger(index) || index < 0 || index >= count) throw unavailable();
+        const start = index * pageBytes;
+        const end = Math.min(source.size, start + pageBytes);
+        const through = Math.min(source.size, end + 3);
+        if (!through) return "";
+        const buffer = isNativeDocumentInput(source)
+          ? await (await request(`${nativeDocumentUrl(source)}?range=${start}-${through - 1}`, signal)).arrayBuffer()
+          : await source.slice(start, through).arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        // A code point split at a page boundary belongs to the preceding page.
+        let first = 0, last = end - start;
+        if (start) while (first < 3 && (bytes[first] & 0xc0) === 0x80) first++;
+        while (last < bytes.length && (bytes[last] & 0xc0) === 0x80) last++;
+        return new TextDecoder("utf-8", { ignoreBOM: index > 0 }).decode(bytes.subarray(first, last));
+      };
       return {
-        pages: pagesOf(1),
+        pages: pagesOf(count),
         showThumbnails: false,
-        render: async () => ({
-          html: documentMarkup(pre.outerHTML),
-          ratio: 0,
-          text,
-        }),
+        text: readPage,
+        render: async (index, _width, signal) => {
+          const text = await readPage(index, signal);
+          const pre = document.createElement("pre");
+          pre.textContent = text;
+          return { html: documentMarkup(pre.outerHTML), ratio: 0, text };
+        },
         close() {},
       };
     }

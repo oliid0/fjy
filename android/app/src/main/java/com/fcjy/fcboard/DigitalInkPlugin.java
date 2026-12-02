@@ -83,26 +83,6 @@ public class DigitalInkPlugin extends Plugin {
     @PluginMethod public void downloadPack(PluginCall call) { packs().operate(call.getString("tag", ""), false, packResult(call)); }
     @PluginMethod public void deletePack(PluginCall call) { packs().operate(call.getString("tag", ""), true, packResult(call)); }
 
-    /** Prepare only the current language's registry after the board is visible.
-     * No recognizer/session is kept alive just because the app started. */
-    @PluginMethod public void prepare(PluginCall call) {
-        worker.execute(() -> {
-            try {
-                if (closed) throw new IllegalStateException("Handwriting recognition closed");
-                android.app.ActivityManager manager = (android.app.ActivityManager) getContext().getSystemService(android.content.Context.ACTIVITY_SERVICE);
-                android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
-                if (manager != null) {
-                    manager.getMemoryInfo(memory);
-                    if (memory.lowMemory) { call.resolve(); return; }
-                }
-                model(call.getString("language", "zh-Hani-CN")).addOnCompleteListener(DIRECT, task -> {
-                    if (task.isSuccessful()) call.resolve();
-                    else call.reject("Handwriting preparation failed", failure(task));
-                });
-            } catch (Exception | LinkageError error) { call.reject("Handwriting preparation failed: " + error); }
-        });
-    }
-
     private void fail(Request request, Throwable error) {
         if (!request.settled.compareAndSet(false, true)) return;
         pending.remove(request);

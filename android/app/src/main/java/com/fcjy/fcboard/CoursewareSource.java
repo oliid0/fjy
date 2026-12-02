@@ -98,7 +98,7 @@ final class CoursewareSource {
         if (!file.isFile()) return empty(404, "Not Found", new HashMap<>());
         if (parts.length != 1) {
             if ("HEAD".equals(method)) return empty(405, "Method Not Allowed", new HashMap<>());
-            return pageResponse(context, file, parts);
+            return DocumentPageService.request(context, parts);
         }
         // Chromium reapplies HTTP Range to shouldInterceptRequest streams.
         // The viewer supplies this private byte window as a query instead.
@@ -107,7 +107,10 @@ final class CoursewareSource {
         return serve(file, range, "HEAD".equals(method));
     }
 
-    private static WebResourceResponse pageResponse(Context context, File file, String[] parts) {
+    static WebResourceResponse pageResponse(Context context, String[] parts) {
+        if (parts == null || parts.length < 2 || !KEY.matcher(parts[0]).matches())
+            return empty(404, "Not Found", new HashMap<>());
+        File file = new File(directory(context), parts[0]);
         File page = null;
         try {
             if (parts.length == 2 && "slides".equals(parts[1])) {

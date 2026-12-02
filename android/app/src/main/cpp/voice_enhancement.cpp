@@ -256,7 +256,7 @@ private:
 } // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_fcjy_fcboard_VoiceEnhancementProcessor_00024Native_load(JNIEnv* env, jclass, jobject manager) {
+Java_com_fcjy_fcboard_EnhancementService_00024Native_load(JNIEnv* env, jclass, jobject manager) {
     try {
         initializeRuntime();
         std::unique_ptr<AAsset, decltype(&AAsset_close)> asset(
@@ -275,7 +275,7 @@ Java_com_fcjy_fcboard_VoiceEnhancementProcessor_00024Native_load(JNIEnv* env, jc
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_fcjy_fcboard_VoiceEnhancementProcessor_00024Native_process(
+Java_com_fcjy_fcboard_EnhancementService_00024Native_process(
         JNIEnv* env, jclass, jlong handle, jobject dry, jint dryOffset, jint dryFrames,
         jint dryPhase, jobject next, jint nextFrames, jint nextPhase, jint nextCapacity, jint channels,
         jint rate, jint level, jboolean reset) {
@@ -294,6 +294,6 @@ Java_com_fcjy_fcboard_VoiceEnhancementProcessor_00024Native_process(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_fcjy_fcboard_VoiceEnhancementProcessor_00024Native_release(JNIEnv*, jclass, jlong handle) {
+Java_com_fcjy_fcboard_EnhancementService_00024Native_release(JNIEnv*, jclass, jlong handle) {
     delete reinterpret_cast<Enhancer*>(handle);
 }

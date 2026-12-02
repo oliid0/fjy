@@ -198,6 +198,16 @@ export const Classroom = registerPlugin<{
     pages: string[];
     format?: "png" | "pdf";
   }): Promise<void>;
+  openCalendarEvent(options: { title: string; start: number; end: number }): Promise<{ status: "editorOpened" }>;
+  configureAssistant(): Promise<void>;
+  addListener(event: "assistantCommand", listener: (command: { text: string }) => void): Promise<PluginListenerHandle>;
+  inspectSystemWindow(): Promise<{
+    packageName: string;
+    windowId: number;
+    labels: string[];
+    truncated: boolean;
+  }>;
+  systemVoiceAction(options: { text: string }): Promise<{ handled: boolean }>;
   exitApp(): Promise<void>;
   inspectAppScreen(): Promise<AppScreenFrame>;
   touchAppScreen(options: {

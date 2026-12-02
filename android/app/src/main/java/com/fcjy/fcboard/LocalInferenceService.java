@@ -18,16 +18,24 @@ import java.util.concurrent.CancellationException;
 
 /** Only this private :ml_engine process maps model files and allocates tensors. */
 public class LocalInferenceService extends Service {
-    static final int INFER = 1, CANCEL = 2, INK_ACTIVITY = 3;
-    private final ExecutorService worker = Executors.newFixedThreadPool(2, task -> new Thread(() -> {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-        task.run();
-    }, "fcboard-local-model"));
+    static final int INFER = 1, CANCEL = 2;
+    private ExecutorService worker;
     private final ExecutorService dictionaryWorker = Executors.newSingleThreadExecutor();
     private NativeLexicon lexicon;
     private final Map<String, Job> jobs = new ConcurrentHashMap<>();
     private volatile boolean closed;
-    private final ModelPool<NativePenModels> clients = new ModelPool<>(2, key -> key.startsWith("math:"));
+    private ModelPool<NativePenModels> clients;
+
+    @Override public void onCreate() {
+        super.onCreate();
+        android.app.ActivityManager memory = getSystemService(android.app.ActivityManager.class);
+        int parallelism = memory != null && memory.isLowRamDevice() ? 1 : 2;
+        clients = new ModelPool<>(parallelism, key -> false);
+        worker = Executors.newFixedThreadPool(parallelism, task -> new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            task.run();
+        }, "fcboard-local-model"));
+    }
     static final class Job {
         final Bundle input;
         final Messenger reply;
@@ -44,9 +52,7 @@ public class LocalInferenceService extends Service {
     }
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper(), message -> {
         String id = message.getData().getString("id", "");
-        if (message.what == INK_ACTIVITY) {
-            ModelPool.inkActivity();
-        } else if (message.what == CANCEL) {
+        if (message.what == CANCEL) {
             Job job = jobs.get(id); if (job != null) job.cancel();
         } else if (message.what == INFER && message.replyTo != null && !closed) {
             Job job = new Job(message.getData(), message.replyTo);

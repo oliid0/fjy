@@ -130,7 +130,7 @@
       }
     },
     {
-      "patterns": ["^(?:请|帮我)?(?:用(?:画笔|钢笔))?(?:手写|板书|写下?|写一个)(?:一个)?(?:标题|题目)\\s*[:：]?\\s*(.+)$", "^(?:please\\s+)?(?:handwrite|write|write down)\\s+(?:a\\s+|the\\s+)?(?:title|heading)\\s*[:]?\\s*(.+)$"],
+      "patterns": ["^下节课上\\s*[“「\"]?(.+?)[”」\"]?[。！]?$", "^(?:请|帮我)?(?:用(?:画笔|钢笔))?(?:手写|板书|写下?|写一个)(?:一个)?(?:标题|题目)\\s*[:：]?\\s*(.+)$", "^(?:please\\s+)?(?:handwrite|write|write down)\\s+(?:a\\s+|the\\s+)?(?:title|heading)\\s*[:]?\\s*(.+)$"],
       "compact": false,
       "kind": "title",
       "rejectCompound": true

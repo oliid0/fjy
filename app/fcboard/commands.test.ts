@@ -170,8 +170,9 @@ describe("component commands", () => {
     }
   });
 
-  it("routes a dictated handwritten title into centered, readable title layout", () => {
-    expect(directCommand("请手写标题牛顿第二定律")).toEqual({
+  it.each(["请手写标题牛顿第二定律", "下节课上“牛顿第二定律”。"])(
+    "routes %s into centered, handwritten title layout", (command) => {
+    expect(directCommand(command)).toEqual({
       name: "canvas.text",
       args: {
         text: "牛顿第二定律",

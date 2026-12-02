@@ -592,12 +592,15 @@ final class NativeSceneView extends NativeCanvasView {
     }
 
     synchronized long erase(String gesture,float x1,float y1,float x2,float y2,float width,float height){
-        return erase(gesture, sweep(x1, y1, x2, y2, width, height));
+        Path path = sweep(x1, y1, x2, y2, width, height);
+        RectF bounds = new RectF();
+        path.computeBounds(bounds,true);
+        return erase(gesture, path, bounds);
     }
 
-    synchronized long erase(String gesture, Path path){
+    synchronized long erase(String gesture, Path path, RectF bounds){
         backups.computeIfAbsent(gesture,k->new IdentityHashMap<>());
-        RectF bounds=new RectF();path.computeBounds(bounds,true);NativeScene.Cut cut=new NativeScene.Cut(gesture,++sequence,path,bounds);cuts.add(cut);
+        NativeScene.Cut cut=new NativeScene.Cut(gesture,++sequence,path,bounds);cuts.add(cut);
         int left=Math.max(0,(int)Math.floor(bounds.left/NativeScene.SIZE)),top=Math.max(0,(int)Math.floor(bounds.top/NativeScene.SIZE));
         int right=Math.min((getWidth()-1)/NativeScene.SIZE,(int)Math.floor(bounds.right/NativeScene.SIZE)),bottom=Math.min((getHeight()-1)/NativeScene.SIZE,(int)Math.floor(bounds.bottom/NativeScene.SIZE));
         for(int row=top;row<=bottom;row++)for(int col=left;col<=right;col++){long key=NativeScene.key(col,row);cutsByCell.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cut);

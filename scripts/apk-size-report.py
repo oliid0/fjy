@@ -4,7 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
-for apk in sorted(Path("android/app/build/outputs/apk/debug").glob("*.apk")):
+for apk in sorted(Path("android/app/build/outputs/apk").glob("*/debug/*.apk")):
     groups = defaultdict(lambda: [0, 0])
     with ZipFile(apk) as archive:
         for item in archive.infolist():

@@ -51,9 +51,6 @@ public class MainActivity extends BridgeActivity {
         android.util.Log.i("FcboardStartup",phase+" processMs="+(android.os.SystemClock.uptimeMillis()-android.os.Process.getStartUptimeMillis()));
     }
     private volatile NativeInkPlugin inkInput;
-    private LocalInferencePlugin inference;
-    void setInference(LocalInferencePlugin plugin){inference=plugin;}
-    void inkActivity(){ModelPool.inkActivity();if(inference!=null)inference.inkActivity();}
     private NativeScenePlugin nativeScene;
     void setNativeScene(NativeScenePlugin scene) { nativeScene=scene; }
     NativeSceneView nativeScene(String owner) { return nativeScene==null?null:nativeScene.scene(owner); }

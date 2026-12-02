@@ -103,7 +103,7 @@ public class MediaPlaybackTest {
 
     @Test public void enhancementPreservesPcmLengthAndReleasesWhenPaused() throws Exception {
         Context context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext();
-        VoiceEnhancementProcessor processor = new VoiceEnhancementProcessor(context.getAssets(), () -> {});
+        VoiceEnhancementProcessor processor = new VoiceEnhancementProcessor(context, () -> {});
         // A fractional hop size exercises the resampler and a partial end-of-stream drain.
         int rate = 44100;
         ByteBuffer input = ByteBuffer.allocateDirect((rate + 29) * 4).order(ByteOrder.nativeOrder());
@@ -163,7 +163,7 @@ public class MediaPlaybackTest {
             double clean = i >= pad && i < count - pad ? .65 * reference.get(i - pad) : 0;
             noisy.putShort((short) Math.round(clean + (noise.nextDouble() * 2 - 1) * 2400));
         }
-        VoiceEnhancementProcessor processor = new VoiceEnhancementProcessor(app.getAssets(), () -> {});
+        VoiceEnhancementProcessor processor = new VoiceEnhancementProcessor(app, () -> {});
         try {
             processor.configure(new AudioProcessor.AudioFormat(16000, 1, C.ENCODING_PCM_16BIT));
             processor.setPlaybackActive(true);

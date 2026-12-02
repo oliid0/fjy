@@ -19,14 +19,6 @@ export const startAndroidSpeech = async (
   language: string,
   automatic = false,
 ): Promise<() => void> => {
-  if (
-    language.toLowerCase().startsWith("zh") &&
-    Capacitor.isPluginAvailable("FcboardLocalSpeech")
-  ) {
-    void import("./localSpeech")
-      .then(({ prepareLocalSpeech }) => prepareLocalSpeech())
-      .catch(() => {});
-  }
   const provider = Capacitor.isPluginAvailable("FcboardSystemSpeech")
     ? system
     : SpeechRecognition;

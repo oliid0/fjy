@@ -20,8 +20,8 @@ import org.junit.runner.RunWith;
 public class OfflineSpeechTest {
     @Test
     public void bundledChineseModelRecognizesSpeechAcrossTwoSessions() throws Exception {
-        File directory = LocalSpeechPlugin.modelDirectory(
-            InstrumentationRegistry.getInstrumentation().getTargetContext());
+        File directory = MoonshineSpeech.modelDirectory(
+            InstrumentationRegistry.getInstrumentation().getTargetContext(), false);
         byte[] bytes;
         try (InputStream input = InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("chinese-circle-command.pcm")) {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -62,10 +62,14 @@ public class OfflineSpeechTest {
         } finally { transcriber.close(); }
     }
     @Test
-    public void bundledChineseModelLoadsAndProcessesAudioOffline() throws Exception {
-        File directory = LocalSpeechPlugin.modelDirectory(
-            InstrumentationRegistry.getInstrumentation().getTargetContext());
-        assertTrue(new File(directory, "decoder_kv.ort").length() == 19717336);
+    public void bundledModelsLoadAndProcessAudioOffline() throws Exception {
+        checkOfflineModel(false, 19717336);
+        checkOfflineModel(true, 32583720);
+    }
+    private void checkOfflineModel(boolean english, long decoderBytes) throws Exception {
+        File directory = MoonshineSpeech.modelDirectory(
+            InstrumentationRegistry.getInstrumentation().getTargetContext(), english);
+        assertTrue(new File(directory, "decoder_kv.ort").length() == decoderBytes);
         Transcriber transcriber = new Transcriber(Collections.singletonList(
             new TranscriberOption("max_tokens_per_second", "13.0")));
         try {

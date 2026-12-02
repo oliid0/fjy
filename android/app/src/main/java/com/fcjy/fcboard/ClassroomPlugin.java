@@ -40,7 +40,59 @@ import java.io.ByteArrayOutputStream;
 /** Paired, opt-in LAN uploads. Reading received files stays inside Capacitor's bridge. */
 @CapacitorPlugin(name = "FcboardClassroom")
 public class ClassroomPlugin extends Plugin {
-    private final AIStreamTransport aiTransport = new AIStreamTransport();
+    private final AiRequestClient aiTransport = new AiRequestClient();
+
+    @PluginMethod public void configureAssistant(PluginCall call) {
+        try {
+            getActivity().startActivity(new android.content.Intent(getActivity(), AssistantSettingsActivity.class));
+            call.resolve();
+        } catch (RuntimeException error) { call.reject(error.toString()); }
+    }
+
+    @Override public void load() { deliverVoiceCommand(getActivity().getIntent()); }
+    @Override protected void handleOnNewIntent(android.content.Intent intent) { deliverVoiceCommand(intent); }
+    private void deliverVoiceCommand(android.content.Intent intent) {
+        String token = intent == null ? null : intent.getStringExtra("voiceToken");
+        if (token == null || !token.matches("[a-f0-9-]{36}")) return;
+        File file = new File(getContext().getCacheDir(), "voice-command-" + token);
+        if (!file.isFile()) return;
+        try {
+            if (file.length() <= 65536 && System.currentTimeMillis() - file.lastModified() < 60000) {
+                String text = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+                notifyListeners("assistantCommand", new JSObject().put("text", text), true);
+            }
+        } catch (IOException error) { android.util.Log.w("FcboardVoice", "Command unavailable", error); }
+        finally { file.delete(); intent.removeExtra("voiceToken"); }
+    }
+
+    @PluginMethod public void openCalendarEvent(PluginCall call) {
+        try {
+            String title = call.getString("title", "").trim();
+            long begin = call.getData().getLong("start"), end = call.getData().getLong("end");
+            if (title.isEmpty() || begin < 0 || end <= begin) throw new IllegalArgumentException("Invalid event");
+            android.content.Intent edit = new android.content.Intent(android.content.Intent.ACTION_INSERT,
+                android.provider.CalendarContract.Events.CONTENT_URI)
+                .putExtra(android.provider.CalendarContract.Events.TITLE, title)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, begin)
+                .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, end);
+            getActivity().startActivity(edit);
+            call.resolve(new JSObject().put("status", "editorOpened"));
+        } catch (Exception error) { call.reject(error.toString()); }
+    }
+
+    @PluginMethod public void inspectSystemWindow(PluginCall call) {
+        try (WorkerBinding binding = new WorkerBinding(getContext(), LocalSpeechService.class)) {
+            String snapshot = ILocalSpeech.Stub.asInterface(binding.await()).inspectWindow();
+            call.resolve(new JSObject(snapshot));
+        } catch (Exception error) { call.reject(error.toString()); }
+    }
+
+    @PluginMethod public void systemVoiceAction(PluginCall call) {
+        try {
+            boolean handled = SystemVoiceActions.execute(getActivity(), call.getString("text", ""));
+            call.resolve(new JSObject().put("handled", handled));
+        } catch (Exception error) { call.reject(error.toString()); }
+    }
 
     @PluginMethod
     public void getAppVersion(PluginCall call) {
@@ -154,10 +206,8 @@ public class ClassroomPlugin extends Plugin {
         try {
             String id = call.getString("id");
             JSObject inputHeaders = call.getObject("headers", new JSObject());
-            java.util.Map<String, String> headers = new java.util.HashMap<>();
-            headers.put("Content-Type", "application/json");
-            headers.put("Authorization", inputHeaders.getString("Authorization", ""));
-            aiTransport.start(id, call.getString("url"), headers, call.getString("body"), new AIStreamTransport.Callback() {
+            aiTransport.start(getContext(), id, call.getString("url"), inputHeaders.getString("Authorization", ""),
+                call.getString("body"), new AIStreamTransport.Callback() {
                 public void chunk(String chunk) {
                     JSObject event = new JSObject(); event.put("id", id); event.put("chunk", chunk);
                     notifyListeners("aiStream", event);

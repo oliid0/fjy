@@ -236,7 +236,7 @@ public class MediaPlugin extends Plugin {
         closePlayer();
         owner = target;
         failure = "";
-        VoiceEnhancementProcessor processor = new VoiceEnhancementProcessor(getContext().getAssets(), () -> {
+        VoiceEnhancementProcessor processor = new VoiceEnhancementProcessor(getContext(), () -> {
             if (window != null) window.updateEnhancement();
         });
         enhancement = processor;

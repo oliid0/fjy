@@ -67,7 +67,7 @@ public class NativeInputRouterTest {
     }
     @Test public void cancellingTileErasurePreservesAConcurrentCommittedWriter(){
         NativeSplitInk ink=new NativeSplitInk();ink.size(600,200);Paint red=new Paint();red.setColor(Color.RED);ink.commit(new RectF(0,0,600,200),canvas->canvas.drawRect(10,50,580,70,red));
-        ink.erase("erase",NativeSceneView.sweep(250,20,270,100,24,28));Paint blue=new Paint();blue.setColor(Color.BLUE);ink.commit(new RectF(240,120,280,160),canvas->canvas.drawRect(240,120,280,160,blue));ink.cancel("erase");Bitmap output=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);ink.draw(new Canvas(output));try{assertEquals(Color.RED,output.getPixel(256,60));assertEquals(Color.BLUE,output.getPixel(256,140));}finally{output.recycle();}
+        Path cut=NativeSceneView.sweep(250,20,270,100,24,28);RectF bounds=new RectF();cut.computeBounds(bounds,true);ink.erase("erase",cut,bounds);Paint blue=new Paint();blue.setColor(Color.BLUE);ink.commit(new RectF(240,120,280,160),canvas->canvas.drawRect(240,120,280,160,blue));ink.cancel("erase");Bitmap output=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);ink.draw(new Canvas(output));try{assertEquals(Color.RED,output.getPixel(256,60));assertEquals(Color.BLUE,output.getPixel(256,140));}finally{output.recycle();}
     }
     @Test public void singleWriterHandsOffACompleteGestureThroughTheThirdFinger() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {

@@ -83,8 +83,12 @@ class ProjectionMediaService : Service() {
                             ProtocolState.DISABLED -> "off"
                         }) }).also { it.start() }
                 }
-                "miracast" -> wfd = BoardWifiDisplay(this@ProjectionMediaService, { target }, ::change,
-                    { name = it; publish() }).also { it.start() }
+                "miracast" -> {
+                    val receiver = BoardWifiDisplay(this@ProjectionMediaService, { target }, ::change,
+                        { name = it; publish() })
+                    wfd = receiver
+                    receiver.start()
+                }
                 "dlna" -> dlna = BoardMediaRenderer(this@ProjectionMediaService, name, ::change,
                     { w, h, sound, item -> width = w; height = h; audio = sound; title = item; publish() }
                 ).also { it.attach(target); it.start() }

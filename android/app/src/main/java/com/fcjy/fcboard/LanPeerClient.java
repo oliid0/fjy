@@ -14,8 +14,8 @@ import org.json.JSONObject;
 /** Native LAN transport keeps the bundled HTTPS WebView on its own origin. */
 final class LanPeerClient implements AutoCloseable {
     private final Consumer<JSONObject> events;
-    private final OkHttpClient client = new OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build();
+    private OkHttpClient client;
+    private boolean closed;
     private final ConcurrentHashMap<String, Peer> peers = new ConcurrentHashMap<>();
     private static final class Peer { volatile WebSocket socket; volatile boolean open; }
     LanPeerClient(Consumer<JSONObject> events) { this.events = events; }
@@ -24,12 +24,15 @@ final class LanPeerClient implements AutoCloseable {
         try { events.accept(new JSONObject().put("id", id).put("type", type).put("text", text).put("code", code)); }
         catch (org.json.JSONException error) { throw new IllegalStateException(error); }
     }
-    void connect(String id, String url) throws Exception {
+    synchronized void connect(String id, String url) throws Exception {
         URI address = new URI(url);
         if (id == null || id.isEmpty() || id.length() > 200 || address.getHost() == null
             || !("ws".equals(address.getScheme()) || "wss".equals(address.getScheme()))
             || address.getUserInfo() != null || address.getRawQuery() != null || address.getRawFragment() != null
             || !address.getPath().matches("/board/[a-f0-9]{32}")) throw new IllegalArgumentException("Invalid collaboration connection");
+        if (closed) throw new IllegalStateException("Collaboration client closed");
+        if (client == null) client = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build();
         Peer peer = new Peer();
         if (peers.size() >= 4 || peers.putIfAbsent(id, peer) != null) throw new IllegalStateException("Collaboration connection already exists");
         try {
@@ -63,7 +66,9 @@ final class LanPeerClient implements AutoCloseable {
         Peer peer = peers.remove(id);
         if (peer != null && peer.socket != null) { peer.open = false; peer.socket.cancel(); }
     }
-    @Override public void close() {
+    @Override public synchronized void close() {
+        closed = true;
+        if (client == null) return;
         for (String id : peers.keySet()) disconnect(id);
         client.dispatcher().executorService().shutdown(); client.connectionPool().evictAll();
     }

@@ -36,8 +36,8 @@ final class NativeSplitInk {
             for(Map<Long,Bitmap> saved:backups.values()){Bitmap before=saved.get(key);if(before!=null)draw.accept(canvas(before,key));}
         }
     }
-    void erase(String gesture,Path path){
-        Map<Long,Bitmap> saved=backups.computeIfAbsent(gesture,k->new HashMap<>());RectF bounds=new RectF();path.computeBounds(bounds,true);
+    void erase(String gesture,Path path,RectF bounds){
+        Map<Long,Bitmap> saved=backups.computeIfAbsent(gesture,k->new HashMap<>());
         for(long key:cells(bounds)){Bitmap tile=tiles.get(key);if(tile==null)continue;saved.computeIfAbsent(key,k->tile.copy(Bitmap.Config.ARGB_8888,true));canvas(tile,key).drawPath(path,clear);}
     }
     void finish(String gesture){backups.remove(gesture);}

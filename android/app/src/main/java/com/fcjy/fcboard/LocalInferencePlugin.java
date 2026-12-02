@@ -27,17 +27,7 @@ public class LocalInferencePlugin extends Plugin {
     private final Map<String, Pending> pending = new LinkedHashMap<>();
     private Messenger remote;
     private boolean bound, closed;
-    private long lastInkActivity;
     private final Runnable idleDisconnect = () -> { if (pending.isEmpty()) disconnect(); };
-    @Override public void load(){((MainActivity)getActivity()).setInference(this);}
-    void inkActivity(){
-        long now=android.os.SystemClock.elapsedRealtime();
-        if(remote==null||now-lastInkActivity<5000)return;
-        lastInkActivity=now;
-        try{remote.send(Message.obtain(null,LocalInferenceService.INK_ACTIVITY));}
-        catch(RemoteException error){lost();return;}
-        if(pending.isEmpty()) scheduleDisconnect();
-    }
     private void scheduleDisconnect(){main.removeCallbacks(idleDisconnect);main.postDelayed(idleDisconnect,ModelPool.IDLE_MS);}
     private static final class Pending {
         final PluginCall call;
@@ -168,7 +158,6 @@ public class LocalInferencePlugin extends Plugin {
         if (bound) { bound = false; getContext().unbindService(connection); }
     }
     @Override protected void handleOnDestroy() {
-        ((MainActivity)getActivity()).setInference(null);
         main.post(() -> { closed = true; for (String id : pending.keySet().toArray(new String[0])) cancel(id, "Inference closed"); disconnect(); });
     }
 }

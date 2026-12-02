@@ -123,10 +123,30 @@ final class NativeInkView extends View {
             this.gesture=gesture;this.at=at;this.fromX=fromX;this.fromY=fromY;this.toX=toX;this.toY=toY;this.width=width;this.height=height;this.path=path;
         }
     }
+    /** Append-only blocks let the publisher read a sealed range while input continues. */
+    private static final class StrokePoints {
+        static final int BLOCK = 64;
+        float[][] blocks = new float[4][];
+        private int count;
+        int size() { return count; }
+        void add(float x, float y, float pressure) {
+            int block = count / BLOCK, offset = (count % BLOCK) * 3;
+            if (block == blocks.length) blocks = java.util.Arrays.copyOf(blocks, blocks.length * 2);
+            if (offset == 0) blocks[block] = new float[BLOCK * 3];
+            float[] data = blocks[block];
+            data[offset] = x;
+            data[offset + 1] = y;
+            data[offset + 2] = pressure;
+            count++;
+        }
+        float get(int index, int component) {
+            return blocks[index / BLOCK][(index % BLOCK) * 3 + component];
+        }
+    }
     private static final class Contact {
         String id = UUID.randomUUID().toString(), token, pointerType, mode, elementId;
         long nativeSequence, sentSequence, liftedAt;
-        final List<float[]> points = new ArrayList<>();
+        final StrokePoints points = new StrokePoints();
         NativeInkRaster coverage() { return brush == null ? raster : brush.coverage(); }
         final RectF bounds=new RectF(), tipDamage=new RectF();
         final Path path = new Path();
@@ -286,7 +306,7 @@ final class NativeInkView extends View {
         if(candidate || contact.mode.equals("pen")){contact.startX=startX;contact.startY=startY;}
         if(deferred==null)sample(contact,startX,startY,event.getPressure(index),true);
         else for(int i=0;i<deferred.points.size();i++){
-            float[] point=deferred.points.get(i);sample(contact,(point[0]-x)*scale,(point[1]-y)*scale,point[2],i==0);
+            sample(contact,(deferred.points.get(i,0)-x)*scale,(deferred.points.get(i,1)-y)*scale,deferred.points.get(i,2),i==0);
         }
         if (!candidate) { emit(contact, "start", false); contact.sent = 1; }
         contact.awaitingFrame = erase && !candidate;
@@ -393,8 +413,8 @@ final class NativeInkView extends View {
                         if (strokeErase) {
                             NativeSceneView scene = retainedScene.get();
                             float fromX=contact.startX, fromY=contact.startY;
-                            for (float[] point : contact.points) {
-                                float nextX=(point[0]-x)*scale, nextY=(point[1]-y)*scale;
+                            for (int j=0;j<contact.points.size();j++) {
+                                float nextX=(contact.points.get(j,0)-x)*scale, nextY=(contact.points.get(j,1)-y)*scale;
                                 eraseSample(contact,scene,fromX,fromY,nextX,nextY);
                                 fromX=nextX; fromY=nextY;
                             }
@@ -443,7 +463,7 @@ final class NativeInkView extends View {
             NativeSceneView scene=retainedScene.get();
             if(scene!=null)scene.transformSelection(contact.id,contact.transformScale,contact.dx*scale,contact.dy*scale,(contact.anchorX-x)*scale,(contact.anchorY-y)*scale);
             contact.lastX=px;contact.lastY=py;
-            if(first)contact.points.add(new float[]{cssX,cssY,pressure});
+            if(first)contact.points.add(cssX,cssY,pressure);
             return;
         }
         if (contact.points.size() >= 120000) return;
@@ -453,12 +473,10 @@ final class NativeInkView extends View {
             contact.travel += distance;
         }
         if(recognitionEnabled&&contact.mode.equals("pen")){
-            if(getContext() instanceof MainActivity)((MainActivity)getContext()).inkActivity();
-            else ModelPool.inkActivity();
+            ModelPool.inkActivity();
         }
-        NativeSceneView scene=retainedScene.get();
         if (contact.mode.equals("erase") && contact.strokeErase)
-            eraseSample(contact,scene,first?px:contact.lastX,first?py:contact.lastY,px,py);
+            eraseSample(contact,retainedScene.get(),first?px:contact.lastX,first?py:contact.lastY,px,py);
         // Quadratic centerlines stay inside their control points. Expand their
         // damage by the actual maximum nib radius and the antialias fringe.
         float pad = 2 + (contact.brush != null ? contact.brush.maximumRadius() : contact.paint.getStrokeWidth() / 2);
@@ -469,25 +487,24 @@ final class NativeInkView extends View {
         // The final quadratic/taper can change the preceding two intervals.
         // Damage follows the tip, never the whole growing stroke/board.
         for(int i=Math.max(0,contact.points.size()-3);i<contact.points.size();i++){
-            float[] point=contact.points.get(i);float atX=(point[0]-x)*scale,atY=(point[1]-y)*scale;
+            float atX=(contact.points.get(i,0)-x)*scale,atY=(contact.points.get(i,1)-y)*scale;
             damage.union(atX-padX,atY-padY,atX+padX,atY+padY);
         }
         if ((contact.mode.equals("select") || contact.mode.equals("regionErase")) && contact.points.size() >= 2) {
             // Closing the filled lasso changes the triangle between both tips and the first contact.
-            float[] origin = contact.points.get(0);
-            float ox = (origin[0] - x) * scale, oy = (origin[1] - y) * scale;
+            float ox = (contact.points.get(0,0) - x) * scale, oy = (contact.points.get(0,1) - y) * scale;
             damage.union(ox - 2, oy - 2, ox + 2, oy + 2);
         }
         requestRender(damage);
         if(first)contact.bounds.set(damage);else contact.bounds.union(damage);
-        contact.points.add(new float[]{x + px / scale, y + py / scale, pressure});
+        contact.points.add(x + px / scale, y + py / scale, pressure);
         geometry(contact,px,py,pressure,first,contact.points.size()-1);
     }
     private void eraseSample(Contact contact, NativeSceneView scene, float fromX, float fromY, float px, float py) {
         Path cut=NativeSceneView.sweep(fromX,fromY,px,py,contact.major*scale,contact.minor*scale);
-        if(scene!=null)contact.nativeSequence=scene.erase(contact.id,cut);
-        if(splitInk!=null){splitInk.size(getWidth(),getHeight());splitInk.erase(contact.id,cut);}
         RectF area=new RectF();cut.computeBounds(area,true);
+        if(scene!=null)contact.nativeSequence=scene.erase(contact.id,cut,area);
+        if(splitInk!=null){splitInk.size(getWidth(),getHeight());splitInk.erase(contact.id,cut,area);}
         // A pen lifted before this sample may still be awaiting its scene frame.
         // Defer its mask work until presentation. If the scene installs it first,
         // the retained scene already has this sweep and no preview copy is needed.
@@ -536,7 +553,7 @@ final class NativeInkView extends View {
         if(contact.dashOn>0)contact.paint.setPathEffect(new DashPathEffect(new float[]{contact.dashOn,contact.dashOff},0));
         int next=0;
         for(int i=0;i<contact.points.size();i++){
-            float[] point=contact.points.get(i);geometry(contact,(point[0]-x)*scale,(point[1]-y)*scale,point[2],i==0,i);
+            geometry(contact,(contact.points.get(i,0)-x)*scale,(contact.points.get(i,1)-y)*scale,contact.points.get(i,2),i==0,i);
             while(next<contact.cuts.size()&&contact.cuts.get(next).at==i)erasePreview(contact,contact.cuts.get(next++));
         }
         if (pending.containsKey(contact.id)) {
@@ -548,8 +565,9 @@ final class NativeInkView extends View {
     private void emit(Contact contact, String phase, boolean complete) {
         int from = contact.mode.equals("erase") && !phase.equals("start") && !phase.equals("cancel") ? contact.sent : 0;
         int to = complete || phase.equals("move") ? contact.points.size() : Math.min(1, contact.points.size());
-        List<float[]> values = new ArrayList<>(contact.points.subList(Math.min(from, to), to));
-        if (values.isEmpty()) values.add(contact.points.get(contact.points.size() - 1));
+        int start = from < to ? from : contact.points.size() - 1;
+        int end = from < to ? to : start + 1;
+        float[][] blocks = contact.points.blocks;
         if (contact.mode.equals("erase")) {
             contact.sent = to;
             if (!phase.equals("start")) contact.sentSequence = contact.nativeSequence;
@@ -564,7 +582,11 @@ final class NativeInkView extends View {
         // JSON encoding of a long lifted stroke must never occupy the input/UI thread.
         publisher.execute(() -> {
             JSArray points = new JSArray();
-            for (float[] point : values) points.put(new JSArray(java.util.Arrays.asList(point[0], point[1], point[2])));
+            for (int i = start; i < end; i++) {
+                float[] block = blocks[i / StrokePoints.BLOCK];
+                int offset = (i % StrokePoints.BLOCK) * 3;
+                points.put(new JSArray(java.util.Arrays.asList(block[offset], block[offset+1], block[offset+2])));
+            }
             JSArray erased=new JSArray();
             for(InkCut cut:cuts)erased.put(new JSObject().put("gesture",cut.gesture).put("at",cut.at).put("width",cut.width/ratio).put("height",cut.height/ratio)
                 .put("path",new JSArray(java.util.Arrays.asList(new JSArray(java.util.Arrays.asList(originX+cut.fromX/ratio,originY+cut.fromY/ratio)),new JSArray(java.util.Arrays.asList(originX+cut.toX/ratio,originY+cut.toY/ratio))))));

@@ -22,7 +22,6 @@ import { classroomCommands, executeBoardCommand } from "./commands";
 import { transformBoardElement } from "./canvasTransform";
 import { createNativeEraserBackend } from "./nativeEraser";
 import { createNativeSceneRenderer } from "./nativeScene";
-import { currentTextInkLanguage, digitalInkEngine } from "./digitalInk";
 
 import "./NativeScene.scss";
 
@@ -179,7 +178,6 @@ export const NativeInkInteraction = ({
     let uiBlocksInk = false;
     let inputReady = false;
     let startupReport: boolean | undefined;
-    let prepareTimer: ReturnType<typeof setTimeout> | undefined;
     const reportStartup = (fallback = false) => {
       if (
         !active ||
@@ -193,25 +191,6 @@ export const NativeInkInteraction = ({
       startupReport = fallback;
       void ink
         .ready({ owner: api.id, fallback })
-        .then(() => {
-          if (!active || prepareTimer !== undefined) {
-            return;
-          }
-          prepareTimer = setTimeout(() => {
-            if (active && !document.hidden) {
-              for (const language of new Set([
-                currentTextInkLanguage(),
-                "en-US",
-              ])) {
-                void digitalInkEngine
-                  .prepare({ language })
-                  .catch((error) =>
-                    console.warn("[handwriting-prepare]", error),
-                  );
-              }
-            }
-          }, 1500);
-        })
         .catch((error) => {
           if (startupReport === fallback) {
             startupReport = undefined;
@@ -1094,7 +1073,6 @@ export const NativeInkInteraction = ({
     addEventListener("focusout", scheduleUi);
     schedule();
     return () => {
-      clearTimeout(prepareTimer);
       active = false;
       refreshProfile.current = undefined;
       generation++;

@@ -1,7 +1,11 @@
 import { calculateLocal, prepareCalculation } from "./mathCalculation";
+import { evaluateNumericCalculation } from "./calculationSyntax";
 
 const scientific = async (expression: string) => {
   const prepared = prepareCalculation(expression);
+  if (prepared.node && /^[\d\s.eE+\-*/%()]+$/.test(prepared.expression)) {
+    return evaluateNumericCalculation(prepared.node);
+  }
   if (prepared.symbolic || !prepared.node) {
     return calculateLocal(expression);
   }

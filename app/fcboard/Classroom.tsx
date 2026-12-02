@@ -277,6 +277,20 @@ export const Classroom = ({
       ) => Promise<void>)
     | null
   >(null);
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== "android") return;
+    const controller = new AbortController();
+    const listener = NativeClassroom.addListener("assistantCommand", ({ text }) => {
+      if (!controller.signal.aborted) {
+        void voiceExecute.current?.(text, controller.signal, controller.signal)
+          .catch((failure) => setError(errorMessage(failure)));
+      }
+    });
+    return () => {
+      controller.abort();
+      void listener.then((handle) => handle.remove());
+    };
+  }, []);
   const voiceGeneration = useRef(0);
   const [voiceState, setVoiceState] = useState<
     "listening" | "thinking" | "speaking"
@@ -1514,6 +1528,8 @@ export const Classroom = ({
     if (!voicePlaying.current) {
       setVoiceCaption(text);
     }
+    if (Capacitor.getPlatform() === "android" &&
+        (await NativeClassroom.systemVoiceAction({ text })).handled) return;
     const cloud = currentSettings().speech === "cloud";
     const direct = cloud ? null : directCommand(text);
     if (direct) {
@@ -3470,6 +3486,12 @@ export const Classroom = ({
                     </label>
                   </SettingsSection>
                   <SettingsSection id="voice">
+                    {Capacitor.getPlatform() === "android" && (
+                      <button type="button" onClick={() => void NativeClassroom.configureAssistant()
+                        .catch((failure) => setError(errorMessage(failure)))}>
+                        系统语音球与唤醒
+                      </button>
+                    )}
                     <label>
                       {t("fcboard.speech_service")}
                       <MaterialSelect

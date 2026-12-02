@@ -1,9 +1,7 @@
+import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
-import {
-  prepareCalculation,
-  evaluateNumericCalculation,
-} from "./calculationSyntax";
+import { calculationNotation } from "./mathNotation";
 
 /** A symbolic solver can loop on valid syntax. Cancellation/timeout terminates its worker. */
 export const calculateAsync = async (
@@ -21,14 +19,15 @@ export const calculateAsync = async (
           .replace(/^\$\$?|\$\$?$/g, "")
           .replace(/\s*[=＝]\s*$/, "")
       : undefined;
-  const parsed =
-    latex === undefined ? prepareCalculation(normalized) : undefined;
-  if (
-    parsed &&
-    !parsed.symbolic &&
-    /^[\d\s.eE+\-*/%()]+$/.test(parsed.expression)
-  ) {
-    return evaluateNumericCalculation(parsed.node!);
+  const expression =
+    latex === undefined && !Capacitor.isNativePlatform()
+      ? calculationNotation(normalized)
+      : undefined;
+  if (expression && /^[\d\s.eE+\-*/%()]+$/.test(expression)) {
+    const { prepareCalculation, evaluateNumericCalculation } =
+      await import("./calculationSyntax");
+    signal?.throwIfAborted();
+    return evaluateNumericCalculation(prepareCalculation(normalized).node!);
   }
   if (typeof Worker === "undefined") {
     throw new Error(t("fcboard.this_expression_has_no_available_result"));
@@ -81,7 +80,7 @@ export const calculateAsync = async (
     worker.onmessageerror = () => finish();
     try {
       worker.postMessage(
-        latex === undefined ? { expression: parsed!.expression } : { latex },
+        latex === undefined ? { expression: normalized } : { latex },
       );
     } catch (failure) {
       finish(undefined, failure);

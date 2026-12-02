@@ -22,7 +22,12 @@ public class NetworkPlugin extends Plugin {
     private List<String> addresses = new ArrayList<>();
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LanDiscovery discovery;
-    @Override public void load() { discovery = new LanDiscovery(getContext()); }
+    private boolean closed;
+    private synchronized LanDiscovery discovery() {
+        if (closed) throw new IllegalStateException("Network plugin closed");
+        if (discovery == null) discovery = new LanDiscovery(getContext());
+        return discovery;
+    }
     private final LanPeerClient clients = new LanPeerClient(event -> {
         try { notifyListeners("peer", new JSObject(event.toString())); }
         catch (org.json.JSONException error) { throw new IllegalStateException(error); }
@@ -44,11 +49,13 @@ public class NetworkPlugin extends Plugin {
         clients.disconnect(call.getString("id", "")); call.resolve();
     }
     @PluginMethod public void resolveCollaborationCode(PluginCall call) {
-        discovery.resolve(call.getString("id", ""), call.getString("code", ""),
-            url -> call.resolve(new JSObject().put("url", url)), error -> call.reject(error));
+        try { discovery().resolve(call.getString("id", ""), call.getString("code", ""),
+            url -> call.resolve(new JSObject().put("url", url)), error -> call.reject(error)); }
+        catch (RuntimeException error) { call.reject(error.toString()); }
     }
-    @PluginMethod public void cancelCollaborationLookup(PluginCall call) {
-        discovery.cancel(call.getString("id", "")); call.resolve();
+    @PluginMethod public synchronized void cancelCollaborationLookup(PluginCall call) {
+        if (discovery != null) discovery.cancel(call.getString("id", ""));
+        call.resolve();
     }
 
     /** Prefer real Wi-Fi/Ethernet link addresses, never a VPN or cellular interface. */
@@ -59,6 +66,7 @@ public class NetworkPlugin extends Plugin {
     }
 
     private synchronized void ensureServer() throws Exception {
+        if (closed) throw new IllegalStateException("Network plugin closed");
         addresses = lanAddresses(getContext());
         if (addresses.isEmpty()) throw new IllegalStateException("Connect both devices to the same LAN using Wi-Fi or Ethernet");
         if (server != null) return;
@@ -99,7 +107,7 @@ public class NetworkPlugin extends Plugin {
                 String code = LanDiscovery.createCode(); roomCode = code;
                 JSObject result = new JSObject(); result.put("urls", urls("/#lan=" + token)); result.put("code", code);
                 LanServer current = server;
-                discovery.advertise(code, token, current.getListeningPort(), addresses.get(0),
+                discovery().advertise(code, token, current.getListeningPort(), addresses.get(0),
                     () -> { if (sharing && server == current) call.resolve(result); else call.reject("Collaboration cancelled"); },
                     error -> { synchronized (NetworkPlugin.this) { if (server == current) { sharing = false; releaseIfIdle(); } } call.reject(error); });
             } catch (Exception error) { releaseIfIdle(); call.reject("Unable to start collaboration: " + error.getMessage()); }
@@ -141,6 +149,7 @@ public class NetworkPlugin extends Plugin {
         if (server != null) server.stopRoom(); sharing = false; releaseIfIdle(); call.resolve();
     }
     @Override protected synchronized void handleOnDestroy() {
+        closed = true;
         sharing = false; releaseIfIdle(); if (discovery != null) discovery.close(); clients.close(); worker.shutdownNow();
     }
 }

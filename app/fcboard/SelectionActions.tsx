@@ -128,7 +128,12 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
   const aiRequests = useRef(
     new Map<
       AbortController,
-      { signature: string; action: Action; current: () => boolean }
+      {
+        signature: string;
+        action: Action;
+        sourceIds: ReadonlySet<string>;
+        current: () => boolean;
+      }
     >(),
   );
   const displayedSelection = useRef("");
@@ -564,6 +569,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     aiRequests.current.set(request, {
       signature: snapshot.signature,
       action,
+      sourceIds,
       current,
     });
     selectRequest(snapshot.signature);
@@ -702,13 +708,24 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           : [0, 0, 0, 0];
         const sourceBounds = snapshot.document?.bounds ||
           snapshot.region || { left, top, right, bottom };
+        if (!current()) {
+          throw new DOMException("Selection changed", "AbortError");
+        }
+        // A concurrent question/quiz may still need the same source to finish.
+        const preserve = [...aiRequests.current].some(
+          ([other, job]) =>
+            other !== request &&
+            !other.signal.aborted &&
+            [...job.sourceIds].some((id) => sourceIds.has(id)),
+        );
         const ids = await insertImageResult(api, generated, signal, {
           bounds: sourceBounds,
-          replaceIds:
-            snapshot.document?.ids ||
-            snapshot.source.map((element) => element.id),
-          sourceSignature:
-            snapshot.document?.signature || selectionSignature(snapshot.source),
+          ...(!preserve && {
+            replaceIds: [...sourceIds],
+            sourceSignature:
+              snapshot.document?.signature ||
+              selectionSignature(snapshot.source),
+          }),
           sourcePage: snapshot.document?.page,
         });
         report("");

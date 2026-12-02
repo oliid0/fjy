@@ -3538,6 +3538,50 @@ describe("selection-driven classroom controls", () => {
     expect(generate).not.toHaveBeenCalled();
   });
 
+  it("keeps a concurrent answer running when Creative returns for the same selection", async () => {
+    selectText("question and sketch");
+    const source = scene[0];
+    vi.spyOn(ai, "boardContext").mockResolvedValue({
+      elements: scene,
+      text: "question and sketch",
+      image: "data:image/png;base64,selection" as DataURL,
+    });
+    let answer!: (text: string) => void;
+    const chat = vi.spyOn(ai, "chat").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    vi.spyOn(images, "generateImage").mockResolvedValue({
+      dataURL: "data:image/png;base64,generated" as DataURL,
+      mimeType: "image/png",
+      width: 400,
+      height: 300,
+    });
+    render(<Classroom api={api} />);
+    const choose = (action: "question" | "creative") => {
+      fireEvent.click(screen.getByRole("button", { name: "AI" }));
+      fireEvent.click(
+        screen.getByRole("menuitem", {
+          name: t(`fcboard.selection_${action}`),
+        }),
+      );
+    };
+    choose("question");
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    choose("creative");
+    await waitFor(() =>
+      expect(scene.some((element) => element.type === "image")).toBe(true),
+    );
+    expect(scene).toContainEqual(source);
+    expect(chat.mock.calls[0][1]).toMatchObject({ aborted: false });
+    await act(async () => answer("42"));
+    expect(
+      scene.some((element) => element.type === "text" && element.text === "42"),
+    ).toBe(true);
+  });
+
   it.each(["success", "error", "changed"])(
     "routes settled Creative directly to one image request and preserves source until a current result: %s",
     async (outcome) => {

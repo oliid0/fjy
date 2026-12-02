@@ -7,6 +7,10 @@ import {
 } from "@testing-library/react";
 import { convertToFcboardElements } from "@fcboard/fcboard";
 import { t } from "@fcboard/fcboard/i18n";
+import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
+import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
+import { newElementWith } from "@fcboard/element";
+import { useEffect, useSyncExternalStore } from "react";
 
 import type { AppState, FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import type { FcboardElement } from "@fcboard/element/types";
@@ -14,6 +18,7 @@ import type { FcboardElement } from "@fcboard/element/types";
 import { NativeToolbarItems } from "./NativeToolbarItems";
 import { BoardSwitcher } from "./BoardSwitcher";
 import { classroomCommands } from "./commands";
+import { registerCanvasCommands } from "./canvasCommands";
 import { render } from "./test/render";
 
 import type { ReactNode } from "react";
@@ -88,7 +93,8 @@ const setup = async () => {
   const canvasPress = new Set<() => void>();
   const api = {
     getAppState: () => state,
-    getSceneElements: () => elements,
+    getSceneElements: () => elements.filter((element) => !element.isDeleted),
+    getSceneElementsIncludingDeleted: () => elements,
     getFiles: () => ({}),
     setActiveTool: vi.fn((tool) => {
       state = { ...state, activeTool: { ...state.activeTool, ...tool } };
@@ -394,14 +400,58 @@ it("keeps the original list after persistence failure and cancels a pending dest
   }
 });
 
+const NoteScene = ({ api }: { api: FcboardImperativeAPI }) => {
+  useEffect(() => registerCanvasCommands(api), [api]);
+  const elements = useSyncExternalStore(
+    api.onChange,
+    api.getSceneElementsIncludingDeleted,
+  );
+  const note = elements.find(
+    (element) =>
+      !element.isDeleted &&
+      element.customData?.fcInteractiveResource?.id === stickyNoteResourceId,
+  );
+  const resource = note?.customData?.fcInteractiveResource;
+  const update = (patch: Parameters<typeof newElementWith>[1]) =>
+    api.updateScene({
+      elements: elements.map((element) =>
+        element === note ? newElementWith(element, patch) : element,
+      ),
+    });
+  return (
+    <>
+      <NativeToolbarItems api={api} />
+      {note && resource && (
+        <InteractiveResourceFrame
+          objectId={note.id}
+          surface="whiteboard"
+          resource={resource}
+          onResourceChange={(value) =>
+            update({
+              customData: { ...note.customData, fcInteractiveResource: value },
+            })
+          }
+          window={{
+            bounds: note,
+            onCommit: vi.fn(),
+            onClose: () => update({ isDeleted: true }),
+          }}
+        />
+      )}
+    </>
+  );
+};
+
 it("keeps an editable floating note when switching boards", async () => {
   const { api, pressCanvas } = await setup();
   act(pressCanvas);
-  const tools = render(<NativeToolbarItems api={api} />);
+  const tools = render(<NoteScene api={api} />);
   fireEvent.click(
     screen.getAllByRole("button", { name: t("fcboard.sticky_notes") })[0],
   );
-  const note = screen.getByRole("textbox", { name: t("fcboard.sticky_notes") });
+  const note = await screen.findByRole("textbox", {
+    name: t("fcboard.sticky_notes"),
+  });
   fireEvent.change(note, { target: { value: "study" } });
   await act(async () =>
     classroomCommands.execute({ name: "board.switch", args: { id: "second" } }),
@@ -415,13 +465,13 @@ it("keeps an editable floating note when switching boards", async () => {
       .some((item) => item.type === "text" && item.text === "second"),
   ).toBe(true);
   tools.unmount();
-  render(<NativeToolbarItems api={api} />);
+  render(<NoteScene api={api} />);
   expect(
     screen.getByRole("textbox", { name: t("fcboard.sticky_notes") }),
   ).toHaveValue("study");
   fireEvent.click(
     within(
-      screen.getByRole("dialog", { name: t("fcboard.sticky_notes") }),
+      screen.getByRole("region", { name: t("fcboard.sticky_notes") }),
     ).getByRole("button", { name: t("buttons.close") }),
   );
   expect(

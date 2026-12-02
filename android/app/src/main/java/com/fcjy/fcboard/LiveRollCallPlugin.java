@@ -3,6 +3,7 @@ package com.fcjy.fcboard;
 import android.Manifest;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
@@ -15,13 +16,16 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import androidx.annotation.OptIn;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ExperimentalGetImage;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
 import androidx.camera.core.Preview;
 import androidx.camera.core.UseCaseGroup;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.view.PreviewView;
+import androidx.camera.view.TransformExperimental;
 import androidx.camera.view.transform.CoordinateTransform;
 import androidx.camera.view.transform.ImageProxyTransformFactory;
 import androidx.camera.view.transform.OutputTransform;
@@ -139,7 +143,6 @@ public class LiveRollCallPlugin extends Plugin {
             preview.setSurfaceProvider(previewView.getSurfaceProvider());
             analysis = new ImageAnalysis.Builder().setTargetResolution(new Size(640, 480))
                 .setTargetRotation(previewView.getDisplay().getRotation())
-                .setOutputImageRotationEnabled(true)
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
             detector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST).enableTracking().build());
@@ -149,6 +152,7 @@ public class LiveRollCallPlugin extends Plugin {
         } catch (Exception error) { end(null, error.toString()); }
     }
 
+    @OptIn(markerClass = {ExperimentalGetImage.class, TransformExperimental.class})
     private void analyze(PluginCall call, ImageProxy frame) {
         if (owner != call || !rolling || frame.getImage() == null) {
             frame.close();
@@ -165,8 +169,10 @@ public class LiveRollCallPlugin extends Plugin {
                         }
                         OutputTransform target = previewView.getOutputTransform();
                         if (target == null) return;
-                        CoordinateTransform transform = new CoordinateTransform(
-                            new ImageProxyTransformFactory().getOutputTransform(frame), target);
+                        ImageProxyTransformFactory factory = new ImageProxyTransformFactory();
+                        // ML Kit returns box coordinates in the upright image.
+                        factory.setUsingRotationDegrees(true);
+                        CoordinateTransform transform = new CoordinateTransform(factory.getOutputTransform(frame), target);
                         List<Face> visible = new ArrayList<>();
                         RectF area = new RectF(0, 0, stage.getWidth(), stage.getHeight());
                         for (Face face : task.getResult()) {
@@ -214,15 +220,33 @@ public class LiveRollCallPlugin extends Plugin {
 
     private void capture(PluginCall call) {
         try {
-            Bitmap frame = displayed.toBitmap();
             Rect crop = new Rect(selected);
             crop.inset(-Math.round(crop.width() * .25f), -Math.round(crop.height() * .25f));
-            if (!crop.intersect(0, 0, frame.getWidth(), frame.getHeight())) {
-                frame.recycle();
+            int width = displayed.getWidth();
+            int height = displayed.getHeight();
+            Matrix rotation = new Matrix();
+            rotation.setRotate(displayed.getImageInfo().getRotationDegrees());
+            RectF upright = new RectF(0, 0, width, height);
+            rotation.mapRect(upright);
+            Matrix toUpright = new Matrix(rotation);
+            toUpright.postTranslate(-upright.left, -upright.top);
+            Matrix toSensor = new Matrix();
+            toUpright.invert(toSensor);
+            RectF sensorBox = new RectF(crop);
+            toSensor.mapRect(sensorBox);
+            sensorBox.roundOut(crop);
+            if (!crop.intersect(0, 0, width, height)) {
+                releaseFrame();
                 return;
             }
-            Bitmap portrait = Bitmap.createBitmap(frame, crop.left, crop.top, crop.width(), crop.height());
-            if (frame != portrait) frame.recycle();
+            Bitmap frame = displayed.toBitmap();
+            Bitmap portrait = null;
+            try {
+                portrait = Bitmap.createBitmap(frame, crop.left, crop.top, crop.width(), crop.height(), rotation, true);
+            } finally {
+                if (frame != portrait) frame.recycle();
+            }
+            Bitmap selectedPortrait = portrait;
             rolling = false;
             freeze = false;
             stage.setOnClickListener(null);
@@ -232,7 +256,7 @@ public class LiveRollCallPlugin extends Plugin {
             encoder.execute(() -> {
                 try {
                     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                    if (!portrait.compress(Bitmap.CompressFormat.JPEG, 85, bytes)) throw new IllegalStateException();
+                    if (!selectedPortrait.compress(Bitmap.CompressFormat.JPEG, 85, bytes)) throw new IllegalStateException();
                     JSObject result = new JSObject();
                     result.put("image", "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
                     result.put("x", originX);
@@ -240,7 +264,7 @@ public class LiveRollCallPlugin extends Plugin {
                     main.post(() -> { if (owner == call) end(result, null); });
                 } catch (RuntimeException error) {
                     main.post(() -> { if (owner == call) end(null, call.getString("unavailable")); });
-                } finally { portrait.recycle(); }
+                } finally { selectedPortrait.recycle(); }
             });
         } catch (RuntimeException error) { end(null, call.getString("unavailable")); }
     }

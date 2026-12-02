@@ -60,6 +60,10 @@ type SheetEngine = ReturnType<Window["x_spreadsheet"]> & {
       formatEl: SpreadsheetToolbarAction;
       fontEl: SpreadsheetToolbarAction;
       fontSizeEl: SpreadsheetToolbarAction;
+      boldEl: SpreadsheetToolbarAction;
+      italicEl: SpreadsheetToolbarAction;
+      underlineEl: SpreadsheetToolbarAction;
+      strikeEl: SpreadsheetToolbarAction;
     };
     getTableOffset: () => {
       left: number;
@@ -423,6 +427,22 @@ const mountSaveCommands = (
     ...buttons.map((el) => ({ el })),
   );
   tool.clearformatEl.el.el.after(...buttons.map(({ el }) => el));
+  const textStyles = [
+    tool.boldEl,
+    tool.italicEl,
+    tool.underlineEl,
+    tool.strikeEl,
+  ];
+  const styleGroup = tool.items.find(
+    (item): item is SpreadsheetToolbarAction[] =>
+      Array.isArray(item) && textStyles.every((style) => item.includes(style)),
+  );
+  if (styleGroup) {
+    // The spreadsheet moves later groups into More when the window narrows.
+    styleGroup.splice(0, textStyles.length);
+    tool.items.unshift(textStyles);
+    tool.btns.el.prepend(...textStyles.map(({ el }) => el.el));
+  }
   for (const [drop, name] of [
     [tool.formatEl, "format"],
     [tool.fontEl, "font"],

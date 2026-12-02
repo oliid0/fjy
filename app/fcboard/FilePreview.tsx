@@ -66,7 +66,7 @@ import { alignmentOffset, resizeAnchor } from "./canvasTransform";
 import { documentSharing } from "./documentSharing";
 import { DocumentPageImage } from "./DocumentPageImage";
 import { OfficeControlIcon } from "./OfficeControlIcon";
-import { handwritingImage } from "./mathInkPreprocessing";
+import { handwritingImage } from "./handwritingImage";
 import { PdfReadingTools, PdfText } from "./PdfReadingTools";
 import { pdfLayout } from "./pdfLayout";
 
@@ -2183,18 +2183,19 @@ export const FilePreview = ({
                 ? args.sourceLines
                 : 1)
             : pen.current.fontSize / scale);
-        const layout = layoutBoardText(
-          args.text,
+        const outputSize =
           (args.fontSize as number | undefined) ??
-            answerFontSize(
-              measuredSize *
-                (source && !source.text && !source.image ? 0.9 : 1),
-              scale,
-              existing
-                ? "replace"
-                : (args.placement as import("./textLayout").TextPlacement["mode"]),
-              existing ? undefined : (args.role as "title" | undefined),
-            ),
+          answerFontSize(
+            measuredSize * (source && !source.text && !source.image ? 0.9 : 1),
+            scale,
+            existing
+              ? "replace"
+              : (args.placement as import("./textLayout").TextPlacement["mode"]),
+            existing ? undefined : (args.role as "title" | undefined),
+          );
+        let layout = layoutBoardText(
+          args.text,
+          outputSize,
           fontFamily,
           viewport,
           strokes
@@ -2228,6 +2229,41 @@ export const FilePreview = ({
             bounds: existing ? documentStrokeBounds(existing) : bounds,
           },
         );
+        const usePlainText = !layout && args.penResult === true && bounds;
+        if (usePlainText) {
+          layout = layoutBoardText(
+            args.text,
+            outputSize,
+            FONT_FAMILY.Helvetica,
+            viewport,
+            [],
+            {
+              x:
+                args.placement === "inline"
+                  ? bounds.right + 8 / scale
+                  : bounds.left,
+              y:
+                args.placement === "inline"
+                  ? bounds.top
+                  : bounds.bottom + 8 / scale,
+            },
+            0,
+            { mode: "absolute" },
+          );
+          if (layout) {
+            if (args.placement === "column") {
+              layout.x = bounds.right - layout.width;
+            }
+            layout.x = Math.max(
+              viewport.left,
+              Math.min(layout.x, viewport.right - layout.width),
+            );
+            layout.y = Math.max(
+              viewport.top,
+              Math.min(layout.y, viewport.bottom - layout.height),
+            );
+          }
+        }
         if (!layout) {
           throw new Error(
             t(
@@ -2254,7 +2290,7 @@ export const FilePreview = ({
               color: source?.color || pen.current.color,
               width: pen.current.penWidth,
               fontSize: layout.fontSize,
-              fontFamily,
+              fontFamily: layout.fontFamily,
               opacity: source?.opacity ?? pen.current.opacity,
               ...(languageGroup
                 ? { language: { group: languageGroup, source: false } }
@@ -2263,6 +2299,7 @@ export const FilePreview = ({
         const targetPage = pageRef.current;
         const penOutput =
           args.penResult === true &&
+          !usePlainText &&
           !existing &&
           supportsHandwriting(args.text) &&
           (presentation === "handwritten" ||
@@ -2293,7 +2330,7 @@ export const FilePreview = ({
                 : [],
             )
           : [next];
-        if (!penOutput) {
+        if (!penOutput && args.penResult !== true) {
           await Fonts.loadElementsFonts(
             convertToFcboardElements([
               {

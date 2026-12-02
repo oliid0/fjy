@@ -314,10 +314,7 @@ function computeBBox(strokes: Stroke[]): {
   return { minX, minY, maxX, maxY };
 }
 
-function renderStrokes(
-  strokes: Stroke[],
-  whitePaper = false,
-): HTMLCanvasElement {
+function renderStrokes(strokes: Stroke[]): HTMLCanvasElement {
   const bbox = computeBBox(strokes);
   const rawW = Math.max(1, Math.ceil(bbox.maxX - bbox.minX));
   const rawH = Math.max(1, Math.ceil(bbox.maxY - bbox.minY));
@@ -325,9 +322,9 @@ function renderStrokes(
   const ctx = canvas.getContext("2d")!;
 
   // CROHME convention: black background, white strokes
-  ctx.fillStyle = whitePaper ? "#ffffff" : "#000000";
+  ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = whitePaper ? "#000000" : "#ffffff";
+  ctx.strokeStyle = "#ffffff";
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
 
@@ -352,7 +349,7 @@ function renderStrokes(
         0,
         Math.PI * 2,
       );
-      ctx.fillStyle = ctx.strokeStyle;
+      ctx.fillStyle = "#ffffff";
       ctx.fill();
     } else if (pts.length === 2) {
       ctx.lineTo(pts[1]!.x - bbox.minX + PAD, pts[1]!.y - bbox.minY + PAD);
@@ -474,25 +471,4 @@ export function preprocessStrokes(strokes: Stroke[]): PreprocessResult {
     maskHeight: MODEL_H,
     maskWidth: canvasW,
   };
-}
-
-// Rasterize just the requested strokes, even when another writer or a result
-// overlaps the same screen region. Bound the raster before resampling paths.
-export function handwritingImage(ink: import("./digitalInk").InkInput) {
-  const strokes = ink.map((stroke) => ({
-    points: stroke.map(([x, y]) => ({ x, y })),
-    lineWidth: 3,
-  }));
-  const { minX, minY, maxX, maxY } = computeBBox(strokes);
-  const scale = Math.min(3, 1024 / Math.max(1, maxX - minX, maxY - minY));
-  if (![minX, minY, maxX, maxY, scale].every(Number.isFinite)) {
-    throw new Error("Invalid handwriting bounds");
-  }
-  for (const stroke of strokes) {
-    for (const point of stroke.points) {
-      point.x = (point.x - minX) * scale;
-      point.y = (point.y - minY) * scale;
-    }
-  }
-  return renderStrokes(strokes, true).toDataURL("image/png");
 }

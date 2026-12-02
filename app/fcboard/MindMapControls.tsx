@@ -19,7 +19,7 @@ import {
 import { createNarrator } from "./narration";
 import { boardInk } from "./digitalInk";
 import { recognizeHandwriting } from "./ocr";
-import { handwritingImage } from "./mathInkPreprocessing";
+import { handwritingImage } from "./handwritingImage";
 import { currentSettings } from "./settings";
 import { TransientMessage } from "./TransientMessage";
 import deleteIcon from "./mindmap-assets/g_delete_note.svg?url";

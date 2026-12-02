@@ -20,7 +20,7 @@ import { InkRequests, extendsInkRequest } from "./inkRequests";
 import { calculationInk } from "./calculationInk";
 import { noteLocalInferenceActivity } from "./localInferenceQueue";
 
-import { handwritingImage } from "./mathInkPreprocessing";
+import { handwritingImage } from "./handwritingImage";
 import { classroomCommands } from "./commands";
 import { selectionSignature } from "./selection";
 import { inkLineHeight } from "./handwriting";

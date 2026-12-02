@@ -1278,6 +1278,43 @@ it.each(["calculation", "function", "text"] as const)(
   },
 );
 
+it("keeps a pending courseware graph when the next calculation runs and fails", async () => {
+  let finishGraph!: (text: string) => void;
+  let graphSignal!: AbortSignal;
+  const recognize = vi
+    .spyOn(ocr, "recognizeHandwriting")
+    .mockImplementationOnce((_capture, signal) => {
+      graphSignal = signal;
+      return new Promise((resolve) => {
+        finishGraph = resolve;
+      });
+    })
+    .mockRejectedValueOnce(new Error("Unreadable calculation"));
+  const { draw, pointer } = await setup("function");
+  vi.useFakeTimers();
+  draw();
+  await act(async () => vi.advanceTimersByTimeAsync(350));
+  expect(recognize).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await classroomCommands.execute({
+      name: "document.style",
+      args: { pen: "calculation" },
+    });
+  });
+  pointer("pointerdown", 500, 300);
+  pointer("pointerup", 550, 340);
+  await act(async () => vi.advanceTimersByTimeAsync(350));
+  expect(recognize).toHaveBeenCalledTimes(2);
+  expect(graphSignal.aborted).toBe(false);
+  await act(async () => finishGraph("y=x^2"));
+  expect(
+    currentInk().some((stroke) => stroke.plot?.plot.expression === "x^2"),
+  ).toBe(true);
+  expect(
+    currentInk().filter((stroke) => stroke.fcInk && !stroke.generated),
+  ).toHaveLength(2);
+});
+
 it("writes a completed calculation on courseware without the additional math pause", async () => {
   const recognize = vi
     .spyOn(ocr, "recognizeHandwriting")

@@ -144,9 +144,6 @@ it("keeps original ink, translates below it at matching size, opens cached card,
     ).toBeLessThanOrEqual(40);
     expect(translation.groupIds.at(-1)).toBe(original.groupIds.at(-1));
     expect(recognize).not.toHaveBeenCalled();
-    expect(JSON.stringify(chat.mock.calls[0][0])).toContain(
-      "data:image/png;base64,source",
-    );
     expect(chat.mock.calls[0][0].at(-1)?.content).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -155,6 +152,10 @@ it("keeps original ink, translates below it at matching size, opens cached card,
             targetLanguage: "zh-CN",
           }),
         }),
+        {
+          type: "image_url",
+          image_url: { url: expect.stringMatching(/^data:image\/png;base64,/) },
+        },
       ]),
     );
     await act(async () => {

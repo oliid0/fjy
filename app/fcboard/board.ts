@@ -922,15 +922,15 @@ const insertPlot = (
     if (!(failure instanceof NoVisibleSpaceError)) {
       throw failure;
     }
-    if (keepTool && sourceBounds && sourceIds?.length && !documentLayout) {
+    if (keepTool && sourceBounds && sourceIds?.length) {
       // On a full board keep the function with its author. Overlap is preferable
       // to moving the source and graph to an invisible background page.
       fitted = fitPlot(
         skeletons,
         position,
-        contentViewport(api),
+        documentLayout?.viewport || contentViewport(api),
         [],
-        8 / api.getAppState().zoom.value,
+        8 / (documentLayout?.scale || api.getAppState().zoom.value),
       );
     } else {
       const source = api

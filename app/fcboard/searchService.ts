@@ -30,7 +30,8 @@ const label = (element?: Element | null) =>
   element?.textContent?.trim().replace(/\s+/g, " ") || "";
 
 export const extractBaidu = (html: string) => {
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  const doc = document.createElement("template");
+  doc.innerHTML = html;
   const groups = emptyGroups();
   const add = (kind: SearchKind, item: SearchHit) => {
     if (
@@ -42,7 +43,9 @@ export const extractBaidu = (html: string) => {
       groups[kind].push(item);
     }
   };
-  for (const card of doc.querySelectorAll("#content_left > .c-container[mu]")) {
+  for (const card of doc.content.querySelectorAll(
+    "#content_left > .c-container[mu]",
+  )) {
     const heading = card.querySelector("h3 a");
     const title = label(heading);
     if (card.getAttribute("tpl") === "short_video") {
@@ -67,7 +70,12 @@ export const extractBaidu = (html: string) => {
       continue;
     }
     const url = safeUrl(card.getAttribute("mu"));
-    if (!heading || !url || new URL(url).hostname === "nourl.ubs.baidu.com") {
+    if (
+      !heading ||
+      !url ||
+      !card.matches(".result, [tpl=sg_kg_entity_san], [tpl=guanfanghao_san]") ||
+      new URL(url).hostname === "nourl.ubs.baidu.com"
+    ) {
       continue;
     }
     add("web", {

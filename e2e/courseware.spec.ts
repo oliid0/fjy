@@ -122,9 +122,10 @@ for (const name of [
       const canvas = grid.locator(".x-spreadsheet canvas");
       const ribbon = grid.locator(".x-spreadsheet-toolbar");
       for (const style of ["font-bold", "font-italic", "underline", "strike"]) {
-        await expect(
-          ribbon.locator(`.x-spreadsheet-icon-img.${style}`),
-        ).toBeVisible();
+        const icon = ribbon.locator(`.x-spreadsheet-icon-img.${style}`);
+        await expect(icon).toBeVisible();
+        await expect(icon).toHaveCSS("left", "0px");
+        await expect(icon).toHaveCSS("width", "18px");
       }
       expect((await worksheetTab.boundingBox())!.y).toBeGreaterThan(
         (await canvas.boundingBox())!.y,

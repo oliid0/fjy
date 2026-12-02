@@ -286,7 +286,12 @@ const iconStyles = Object.entries(iconFiles)
       .split("/")
       .pop()!
       .replace(/\.svg$/, "");
-    return `.x-spreadsheet-icon-img.${name} { background: url("${url}") center / contain no-repeat; }`;
+    // A standalone SVG fills the icon slot; the engine positions its sprite
+    // with negative offsets and a fixed atlas size.
+    return `.x-spreadsheet-icon .x-spreadsheet-icon-img.${name} {
+      inset: 0; width: 100%; height: 100%;
+      background: url("${url}") center / contain no-repeat;
+    }`;
   })
   .join("\n");
 

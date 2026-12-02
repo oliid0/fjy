@@ -121,7 +121,7 @@ for (const name of [
       await expect(cell).toBeEnabled();
       const canvas = grid.locator(".x-spreadsheet canvas");
       const ribbon = grid.locator(".x-spreadsheet-toolbar");
-      for (const style of ["bold", "italic", "underline", "strike"]) {
+      for (const style of ["font-bold", "font-italic", "underline", "strike"]) {
         await expect(
           ribbon.locator(`.x-spreadsheet-icon-img.${style}`),
         ).toBeVisible();

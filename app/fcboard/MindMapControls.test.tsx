@@ -337,7 +337,7 @@ it.each([
   { text: "study", ink: "today", language: "en-US" },
   { text: "你好", ink: "世界", language: "zh-CN" },
 ])(
-  "reads four-line $text and transcribes ordinary ink only on a speaker click",
+  "converts ordinary four-line ink and reads the resulting $text without a second transcription",
   async ({ text, ink, language }) => {
     const narrator = narration.createNarrator();
     const speak = vi.spyOn(narrator, "speak").mockResolvedValue(undefined);
@@ -391,15 +391,20 @@ it.each([
             ),
         ).toBeDefined(),
       );
-      expect(recognize).not.toHaveBeenCalled();
+      await waitFor(
+        () =>
+          expect(
+            targets().find(
+              (target) => target.insertion.id === grid.insertion.id,
+            )?.text,
+          ).toBe(`${text} ${ink}`),
+        { timeout: 2500 },
+      );
       fireEvent.click(button);
       await waitFor(() =>
         expect(speak).toHaveBeenCalledWith(`${text} ${ink}`, { language }),
       );
-      expect(recognize.mock.calls[0][6]).toBeUndefined();
-      expect(
-        api.getSceneElements().some((item) => item.type === "freedraw"),
-      ).toBe(true);
+      expect(recognize).toHaveBeenCalledTimes(1);
     } finally {
       stop();
       vi.restoreAllMocks();

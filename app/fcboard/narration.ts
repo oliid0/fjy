@@ -167,11 +167,7 @@ export const createNarrator = () => {
       request = controller;
       const audio = options?.audio;
       try {
-        if (
-          !audio &&
-          Capacitor.getPlatform() === "android" &&
-          /^(zh|en)(-|$)/i.test(language)
-        ) {
+        if (!audio && Capacitor.getPlatform() === "android") {
           const chunks = narrationChunks(text);
           if (!chunks.length) {
             finish();
@@ -186,6 +182,7 @@ export const createNarrator = () => {
             const result = await OfflineTts.synthesize({
               id,
               text: chunks[index],
+              ...(!/^(zh|en)(-|$)/i.test(language) && { language }),
             });
             if (controller.signal.aborted) {
               return;

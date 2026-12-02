@@ -10,6 +10,20 @@ import type { CalculatorState } from "./calculatorInput";
 import type { Visualization } from "./visualizationRuntime";
 
 export { calculatorResourceId };
+export type TimerState = {
+  duration: number;
+  elapsed: number;
+  started: number | null;
+  muted: boolean;
+};
+export const defaultTimer: TimerState = {
+  duration: 60000,
+  elapsed: 0,
+  started: null,
+  muted: false,
+};
+export const timerResourceId = "builtin-timer";
+export const stickyNoteResourceId = "builtin-sticky-note";
 export const mediaResourceId = "builtin-media";
 export const documentResourceId = "builtin-document";
 
@@ -22,6 +36,8 @@ export type InteractiveResource = {
   media?: { key: string; video: boolean };
   document?: { key: string };
   calculator?: CalculatorState;
+  note?: string;
+  timer?: TimerState;
   visualization?: Visualization;
   libraries?: ResourceLibrary[];
 };
@@ -119,6 +135,34 @@ export const validateInteractiveResource = (
   }
   // Saved boards already identify the built-in calculator by this id.
   // Its behavior comes from the app, so an old document's HTML is discarded.
+  if (resource.id === timerResourceId) {
+    const timer = resource.timer ?? defaultTimer;
+    if (
+      !Number.isFinite(timer.duration) ||
+      timer.duration < 1000 ||
+      timer.duration > 359999000 ||
+      !Number.isFinite(timer.elapsed) ||
+      timer.elapsed < 0 ||
+      (timer.started !== null && !Number.isFinite(timer.started)) ||
+      typeof timer.muted !== "boolean"
+    ) {
+      throw new Error("Invalid timer state");
+    }
+    return {
+      id: timerResourceId,
+      title: resource.title.trim(),
+      html: "",
+      timer: { ...timer },
+    };
+  }
+  if (resource.id === stickyNoteResourceId) {
+    return {
+      id: resource.id,
+      title: resource.title.trim(),
+      html: "",
+      note: typeof resource.note === "string" ? resource.note : "",
+    };
+  }
   if (resource.id === calculatorResourceId) {
     return {
       id: resource.id,

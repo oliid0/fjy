@@ -7,10 +7,12 @@ export const DocumentPageImage = ({
   reader,
   index,
   style,
+  onSelect,
 }: {
   reader: DocumentReader;
   index: number;
   style: CSSProperties;
+  onSelect: () => void;
 }) => {
   const [image, setImage] = useState("");
   useEffect(() => {
@@ -36,8 +38,14 @@ export const DocumentPageImage = ({
     };
   }, [reader, index]);
   return (
-    <div aria-hidden="true" className="fc-document-page-neighbor" style={style}>
+    <button
+      type="button"
+      aria-label={reader.pages[index]?.name}
+      className="fc-document-page-neighbor"
+      style={style}
+      onClick={onSelect}
+    >
       {image && <img src={image} alt="" draggable={false} />}
-    </div>
+    </button>
   );
 };

@@ -27,6 +27,7 @@ export const persistOfficeDraft = (
 ) => set(fingerprint, { word, sheets, markdown, workbook }, drafts);
 const focus = new Emitter();
 let activeDocument: string | undefined;
+let openRevision = 0;
 const opening = new Map<
   string,
   { file: DocumentInput; settle: (error?: unknown) => void }
@@ -50,6 +51,7 @@ export const openDocumentWindow = async (
   signal?: AbortSignal,
 ) => {
   signal?.throwIfAborted();
+  const revision = ++openRevision;
   if (classroomCommands.has("document.flush")) {
     await classroomCommands.execute({
       name: "document.flush",
@@ -57,12 +59,15 @@ export const openDocumentWindow = async (
     });
     signal?.throwIfAborted();
   }
-  for (const request of opening.values()) {
-    request.settle(new DOMException("Document replaced", "AbortError"));
-  }
   const key = crypto.randomUUID();
   await set(key, file, sources);
   signal?.throwIfAborted();
+  if (revision !== openRevision) {
+    throw new DOMException("Document replaced", "AbortError");
+  }
+  for (const request of opening.values()) {
+    request.settle(new DOMException("Document replaced", "AbortError"));
+  }
   const ready = new Promise<void>((resolve, reject) => {
     opening.set(key, {
       file,

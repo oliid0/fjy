@@ -408,6 +408,22 @@ export const SelectionProperties = ({
             )}
             {panel === "layers" && (
               <div className="fc-selection-layer-choices">
+                {state.pinned !== undefined && (
+                  <button
+                    type="button"
+                    aria-pressed={state.pinned}
+                    onClick={() => {
+                      onAction("toggleBoardPin");
+                      setPanel(undefined);
+                    }}
+                  >
+                    {t(
+                      state.pinned
+                        ? "fcboard.unpin_board_object"
+                        : "fcboard.pin_board_object",
+                    )}
+                  </button>
+                )}
                 {state.lock && (
                   <button
                     type="button"

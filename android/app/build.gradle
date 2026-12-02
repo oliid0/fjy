@@ -57,6 +57,10 @@ dependencies {
     implementation 'com.sun.mail:android-activation:1.6.8'
     implementation 'com.caverock:androidsvg-aar:1.4'
     implementation 'com.google.mlkit:digital-ink-recognition:18.1.0'
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.camera:camera-view:1.4.2'
+    implementation 'com.google.mlkit:face-detection:16.1.7'
     implementation 'com.google.mlkit:translate:17.0.3'
     implementation files('libs/onnxruntime-android-1.23.2.aar')
     implementation 'net.objecthunter:exp4j:0.4.8'

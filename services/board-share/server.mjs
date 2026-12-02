@@ -410,6 +410,25 @@ export function createShareServer(options) {
         return;
       }
       const path = route(request);
+      if (path === "/search/baidu" && request.method === "GET") {
+        const term = new URL(request.url, "http://localhost").searchParams
+          .get("wd")
+          ?.trim();
+        if (!term || term.length > 10000) {
+          throw fail(400, "Invalid search query");
+        }
+        const url = new URL("https://www.baidu.com/s");
+        url.searchParams.set("wd", term);
+        const result = await fetch(url, {
+          signal: AbortSignal.timeout(6000),
+          redirect: "error",
+        });
+        if (!result.ok) {
+          throw fail(502, "Search unavailable");
+        }
+        json(response, 200, await result.text());
+        return;
+      }
       if (path === "/health" && request.method === "GET") {
         json(response, 200, {
           service: "fcboard-live-share",

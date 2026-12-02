@@ -48,6 +48,7 @@ export const chat = async (
     timeoutMs?: number;
     webSearch?: boolean;
     quickVision?: boolean;
+    stream?: boolean;
   } = {},
 ): Promise<string> => {
   const visual = messages.some(
@@ -64,7 +65,8 @@ export const chat = async (
       ),
     );
   }
-  const streaming = !!options.onDelta || !!options.webSearch;
+  const streaming =
+    !!options.stream || !!options.onDelta || !!options.webSearch;
   const endpoint = new URL(responsesEndpoint(settings.endpoint));
   if (!streaming) {
     endpoint.pathname = endpoint.pathname.replace(

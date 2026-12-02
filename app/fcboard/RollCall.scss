@@ -121,3 +121,43 @@
     }
   }
 }
+
+.fc-classroom .fc-rollcall {
+  .fc-rollcall-header-actions > .fc-rollcall-live-switch {
+    width: auto;
+  }
+  .fc-rollcall-camera {
+    flex-direction: column;
+    gap: 12px;
+    img {
+      max-height: 65%;
+      max-width: 70%;
+      border-radius: 10px;
+      animation: fc-rollcall-reveal 0.24s ease-out;
+    }
+    &:has(img)::after {
+      content: "";
+      order: 1;
+      width: 32%;
+      height: 12px;
+      border-radius: 50%;
+      border: 3px solid #1689ff;
+      border-inline-start-color: #76edff;
+      box-shadow: 0 0 12px #32baff;
+      animation: fc-rollcall-ring 1.4s linear infinite;
+    }
+    button {
+      order: 2;
+    }
+  }
+}
+@keyframes fc-rollcall-reveal {
+  from {
+    transform: translate(var(--face-x, 0px), var(--face-y, 0px)) scale(0.4);
+  }
+}
+@keyframes fc-rollcall-ring {
+  to {
+    transform: rotateY(360deg);
+  }
+}

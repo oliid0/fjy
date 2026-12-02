@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <package android:name="com.android.settings" />
         <package android:name="com.huawei.hms.kitframework" />
         <package android:name="com.huawei.dmsdpdevice" />

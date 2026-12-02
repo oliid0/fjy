@@ -91,8 +91,12 @@ export class InkRequests {
       return [];
     }
     const selected = new Set(fresh.map(id));
+    const candidates = new Set(pending.map(id));
     for (const [request, entry] of this.entries) {
-      if (entry.mode !== mode) {
+      if (
+        entry.mode !== mode ||
+        !entry.ids.every((value) => candidates.has(value))
+      ) {
         continue;
       }
       if (extendsInkRequest(entry, ink(fresh))) {

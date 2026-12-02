@@ -1,3 +1,7 @@
+import {
+  calculatorResourceId,
+  stickyNoteResourceId,
+} from "@fcboard/fcboard/interactiveHtml";
 import { isLineElement, isPathALoop } from "@fcboard/element";
 import { pointFrom } from "@fcboard/math";
 
@@ -5,7 +9,14 @@ import type { FcboardElement } from "@fcboard/element/types";
 
 import type { InkStroke } from "./documents";
 
+export const isBoardPinned = (element: FcboardElement): boolean =>
+  element.customData?.fcPinned ??
+  [calculatorResourceId, stickyNoteResourceId].includes(
+    element.customData?.fcInteractiveResource?.id,
+  );
+
 type Item = {
+  pinned?: boolean;
   id: string;
   group?: string;
   type: "ink" | "text" | "image" | "shape";
@@ -45,6 +56,10 @@ const describe = (items: Item[]) => {
     fill: items.some((item) => item.fillable),
     layers: !!items.length,
     lock: single,
+    pinned:
+      items.length && items.every((item) => item.pinned !== undefined)
+        ? items.every((item) => item.pinned)
+        : undefined,
     locked: items.some((item) => item.locked),
     value: {
       color: first?.color || "#000000",
@@ -85,6 +100,7 @@ export const boardSelectionProperties = (elements: readonly FcboardElement[]) =>
         opacity: element.opacity,
         strokeStyle: element.strokeStyle,
         locked: element.locked,
+        pinned: isBoardPinned(element),
         fillable:
           ["rectangle", "ellipse", "diamond"].includes(element.type) ||
           (isLineElement(element) &&

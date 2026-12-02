@@ -154,24 +154,27 @@
       border: 0;
     }
   }
-  nav {
-    display: flex;
-    justify-content: space-around;
-    padding-top: 8px;
-    button {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      min-height: 32px;
+  .fc-search-links,
+  .fc-search-media {
+    display: grid;
+    gap: 8px;
+    a {
+      display: grid;
+      gap: 2px;
+      color: #164886;
+      overflow-wrap: anywhere;
     }
-    button[aria-pressed="true"] {
-      opacity: 1;
-      color: #0368ff;
-      font-weight: 700;
+    small {
+      color: #444;
     }
+  }
+  .fc-search-media {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     img {
-      width: 16px;
-      height: 16px;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      border-radius: 4px;
     }
   }
   .fc-search-action-bar button {

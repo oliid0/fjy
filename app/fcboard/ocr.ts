@@ -82,7 +82,7 @@ export const recognizeHandwriting = async (
   const selectCandidate = async (candidates: readonly string[]) => {
     for (const raw of candidates) {
       signal.throwIfAborted();
-      const candidate = equals ? `${raw}=` : raw;
+      const candidate = equals && !/[=＝]\s*$/.test(raw) ? `${raw}=` : raw;
       if (await accepted(candidate)) {
         return candidate;
       }
@@ -109,7 +109,7 @@ export const recognizeHandwriting = async (
         ],
         request,
         { ...settings, model: settings.ocrModel || settings.model },
-        { maxTokens: 1024, timeoutMs: 6000 },
+        { maxTokens: 1024, timeoutMs: 6000, quickVision: kind === "math" },
       )
     ).trim();
     if (!(await accepted(text))) {
@@ -151,8 +151,7 @@ export const recognizeHandwriting = async (
   if (columnRows) {
     progress(t("fcboard.recognizing_handwriting_locally"));
     try {
-      const rows: string[] = [];
-      for (const [index, row] of columnRows.entries()) {
+      const readRow = async (row: InkInput, index: number) => {
         const operand = (candidates: string[]) =>
           candidates
             .filter((candidate) => preservesMathInkStructure(row, candidate))
@@ -174,10 +173,19 @@ export const recognizeHandwriting = async (
         if (!value) {
           value = operand(await recognizeLocalMath(row, signal));
         }
-        if (!value) {
+        return value;
+      };
+      const rows: string[] = [];
+      for (let start = 0; start < columnRows.length; start += 2) {
+        const pair = await Promise.all(
+          columnRows
+            .slice(start, start + 2)
+            .map((row, offset) => readRow(row, start + offset)),
+        );
+        if (pair.some((value) => !value)) {
           break;
         }
-        rows.push(value);
+        rows.push(...(pair as string[]));
       }
       const text = rows.join("\n");
       if (await accepted(text)) {
@@ -188,11 +196,13 @@ export const recognizeHandwriting = async (
       signal.throwIfAborted();
     }
   }
-  if (!structured && hasDigitalInk() && recognitionStrokes?.length) {
+  if (!structured && hasDigitalInk() && strokes?.length) {
     progress(t("fcboard.recognizing_handwriting_locally"));
     try {
+      // The online recognizer uses the written equals sign to distinguish digits
+      // from letters. Only the formula image model needs it cropped away.
       const candidates = await recognizeDigitalInk(
-        recognitionStrokes,
+        strokes,
         signal,
         kind,
         languageHint,

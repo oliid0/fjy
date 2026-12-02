@@ -386,32 +386,26 @@ it("never starts automatic conversion on the hidden board while courseware is vi
   }
 });
 
-it("starts recognition early and replaces a partial result when the next symbol joins it", async () => {
+it("keeps the early answer visible when a continued expression fails recognition", async () => {
   vi.useFakeTimers();
   const { api, draw, append } = setup("calculation");
   const recognize = vi
     .spyOn(ocr, "recognizeHandwriting")
-    .mockResolvedValue("1+1=");
+    .mockResolvedValueOnce("1+1")
+    .mockRejectedValue(new Error("unavailable"));
   const stop = observeInkAssistance(api, vi.fn(), vi.fn());
   try {
     draw();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(600);
     });
-    expect(recognize).toHaveBeenCalledTimes(1);
-    expect(api.updateScene).not.toHaveBeenCalled();
+    expect(handwritingText(api.getSceneElements())).toEqual(["2"]);
     append(209);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(699);
+      await vi.advanceTimersByTimeAsync(700);
     });
-    expect(recognize.mock.calls[0][1].aborted).toBe(true);
     expect(recognize).toHaveBeenCalledTimes(2);
     expect(recognize.mock.calls[1][5]).toHaveLength(2);
-    expect(api.updateScene).not.toHaveBeenCalled();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(api.updateScene).toHaveBeenCalledTimes(1);
     expect(handwritingText(api.getSceneElements())).toEqual(["2"]);
   } finally {
     stop();
@@ -475,7 +469,7 @@ it.each([
         expect.any(Function),
         expect.any(Array),
         undefined,
-        true,
+        false,
         { width: 100, height: 60 },
       );
       expect(vi.mocked(ocr.recognizeHandwriting).mock.calls[1][5]).toHaveLength(

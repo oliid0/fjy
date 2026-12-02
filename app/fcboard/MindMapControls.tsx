@@ -19,8 +19,8 @@ import {
 import { createNarrator } from "./narration";
 import { boardInk } from "./digitalInk";
 import { recognizeHandwriting } from "./ocr";
-import { boardContext } from "./ai";
-import { inkSnapshot } from "./documents";
+import { handwritingImage } from "./mathInkPreprocessing";
+import { currentSettings } from "./settings";
 import { TransientMessage } from "./TransientMessage";
 import deleteIcon from "./mindmap-assets/g_delete_note.svg?url";
 import moveIcon from "./mindmap-assets/note_move.svg?url";
@@ -568,29 +568,19 @@ export const MindMapControls = ({
     const points = doc
       ? strokes.map((stroke) => stroke.points)
       : boardInk(elements);
+    const configuredLanguage = currentSettings().inkLanguage;
+    const language =
+      configuredLanguage === "auto" ? undefined : configuredLanguage;
     try {
       const handwriting = points.length
         ? await recognizeHandwriting(
-            () =>
-              doc
-                ? inkSnapshot(strokes, paper.height, undefined, paper.y, {
-                    left: paper.x,
-                    width: paper.width,
-                  })
-                : boardContext(
-                    api,
-                    false,
-                    elements,
-                    undefined,
-                    true,
-                    false,
-                  ).then((value) => value.image || ""),
+            async () => handwritingImage(points),
             request.signal,
             () => {},
             "text",
             undefined,
             points,
-            undefined,
+            language,
             false,
             { width: paper.width, height: paper.height },
           )
@@ -601,11 +591,17 @@ export const MindMapControls = ({
       const text = [paper.text, handwriting].filter(Boolean).join(" ");
       if (text) {
         await narrator.speak(text, {
-          language: /[\u3400-\u9fff]/.test(text)
-            ? "zh-CN"
-            : /^[a-z\s'-]+$/i.test(text)
-            ? "en-US"
-            : undefined,
+          language:
+            language ||
+            (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(text)
+              ? "ja-JP"
+              : /\p{Script=Hangul}/u.test(text)
+              ? "ko-KR"
+              : /[\u3400-\u9fff]/.test(text)
+              ? "zh-CN"
+              : /^[a-z\s'-]+$/i.test(text)
+              ? "en-US"
+              : undefined),
         });
         await narrator.finished;
       }

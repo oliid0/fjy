@@ -24,6 +24,7 @@ import {
 } from "../data/boardSession";
 
 import { classroomCommands } from "./commands";
+import { isBoardPinned } from "./selectionCapabilities";
 import { registerResultPages } from "./resultPages";
 import { selectionSignature } from "./selection";
 import { contentViewport } from "./board";
@@ -71,6 +72,34 @@ export const writeWorkspace = (value: Workspace, persist = false) => {
     }
   }
   return set("workspace", value, storage);
+};
+
+const sharePinned = (board: Board, current: Board, removed: Set<string>) => {
+  const shared = current.elements.filter(isBoardPinned);
+  if (!shared.length && !removed.size) {
+    return board;
+  }
+  const byId = new Map(shared.map((item) => [item.id, item]));
+  const elements = board.elements
+    .filter((item) => !removed.has(item.id))
+    .map((item) => {
+      const updated = byId.get(item.id);
+      byId.delete(item.id);
+      return updated || item;
+    });
+  const files = { ...board.files };
+  for (const item of shared) {
+    if (item.type === "image" && item.fileId && current.files[item.fileId]) {
+      files[item.fileId] = current.files[item.fileId];
+    }
+  }
+  return {
+    ...board,
+    elements: syncInvalidIndices(
+      [...elements, ...byId.values()].map((item) => ({ ...item })),
+    ),
+    files,
+  };
 };
 
 const sameSceneVersions = (
@@ -259,6 +288,15 @@ export class BoardBook {
         current.view.whiteboardCustomBackground =
           previous.view.whiteboardCustomBackground;
       }
+      const shared = current.elements.filter(isBoardPinned);
+      const previousShared = previous.elements.filter(isBoardPinned);
+      const changedPins = !sameSceneVersions(shared, previousShared);
+      const pinnedIds = new Set(shared.map((item) => item.id));
+      const removed = new Set(
+        previousShared
+          .filter((item) => !pinnedIds.has(item.id))
+          .map((item) => item.id),
+      );
       this.value = {
         ...this.value,
         customBackground:
@@ -266,7 +304,11 @@ export class BoardBook {
             ? custom
             : this.value.customBackground,
         boards: this.value.boards.map((board) =>
-          board.id === current.id ? current : board,
+          board.id === current.id
+            ? current
+            : changedPins
+            ? sharePinned(board, current, removed)
+            : board,
         ),
       };
       // Saving serializes every page. Wait for an idle gap instead of cloning
@@ -576,6 +618,17 @@ export class BoardBook {
   /** Persist the destination while in-flight edits still belong to the visible source page. */
   private async commitWorkspace(next: Workspace, source?: AbortSignal) {
     const previous = this.value;
+    if (next.active !== previous.active) {
+      const current = this.capture("", previous.active);
+      next = {
+        ...next,
+        boards: next.boards.map((board) =>
+          board.id === next.active
+            ? sharePinned(board, current, new Set())
+            : board,
+        ),
+      };
+    }
     this.pendingActive = previous.active;
     this.value = next;
     try {

@@ -3,7 +3,13 @@ import type { ContentRect } from "./placement";
 export const resourcePlacement = (
   viewport: ContentRect,
   scale: number,
-  kind: "calculator" | "audio" | "video" | "lesson" = "lesson",
+  kind:
+    | "calculator"
+    | "note"
+    | "timer"
+    | "audio"
+    | "video"
+    | "lesson" = "lesson",
 ) => {
   // The requested lesson window opens centered over the board.
   // Its visibility must not depend on finding an empty rectangle among existing ink.
@@ -11,11 +17,27 @@ export const resourcePlacement = (
   const availableHeight = viewport.bottom - viewport.top;
   const calculator = kind === "calculator";
   const width = Math.min(
-    (calculator ? 280 : kind === "audio" ? 540 : 720) / scale,
+    (kind === "timer"
+      ? 420
+      : kind === "note"
+      ? 150
+      : calculator
+      ? 280
+      : kind === "audio"
+      ? 540
+      : 720) / scale,
     availableWidth * (calculator ? 0.96 : 0.8),
   );
   const height = Math.min(
-    (calculator ? 392 : kind === "audio" ? 236 : 460) / scale,
+    (kind === "timer"
+      ? 250
+      : kind === "note"
+      ? 134
+      : calculator
+      ? 392
+      : kind === "audio"
+      ? 236
+      : 460) / scale,
     availableHeight * (calculator ? 0.96 : 0.8),
   );
   return {

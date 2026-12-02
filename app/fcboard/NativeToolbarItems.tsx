@@ -7,10 +7,11 @@ import {
   useToolbarItems,
 } from "@fcboard/fcboard/toolbarPreferences";
 
+import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
+
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { classroomCommands } from "./commands";
-import { FloatingToolPanel } from "./FloatingToolPanel";
 import { TransientMessage } from "./TransientMessage";
 import { RollCall } from "./RollCall";
 
@@ -57,19 +58,51 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
     refresh();
     return () => stops.forEach((stop) => stop());
   }, [api]);
-  const [notes, setNotes] = useState(loadNotes);
   const [error, setError] = useState("");
+  const insertNote = (text: string) =>
+    classroomCommands.execute({
+      name: "canvas.resource",
+      args: {
+        resource: {
+          id: stickyNoteResourceId,
+          title: t("fcboard.sticky_notes"),
+          html: "",
+          note: text,
+        },
+      },
+    });
   useEffect(() => {
-    try {
-      if (notes.length) {
-        localStorage.setItem(noteStorage, JSON.stringify(notes));
-      } else {
-        localStorage.removeItem(noteStorage);
+    let migrating = false;
+    const migrate = async () => {
+      if (
+        migrating ||
+        !classroomCommands.has("canvas.resource") ||
+        !classroomCommands.read("boards")
+      ) {
+        return;
       }
-    } catch (failure) {
-      setError(String(failure));
-    }
-  }, [notes]);
+      migrating = true;
+      try {
+        const notes = loadNotes();
+        while (notes.length) {
+          await insertNote(notes[0].text);
+          notes.shift();
+          localStorage.setItem(noteStorage, JSON.stringify(notes));
+        }
+        localStorage.removeItem(noteStorage);
+      } catch (failure) {
+        setError(String(failure));
+      } finally {
+        migrating = false;
+      }
+    };
+    void migrate();
+    return classroomCommands.watch("boards", () => {
+      if (localStorage.getItem(noteStorage)) {
+        void migrate();
+      }
+    });
+  }, []);
   const open = async (id: typeof controls[number]) => {
     setError("");
     window.dispatchEvent(new Event("fcboard:toolbox-close"));
@@ -82,8 +115,7 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
           args: { id: "chemistry:str_periodic_table" },
         });
       } else {
-        const id = crypto.randomUUID();
-        setNotes((current) => [...current, { id, text: "" }]);
+        await insertNote("");
       }
     } catch (failure) {
       setError(String(failure));
@@ -136,30 +168,6 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
         <ToolbarExtras key={id} toolId={id}>
           {button(id)}
         </ToolbarExtras>
-      ))}
-      {notes.map(({ id, text }) => (
-        <FloatingToolPanel
-          key={id}
-          width={134}
-          title={t("fcboard.sticky_notes")}
-          className="fc-sticky-note"
-          onClose={() =>
-            setNotes((current) => current.filter((note) => note.id !== id))
-          }
-        >
-          <textarea
-            aria-label={t("fcboard.sticky_notes")}
-            value={text}
-            onChange={(event) => {
-              const value = event.target.value;
-              setNotes((current) =>
-                current.map((note) =>
-                  note.id === id ? { ...note, text: value } : note,
-                ),
-              );
-            }}
-          />
-        </FloatingToolPanel>
       ))}
       <RollCall />
       <TransientMessage message={error} role="alert" />

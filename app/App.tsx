@@ -53,6 +53,7 @@ import {
 import {
   DocumentRendererContext,
   MediaRendererContext,
+  TimerRendererContext,
 } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
 import type { RemoteFcboardElement } from "@fcboard/fcboard/data/reconcile";
@@ -72,6 +73,7 @@ import type {
 } from "@fcboard/fcboard/types";
 import type { ResolutionType } from "@fcboard/common/utility-types";
 
+import { TimerObject } from "./fcboard/ToolTimer";
 import { MediaObject } from "./fcboard/MediaObject";
 import { DocumentObject } from "./fcboard/DocumentObject";
 import { nativeImagePicker } from "./fcboard/boardFile";
@@ -1129,7 +1131,9 @@ const FcboardApp = () => {
         <FcboardAPIProvider>
           <MediaRendererContext.Provider value={MediaObject}>
             <DocumentRendererContext.Provider value={DocumentObject}>
-              <FcboardWrapper />
+              <TimerRendererContext.Provider value={TimerObject}>
+                <FcboardWrapper />
+              </TimerRendererContext.Provider>
             </DocumentRendererContext.Provider>
           </MediaRendererContext.Provider>
         </FcboardAPIProvider>

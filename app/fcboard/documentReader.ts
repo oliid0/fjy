@@ -80,6 +80,12 @@ export type DocumentReader = {
     width?: number,
     signal?: AbortSignal,
   ) => Promise<DocumentFrame>;
+  textLayer?: (
+    index: number,
+    width: number,
+    container: HTMLElement,
+    signal: AbortSignal,
+  ) => Promise<void>;
   text?: (index: number) => Promise<string>;
   close: () => void;
 };
@@ -217,6 +223,24 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
     return {
       pages: pagesOf(document.numPages),
       showThumbnails: true,
+      textLayer: async (index, width, container, signal) => {
+        const page = await document.getPage(index + 1);
+        signal.throwIfAborted();
+        const scale = width / page.getViewport({ scale: 1 }).width;
+        const layer = new pdf.TextLayer({
+          textContentSource: page.streamTextContent(),
+          container,
+          viewport: page.getViewport({ scale }),
+        });
+        container.style.setProperty("--scale-factor", String(scale));
+        const cancel = () => layer.cancel();
+        signal.addEventListener("abort", cancel, { once: true });
+        try {
+          await layer.render();
+        } finally {
+          signal.removeEventListener("abort", cancel);
+        }
+      },
       text: async (index) => textOf(await document.getPage(index + 1)),
       attachments: async () => {
         const attachments = (await document.getAttachments()) as Record<
@@ -418,9 +442,13 @@ const readSlides = async (source: DocumentInput): Promise<DocumentReader> => {
   const native = isNativeDocumentInput(source)
     ? nativeDocumentUrl(source)
     : undefined;
-  const deck = native
-    ? undefined
-    : new PPTXViewer({ slideSizeMode: "fit", backgroundColor: "#fff" });
+  // Each slide is captured once. A delayed redraw would target a released canvas.
+  const viewerOptions = {
+    slideSizeMode: "fit" as const,
+    backgroundColor: "#fff",
+    autoChartRerenderDelayMs: 0,
+  };
+  const deck = native ? undefined : new PPTXViewer(viewerOptions);
   let count: number;
   let ratio = 16 / 9;
   let presentation: Awaited<ReturnType<typeof JSZip.loadAsync>> | undefined;
@@ -492,9 +520,7 @@ const readSlides = async (source: DocumentInput): Promise<DocumentReader> => {
         if (closed) {
           throw new DOMException("Document closed", "AbortError");
         }
-        const viewer =
-          deck ??
-          new PPTXViewer({ slideSizeMode: "fit", backgroundColor: "#fff" });
+        const viewer = deck ?? new PPTXViewer(viewerOptions);
         const canvas = canvasFor(width, width / ratio);
         try {
           let contents = presentation;

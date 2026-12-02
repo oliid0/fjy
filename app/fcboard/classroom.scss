@@ -2182,8 +2182,8 @@
   justify-content: safe center;
   flex: none;
   gap: 2px;
-  min-height: 42px;
-  padding: 2px 30px 2px 4px;
+  min-height: 0;
+  padding: 0 30px 0 4px;
   overflow: auto hidden;
   overscroll-behavior-x: contain;
   background: #f8f9fb;
@@ -2199,12 +2199,14 @@
   .fc-document-toolbar
   .fc-resource-window-drag,
 .fc-document-toolbar button {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 clamp(32px, 8cqi, 42px);
-  min-width: 0;
-  min-height: 38px;
-  padding: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 28px;
+  min-height: 20px;
+  padding: 0 3px;
+  white-space: nowrap;
   border: 0;
   border-radius: 6px;
   color: #17243c;
@@ -2345,7 +2347,7 @@
     margin-inline-start: 2px;
   }
   .docx-editor__scroll-container {
-    order: -1;
+    overflow: auto;
   }
   .docx-editor__scroll-container + div {
     max-width: 100%;
@@ -2390,6 +2392,7 @@
   overflow: auto;
 }
 .fc-office-sheet-nav {
+  order: 1;
   display: flex;
   flex: none;
   align-items: center;
@@ -4998,4 +5001,78 @@
   span {
     line-height: calc(16px * 0.67);
   }
+}
+
+.fc-pdf-more {
+  summary {
+    cursor: pointer;
+    list-style: none;
+    padding: 2px 4px;
+  }
+  .fc-pdf-zoom-menu {
+    inset: auto 4px 23px auto;
+    max-height: calc(100% - 30px);
+    display: grid;
+    button {
+      justify-content: flex-start;
+    }
+    button[aria-checked="true"] {
+      background: #dceaff;
+    }
+  }
+}
+.fc-pdf-properties {
+  position: absolute;
+  z-index: 25;
+  inset: auto 4px 23px auto;
+  max-width: 90%;
+  padding: 12px;
+  background: white;
+  box-shadow: 0 3px 12px #0003;
+  overflow-wrap: anywhere;
+}
+.fc-pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  user-select: text;
+  transform-origin: 0 0;
+  :is(span, br) {
+    position: absolute;
+    color: transparent;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0 0;
+    user-select: text;
+  }
+  ::selection {
+    background: #4192ff66;
+  }
+}
+.fc-document-window-view .fc-document-page-neighbor {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+}
+.fc-document-toolbar {
+  .fc-document-current-page {
+    padding-block: 0;
+  }
+  .fc-document-page-field input,
+  button.fc-pdf-zoom-trigger {
+    min-height: 20px;
+    padding-block: 0;
+  }
+}
+
+.fc-document-window-view[data-slide-deck="true"]:fullscreen
+  > .fc-document-toolbar {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 5;
 }

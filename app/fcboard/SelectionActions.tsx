@@ -126,15 +126,24 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
   const [error, setError] = useState("");
   const controller = useRef<AbortController | undefined>(undefined);
   const aiRequests = useRef(
-    new Map<AbortController, { signature: string; current: () => boolean }>(),
+    new Map<
+      AbortController,
+      { signature: string; action: Action; current: () => boolean }
+    >(),
   );
+  const displayedSelection = useRef("");
+  const [running, setRunning] = useState<Action[]>([]);
   const selectRequest = (signature = "") => {
+    displayedSelection.current = signature;
     if (controller.current && !aiRequests.current.has(controller.current)) {
       controller.current.abort();
     }
-    controller.current = [...aiRequests.current].find(
-      ([, job]) => job.signature === signature,
-    )?.[0];
+    const jobs = [...aiRequests.current].filter(
+      ([request, job]) =>
+        !request.signal.aborted && job.signature === signature,
+    );
+    setRunning(jobs.map(([, job]) => job.action));
+    controller.current = jobs.at(-1)?.[0];
     setPending(!!controller.current);
   };
   const cache = useRef<{ signature: string; text: string } | undefined>(
@@ -511,7 +520,13 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     caller?.signal?.throwIfAborted();
     if (
       !target ||
-      pending ||
+      (pending && !running.length) ||
+      [...aiRequests.current].some(
+        ([request, job]) =>
+          !request.signal.aborted &&
+          job.signature === target.signature &&
+          job.action === action,
+      ) ||
       !(action === "search" ? target.canSearch : target.canAI)
     ) {
       if (caller) {
@@ -546,14 +561,23 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               .getSceneElements()
               .filter((element) => sourceIds.has(element.id)),
           ) === selectionSignature(snapshot.source);
-    aiRequests.current.set(request, { signature: snapshot.signature, current });
-    controller.current = request;
+    aiRequests.current.set(request, {
+      signature: snapshot.signature,
+      action,
+      current,
+    });
+    selectRequest(snapshot.signature);
     const abort = () => request.abort(caller?.signal?.reason);
     caller?.signal?.addEventListener("abort", abort, { once: true });
     const { signal } = request;
     setPending(true);
     setError("");
     setMessage("");
+    const report = (value: string) => {
+      if (displayedSelection.current === snapshot.signature) {
+        setMessage(value);
+      }
+    };
     try {
       const documentSourceNow = () =>
         classroomCommands.read("document") as DocumentContext | undefined;
@@ -572,7 +596,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
       let context: Awaited<ReturnType<typeof boardContext>> | undefined;
       const capture = async () => {
         if (!context) {
-          setMessage(t("fcboard.capturing_selection"));
+          report(t("fcboard.capturing_selection"));
           if (snapshot.document) {
             const image = await captureDocumentRegion(
               snapshot.studyRegion || snapshot.document.bounds,
@@ -608,7 +632,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               signal,
             },
           });
-          setMessage("");
+          report("");
           return { action, quiz };
         }
         if (action === "question") {
@@ -660,7 +684,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
                   bounds: snapshot.studyRegion || snapshot.region,
                 },
               );
-          setMessage("");
+          report("");
           return {
             action,
             answer,
@@ -687,7 +711,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             snapshot.document?.signature || selectionSignature(snapshot.source),
           sourcePage: snapshot.document?.page,
         });
-        setMessage("");
+        report("");
         return { action, ids };
       }
 
@@ -813,11 +837,14 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         args: { keyword: text.trim() },
       });
       signal.throwIfAborted();
-      setMessage("");
+      report("");
       return { action };
     } catch (failure) {
-      if (!signal.aborted) {
-        setMessage("");
+      if (
+        !signal.aborted &&
+        displayedSelection.current === snapshot.signature
+      ) {
+        report("");
         setError(failure instanceof Error ? failure.message : String(failure));
       }
       if (caller) {
@@ -826,8 +853,11 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     } finally {
       caller?.signal?.removeEventListener("abort", abort);
       aiRequests.current.delete(request);
-      if (controller.current === request) {
-        setPending(false);
+      if (displayedSelection.current === snapshot.signature) {
+        if (controller.current === request) {
+          controller.current = undefined;
+        }
+        selectRequest(snapshot.signature);
       }
     }
   };
@@ -1055,11 +1085,17 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           <SelectionAI
             key={target.signature}
             owner={api.id}
-            pending={pending}
-            onCancel={() => {
-              controller.current?.abort();
-              setPending(false);
-              setMessage("");
+            running={running}
+            onCancel={(action) => {
+              for (const [request, job] of aiRequests.current) {
+                if (
+                  job.signature === target.signature &&
+                  job.action === action
+                ) {
+                  request.abort();
+                }
+              }
+              selectRequest(target.signature);
             }}
             onAction={(action) => void act(action)}
           />

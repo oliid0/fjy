@@ -6,7 +6,7 @@ import {
   preservesMathInkStructure,
   numericSumCandidate,
 } from "./calculationInk";
-import { inkRecognitionDelay, settleInkRecognition } from "./inkRecognition";
+import { inkRecognitionDelay } from "./inkRecognition";
 
 import type { InkInput } from "./digitalInk";
 
@@ -97,12 +97,6 @@ it("starts and commits immediately after an explicit ending, without an addition
   for (const ink of [equals, vertical]) {
     expect(calculationInk(ink).complete).toBe(true);
     expect(inkRecognitionDelay("calculation", ink)).toBe(0);
-    await settleInkRecognition(
-      "calculation",
-      Date.now(),
-      new AbortController().signal,
-      ink,
-    );
     expect(vi.getTimerCount()).toBe(0);
   }
   expect(calculationInk(equals).strokes).toBe(equals);
@@ -137,21 +131,6 @@ it("requires mathematical structure in the transcription of fractions or scripts
   expect(preservesMathInkStructure(power, "2^{3}")).toBe(true);
   expect(hasStructuredMathInk(equals)).toBe(false);
   expect(hasStructuredMathInk(vertical)).toBe(true);
-});
-
-it("still waits for a complete expression without an ending, with cancellation", async () => {
-  vi.useFakeTimers();
-  const controller = new AbortController();
-  const wait = settleInkRecognition(
-    "calculation",
-    Date.now(),
-    controller.signal,
-    equals.slice(0, 2),
-  );
-  const failure = expect(wait).rejects.toMatchObject({ name: "AbortError" });
-  controller.abort();
-  await failure;
-  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("preserves the two dots of division instead of accepting a minus transcription", () => {

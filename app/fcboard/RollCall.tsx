@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
 import { CloseIcon, settingsIcon } from "@fcboard/fcboard/components/icons";
+
+import { LiveRollCall } from "./LiveRollCall";
 
 import { nativeErrorMessage } from "./nativeErrorMessage";
 
@@ -25,6 +29,8 @@ const loadNames = () => {
 /** The content surface toggles rolling; namelist edits persist immediately. */
 export const RollCall = () => {
   const [open, setOpen] = useState(false);
+  const [live, setLive] = useState(false);
+  const leaveCamera = useCallback(() => setLive(false), []);
   const [names, setNames] = useState(loadNames);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState(false);
@@ -49,6 +55,7 @@ export const RollCall = () => {
     cancelImport();
     setRolling(false);
     setTables([]);
+    setLive(false);
     setOpen(false);
   };
   useEffect(() => () => request.current?.abort(), []);
@@ -65,6 +72,7 @@ export const RollCall = () => {
           setTables([]);
           setRolling(false);
           setEditing(false);
+          setLive(false);
           setOpen(args.open !== false);
           return { open: args.open !== false };
         },
@@ -85,6 +93,7 @@ export const RollCall = () => {
   }, [open, rolling, names]);
   const edit = () => {
     setRolling(false);
+    setLive(false);
     setDraft(namelistText(names));
     setSaved(false);
     setError("");
@@ -204,12 +213,29 @@ export const RollCall = () => {
           >
             {settingsIcon}
           </button>
+          {Capacitor.isPluginAvailable("LiveRollCall") && (
+            <button
+              type="button"
+              className="fc-rollcall-live-switch"
+              aria-pressed={live}
+              onClick={() => {
+                cancelImport();
+                setEditing(false);
+                setRolling(false);
+                setLive(!live);
+              }}
+            >
+              {t(live ? "fcboard.roll_call" : "fcboard.live_camera")}
+            </button>
+          )}
           <button type="button" aria-label={t("buttons.close")} onClick={close}>
             {CloseIcon}
           </button>
         </div>
       </header>
-      {editing ? (
+      {live ? (
+        <LiveRollCall leave={leaveCamera} />
+      ) : editing ? (
         <section className="fc-rollcall-editor">
           <label htmlFor="fc-rollcall-names">
             {t("fcboard.namelist_hint")}

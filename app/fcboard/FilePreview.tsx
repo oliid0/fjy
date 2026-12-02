@@ -4,6 +4,7 @@ import { nativeInkGradient } from "@fcboard/element/nativeInkColor";
 import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 import {
   calculatorResourceId,
+  stickyNoteResourceId,
   validateInteractiveResource,
 } from "@fcboard/fcboard/interactiveHtml";
 import { newIframeElement } from "@fcboard/element";
@@ -53,7 +54,6 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 import { validatedPlot } from "./mathRecognition";
 import { FunctionGraphObject } from "./FunctionGraphObject";
 import { functionGraphImage, plotSize } from "./functionVisualization";
-import { vegaFunctionImage } from "./vegaFunctionGraph";
 
 import { TransientMessage } from "./TransientMessage";
 
@@ -66,6 +66,10 @@ import { alignmentOffset, resizeAnchor } from "./canvasTransform";
 import { documentSharing } from "./documentSharing";
 import { DocumentPageImage } from "./DocumentPageImage";
 import { OfficeControlIcon } from "./OfficeControlIcon";
+import { handwritingImage } from "./mathInkPreprocessing";
+import { PdfReadingTools, PdfText } from "./PdfReadingTools";
+import { pdfLayout } from "./pdfLayout";
+
 import { PdfZoomMenu } from "./PdfZoomMenu";
 import { OfficeWindowActions } from "./OfficeWindowActions";
 import { DocumentNavigator } from "./DocumentNavigator";
@@ -123,7 +127,6 @@ import {
   persistOfficeDraft,
 } from "./documentWindows";
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
-import { captureDocumentRegion } from "./documentCapture";
 import { chat, visualMessage } from "./ai";
 
 import { ARK_VISION_MODEL, currentSettings } from "./settings";
@@ -145,7 +148,6 @@ import {
   inkAssistMode,
   inkRecognitionDelay,
   recognizeInkContent,
-  settleInkRecognition,
 } from "./inkRecognition";
 import {
   documentWritingParts,
@@ -177,6 +179,8 @@ import {
   carryDocumentInsertionContents,
 } from "./tableContents";
 import { insertionLabelParts } from "./insertionLabels";
+
+import type { PdfScroll, PdfSpread } from "./pdfLayout";
 
 import type { WorksheetAction } from "./WorksheetTabs";
 import type { WorkbookSheet } from "./workbookStructure";
@@ -362,6 +366,14 @@ export const FilePreview = ({
   const isDeck = /\.(?:ppt[xm]?|ppsx?)$/i.test(file.name);
   const maximumZoom = isDeck || isPdf ? 4 : 3;
   const supportsInk = isPdf || /\.ppt[xm]$/i.test(file.name);
+  const [pdfScroll, setPdfScroll] = useState<PdfScroll>("vertical");
+  const [pdfSpread, setPdfSpread] = useState<PdfSpread>("none");
+  const [pdfRotation, setPdfRotation] = useState(0);
+  const [pdfHand, setPdfHand] = useState(false);
+  const handDrag = useRef<
+    { x: number; y: number; left: number; top: number } | undefined
+  >(undefined);
+  const [viewportWidth, setViewportWidth] = useState(1000);
   const [zoomPreset, setZoomPreset] = useState("auto");
   const lastZoomPreset = useRef("auto");
   const [naturalWidth, setNaturalWidth] = useState<number>();
@@ -400,8 +412,13 @@ export const FilePreview = ({
     [file],
   );
   useEffect(() => {
-    const update = () =>
-      setFullscreen(document.fullscreenElement === dialog.current);
+    const update = () => {
+      const full = document.fullscreenElement === dialog.current;
+      setFullscreen(full);
+      if (full) {
+        setNavigationMode(null);
+      }
+    };
     document.addEventListener("fullscreenchange", update);
     return () => document.removeEventListener("fullscreenchange", update);
   }, []);
@@ -494,6 +511,8 @@ export const FilePreview = ({
   const [draft, setDraft] = useState<InkStroke | null>(null);
   const draftRef = useRef<InkStroke | null>(null);
   const [inkOn, setInkOn] = useState(false);
+  const rotation = inkOn ? 0 : pdfRotation;
+  const sideways = rotation % 180 !== 0;
   const [erase, setErase] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const documentTool = useRef("hand");
@@ -916,40 +935,77 @@ export const FilePreview = ({
     }
     const observer = new ResizeObserver(([entry]) => {
       const available = entry.contentRect;
+      const columns =
+        isPdf && (pdfSpread !== "none" || pdfScroll === "wrapped") ? 2 : 1;
+      const availableWidth = available.width / columns;
+      const widthLimit = sideways ? available.height : availableWidth;
+      const heightLimit = sideways ? availableWidth : available.height;
       const fit = ratio
-        ? Math.min(available.width, available.height * ratio)
-        : available.width;
+        ? Math.min(widthLimit, heightLimit * ratio)
+        : widthLimit;
       const basis = lastZoomPreset.current;
       const width =
         (basis === "actual" || Number(basis) > 0) && naturalWidth
           ? naturalWidth
           : basis === "width"
-          ? available.width
+          ? sideways
+            ? availableWidth * ratio
+            : availableWidth
+          : isDeck && fullscreen
+          ? fit
           : basis === "auto" && naturalWidth
-          ? Math.min(available.width, naturalWidth)
+          ? Math.min(widthLimit, naturalWidth)
           : fit;
+      setViewportWidth(available.width);
       setViewportHeight(available.height);
       setSize({ width, height: ratio ? width / ratio : available.height });
     });
     observer.observe(parent);
     return () => observer.disconnect();
-  }, [naturalWidth, ratio, zoomPreset]);
-  const pagePitch = Math.max(viewportHeight, size.height * zoom) + 12;
-  const pitch = useRef(pagePitch);
-  pitch.current = pagePitch;
+  }, [
+    naturalWidth,
+    ratio,
+    zoomPreset,
+    isDeck,
+    fullscreen,
+    isPdf,
+    pdfSpread,
+    pdfScroll,
+    sideways,
+  ]);
+  const pdfGrid = pdfLayout(
+    pages.length,
+    pdfScroll,
+    pdfSpread,
+    viewportWidth,
+    viewportHeight,
+    (sideways ? size.height : size.width) * zoom,
+    (sideways ? size.width : size.height) * zoom,
+  );
+  const gridRef = useRef(pdfGrid);
+  gridRef.current = pdfGrid;
   const jumpViewport = useCallback((index: number) => {
     virtualTarget.current = index;
     setVirtualPage(index);
-    if (viewportRef.current) {
-      viewportRef.current.scrollTop = index * pitch.current;
+    const view = viewportRef.current;
+    if (view) {
+      const anchor = gridRef.current.anchor(index);
+      view.scrollTop = anchor.top;
+      view.scrollLeft = anchor.left;
     }
   }, []);
   useEffect(() => {
-    if (!isPdf || !viewportRef.current) {
-      return;
+    if (isPdf) {
+      jumpViewport(virtualTarget.current);
     }
-    viewportRef.current.scrollTop = virtualTarget.current * pagePitch;
-  }, [isPdf, pagePitch]);
+  }, [
+    isPdf,
+    pdfGrid.cellHeight,
+    pdfGrid.cellWidth,
+    pdfScroll,
+    pdfSpread,
+    jumpViewport,
+  ]);
   useEffect(() => () => activePageRender.current?.abort(), []);
   const navigate = useCallback(
     (
@@ -2832,6 +2888,8 @@ export const FilePreview = ({
           scale,
           resource.id === calculatorResourceId
             ? "calculator"
+            : resource.id === stickyNoteResourceId
+            ? "note"
             : resource.media
             ? resource.media.video
               ? "video"
@@ -3148,24 +3206,16 @@ export const FilePreview = ({
     }
   }, [loading, error, pages.length, onReady]);
 
-  const penConfiguration = JSON.stringify([
-    penState.currentItemInkAssist,
-    penState.currentItemPenMode,
-    penState.whiteboardPenTip,
-    penState.whiteboardPenTips,
-    penState.whiteboardDualPen,
-    langCode,
-  ]);
-  const previousPenConfiguration = useRef(penConfiguration);
+  const previousLanguage = useRef(langCode);
   useEffect(() => {
-    if (previousPenConfiguration.current !== penConfiguration) {
-      previousPenConfiguration.current = penConfiguration;
+    if (previousLanguage.current !== langCode) {
+      previousLanguage.current = langCode;
       Object.values(inkRef.current)
         .flat()
         .forEach((stroke) => recognized.current.add(stroke.id));
       assistRequests.current.cancelAll();
     }
-  }, [penConfiguration]);
+  }, [langCode]);
   useEffect(() => {
     const requests = assistRequests.current;
     const results = provisionalMath.current;
@@ -3174,20 +3224,40 @@ export const FilePreview = ({
       results.clear();
     };
   }, [file, page]);
+  const [assistPass, setAssistPass] = useState(0);
   const drawing = !!draft;
   useEffect(() => {
     const requests = assistRequests.current;
-    if (!ready || loading || !inkOn || erase || selecting || drawing) {
+    if (!ready || loading || !inkOn || erase || selecting) {
       return;
     }
     const currentInk = inkRef.current[page] || [];
     requests.prune(currentInk.map((stroke) => stroke.id));
     const targets = insertionWritingTargets(documentWritingParts(currentInk));
-    const targetFor = (stroke: InkStroke) =>
-      stroke.fcInk?.assist === "text"
-        ? insertionWritingAt(targets, stroke.points[0])
-        : undefined;
+    const targetFor = (stroke: InkStroke) => {
+      const mode = stroke.fcInk?.assist;
+      if (mode && mode !== "text") {
+        return undefined;
+      }
+      const target = insertionWritingAt(targets, stroke.points[0]);
+      return mode || target?.insertion.kind === "fourline" ? target : undefined;
+    };
+    const contact = draftRef.current;
     const pending = currentInk.filter((stroke) => {
+      if (
+        contact &&
+        stroke.fcInk?.assist === contact.fcInk?.assist &&
+        extendsInkRequest(
+          {
+            ink: [stroke.points],
+            mode: stroke.fcInk?.assist || "text",
+            started: false,
+          },
+          [contact.points],
+        )
+      ) {
+        return false;
+      }
       if (
         stroke.lesson ||
         stroke.generated ||
@@ -3199,7 +3269,7 @@ export const FilePreview = ({
       ) {
         return false;
       }
-      if (stroke.fcInk.assist) {
+      if (stroke.fcInk.assist || targetFor(stroke)) {
         return true;
       }
       recognized.current.add(stroke.id);
@@ -3213,7 +3283,6 @@ export const FilePreview = ({
       (last.fcInk?.assist === "function" ||
         last.fcInk?.assist === "calculation")
     ) {
-      const remove = new Set<string>();
       for (const [signature, result] of provisionalMath.current) {
         const original = currentInk.filter((stroke) =>
           result.source.includes(stroke.id),
@@ -3238,21 +3307,23 @@ export const FilePreview = ({
           )
         ) {
           result.source.forEach((id) => recognized.current.delete(id));
-          result.answers.forEach((id) => remove.add(id));
-          provisionalMath.current.delete(signature);
         }
-      }
-      if (remove.size) {
-        commitInk({
-          ...inkRef.current,
-          [page]: currentInk.filter((stroke) => !remove.has(stroke.id)),
-        });
-        return;
       }
     }
     const target = last ? targetFor(last) : undefined;
-    const assistMode = last?.fcInk?.assist;
-    let source = pending.filter((stroke) =>
+    const assistMode = target ? "text" : last?.fcInk?.assist;
+    const candidates = currentInk.filter(
+      (stroke) =>
+        pending.includes(stroke) ||
+        (last?.fcInk?.assist &&
+          [...provisionalMath.current.values()].some(
+            (result) =>
+              result.mode === last.fcInk?.assist &&
+              result.source.includes(stroke.id) &&
+              !recognized.current.has(stroke.id),
+          )),
+    );
+    let source = candidates.filter((stroke) =>
       target
         ? targetFor(stroke)?.key === target.key
         : !targetFor(stroke) && stroke.fcInk?.assist === assistMode,
@@ -3300,7 +3371,7 @@ export const FilePreview = ({
       assistMode,
       current,
     );
-    const since = Date.now();
+
     requests.schedule(
       request,
       () => {
@@ -3373,31 +3444,20 @@ export const FilePreview = ({
             sourceIds.forEach((id) => recognized.current.add(id));
             return;
           }
+          const strokes = source.map((stroke) => stroke.points);
           const result = await recognizeInkContent(
             assistMode,
-            () =>
-              captureDocumentRegion(
-                {
-                  left: left - 8,
-                  top: top - 8,
-                  right: right + 8,
-                  bottom: bottom + 8,
-                },
-                request.signal,
-              ),
-            source.map((stroke) => stroke.points),
+            async () => handwritingImage(strokes),
+            strokes,
             request.signal,
-            undefined,
+            target?.insertion.kind === "fourline" &&
+              currentSettings().inkLanguage !== "auto"
+              ? currentSettings().inkLanguage
+              : undefined,
             {
               width: Math.max(1, right - left),
               height: inkLineHeight(source.map(documentInkElement)),
             },
-          );
-          await settleInkRecognition(
-            assistMode,
-            since,
-            request.signal,
-            source.map((stroke) => stroke.points),
           );
           if (!current()) {
             return;
@@ -3454,7 +3514,7 @@ export const FilePreview = ({
               args: {
                 text: result.translation,
                 penResult: true,
-                presentation: currentSettings().answerStyle,
+                presentation: "text",
                 placement: "below",
                 sourceIds,
                 sourceSignature: signature,
@@ -3499,13 +3559,6 @@ export const FilePreview = ({
               });
             }
           } else if (result.kind === "function") {
-            const preview =
-              !result.plot.surface && !result.plot.relation
-                ? await vegaFunctionImage(result.plot)
-                : undefined;
-            if (!current()) {
-              return;
-            }
             const answers = drawPlot(
               api,
               result.plot,
@@ -3515,7 +3568,6 @@ export const FilePreview = ({
               true,
               { left, top, right, bottom },
               sourceIds,
-              preview,
             );
             provisionalMath.current.set(signature, {
               mode: result.kind,
@@ -3548,6 +3600,27 @@ export const FilePreview = ({
             });
           }
           sourceIds.forEach((id) => recognized.current.add(id));
+          if (result.kind === "function" || result.kind === "calculation") {
+            const replaced = new Set<string>();
+            for (const [key, prior] of provisionalMath.current) {
+              if (
+                key !== signature &&
+                prior.mode === result.kind &&
+                prior.source.every((id) => sourceIds.includes(id))
+              ) {
+                prior.answers.forEach((id) => replaced.add(id));
+                provisionalMath.current.delete(key);
+              }
+            }
+            if (replaced.size) {
+              commitInk({
+                ...inkRef.current,
+                [page]: (inkRef.current[page] || []).filter(
+                  (stroke) => !replaced.has(stroke.id),
+                ),
+              });
+            }
+          }
         })()
           .catch(() => {
             if (!request.signal.aborted) {
@@ -3568,7 +3641,11 @@ export const FilePreview = ({
         source.map((stroke) => stroke.points),
       ),
     );
+    if (pending.some((stroke) => requests.available(stroke.id))) {
+      setAssistPass((pass) => pass + 1);
+    }
   }, [
+    assistPass,
     ink,
     page,
     drawing,
@@ -4567,17 +4644,14 @@ export const FilePreview = ({
       aria-label={t("fcboard.preview_name", { name: file.name })}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (isPdf && (event.ctrlKey || event.metaKey)) {
-          const key = event.key.toLowerCase();
-          if (key === "f" || key === "l") {
-            event.preventDefault();
-            if (key === "f") {
-              setFindOpen(true);
-            } else {
-              setDocumentDark((dark) => !dark);
-            }
-            return;
-          }
+        if (
+          isPdf &&
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === "f"
+        ) {
+          event.preventDefault();
+          setFindOpen(true);
+          return;
         }
         if (
           (event.target as HTMLElement).closest(
@@ -4870,17 +4944,20 @@ export const FilePreview = ({
               if (!isPdf || !ready || following || inkOn) {
                 return;
               }
-              const index = Math.max(
-                0,
-                Math.min(
-                  pages.length - 1,
-                  Math.floor(
-                    (event.currentTarget.scrollTop + viewportHeight / 2) /
-                      pagePitch,
-                  ),
-                ),
+              const viewport = event.currentTarget;
+              const index = pdfGrid.first(
+                viewport.scrollLeft,
+                viewport.scrollTop,
               );
-              if (index === virtualTarget.current) {
+              const anchor = pdfGrid.anchor(virtualTarget.current);
+              if (
+                index === virtualTarget.current ||
+                (pdfScroll === "horizontal"
+                  ? Math.abs(viewport.scrollLeft - anchor.left) <
+                    pdfGrid.cellWidth / 2
+                  : Math.abs(viewport.scrollTop - anchor.top) <
+                    pdfGrid.cellHeight / 2)
+              ) {
                 return;
               }
               virtualTarget.current = index;
@@ -4894,6 +4971,38 @@ export const FilePreview = ({
                 setNotice(String(failure));
               });
             }}
+            onPointerDown={(event) => {
+              if (
+                !isPdf ||
+                inkOn ||
+                !pdfHand ||
+                event.pointerType === "touch" ||
+                event.button !== 0
+              ) {
+                return;
+              }
+              const view = event.currentTarget;
+              view.setPointerCapture(event.pointerId);
+              handDrag.current = {
+                x: event.clientX,
+                y: event.clientY,
+                left: view.scrollLeft,
+                top: view.scrollTop,
+              };
+            }}
+            onPointerMove={(event) => {
+              const drag = handDrag.current;
+              if (!drag) {
+                return;
+              }
+              event.currentTarget.scrollLeft =
+                drag.left + drag.x - event.clientX;
+              event.currentTarget.scrollTop = drag.top + drag.y - event.clientY;
+            }}
+            onLostPointerCapture={() => {
+              handDrag.current = undefined;
+            }}
+            style={{ cursor: isPdf && pdfHand && !inkOn ? "grab" : undefined }}
             onTouchStart={(event) => {
               const touch = event.touches[0];
               if (!inkOn && touch) {
@@ -4949,29 +5058,39 @@ export const FilePreview = ({
               style={
                 isPdf
                   ? {
-                      height: Math.max(
-                        viewportHeight,
-                        pagePitch * pages.length - 12,
-                      ),
-                      width: size.width * zoom,
+                      height: Math.max(viewportHeight, pdfGrid.height),
+                      width: pdfGrid.width,
                     }
                   : undefined
               }
             >
               {isPdf &&
                 reader.current &&
-                [virtualPage - 1, virtualPage, virtualPage + 1]
+                Array.from(
+                  { length: pdfGrid.columns * 3 },
+                  (_, i) => virtualPage - pdfGrid.columns + i,
+                )
                   .filter(
                     (index) =>
                       index >= 0 && index < pages.length && index !== page,
                   )
-                  .slice(0, 2)
                   .map((index) => (
                     <DocumentPageImage
                       key={`${index}:${pageVisualVersion}`}
                       reader={reader.current!}
                       index={pages[index].index}
-                      style={{ top: index * pagePitch, height: pagePitch - 12 }}
+                      style={{
+                        left:
+                          pdfGrid.cell(index).left +
+                          (pdfGrid.cellWidth - size.width * zoom) / 2,
+                        top:
+                          pdfGrid.cell(index).top +
+                          (pdfGrid.cellHeight - 12 - size.height * zoom) / 2,
+                        height: size.height * zoom,
+                        width: size.width * zoom,
+                        transform: `rotate(${rotation}deg)`,
+                      }}
+                      onSelect={() => go(index)}
                     />
                   ))}
               <div
@@ -4980,10 +5099,16 @@ export const FilePreview = ({
                 style={{
                   width: size.width * zoom,
                   height: size.height * zoom,
-                  top: isPdf
-                    ? page * pagePitch +
-                      Math.max(0, (pagePitch - 12 - size.height * zoom) / 2)
+                  left: isPdf
+                    ? pdfGrid.cell(page).left +
+                      (pdfGrid.cellWidth - size.width * zoom) / 2
                     : undefined,
+                  top: isPdf
+                    ? pdfGrid.cell(page).top +
+                      (pdfGrid.cellHeight - 12 - size.height * zoom) / 2
+                    : undefined,
+                  margin: isPdf ? 0 : undefined,
+                  transform: isPdf ? `rotate(${rotation}deg)` : undefined,
                 }}
               >
                 <div
@@ -5007,6 +5132,13 @@ export const FilePreview = ({
                           );
                         }
                       }}
+                    />
+                  )}
+                  {isPdf && !pdfHand && !inkOn && reader.current?.textLayer && (
+                    <PdfText
+                      reader={reader.current}
+                      page={page}
+                      width={size.width}
                     />
                   )}
                   {match?.page === page &&
@@ -6140,6 +6272,9 @@ export const FilePreview = ({
                 onClick={() => (epubReady ? turnEpubPage(-1) : go(page - 1))}
               >
                 <OfficeControlIcon name={isPdf ? "previous" : "left"} />
+                {isDeck && !fullscreen && (
+                  <span>{t("fcboard.previous_page")}</span>
+                )}
               </button>
               <button
                 type="button"
@@ -6155,6 +6290,7 @@ export const FilePreview = ({
                 onClick={() => (epubReady ? turnEpubPage(1) : go(page + 1))}
               >
                 <OfficeControlIcon name={isPdf ? "next" : "right"} />
+                {isDeck && !fullscreen && <span>{t("fcboard.next_page")}</span>}
               </button>
             </>
           )}
@@ -6269,19 +6405,33 @@ export const FilePreview = ({
               />
             </>
           )}
-          {(isPdf || isDeck) && (
-            <button
-              type="button"
-              aria-label={t(
-                documentDark ? "buttons.lightMode" : "buttons.darkMode",
-              )}
-              title={t(documentDark ? "buttons.lightMode" : "buttons.darkMode")}
-              aria-keyshortcuts={isPdf ? "Control+L Meta+L" : undefined}
-              aria-pressed={documentDark}
-              onClick={() => setDocumentDark(!documentDark)}
-            >
-              <OfficeControlIcon name={documentDark ? "bulb" : "moon"} />
-            </button>
+          {isPdf && (
+            <PdfReadingTools
+              page={page}
+              pages={pages.length}
+              name={file.name}
+              bytes={file.size}
+              disabled={following || !ready || loading}
+              go={go}
+              open={() => {
+                void classroomCommands
+                  .execute({ name: "files.open" })
+                  .catch((e) => setNotice(String(e)));
+              }}
+              rotate={(by) => {
+                setInkOn(false);
+                setPdfRotation((r) => (r + by + 360) % 360);
+              }}
+              hand={pdfHand}
+              setHand={(hand) => {
+                setPdfHand(hand);
+                setInkOn(false);
+              }}
+              scroll={pdfScroll}
+              setScroll={setPdfScroll}
+              spread={pdfSpread}
+              setSpread={setPdfSpread}
+            />
           )}
           {supportsInk && (
             <>

@@ -3400,33 +3400,29 @@ export const Classroom = ({
                         </option>
                       </MaterialSelect>
                     </label>
-                    {(
-                      [
-                        ["mathTranscription", "math_transcription_provider"],
-                        ["translationProvider", "translation_provider"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label key={key}>
-                        {t(`fcboard.${label}`)}
-                        <MaterialSelect
-                          aria-label={t(`fcboard.${label}`)}
-                          value={settings[key]}
-                          onChange={(event) =>
-                            setSettings({
-                              ...settings,
-                              [key]: event.target.value,
-                            })
-                          }
-                        >
-                          <option value="local">
-                            {t("fcboard.local_provider")}
-                          </option>
-                          <option value="cloud">
-                            {t("fcboard.cloud_provider")}
-                          </option>
-                        </MaterialSelect>
-                      </label>
-                    ))}
+                    <label>
+                      {t("fcboard.translation_provider")}
+                      <MaterialSelect
+                        aria-label={t("fcboard.translation_provider")}
+                        value={settings.translationProvider}
+                        onChange={(event) =>
+                          setSettings({
+                            ...settings,
+                            translationProvider:
+                              event.target.value === "cloud"
+                                ? "cloud"
+                                : "local",
+                          })
+                        }
+                      >
+                        <option value="local">
+                          {t("fcboard.local_provider")}
+                        </option>
+                        <option value="cloud">
+                          {t("fcboard.cloud_provider")}
+                        </option>
+                      </MaterialSelect>
+                    </label>
                     {settings.ocr !== "local" && (
                       <label className="fc-settings-input">
                         {t("fcboard.ocr_model_id_blank_to_use_the_main_model")}

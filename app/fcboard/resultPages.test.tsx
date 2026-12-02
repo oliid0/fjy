@@ -159,7 +159,7 @@ it("moves source and editable answer to the next real board, supports undo/redo,
   expect((await pages()).active).toBe(result.id);
 });
 
-it("keeps independent out-of-order functions on separate saved pages without invalidating sibling requests", async () => {
+it("keeps independent out-of-order functions on the active page without invalidating sibling requests", async () => {
   const source = fill(2);
   const active = (await pages()).active;
   const invalidate = vi.spyOn(classroomCommands, "invalidate");
@@ -189,7 +189,7 @@ it("keeps independent out-of-order functions on separate saved pages without inv
   });
   const workspace = await pages();
   expect(workspace.active).toBe(active);
-  expect(workspace.boards).toHaveLength(3);
+  expect(workspace.boards).toHaveLength(1);
   for (const [index, ids] of [
     [0, first],
     [1, second],
@@ -202,7 +202,7 @@ it("keeps independent out-of-order functions on separate saved pages without inv
     );
     expect(
       owner.elements.some((item) => item.id === source[1 - index].id),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       owner.elements.find((item) => ids.includes(item.id))?.customData?.fcPlot
         .sourceIds,

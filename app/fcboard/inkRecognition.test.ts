@@ -5,7 +5,6 @@ import {
   calculationAnswerText,
   recognizeInkContent,
   inkRecognitionDelay,
-  settleInkRecognition,
 } from "./inkRecognition";
 import { defaults, saveSettings } from "./settings";
 import { languageStudy } from "./test/language";
@@ -241,10 +240,7 @@ it.each([
 );
 
 it("passes handwritten LaTeX to the existing plot parser without a local OCR candidate", async () => {
-  saveSettings(
-    { ...defaults, mathTranscription: "cloud", apiKey: "configured" },
-    false,
-  );
+  saveSettings({ ...defaults, ocr: "cloud", apiKey: "configured" }, false);
   const recognize = vi.spyOn(ocr, "recognizeHandwriting");
   const model = vi
     .spyOn(ai, "chat")
@@ -259,7 +255,7 @@ it("passes handwritten LaTeX to the existing plot parser without a local OCR can
     kind: "function",
     plot: { expression: "((x^2)/(2))" },
   });
-  expect(recognize).not.toHaveBeenCalled();
+  expect(recognize).toHaveBeenCalledTimes(1);
   expect(JSON.stringify(model.mock.calls[0][0])).toContain(
     "data:image/png;base64,function",
   );
@@ -321,15 +317,12 @@ it.each([
     { mode: "column", lines: 2 },
   ],
 ] as const)(
-  "places the cloud answer at the written completion mark",
+  "places the locally calculated answer at the written completion mark",
   async (strokes, layout) => {
-    saveSettings(
-      { ...defaults, mathTranscription: "cloud", apiKey: "configured" },
-      false,
-    );
+    saveSettings({ ...defaults, ocr: "cloud", apiKey: "configured" }, false);
     const recognize = vi.spyOn(ocr, "recognizeHandwriting");
     const calculate = vi.spyOn(computation, "calculateAsync");
-    vi.spyOn(ai, "chat").mockResolvedValue("2");
+    vi.spyOn(ai, "chat").mockResolvedValue(layout ? "1\n+1\n----" : "1+1=");
     const result = await recognizeInkContent(
       "calculation",
       async () => "data:image/png;base64,calculation",
@@ -341,144 +334,49 @@ it.each([
     }
     expect(result.layout).toEqual(layout);
     expect(calculationAnswerText(result)).toBe("2");
-    expect(recognize).not.toHaveBeenCalled();
-    expect(calculate).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["", "∅"])(
-  "rejects a cloud calculation response without a standalone result (%s)",
-  async (response) => {
-    saveSettings(
-      { ...defaults, mathTranscription: "cloud", apiKey: "configured" },
-      false,
-    );
-    vi.spyOn(ai, "chat").mockResolvedValue(response);
-    await expect(
-      recognizeInkContent(
-        "calculation",
-        async () => "data:image/png;base64,calculation",
-        [],
-        new AbortController().signal,
-      ),
-    ).rejects.toThrow();
+    expect(recognize).toHaveBeenCalledTimes(1);
+    expect(calculate).toHaveBeenCalledTimes(1);
   },
 );
 
 it("starts all three pens promptly and overlaps local math inference with the completion pause", async () => {
   saveSettings(
-    { ...defaults, mathTranscription: "cloud", translationProvider: "cloud" },
+    { ...defaults, ocr: "cloud", translationProvider: "cloud" },
     false,
   );
   expect(inkRecognitionDelay("function", [])).toBe(250);
   expect(inkRecognitionDelay("calculation", [])).toBe(250);
   expect(inkRecognitionDelay("language", [])).toBe(250);
-  const timer = vi.spyOn(globalThis, "setTimeout");
-  await settleInkRecognition(
-    "function",
-    Date.now() - 250,
-    new AbortController().signal,
-  );
-  expect(timer).not.toHaveBeenCalled();
   saveSettings(
-    { ...defaults, mathTranscription: "local", translationProvider: "local" },
+    { ...defaults, ocr: "local", translationProvider: "local" },
     false,
   );
   expect(inkRecognitionDelay("function", [])).toBe(350);
   expect(inkRecognitionDelay("calculation", [])).toBe(350);
   expect(inkRecognitionDelay("language", [])).toBe(350);
-  vi.useFakeTimers();
-  try {
-    const commit = vi.fn();
-    const complete = settleInkRecognition(
-      "function",
-      Date.now() - 350,
-      new AbortController().signal,
-    ).then(commit);
-    await vi.advanceTimersByTimeAsync(349);
-    expect(commit).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    await complete;
-    expect(commit).toHaveBeenCalledTimes(1);
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
-it.each(["calculation", "function"] as const)(
-  "uses exactly one fast cloud %s request with no OCR or AI review",
-  async (mode) => {
-    saveSettings(
-      { ...defaults, apiKey: "configured", mathTranscription: "cloud" },
-      false,
-    );
-    const model = vi
-      .spyOn(ai, "chat")
-      .mockResolvedValue(mode === "function" ? "y=x" : "2");
-    const ocrCall = vi.spyOn(ocr, "recognizeHandwriting");
-    await recognizeInkContent(
-      mode,
-      async () => "data:image/png;base64,ink",
-      [],
-      new AbortController().signal,
-    );
-    expect(model).toHaveBeenCalledTimes(1);
-    expect(model.mock.calls[0][3]).toMatchObject({
-      quickVision: true,
-    });
-    expect(ocrCall).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["2", "= 2", "＝2", "x = 2, y = 3", "sin(π/7) + ln(2)"])(
-  "displays the cloud answer directly without a local extra equals sign: %s",
-  async (answer) => {
-    saveSettings(
-      { ...defaults, apiKey: "configured", mathTranscription: "cloud" },
-      false,
-    );
-    const model = vi.spyOn(ai, "chat").mockResolvedValue(answer);
-    const calculate = vi.spyOn(computation, "calculateAsync");
-    const result = await recognizeInkContent(
+it("isolates an unreadable region from simultaneous successful cloud transcriptions", async () => {
+  saveSettings({ ...defaults, apiKey: "configured", ocr: "cloud" }, false);
+  vi.spyOn(ai, "chat")
+    .mockRejectedValueOnce(new Error("unreadable"))
+    .mockResolvedValueOnce("11+1=");
+  vi.spyOn(
+    await import("./localOcr"),
+    "recognizeLocalHandwriting",
+  ).mockRejectedValue(new Error("unreadable"));
+  const capture = async () => "data:image/png;base64,ink";
+  const run = () =>
+    recognizeInkContent(
       "calculation",
-      async () => "data:image/png;base64,complex",
-      [],
-      new AbortController().signal,
-    );
-    if (result.kind !== "calculation") {
-      throw Error("expected calculation");
-    }
-    expect(calculationAnswerText(result)).toBe(
-      answer.replace(/^[=＝]+\s*/, ""),
-    );
-    expect(model).toHaveBeenCalledTimes(1);
-    expect(calculate).not.toHaveBeenCalled();
-  },
-);
-
-it.each(["function", "calculation"] as const)(
-  "falls back once to the original crop for unreadable local %s ink",
-  async (mode) => {
-    saveSettings(
-      { ...defaults, apiKey: "configured", mathTranscription: "local" },
-      false,
-    );
-    vi.spyOn(ocr, "recognizeHandwriting").mockRejectedValue(
-      new Error("unreadable"),
-    );
-    const model = vi
-      .spyOn(ai, "chat")
-      .mockResolvedValue(mode === "function" ? "f(x)=x^2" : "12");
-    const capture = vi.fn().mockResolvedValue("data:image/png;base64,original");
-    const result = await recognizeInkContent(
-      mode,
       capture,
       [],
       new AbortController().signal,
     );
-    expect(result.kind).toBe(mode);
-    expect(model).toHaveBeenCalledTimes(1);
-    expect(capture).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(model.mock.calls[0][0])).toContain("base64,original");
-  },
-);
+  const results = await Promise.allSettled([run(), run()]);
+  expect(results[0].status).toBe("rejected");
+  expect(results[1]).toMatchObject({
+    status: "fulfilled",
+    value: { answer: "12" },
+  });
+});

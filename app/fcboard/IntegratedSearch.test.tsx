@@ -7,6 +7,17 @@ import { IntegratedSearch } from "./IntegratedSearch";
 import { classroomCommands } from "./commands";
 import { Classroom } from "./native";
 
+vi.mock("./searchService", () => ({
+  searchBaidu: vi.fn(async () =>
+    Object.fromEntries(
+      ["web", "photo", "video"].map((kind) => [
+        kind,
+        [{ title: kind, url: `https://example.org/${kind}` }],
+      ]),
+    ),
+  ),
+  searchPublicIndex: vi.fn(),
+}));
 vi.mock("./native", () => ({
   Classroom: {
     addListener: vi.fn(async () => ({ remove: vi.fn() })),
@@ -28,17 +39,20 @@ it("keeps the same result frame and category while collapsed, restored and moved
       args: { keyword: "study" },
     }),
   );
-  fireEvent.click(button("fcboard.search_images"));
-  const frame = screen.getByTitle(t("fcboard.search_images"));
-  expect(frame.getAttribute("src")).toContain("word=study");
+  for (const category of ["web", "photo", "video"]) {
+    expect(await screen.findByRole("link", { name: category })).toBeVisible();
+  }
+  fireEvent.click(screen.getByRole("link", { name: "photo" }));
+  const frame = screen.getByTitle(t("fcboard.search_open_page"));
+  expect(frame.getAttribute("src")).toBe("https://example.org/photo");
   fireEvent.click(button("fcboard.search_hide"));
   expect(frame).not.toBeVisible();
   fireEvent.click(button("fcboard.search"));
   fireEvent.click(button("fcboard.search_switch_side"));
-  expect(screen.getByTitle(t("fcboard.search_images"))).toBe(frame);
+  fireEvent.click(button("fcboard.search_back"));
+  expect(await screen.findByRole("link", { name: "video" })).toBeVisible();
+  fireEvent.click(button("fcboard.search_forward"));
   expect(frame).toBeVisible();
-  fireEvent.click(button("fcboard.search_videos"));
-  expect(frame.getAttribute("src")).toContain("pd=video");
   fireEvent.click(button("buttons.close"));
   expect(frame).not.toBeInTheDocument();
 });
@@ -62,22 +76,18 @@ it("reuses the Android WebView session for navigation and releases it on close",
     }),
   );
   const bridge = vi.mocked(Classroom.searchBrowser);
+  expect(bridge).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("link", { name: "web" }));
   await waitFor(() =>
     expect(bridge).toHaveBeenCalledWith(
       expect.objectContaining({ action: "navigate" }),
     ),
   );
   const id = bridge.mock.calls[0][0].id;
-  await act(async () =>
-    classroomCommands.execute({
-      name: "search.open",
-      args: { keyword: "second" },
-    }),
-  );
   expect(bridge).toHaveBeenCalledWith({
     id,
     action: "navigate",
-    url: "https://www.baidu.com/s?wd=second",
+    url: "https://example.org/web",
   });
   expect(bridge).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -89,7 +99,7 @@ it("reuses the Android WebView session for navigation and releases it on close",
       height: 500,
     }),
   );
-  expect(button("fcboard.search_back")).toBeDisabled();
+  expect(button("fcboard.search_back")).toBeEnabled();
   const listener = vi.mocked(Classroom.addListener).mock.calls[0][1] as (
     state: unknown,
   ) => void;

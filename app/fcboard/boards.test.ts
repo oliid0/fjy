@@ -113,6 +113,33 @@ describe("persistent whiteboard book", () => {
     expect(book.value.boards).toHaveLength(1);
     book.dispose();
   });
+  it("shares pinned edits and keeps an unpinned object only on its current board", async () => {
+    const { book, api } = setup();
+    await book.initialize();
+    const first = book.value.active;
+    const [pin] = convertToFcboardElements([
+      { type: "rectangle", x: 2, y: 2, customData: { fcPinned: true } },
+    ]);
+    api.updateScene({ elements: [pin] });
+    await book.create("next");
+    const second = book.value.active;
+    expect(api.getSceneElements()).toContainEqual(pin);
+    api.updateScene({
+      elements: [{ ...pin, x: 85, version: pin.version + 1 }],
+    });
+    await book.switch(first);
+    expect(api.getSceneElements()[0].x).toBe(85);
+    api.updateScene({
+      elements: [
+        { ...api.getSceneElements()[0], customData: { fcPinned: false } },
+      ],
+    });
+    await book.switch(second);
+    expect(api.getSceneElements()).toHaveLength(0);
+    await book.switch(first);
+    expect(api.getSceneElements()).toHaveLength(1);
+    book.dispose();
+  });
   it("recovers an embedded resource on immediate reload before the idle save, keeping other boards", async () => {
     const { book, api, save } = setup();
     await book.initialize();

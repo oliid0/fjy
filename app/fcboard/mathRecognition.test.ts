@@ -201,10 +201,7 @@ it("never calls AI for a supported local formula", async () => {
 });
 
 it("leaves ambiguous OCR text to the pen's image fallback even in cloud mode", async () => {
-  saveSettings(
-    { ...defaults, apiKey: "key", mathTranscription: "cloud" },
-    false,
-  );
+  saveSettings({ ...defaults, apiKey: "key", ocr: "cloud" }, false);
   const cloud = vi.spyOn(ai, "chat");
   await expect(
     recognizeMath("y=sine(x)+2", "function", new AbortController().signal),

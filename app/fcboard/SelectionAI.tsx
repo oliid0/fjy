@@ -18,13 +18,13 @@ export type SelectionAIAction = "question" | "creative" | "quiz";
 /** layout_select_ai + e.R0: same trigger toggles; opening outside closes this child. */
 export const SelectionAI = ({
   owner,
-  pending,
+  running,
   onCancel,
   onAction,
 }: {
   owner: string;
-  pending: boolean;
-  onCancel: () => void;
+  running: readonly string[];
+  onCancel: (action: SelectionAIAction) => void;
   onAction: (action: SelectionAIAction) => void;
 }) => {
   const [open, setOpen] = useState(false);
@@ -39,31 +39,17 @@ export const SelectionAI = ({
       <div className="fc-selection-ai">
         <ButtonBase
           ref={anchor}
-          aria-label={pending ? t("fcboard.cancel_recognition") : "AI"}
-          aria-busy={pending}
+          aria-label="AI"
           aria-expanded={open}
           aria-haspopup="menu"
-          onClick={() => {
-            if (pending) {
-              setOpen(false);
-              onCancel();
-            } else {
-              setOpen((value) => !value);
-            }
-          }}
+          onClick={() => setOpen((value) => !value)}
         >
-          {pending ? (
-            <span>×</span>
-          ) : (
-            <>
-              <img src={aiIcon} alt="" draggable={false} />
-              <span>AI</span>
-            </>
-          )}
+          <img src={aiIcon} alt="" draggable={false} />
+          <span>AI</span>
         </ButtonBase>
         <Popper
           data-fcboard-owner={owner}
-          open={open && !pending}
+          open={open}
           anchorEl={anchor.current}
           placement="bottom"
           modifiers={[
@@ -107,9 +93,14 @@ export const SelectionAI = ({
               <ButtonBase
                 key={action}
                 role="menuitem"
+                aria-busy={running.includes(action)}
                 onClick={() => {
                   setOpen(false);
-                  onAction(action);
+                  if (running.includes(action)) {
+                    onCancel(action);
+                  } else {
+                    onAction(action);
+                  }
                 }}
               >
                 <img
@@ -124,7 +115,10 @@ export const SelectionAI = ({
                   alt=""
                   draggable={false}
                 />
-                <span>{t(`fcboard.selection_${action}`)}</span>
+                <span>
+                  {t(`fcboard.selection_${action}`)}
+                  {running.includes(action) && ` · ${t("buttons.cancel")}`}
+                </span>
               </ButtonBase>
             ))}
           </Paper>

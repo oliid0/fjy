@@ -282,6 +282,7 @@ export const insertText = (
   placement: TextPlacement & {
     groupId?: string;
     textOnly?: boolean;
+    keepOnBoard?: boolean;
     sourceUpdates?: readonly { id: string; data: Record<string, unknown> }[];
   } = {},
 ): string[] => {
@@ -388,7 +389,10 @@ export const insertText = (
       return { left, top, right, bottom };
     });
   let elements: FcboardElement[] | undefined;
-  const overflow = hasResultPages(api) && placement.mode !== "replace";
+  const overflow =
+    !placement.keepOnBoard &&
+    hasResultPages(api) &&
+    placement.mode !== "replace";
   for (
     let attempt = 0;
     attempt < (overflow ? 1 : inkOutput ? 48 : 24);
@@ -492,6 +496,28 @@ export const insertText = (
       ]);
     }
     break;
+  }
+  if (
+    !elements &&
+    placement.keepOnBoard &&
+    bounds &&
+    placement.mode !== "absolute"
+  ) {
+    return insertText(
+      api,
+      text,
+      placement.mode === "inline"
+        ? { x: bounds.right + gap, y: bounds.top }
+        : { x: bounds.left, y: bounds.bottom + gap },
+      customData,
+      styleSource,
+      "text",
+      {
+        ...placement,
+        mode: "absolute",
+        fontSize: size,
+      },
+    );
   }
   if (!elements) {
     const moved = writeResultPage(api, styleSource || [], (target) =>
@@ -846,6 +872,8 @@ export const drawPlot = (
     sourceSignature,
     keepTool,
     sourceBounds,
+    false,
+    sourceIds,
   );
 };
 
@@ -894,28 +922,40 @@ const insertPlot = (
     if (!(failure instanceof NoVisibleSpaceError)) {
       throw failure;
     }
-    const source = api
-      .getSceneElements()
-      .filter((element) => sourceIds?.includes(element.id));
-    const moved = writeResultPage(api, source, (target) =>
-      insertPlot(
-        target,
-        plot,
+    if (keepTool && sourceBounds && sourceIds?.length && !documentLayout) {
+      // On a full board keep the function with its author. Overlap is preferable
+      // to moving the source and graph to an invisible background page.
+      fitted = fitPlot(
         skeletons,
         position,
-        replaceIds,
-        sourceSignature,
-        keepTool,
-        sourceBounds,
-        raster,
-        sourceIds,
-        preview,
-      ),
-    );
-    if (moved) {
-      return moved;
+        contentViewport(api),
+        [],
+        8 / api.getAppState().zoom.value,
+      );
+    } else {
+      const source = api
+        .getSceneElements()
+        .filter((element) => sourceIds?.includes(element.id));
+      const moved = writeResultPage(api, source, (target) =>
+        insertPlot(
+          target,
+          plot,
+          skeletons,
+          position,
+          replaceIds,
+          sourceSignature,
+          keepTool,
+          sourceBounds,
+          raster,
+          sourceIds,
+          preview,
+        ),
+      );
+      if (moved) {
+        return moved;
+      }
+      throw failure;
     }
-    throw failure;
   }
   const plotId = crypto.randomUUID();
   const shapes = fitted.shapes.map((shape) => {

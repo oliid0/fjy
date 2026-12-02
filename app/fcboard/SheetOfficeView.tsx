@@ -289,10 +289,10 @@ const iconStyles = Object.entries(iconFiles)
 const layout = `
   html,body { margin:0; overflow:hidden; overscroll-behavior:none; }
   .x-spreadsheet { display:flex; flex-direction:column; height:100dvh; }
-  .x-spreadsheet-sheet { order:-1; }
+
   .x-spreadsheet-toolbar {
     display:flex; align-items:center; min-width:0;
-    max-width:calc(100vw - 202px); margin:0; padding-inline-start:6px; background:#f8f9fa;
+    max-width:100vw; margin:0; padding-inline-start:6px; background:#f8f9fa;
   }
   .x-spreadsheet-toolbar-btns { display:flex; align-items:center; }
   .x-spreadsheet-toolbar-btn:has(.x-spreadsheet-icon-img.print) { display:none; }
@@ -324,7 +324,7 @@ const layout = `
   .fc-sheet-picture :is([data-resize="nw"],[data-resize="se"]) { cursor:nwse-resize; }
   .fc-sheet-picture :is([data-resize="ne"],[data-resize="sw"]) { cursor:nesw-resize; }
   .x-spreadsheet-toolbar .x-spreadsheet-dropdown > .x-spreadsheet-dropdown-content {
-    top:auto; bottom:calc(100% + 4px); max-width:calc(100vw - 16px);
+    bottom:auto; top:calc(100% + 4px); max-width:calc(100vw - 16px);
   }
   [data-dark] { filter:invert(.9) hue-rotate(180deg); background:#fff; }
 `;
@@ -614,7 +614,10 @@ export const SheetOfficeView = ({
               Math.max(0, box.right - win.innerWidth + 8);
             menu.style.translate = `${x}px`;
             if (!menu.querySelector(".x-spreadsheet-toolbar-more")) {
-              menu.style.maxHeight = `${Math.max(0, box.bottom - 8)}px`;
+              menu.style.maxHeight = `${Math.max(
+                0,
+                win.innerHeight - box.top - 8,
+              )}px`;
               menu.style.overflowY = "auto";
             }
           });

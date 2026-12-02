@@ -2,7 +2,11 @@ import { registerPlugin } from "@capacitor/core";
 
 /** Audio is synthesized on the Android worker; the existing narrator owns playback. */
 export const OfflineTts = registerPlugin<{
-  synthesize(options: { id: string; text: string }): Promise<{ path: string }>;
+  synthesize(options: {
+    id: string;
+    text: string;
+    language?: string;
+  }): Promise<{ path: string }>;
   cancel(options: { id: string }): Promise<void>;
 }>("FcboardOfflineTts");
 

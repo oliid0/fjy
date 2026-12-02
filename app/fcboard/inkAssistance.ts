@@ -20,7 +20,7 @@ import { InkRequests, extendsInkRequest } from "./inkRequests";
 import { calculationInk } from "./calculationInk";
 import { noteLocalInferenceActivity } from "./localInferenceQueue";
 
-import { boardContext } from "./ai";
+import { handwritingImage } from "./mathInkPreprocessing";
 import { classroomCommands } from "./commands";
 import { selectionSignature } from "./selection";
 import { inkLineHeight } from "./handwriting";
@@ -48,7 +48,6 @@ import {
   inkAssistMode,
   inkRecognitionDelay,
   recognizeInkContent,
-  settleInkRecognition,
 } from "./inkRecognition";
 
 /** Smart pen modes keep the real ink until a complete, still-current recognition is ready. */
@@ -60,7 +59,7 @@ export const observeInkAssistance = (
   const seen = new Set(api.getSceneElements().map((element) => element.id));
   const failed = new Set<string>();
   const settled = new Set<string>();
-  const writing = new Set<string>();
+  const writing = new Map<string, Parameters<typeof boardInk>[0][number]>();
   const requests = new InkRequests();
   const provisionalResults = new Map<
     string,
@@ -101,7 +100,6 @@ export const observeInkAssistance = (
       ) {
         continue;
       }
-      provisionalResults.delete(signature);
       const scene = api.getSceneElements();
       const source = scene.filter((item) =>
         calculation.source.includes(item.id),
@@ -112,10 +110,6 @@ export const observeInkAssistance = (
       calculation.source.forEach((id) => seen.delete(id));
       failed.delete(`${signature}:`);
       previous = "";
-      api.updateScene({
-        elements: scene.filter((item) => !calculation.answers.has(item.id)),
-        captureUpdate: CaptureUpdateAction.EVENTUALLY,
-      });
     }
   };
   const refresh = (rescan = false) => {
@@ -162,11 +156,9 @@ export const observeInkAssistance = (
     }
     const pointerDown = state.cursorButton === "down";
     const committedOnly = pointerDown || state.activeTool.type !== "freedraw";
-    const hasCompletedInk =
-      !writing.size &&
-      currentScene.some(
-        (element) => settled.has(element.id) && !seen.has(element.id),
-      );
+    const hasCompletedInk = currentScene.some(
+      (element) => settled.has(element.id) && !seen.has(element.id),
+    );
     if (committedOnly && !hasCompletedInk) {
       onBusy(requests.busy);
       previous = "";
@@ -194,14 +186,37 @@ export const observeInkAssistance = (
         ? boardInk([element])[0]?.[0]
         : [element.x + element.points[0][0], element.y + element.points[0][1]];
       const target =
-        mode === "text" ? insertionWritingAt(targets, point) : undefined;
+        !mode || mode === "text"
+          ? insertionWritingAt(targets, point)
+          : undefined;
+      if (!mode && target?.insertion.kind !== "fourline") {
+        return undefined;
+      }
       targetCache.set(element.id, target);
       return target;
     };
+    const contacts = [...writing.values()].map((stroke) => ({
+      mode: inkAssistMode(stroke.customData?.fcInk?.assist) || "text",
+      ink: boardInk([stroke]),
+    }));
     const pending = scene
       .filter(
         (element) =>
           element.type === "freedraw" &&
+          !writing.has(element.id) &&
+          !contacts.some(
+            (contact) =>
+              contact.mode ===
+                (inkAssistMode(element.customData?.fcInk?.assist) || "text") &&
+              extendsInkRequest(
+                {
+                  ink: boardInk([element]),
+                  mode: contact.mode,
+                  started: false,
+                },
+                contact.ink,
+              ),
+          ) &&
           (!committedOnly || settled.has(element.id)),
       )
       .filter((element) => {
@@ -213,7 +228,10 @@ export const observeInkAssistance = (
         ) {
           return false;
         }
-        if (inkAssistMode(element.customData?.fcInk?.assist)) {
+        if (
+          inkAssistMode(element.customData?.fcInk?.assist) ||
+          targetFor(element)
+        ) {
           return true;
         }
         seen.add(element.id);
@@ -227,7 +245,9 @@ export const observeInkAssistance = (
     }
     noteLocalInferenceActivity();
     const target = last ? targetFor(last) : undefined;
-    const mode = inkAssistMode(last.customData?.fcInk?.assist);
+    const mode = target
+      ? "text"
+      : inkAssistMode(last.customData?.fcInk?.assist);
     let source = pending.filter((element) =>
       target
         ? targetFor(element)?.key === target.key
@@ -270,7 +290,7 @@ export const observeInkAssistance = (
       mode,
       current,
     );
-    const since = Date.now();
+
     requests.schedule(
       request,
       () => {
@@ -344,33 +364,21 @@ export const observeInkAssistance = (
             );
             return;
           }
-          const [leftEdge, topEdge, rightEdge, bottomEdge] =
-            getCommonBounds(source);
-          const padding = 8 / api.getAppState().zoom.value;
+          const [leftEdge, , rightEdge] = getCommonBounds(source);
+          const strokes = boardInk(source);
           const result = await recognizeInkContent(
             mode,
-            async () =>
-              (
-                await boardContext(api, false, source, {
-                  left: leftEdge - padding,
-                  top: topEdge - padding,
-                  right: rightEdge + padding,
-                  bottom: bottomEdge + padding,
-                })
-              ).image || "",
-            boardInk(source),
+            async () => handwritingImage(strokes),
+            strokes,
             request.signal,
-            undefined,
+            target?.insertion.kind === "fourline" &&
+              currentSettings().inkLanguage !== "auto"
+              ? currentSettings().inkLanguage
+              : undefined,
             {
               width: Math.max(1, rightEdge - leftEdge),
               height: inkLineHeight(source),
             },
-          );
-          await settleInkRecognition(
-            mode,
-            since,
-            request.signal,
-            boardInk(source),
           );
           if (!current()) {
             return;
@@ -391,8 +399,9 @@ export const observeInkAssistance = (
               undefined,
               { fcLanguage: { group, source: false } },
               source,
-              currentSettings().answerStyle,
+              "text",
               {
+                keepOnBoard: true,
                 mode: "below",
                 sourceLines: result.text?.split("\n").length,
                 sourceUpdates: source.map((element, index) => ({
@@ -413,25 +422,22 @@ export const observeInkAssistance = (
                 args: {
                   ...result.plot,
                   quiet: true,
-                  useVega: true,
                   sourceIds: source.map((element) => element.id),
                   sourceSignature: signature,
                   signal: request.signal,
                 },
               })) as { ids?: string[] };
-              if (graph?.ids?.length) {
-                provisionalResults.set(signature, {
-                  mode: "function",
-                  source: source.map((element) => element.id),
-                  answers: new Set(graph.ids),
-                  ink: boardInk(source),
-                });
+              if (!graph?.ids?.length) {
+                throw new Error("Function graph was not inserted");
               }
+              provisionalResults.set(signature, {
+                mode: "function",
+                source: source.map((element) => element.id),
+                answers: new Set(graph.ids),
+                ink: boardInk(source),
+              });
             } else {
-              const before = new Set(
-                api.getSceneElements().map((element) => element.id),
-              );
-              insertText(
+              const answers = insertText(
                 api,
                 calculationAnswerText(result),
                 undefined,
@@ -439,6 +445,7 @@ export const observeInkAssistance = (
                 source,
                 currentSettings().answerStyle,
                 {
+                  keepOnBoard: true,
                   mode: result.layout?.mode || "inline",
                   sourceLines:
                     result.layout?.lines || result.text?.split("\n").length,
@@ -451,17 +458,31 @@ export const observeInkAssistance = (
                 provisionalResults.set(signature, {
                   mode: "calculation",
                   source: source.map((element) => element.id),
-                  answers: new Set(
-                    api
-                      .getSceneElements()
-                      .filter((element) => !before.has(element.id))
-                      .map((element) => element.id),
-                  ),
+                  answers: new Set(answers),
                   ink: boardInk(source),
                 });
               }
             }
             source.forEach((element) => seen.add(element.id));
+            const replaced = new Set<string>();
+            for (const [key, prior] of provisionalResults) {
+              if (
+                key !== signature &&
+                prior.mode === mode &&
+                prior.source.every((id) => sourceIds.has(id))
+              ) {
+                prior.answers.forEach((id) => replaced.add(id));
+                provisionalResults.delete(key);
+              }
+            }
+            if (replaced.size) {
+              api.updateScene({
+                elements: api
+                  .getSceneElements()
+                  .filter((item) => !replaced.has(item.id)),
+                captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+              });
+            }
             return;
           }
           const [left, top] = getCommonBounds(source);
@@ -607,7 +628,7 @@ export const observeInkAssistance = (
   });
   const inkProgress = api.onInkProgress?.((stroke, phase) => {
     if (phase === "start" || phase === "update") {
-      writing.add(stroke.id);
+      writing.set(stroke.id, stroke);
       continueExpression(stroke);
       const mode = inkAssistMode(stroke.customData?.fcInk?.assist);
       if (mode) {

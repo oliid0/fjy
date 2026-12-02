@@ -199,9 +199,16 @@ export const NativeInkInteraction = ({
           }
           prepareTimer = setTimeout(() => {
             if (active && !document.hidden) {
-              void digitalInkEngine
-                .prepare({ language: currentTextInkLanguage() })
-                .catch((error) => console.warn("[handwriting-prepare]", error));
+              for (const language of new Set([
+                currentTextInkLanguage(),
+                "en-US",
+              ])) {
+                void digitalInkEngine
+                  .prepare({ language })
+                  .catch((error) =>
+                    console.warn("[handwriting-prepare]", error),
+                  );
+              }
             }
           }, 1500);
         })

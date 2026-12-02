@@ -11,6 +11,8 @@ import {
 
 import {
   calculatorResourceId,
+  stickyNoteResourceId,
+  timerResourceId,
   mediaResourceId,
   documentResourceId,
   interactiveHtml,
@@ -47,6 +49,8 @@ export type ResourceLiveUpdate = {
   message: Record<string, unknown>;
 };
 
+export const TimerRendererContext =
+  createContext<ComponentType<InteractiveResourceFrameProps> | null>(null);
 export const MediaRendererContext =
   createContext<ComponentType<InteractiveResourceFrameProps> | null>(null);
 export const DocumentRendererContext =
@@ -57,6 +61,10 @@ export const InteractiveResourceFrame = (
 ) => {
   const MediaRenderer = useContext(MediaRendererContext);
   const DocumentRenderer = useContext(DocumentRendererContext);
+  const TimerRenderer = useContext(TimerRendererContext);
+  if (props.resource.id === timerResourceId) {
+    return TimerRenderer ? <TimerRenderer {...props} /> : null;
+  }
   if (props.resource.id === documentResourceId) {
     return DocumentRenderer && props.resource.document ? (
       <DocumentRenderer {...props} />
@@ -69,6 +77,46 @@ export const InteractiveResourceFrame = (
       <MediaRenderer {...props} />
     ) : (
       <span>{props.resource.title}</span>
+    );
+  }
+  if (props.resource.id === stickyNoteResourceId) {
+    const content = (
+      <textarea
+        aria-label={props.resource.title}
+        value={props.resource.note ?? ""}
+        onChange={(event) =>
+          props.onResourceChange?.({
+            ...props.resource,
+            note: event.target.value,
+          })
+        }
+      />
+    );
+    return props.window ? (
+      <div className="fc-sticky-note">
+        <ResourceWindow
+          {...props.window}
+          title={props.resource.title}
+          dragIcon={<span />}
+        >
+          {(drag) => (
+            <>
+              {drag}
+              {content}
+              <button
+                type="button"
+                className="fc-note-close"
+                aria-label={t("buttons.close")}
+                onClick={props.window?.onClose}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </ResourceWindow>
+      </div>
+    ) : (
+      content
     );
   }
   return props.resource.id === calculatorResourceId ? (

@@ -11,7 +11,7 @@ import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import { classroomCommands } from "./commands";
 import { Classroom } from "./native";
-import { searchAddress } from "./searchService";
+import { searchBaidu, searchPublicIndex } from "./searchService";
 import switchIcon from "./factory-search-icons/switch.svg";
 import hideIcon from "./factory-search-icons/hide.svg";
 import closeIcon from "./factory-search-icons/close.svg";
@@ -22,7 +22,7 @@ import photoIcon from "./factory-search-icons/photo.svg";
 import videoIcon from "./factory-search-icons/video.svg";
 import "./IntegratedSearch.scss";
 
-import type { SearchKind } from "./searchService";
+import type { SearchKind, SearchHit } from "./searchService";
 
 const native = () => Capacitor.getPlatform() === "android";
 const kinds = {
@@ -46,14 +46,53 @@ const SearchWindow = ({
   onHide: () => void;
 }) => {
   useI18n();
-  const [id] = useState(() => crypto.randomUUID());
+  const [sessionId] = useState(() => crypto.randomUUID());
   const [query, setQuery] = useState(request.keyword);
   const [submitted, setSubmitted] = useState(request.keyword.trim());
-  const [kind, setKind] = useState<SearchKind>("web");
-  const [navigation, setNavigation] = useState(() => ({
-    url: request.keyword.trim() ? searchAddress("web", request.keyword) : "",
-  }));
-  const address = navigation.url;
+  const [revision, refresh] = useState(0);
+  const [results, setResults] = useState<
+    Partial<Record<SearchKind, SearchHit[] | Error>>
+  >({});
+  const [navigation, setNavigation] = useState({ url: "", version: 0 });
+  const [detail, setDetail] = useState(false);
+  const id = navigation.url ? `${sessionId}-${navigation.version}` : "";
+  const address = detail ? navigation.url : "";
+  useEffect(() => {
+    setResults({});
+    if (!submitted) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new Error(t("fcboard.search_failed"))),
+      20000,
+    );
+    let active = true;
+    const source = searchBaidu(submitted, controller.signal).catch(
+      () => undefined,
+    );
+    void Promise.all(
+      (Object.keys(kinds) as SearchKind[]).map(async (category) => {
+        let hits: SearchHit[] | Error;
+        try {
+          const extracted = (await source)?.[category];
+          hits = extracted?.length
+            ? extracted
+            : await searchPublicIndex(category, submitted, controller.signal);
+        } catch {
+          hits = new Error(t("fcboard.search_failed"));
+        }
+        if (active) {
+          setResults((prev) => ({ ...prev, [category]: hits }));
+        }
+      }),
+    ).finally(() => clearTimeout(timer));
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [submitted, revision]);
   const [side, setSide] = useState(() => {
     try {
       return localStorage.getItem("fcboard.search.side") === "left"
@@ -70,7 +109,8 @@ const SearchWindow = ({
     error: "",
   });
   const slot = useRef<HTMLDivElement>(null);
-  const [ready, setReady] = useState(false);
+  const [readyId, setReady] = useState("");
+  const ready = Boolean(id && readyId === id);
   const report = useCallback((error: unknown) => {
     setState((previous) => ({
       ...previous,
@@ -79,7 +119,7 @@ const SearchWindow = ({
     }));
   }, []);
   useEffect(() => {
-    if (!native()) {
+    if (!native() || !id) {
       return;
     }
     let active = true;
@@ -88,28 +128,6 @@ const SearchWindow = ({
         return;
       }
       setState(event);
-      if (event.url) {
-        const url = new URL(event.url);
-        const category =
-          url.hostname === "image.baidu.com"
-            ? "photo"
-            : url.hostname === "www.baidu.com" &&
-              url.pathname === "/sf/vsearch" &&
-              url.searchParams.get("pd") === "video"
-            ? "video"
-            : ["www.baidu.com", "m.baidu.com"].includes(url.hostname) &&
-              url.pathname === "/s"
-            ? "web"
-            : undefined;
-        if (category) {
-          setKind(category);
-          const term =
-            url.searchParams.get("wd") || url.searchParams.get("word");
-          if (term) {
-            setSubmitted(term);
-          }
-        }
-      }
     });
     void listener
       .then(async () => {
@@ -118,7 +136,7 @@ const SearchWindow = ({
         }
         await Classroom.searchBrowser({ id, action: "open" });
         if (active) {
-          setReady(true);
+          setReady(id);
         }
       })
       .catch((error) => {
@@ -177,18 +195,38 @@ const SearchWindow = ({
       window.removeEventListener("resize", place);
     };
   }, [ready, hidden, side, id, address, state.error, state.loading, report]);
-  const navigate = useCallback((category: SearchKind, value: string) => {
-    const term = value.trim();
-    setKind(category);
-    setSubmitted(term);
-    setNavigation({ url: term ? searchAddress(category, term) : "" });
+  const navigate = useCallback((value: string) => {
+    setSubmitted(value.trim());
+    setDetail(false);
+    setNavigation({ url: "", version: 0 });
+    refresh((n) => n + 1);
   }, []);
+  const open = (url: string) => {
+    setDetail(true);
+    setNavigation((previous) => ({ url, version: previous.version + 1 }));
+  };
+  const control = (action: "back" | "forward" | "reload") => {
+    if (!detail) {
+      if (action === "forward") {
+        setDetail(true);
+      }
+      if (action === "reload") {
+        refresh((n) => n + 1);
+      }
+    } else if (action === "back" && (!native() || !state.back)) {
+      setDetail(false);
+    } else if (native()) {
+      void Classroom.searchBrowser({ id, action }).catch(report);
+    } else if (action === "reload") {
+      open(address);
+    }
+  };
   const previousRequest = useRef(request);
   useEffect(() => {
     if (request !== previousRequest.current) {
       previousRequest.current = request;
       setQuery(request.keyword);
-      navigate("web", request.keyword);
+      navigate(request.keyword);
     }
   }, [navigate, request]);
   const swap = () => {
@@ -229,21 +267,24 @@ const SearchWindow = ({
         <button aria-label={t("fcboard.search_hide")} onClick={onHide}>
           <img src={hideIcon} alt="" />
         </button>
-        {native() &&
-          (["back", "forward", "reload"] as const).map((action, i) => (
-            <button
-              key={action}
-              aria-label={t(`fcboard.search_${action}`)}
-              disabled={
-                !ready || !address || (action !== "reload" && !state[action])
-              }
-              onClick={() =>
-                void Classroom.searchBrowser({ id, action }).catch(report)
-              }
-            >
-              {["‹", "›", "⟳"][i]}
-            </button>
-          ))}
+        {(["back", "forward", "reload"] as const).map((action, i) => (
+          <button
+            key={action}
+            aria-label={t(`fcboard.search_${action}`)}
+            disabled={
+              action === "back"
+                ? !detail
+                : action === "forward"
+                ? detail
+                  ? !native() || !state.forward
+                  : !navigation.url
+                : !submitted
+            }
+            onClick={() => control(action)}
+          >
+            {["‹", "›", "⟳"][i]}
+          </button>
+        ))}
         <button aria-label={t("buttons.close")} onClick={onClose}>
           <img src={closeIcon} alt="" />
         </button>
@@ -253,7 +294,7 @@ const SearchWindow = ({
           className="fc-search-input"
           onSubmit={(event) => {
             event.preventDefault();
-            navigate("web", query);
+            navigate(query);
           }}
         >
           <input
@@ -268,7 +309,7 @@ const SearchWindow = ({
               aria-label={t("buttons.clear")}
               onClick={() => {
                 setQuery("");
-                navigate("web", "");
+                navigate("");
               }}
             >
               <img src={clearIcon} alt="" />
@@ -282,44 +323,74 @@ const SearchWindow = ({
             <img src={searchIcon} alt="" />
           </button>
         </form>
-        <h3>
-          <img src={kinds[kind][1]} alt="" />
-          {t(kinds[kind][0])}
-        </h3>
-        {state.error && address && <span role="alert">{state.error}</span>}
-        {state.loading && address && (
+        {detail && state.error && <span role="alert">{state.error}</span>}
+        {detail && state.loading && (
           <span role="status">{t("fcboard.search_loading")}</span>
         )}
-        <div ref={slot} className="fc-search-results">
-          {!address
+        <div className="fc-search-results" hidden={detail}>
+          {!submitted
             ? t("fcboard.search_empty")
-            : !native() && (
-                <iframe
-                  title={t(kinds[kind][0])}
-                  src={address}
-                  sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
-                />
-              )}
+            : (Object.keys(kinds) as SearchKind[]).map((category) => {
+                const rows = results[category];
+                return (
+                  <section key={category} aria-label={t(kinds[category][0])}>
+                    <h3>
+                      <img src={kinds[category][1]} alt="" />
+                      {t(kinds[category][0])}
+                    </h3>
+                    {!rows ? (
+                      <span role="status">{t("fcboard.search_loading")}</span>
+                    ) : rows instanceof Error ? (
+                      <span role="alert">{rows.message}</span>
+                    ) : !rows.length ? (
+                      t("fcboard.search_empty")
+                    ) : (
+                      <div
+                        className={
+                          category === "web"
+                            ? "fc-search-links"
+                            : "fc-search-media"
+                        }
+                      >
+                        {rows.map((row) => (
+                          <a
+                            key={row.url}
+                            href={row.url}
+                            onClick={(event) => {
+                              event.preventDefault();
+                              open(row.url);
+                            }}
+                          >
+                            {row.image && (
+                              <img src={row.image} loading="lazy" alt="" />
+                            )}
+                            <span>{row.title}</span>
+                            {row.description && (
+                              <small>{row.description}</small>
+                            )}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
         </div>
-        {!native() && address && (
+        <div ref={slot} className="fc-search-results" hidden={!detail}>
+          {!native() && navigation.url && (
+            <iframe
+              key={navigation.version}
+              title={t("fcboard.search_open_page")}
+              src={navigation.url}
+              sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+            />
+          )}
+        </div>
+        {detail && !native() && (
           <a href={address} target="_blank" rel="noreferrer">
             {t("fcboard.search_open_page")}
           </a>
         )}
-        <nav aria-label={t("fcboard.search")}>
-          {(Object.keys(kinds) as SearchKind[]).map((category) => (
-            <button
-              key={category}
-              type="button"
-              aria-pressed={category === kind}
-              disabled={!submitted || category === kind}
-              onClick={() => navigate(category, submitted)}
-            >
-              <img src={kinds[category][1]} alt="" />
-              {t(kinds[category][0])}
-            </button>
-          ))}
-        </nav>
       </div>
     </section>,
     document.body,

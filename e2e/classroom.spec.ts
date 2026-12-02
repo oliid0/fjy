@@ -186,20 +186,14 @@ for (const viewport of [
           ["auto", "自动"],
         ],
       ],
-      ...[
-        ["mathTranscription", "数学转录回退"],
-        ["translationProvider", "翻译方式"],
-      ].map(
-        ([key, label]) =>
-          [
-            key,
-            label,
-            [
-              ["cloud", "云端 · 需要配置密钥"],
-              ["local", "本地 · 离线，无需密钥"],
-            ],
-          ] as const,
-      ),
+      [
+        "translationProvider",
+        "翻译方式",
+        [
+          ["cloud", "云端 · 需要配置密钥"],
+          ["local", "本地 · 离线，无需密钥"],
+        ],
+      ],
     ] as const) {
       const select = settings.getByRole("combobox", {
         name: label,

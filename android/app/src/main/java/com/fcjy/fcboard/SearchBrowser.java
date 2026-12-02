@@ -19,11 +19,6 @@ final class SearchBrowser {
     private final WebView host;
     private final WebView web;
     private final ViewGroup parent;
-    private static final String RESULTS_STYLE =
-        "#head,#s_tab,#content_right,#rs,#header,.se-head-tablink{display:none!important}"
-        + "body,#wrapper,#container,#content_left,#results{min-width:0!important;width:100%!important;"
-        + "margin:0!important;padding:0!important;transform:none!important}"
-        + "#content_left>*,#results>*{max-width:100%!important;box-sizing:border-box}";
     private final Consumer<JSObject> listener;
     private boolean loading;
     private String error = "";
@@ -59,16 +54,6 @@ final class SearchBrowser {
             @Override public void onPageFinished(WebView view, String url) {
                 if (!Objects.equals(view.getUrl(), url)) return;
                 loading = false;
-                // Keep the results and their links live in the original browsing context.
-                view.evaluateJavascript("(() => {"
-                    + "const host = location.hostname; const path = location.pathname;"
-                    + "if (!(host === 'www.baidu.com' && (path === '/s' || path === '/sf/vsearch')"
-                    + " || host === 'm.baidu.com' && path === '/s')) return;"
-                    + "if (!document.querySelector('#content_left,#results')"
-                    + " || document.getElementById('fc-search-layout')) return;"
-                    + "const style = document.createElement('style'); style.id = 'fc-search-layout';"
-                    + "style.textContent = " + org.json.JSONObject.quote(RESULTS_STYLE) + ";"
-                    + "document.head.appendChild(style); })()", null);
                 publish();
             }
 

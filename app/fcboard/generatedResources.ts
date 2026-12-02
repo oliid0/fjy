@@ -121,7 +121,7 @@ export const generateTeachingResource = async (
       messages,
       signal,
       { ...settings, model: settings.textModel || settings.model },
-      { maxTokens: 12000 },
+      { maxTokens: 12000, stream: true },
     );
     signal.throwIfAborted();
     let item: GeneratedResource;

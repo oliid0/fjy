@@ -121,10 +121,10 @@ for (const name of [
       await expect(cell).toBeEnabled();
       const canvas = grid.locator(".x-spreadsheet canvas");
       const ribbon = grid.locator(".x-spreadsheet-toolbar");
-      expect((await worksheetTab.boundingBox())!.y).toBeLessThan(
+      expect((await worksheetTab.boundingBox())!.y).toBeGreaterThan(
         (await canvas.boundingBox())!.y,
       );
-      expect((await ribbon.boundingBox())!.y).toBeGreaterThan(
+      expect((await ribbon.boundingBox())!.y).toBeLessThan(
         (await canvas.boundingBox())!.y,
       );
       const address = async (value: string) => {
@@ -157,9 +157,7 @@ for (const name of [
         .first();
       await expect(menu).toBeVisible();
       const menuBox = (await menu.boundingBox())!;
-      expect(menuBox.y + menuBox.height).toBeLessThanOrEqual(
-        (await menuTrigger.boundingBox())!.y,
-      );
+      expect(menuBox.y).toBeGreaterThan((await menuTrigger.boundingBox())!.y);
       await menuTrigger.click();
       await expect(menu).toBeHidden();
     }

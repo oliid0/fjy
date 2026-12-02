@@ -220,19 +220,23 @@
 }
 
 // Timer timer_pager_layout:420×250, setting320, compact190; buttonSet width200.
-.fc-classroom .fc-native-timer {
-  height: 250px;
+.fc-timer-object {
+  height: 100%;
+  width: 100%;
+}
+.fc-timer-object .fc-native-timer {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  height: 100%;
   border: 1px solid #0000001a;
   border-radius: 8px !important;
   background: #fff;
   color: #282828;
-  &.is-editing {
-    height: 320px;
-  }
-  &.is-compact {
-    height: 190px;
-  }
+
   > header {
+    display: flex;
+    align-items: center;
     flex: 0 0 50px;
     justify-content: center !important;
     padding: 0 !important;
@@ -262,8 +266,9 @@
     width: 20px !important;
     height: 20px !important;
     padding: 2px;
-    background: #f5223d !important;
-    color: #fff !important;
+    background: transparent !important;
+    color: inherit !important;
+    opacity: 0.5;
     border-radius: 3px;
   }
   svg {
@@ -348,7 +353,7 @@
     border-block: 1px solid #1296db;
   }
 }
-.fc-classroom .fc-timer-full {
+.fc-timer-object .fc-timer-full {
   position: fixed;
   inset: 0;
   z-index: 90;
@@ -357,7 +362,7 @@
   background: #000;
   touch-action: none;
 }
-.fc-classroom .fc-timer-full output {
+.fc-timer-object .fc-timer-full output {
   font: 400 clamp(40px, 12vw, 180px) / 1 monospace;
 }
 

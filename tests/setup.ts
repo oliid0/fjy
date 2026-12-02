@@ -23,7 +23,13 @@ vi.mock("@fcboard/common", async (importOriginal) => {
 // mock for pep.js not working with setPointerCapture()
 HTMLElement.prototype.setPointerCapture = vi.fn();
 
-Object.assign(globalThis, testPolyfills);
+Object.assign(globalThis, testPolyfills, {
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+});
 
 require("fake-indexeddb/auto");
 

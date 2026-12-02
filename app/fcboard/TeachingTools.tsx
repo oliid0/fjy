@@ -953,7 +953,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       <FactoryGizmos api={api} />
       <FactoryShapes api={api} />
       <Calculator api={api} />
-      <ToolTimer />
+      <ToolTimer api={api} />
       <Curtain />
       <SplitBoard api={api} />
       <Voting />

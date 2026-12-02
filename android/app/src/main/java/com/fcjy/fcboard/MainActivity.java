@@ -118,6 +118,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ProjectionNativePlugin.class);
         registerPlugin(VotingPlugin.class);
         registerPlugin(MediaPlugin.class);
+        registerPlugin(LiveRollCallPlugin.class);
         registerPlugin(BoardFilePlugin.class);
         registerPlugin(MailPlugin.class);
         registerPlugin(SkizzePenPlugin.class);

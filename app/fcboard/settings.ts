@@ -14,7 +14,6 @@ export type Settings = {
   imageModel: string;
   ocr: "auto" | "local" | "cloud";
   inkLanguage: "auto" | import("./languagePacks").HandwritingPack["tag"];
-  mathTranscription: "local" | "cloud";
   translationProvider: "local" | "cloud";
   apiKey: string;
   speechRoutingVersion?: number;
@@ -42,7 +41,6 @@ export const defaults: Settings = {
   imageModel: "doubao-seedream-5-5-261028",
   ocr: "auto",
   inkLanguage: "auto",
-  mathTranscription: "local",
   translationProvider: "local",
   apiKey: "",
   speech: "system",

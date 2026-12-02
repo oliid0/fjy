@@ -13,6 +13,8 @@ import {
 } from "@fcboard/element";
 import {
   calculatorResourceId,
+  stickyNoteResourceId,
+  timerResourceId,
   validateInteractiveResource,
 } from "@fcboard/fcboard/interactiveHtml";
 import { FONT_FAMILY, sceneCoordsToViewportCoords } from "@fcboard/common";
@@ -28,6 +30,7 @@ import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
 import type { FcboardElement } from "@fcboard/element/types";
 
+import { isBoardPinned } from "./selectionCapabilities";
 import { boardContext, selectedBoardElements } from "./ai";
 import {
   insertElements,
@@ -601,6 +604,22 @@ export const registerCanvasCommands = (
               "fcboard.this_action_is_for_the_board_in_a_document_turn_pages_annotate_circle_undo_or_describe_what_to",
             ),
           );
+        }
+        if (args.action === "toggleBoardPin") {
+          const selection = selectedBoardElements(api);
+          const ids = new Set(selection.map((item) => item.id));
+          const pinned = !selection.every(isBoardPinned);
+          api.updateScene({
+            elements: api.getSceneElementsIncludingDeleted().map((item) =>
+              ids.has(item.id)
+                ? newElementWith(item, {
+                    customData: { ...item.customData, fcPinned: pinned },
+                  })
+                : item,
+            ),
+            captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+          });
+          return;
         }
         if (!actions.has(args.action as ActionName)) {
           throw new Error(t("fcboard.this_board_action_is_unavailable"));
@@ -1352,6 +1371,7 @@ export const registerCanvasCommands = (
           }
         }
         if (
+          resource.id !== timerResourceId &&
           !resource.document &&
           !resource.media &&
           classroomCommands.has("document.resource")
@@ -1368,6 +1388,10 @@ export const registerCanvasCommands = (
           scale,
           resource.id === calculatorResourceId
             ? "calculator"
+            : resource.id === stickyNoteResourceId
+            ? "note"
+            : resource.id === timerResourceId
+            ? "timer"
             : resource.media
             ? resource.media.video
               ? "video"
@@ -1382,6 +1406,8 @@ export const registerCanvasCommands = (
             customData: {
               fcInteractiveResource: resource,
               ...(resource.id !== calculatorResourceId &&
+                resource.id !== stickyNoteResourceId &&
+                resource.id !== timerResourceId &&
                 !resource.media &&
                 !resource.document && {
                   generationData: { status: "done", html: resource.html },

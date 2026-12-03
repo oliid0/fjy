@@ -21,6 +21,7 @@ import {
   documentWindowReady,
   focusDocument,
   focusedDocument,
+  releaseDocumentSource,
   watchDocumentFocus,
 } from "./documentWindows";
 
@@ -55,6 +56,7 @@ export const DocumentObject = ({
         focusDocument();
       }
       documentWindowReady(key, t("fcboard.no_document_is_open"));
+      releaseDocumentSource(key);
       windowRef.current?.onClose();
       if (classroomCommands.has("document.window.closed")) {
         void classroomCommands

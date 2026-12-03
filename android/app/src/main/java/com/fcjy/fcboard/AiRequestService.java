@@ -52,12 +52,12 @@ public final class AiRequestService extends Service {
             transport.cancel(id);
             if (socket != null) try { socket.close(); } catch (IOException ignored) { }
         }
-        public synchronized void start(ParcelFileDescriptor channel, String endpoint, String authorization) {
+        public synchronized void start(ParcelFileDescriptor channel, String endpoint, String authorization, String idempotencyKey) {
             socket = channel;
             if (cancelled) { cancel(); return; }
-            readers.execute(() -> receive(channel, endpoint, authorization));
+            readers.execute(() -> receive(channel, endpoint, authorization, idempotencyKey));
         }
-        void receive(ParcelFileDescriptor channel, String endpoint, String authorization) {
+        void receive(ParcelFileDescriptor channel, String endpoint, String authorization, String idempotencyKey) {
             try {
                 DataOutputStream out = new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(channel));
                 String body;
@@ -87,6 +87,7 @@ public final class AiRequestService extends Service {
                     Map<String, String> headers = new HashMap<>();
                     headers.put("Content-Type", "application/json");
                     headers.put("Authorization", authorization);
+                    if (!idempotencyKey.isEmpty()) headers.put("Idempotency-Key", idempotencyKey);
                     try { transport.start(id, endpoint, headers, body, callback); }
                     catch (Exception error) { callback.failed(error); }
                 }

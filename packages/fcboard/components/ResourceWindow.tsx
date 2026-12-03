@@ -33,6 +33,7 @@ export const ResourceWindow = ({
   embeddedHeader = false,
   headerActions,
   dragIcon,
+  minimumSize,
 }: {
   title: string;
   bounds: ResourceWindowBounds;
@@ -45,12 +46,14 @@ export const ResourceWindow = ({
   embeddedHeader?: boolean;
   headerActions?: ReactNode;
   dragIcon?: ReactNode;
+  minimumSize?: { width: number; height: number };
 }) => {
   const section = useRef<HTMLElement>(null);
   const minimum =
-    embeddedHeader || headerActions
+    minimumSize ??
+    (embeddedHeader || headerActions
       ? { width: 72, height: 144 }
-      : { width: 240, height: 180 };
+      : { width: 240, height: 180 });
   const embeddedMove = useRef<
     | {
         x: number;

@@ -2,11 +2,7 @@ import { isColorDark, THEME } from "@fcboard/common";
 import { nativeInkGradient } from "@fcboard/element/nativeInkColor";
 
 import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
-import {
-  calculatorResourceId,
-  stickyNoteResourceId,
-  validateInteractiveResource,
-} from "@fcboard/fcboard/interactiveHtml";
+import { validateInteractiveResource } from "@fcboard/fcboard/interactiveHtml";
 import { newIframeElement } from "@fcboard/element";
 import { getLanguage, t, useI18n } from "@fcboard/fcboard/i18n";
 import {
@@ -50,6 +46,8 @@ import type { AppState, FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import type { RegionBounds, RegionHandle } from "@fcboard/fcboard/lasso/region";
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
+
+import { isToolWindow, openToolWindow } from "./toolWindows";
 
 import { validatedPlot } from "./mathRecognition";
 import { FunctionGraphObject } from "./FunctionGraphObject";
@@ -412,9 +410,13 @@ export const FilePreview = ({
     [file],
   );
   useEffect(() => {
+    let wasFullscreen = false;
     const update = () => {
       const full = document.fullscreenElement === dialog.current;
-      setFullscreen(full);
+      if (full || wasFullscreen) {
+        setFullscreen(full);
+      }
+      wasFullscreen = full;
       if (full) {
         setNavigationMode(null);
       }
@@ -439,6 +441,7 @@ export const FilePreview = ({
     },
     [],
   );
+  const [sheetEditing, setSheetEditing] = useState(false);
   const [sheetPage, setSheetPage] = useState<OfficeSheet>();
   const [sheetSearch, setSheetSearch] = useState<"find" | "replace" | null>(
     null,
@@ -865,7 +868,13 @@ export const FilePreview = ({
         Object.values(saved)
           .flat()
           .forEach((stroke) => recognized.current.add(stroke.id));
-        commitInk(saved, false);
+        const clean = Object.fromEntries(
+          Object.entries(saved).map(([key, strokes]) => [
+            key,
+            strokes.filter((stroke) => !isToolWindow(stroke.resource?.id)),
+          ]),
+        );
+        commitInk(clean, false);
         setPages(opened.pages);
         epubRestore.current = resumeIndex >= 0 ? resume : undefined;
         showFrame(first, start, opened.pages[start].index);
@@ -2912,6 +2921,9 @@ export const FilePreview = ({
           args.signal.throwIfAborted();
         }
         const resource = validateInteractiveResource(args.resource);
+        if (isToolWindow(resource.id)) {
+          return openToolWindow(resource);
+        }
         const page = pageRef.current;
         const current = inkRef.current[page] || [];
         const { viewport, scale } = visibleDocumentArea(
@@ -2920,19 +2932,7 @@ export const FilePreview = ({
           zoomRef.current,
           scroll,
         );
-        const position = resourcePlacement(
-          viewport,
-          scale,
-          resource.id === calculatorResourceId
-            ? "calculator"
-            : resource.id === stickyNoteResourceId
-            ? "note"
-            : resource.media
-            ? resource.media.video
-              ? "video"
-              : "audio"
-            : "lesson",
-        );
+        const position = resourcePlacement(viewport, scale, "lesson");
         const element = newIframeElement({
           type: "iframe",
           ...position,
@@ -4354,17 +4354,19 @@ export const FilePreview = ({
   }, [isPdf, ready, findOpen, query, matchCase, wholeWords]);
   const changeFullscreen = () => {
     const view = dialog.current;
-    if (!view?.requestFullscreen) {
-      setNotice(
-        t(
-          "fcboard.fullscreen_is_unavailable_in_this_browser_try_landscape_orientation",
-        ),
-      );
+    if (!view) {
       return;
     }
-    void (
-      fullscreen ? document.exitFullscreen() : view.requestFullscreen()
-    ).catch((failure) => setNotice(String(failure)));
+    if (fullscreen) {
+      setFullscreen(false);
+      if (document.fullscreenElement === view) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } else {
+      setFullscreen(true);
+      setNavigationMode(null);
+      void view.requestFullscreen?.().catch(() => {});
+    }
   };
   const closeWindow = () => {
     void close(true, classroomCommands.interactionSource).catch(() => {});
@@ -4392,11 +4394,7 @@ export const FilePreview = ({
     wordEdits.current.set(page, data);
     const extension = /\.dotx$/i.test(file.name) ? "dotx" : "docx";
     const original =
-      isNativeDocumentInput(file) && /\.do[ct]x$/i.test(file.name)
-        ? import("./officeWord").then(({ editedWord }) =>
-            editedWord(file, new Map(wordEdits.current)),
-          )
-        : extension === "dotx"
+      extension === "dotx"
         ? import("./officeWord").then(({ wordTemplate }) => wordTemplate(data))
         : Promise.resolve(data);
     void saveDrafts()?.catch((failure) => setNotice(String(failure)));
@@ -4674,6 +4672,7 @@ export const FilePreview = ({
       ref={dialog}
       tabIndex={-1}
       className="fc-document-window-view"
+      data-fullscreen={fullscreen || undefined}
       aria-busy={loading}
       data-document-dark={documentDark || undefined}
       data-slide-deck={isDeck || undefined}
@@ -4714,7 +4713,9 @@ export const FilePreview = ({
           if (document.fullscreenElement === dialog.current) {
             return;
           }
-          if (inkOn) {
+          if (fullscreen) {
+            setFullscreen(false);
+          } else if (inkOn) {
             setInkOn(false);
           } else {
             void close(true, classroomCommands.interactionSource).catch(
@@ -4793,33 +4794,6 @@ export const FilePreview = ({
           )}
         </div>
       )}
-      {wordPage && pages.length > 1 && (
-        <div
-          className="fc-office-segments"
-          role="tablist"
-          aria-label={t("fcboard.document_page")}
-        >
-          <button
-            type="button"
-            disabled={page === 0 || loading}
-            aria-label={t("fcboard.previous_page")}
-            onClick={() => go(page - 1)}
-          >
-            {chevronLeftIcon}
-          </button>
-          <span>
-            {page + 1} / {pages.length}
-          </span>
-          <button
-            type="button"
-            disabled={page >= pages.length - 1 || loading}
-            aria-label={t("fcboard.next_page")}
-            onClick={() => go(page + 1)}
-          >
-            {chevronRight}
-          </button>
-        </div>
-      )}
       {wordPage ? (
         <Suspense fallback={<div role="status">{t("fcboard.processing")}</div>}>
           <WordOfficeView
@@ -4843,10 +4817,29 @@ export const FilePreview = ({
               sheetTarget?.page === page ? sheetTarget.request : 0
             }`}
             page={sheetPage}
+            editing={sheetEditing}
+            onEditingChange={setSheetEditing}
             dark={documentDark}
             actions={officeActions}
             requestedCell={sheetTarget?.page === page ? sheetTarget : undefined}
             supportsLinks={!/\.(csv|tsv)$/i.test(file.name)}
+            onSheetEdge={(direction, column) => {
+              const target = page + direction;
+              const section = pages[target]?.sheet;
+              if (
+                loading ||
+                following ||
+                !section ||
+                section.name !== sheetPage.name
+              ) {
+                return;
+              }
+              selectSheetTarget({
+                page: target,
+                row: direction > 0 ? section.start : section.end,
+                column,
+              });
+            }}
             onNavigateCell={(cell, name = sheetPage.name) => {
               const target = pages.findIndex(
                 ({ sheet }) =>

@@ -1,6 +1,6 @@
 import { defaultPlot, functionView } from "./math";
 import { validatedPlot } from "./mathRecognition";
-import { vegaFunctionImage, vegaFunctionSpec } from "./vegaFunctionGraph";
+import { vegaFunctionSpec } from "./vegaFunctionGraph";
 import {
   drawFunctionGraph,
   functionColors,
@@ -172,7 +172,7 @@ it("renders separate reciprocal branches through Vega and produces a PNG preview
     const image = new DOMParser().parseFromString(svg, "image/svg+xml");
     expect(image.querySelectorAll("path[stroke='#2563eb']")).toHaveLength(2);
     expect(image.querySelector(".role-axis")).not.toBeNull();
-    expect(await vegaFunctionImage(plot)).toMatch(/^data:image\/png;base64,/);
+    expect(functionGraphImage(plot)).toMatch(/^data:image\/png;base64,/);
   } finally {
     view.finalize();
   }

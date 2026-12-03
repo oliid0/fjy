@@ -9,12 +9,14 @@ import type { Quiz } from "./quiz";
 
 export const QuizPanel = ({
   quiz,
+  error,
   onClose,
   onRetryImage,
   open = true,
 }: {
   open?: boolean;
   quiz: Quiz;
+  error?: string;
   onClose: () => void;
   onRetryImage?: (id: string) => void;
 }) => {
@@ -105,6 +107,11 @@ export const QuizPanel = ({
           </svg>
         </IconButton>
       </div>
+      {error && (
+        <div role="alert" className="fc-quiz-panel-error">
+          {error}
+        </div>
+      )}
       <iframe
         ref={iframe}
         title={quiz.title}

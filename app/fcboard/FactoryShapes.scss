@@ -39,6 +39,10 @@
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: calc(8 * var(--fc-unit)) calc(12 * var(--fc-unit));
     padding: calc(4 * var(--fc-unit));
+    button.fc-pen-custom-color {
+      border-radius: 50%;
+      background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+    }
     button {
       display: flex;
       align-items: center;

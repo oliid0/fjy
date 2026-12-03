@@ -36,7 +36,6 @@ export const teachingTools = {
   compass: "compass",
   setSquare: "set_square",
   dice: "dice",
-  timer: "timer",
   picker: "random_picker",
   cube: "cube",
   sphere: "sphere",
@@ -64,7 +63,6 @@ export type WidgetParams = {
   running: boolean;
   started: number;
   elapsed: number;
-  duration: number;
   length: number;
   gravity: number;
   angle: number;
@@ -105,7 +103,6 @@ export const widgetDefaults = (): WidgetParams => ({
   running: false,
   started: Date.now(),
   elapsed: 0,
-  duration: 180,
   length: 1.5,
   gravity: 9.81,
   angle: 20,
@@ -177,7 +174,6 @@ export const configureWidget = (
     next.strokeStyle = changes.strokeStyle as WidgetParams["strokeStyle"];
   }
   const limits = {
-    duration: [1, 7200],
     length: [0.2, 5],
     gravity: [0.1, 30],
     angle: [0, 30],
@@ -310,32 +306,6 @@ export const widgetShapes = (
     kind === "setSquare"
   ) {
     return factoryGizmoShapes(widget);
-  } else if (kind === "timer") {
-    const remaining = Math.ceil(
-      Math.max(0, params.duration - widgetTime(params, now)),
-    );
-    result.push(
-      label(
-        0,
-        0,
-        `${Math.floor(remaining / 60)
-          .toString()
-          .padStart(2, "0")}:${(remaining % 60).toString().padStart(2, "0")}`,
-        64,
-      ),
-    );
-    result.push(
-      label(
-        4,
-        84,
-        remaining <= 0
-          ? t("fcboard.time_is_up")
-          : params.running
-          ? t("fcboard.running")
-          : t("fcboard.timer"),
-        16,
-      ),
-    );
   } else if (kind === "dice" || kind === "picker") {
     result.push(
       {

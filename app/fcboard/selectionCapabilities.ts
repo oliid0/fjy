@@ -1,7 +1,3 @@
-import {
-  calculatorResourceId,
-  stickyNoteResourceId,
-} from "@fcboard/fcboard/interactiveHtml";
 import { isLineElement, isPathALoop } from "@fcboard/element";
 import { pointFrom } from "@fcboard/math";
 
@@ -10,10 +6,7 @@ import type { FcboardElement } from "@fcboard/element/types";
 import type { InkStroke } from "./documents";
 
 export const isBoardPinned = (element: FcboardElement): boolean =>
-  element.customData?.fcPinned ??
-  [calculatorResourceId, stickyNoteResourceId].includes(
-    element.customData?.fcInteractiveResource?.id,
-  );
+  element.customData?.fcPinned === true;
 
 type Item = {
   pinned?: boolean;

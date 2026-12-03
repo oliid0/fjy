@@ -183,7 +183,6 @@ for (const viewport of [
         [
           ["local", "本地"],
           ["cloud", "云端"],
-          ["auto", "自动"],
         ],
       ],
       [
@@ -571,9 +570,9 @@ test("whole board summary sends a real board image and returns to an editable ca
     .toBe(1);
   expect(imageSent).toBe(true);
   await page.getByRole("button", { name: "全屏查看总结", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "退出总结全屏", exact: true }),
-  ).toContainText("斜率决定变化趋势");
+  await expect(page.locator(".fc-summary-fullscreen")).toContainText(
+    "斜率决定变化趋势",
+  );
   await page.getByRole("button", { name: "退出总结全屏", exact: true }).click();
   await page.getByRole("button", { name: "关闭工具浮层" }).click();
   await page.mouse.click(100, 500);

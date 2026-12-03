@@ -962,6 +962,8 @@
     "transcript_timeline": "Cronología de la transcripción",
     "no_transcript_yet_use_a_custom_speech_service_or_add_notes_manually": "Aún no hay transcripción. Utilice un servicio de voz personalizado o agregue notas manualmente.",
     "stop_recording": "Detener grabación",
+    "voice_wake": "Activación por voz",
+    "voice_acknowledge": "Un momento.",
     "stop_listening": "Deja de escuchar",
     "fcboard": "Tablero frontal",
     "close_tool_panel": "Cerrar panel de herramientas",

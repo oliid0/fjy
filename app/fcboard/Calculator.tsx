@@ -3,79 +3,21 @@ import { t } from "@fcboard/fcboard/i18n";
 import { requestResourceControl } from "@fcboard/fcboard/interactiveResourceControls";
 import { calculatorResourceId } from "@fcboard/fcboard/interactiveHtml";
 
-import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
-import type { InteractiveResource } from "@fcboard/fcboard/interactiveHtml";
-
 import { classroomCommands } from "./commands";
+import { closeToolWindow, openToolWindow, toolWindows } from "./toolWindows";
 
-import type { InkStroke } from "./documents";
-
-/** Commands address the mounted calculator on the visible board or courseware. */
-export const Calculator = ({ api }: { api: FcboardImperativeAPI }) => {
+export const Calculator = () => {
   useEffect(() => {
-    const visible = () => {
-      const doc = classroomCommands.read("document") as
-        | {
-            id?: string;
-            name?: string;
-            page?: number;
-            selection?: string[];
-            ink: InkStroke[];
-          }
-        | undefined;
-      const objects = doc
-        ? doc.ink.flatMap((stroke) =>
-            stroke.resource?.id === calculatorResourceId
-              ? [
-                  {
-                    id: stroke.id,
-                    resource: stroke.resource as InteractiveResource,
-                  },
-                ]
-              : [],
-          )
-        : api.getSceneElements().flatMap((element) =>
-            !element.isDeleted &&
-            element.customData?.fcInteractiveResource?.id ===
-              calculatorResourceId
-              ? [
-                  {
-                    id: element.id,
-                    resource: element.customData
-                      .fcInteractiveResource as InteractiveResource,
-                  },
-                ]
-              : [],
-          );
-      const selection = doc
-        ? doc.selection || []
-        : Object.keys(api.getAppState().selectedElementIds);
-      const board = classroomCommands.read("boards") as
-        | { active?: string }
-        | undefined;
-      return {
-        objects,
-        selection,
-        surface: doc ? ("document" as const) : ("whiteboard" as const),
-        token: JSON.stringify(
-          doc ? [doc.id, doc.name, doc.page] : [api.id, board?.active],
-        ),
-      };
-    };
     const target = (args: Record<string, unknown>) => {
-      const source = visible();
-      if (args.id !== undefined && typeof args.id !== "string") {
-        throw new Error(t("fcboard.invalid_style_parameters"));
-      }
-      const object = args.id
-        ? source.objects.find((item) => item.id === args.id)
-        : source.objects.find((item) => source.selection.includes(item.id)) ||
-          source.objects.at(-1);
-      return { ...source, object };
+      return toolWindows().find(
+        (item) =>
+          item.resource.id === calculatorResourceId &&
+          (args.id === undefined || item.id === args.id),
+      );
     };
     const operate = (args: Record<string, unknown>, click: boolean) => {
-      const source = target(args);
-      if (!source.object) {
+      const object = target(args);
+      if (!object) {
         throw new Error(t("fcboard.this_board_action_is_unavailable"));
       }
       if (
@@ -84,16 +26,8 @@ export const Calculator = ({ api }: { api: FcboardImperativeAPI }) => {
       ) {
         throw new Error(t("fcboard.invalid_style_parameters"));
       }
-      const { id, resource } = source.object;
-      const current = () => {
-        const next = visible();
-        return (
-          next.token === source.token &&
-          next.objects.some(
-            (item) => item.id === id && item.resource.html === resource.html,
-          )
-        );
-      };
+      const { id, resource } = object;
+      const current = () => toolWindows().some((item) => item.id === id);
       const action = click
         ? {
             type: "click" as const,
@@ -104,7 +38,7 @@ export const Calculator = ({ api }: { api: FcboardImperativeAPI }) => {
       const signal =
         args.signal instanceof AbortSignal ? args.signal : undefined;
       return requestResourceControl(
-        { id, surface: source.surface, html: resource.html },
+        { id, surface: "whiteboard", html: resource.html },
         action,
         { signal, current },
       );
@@ -112,52 +46,43 @@ export const Calculator = ({ api }: { api: FcboardImperativeAPI }) => {
     const stops = [
       classroomCommands.register(
         "tools.calculator",
-        "Open or reuse an ordinary selectable calculator object on the visible board/document. args.open=false closes the selected/last calculator, optional args.id identifies a copied instance. calculator.inspect/press operate its actual keys.",
+        "Open or reuse a floating calculator across boards. args.open=false closes its window, optional args.id identifies the window. calculator.inspect/press operate its actual keys.",
         async (args) => {
           if (args.open !== undefined && typeof args.open !== "boolean") {
             throw new Error(t("fcboard.invalid_style_parameters"));
           }
-          const source = target(args);
-          if (args.id && !source.object) {
+          const object = target(args);
+          if (args.id && !object) {
             throw new Error(t("fcboard.this_board_action_is_unavailable"));
           }
           if (args.open === false) {
-            if (source.object) {
-              await classroomCommands.execute({
-                name: "canvas.erase",
-                args: { ids: [source.object.id] },
-              });
+            if (object) {
+              closeToolWindow(object.id);
             }
             return { open: false };
           }
-          const result = source.object
-            ? { ids: [source.object.id] }
-            : await classroomCommands.execute({
-                name: "canvas.resource",
-                args: {
-                  resource: {
-                    id: calculatorResourceId,
-                    title: t("fcboard.calculator"),
-                    html: "",
-                  },
-                  signal: args.signal,
-                },
+          const result = object
+            ? { ids: [object.id] }
+            : openToolWindow({
+                id: calculatorResourceId,
+                title: t("fcboard.calculator"),
+                html: "",
               });
           return { open: true, ...(result as { ids: string[] }) };
         },
       ),
       classroomCommands.register(
         "calculator.inspect",
-        "Read the selected/last visible calculator's actual keys, display and version. Optional args.id identifies its scene object.",
+        "Read the visible calculator's actual keys, display and version. Optional args.id identifies its window.",
         (args) => operate(args, false),
       ),
       classroomCommands.register(
         "calculator.press",
-        "Press an actual calculator key from calculator.inspect; args.version/control required, optional args.id identifies its scene object.",
+        "Press an actual calculator key from calculator.inspect; args.version/control required, optional args.id identifies its window.",
         (args) => operate(args, true),
       ),
     ];
     return () => stops.forEach((stop) => stop());
-  }, [api]);
+  }, []);
   return null;
 };

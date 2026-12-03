@@ -193,7 +193,7 @@ export const registerBoardAgents = (
     const endpoint = agentResponsesEndpoint(settings.endpoint);
     const revision = classroomCommands.revision;
     const current = () => classroomCommands.isCurrent(revision, signal);
-    const useVision = configured.speech !== "local" && !!configured.apiKey;
+    const useVision = !!configured.apiKey;
     const snapshot: Command = {
       name: "canvas.snapshot",
       args: {

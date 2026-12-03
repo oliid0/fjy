@@ -171,18 +171,20 @@ describe("component commands", () => {
   });
 
   it.each(["请手写标题牛顿第二定律", "下节课上“牛顿第二定律”。"])(
-    "routes %s into centered, handwritten title layout", (command) => {
-    expect(directCommand(command)).toEqual({
-      name: "canvas.text",
-      args: {
-        text: "牛顿第二定律",
-        role: "title",
-        presentation: "handwritten",
-        placement: "center",
-        sourceIds: [],
-      },
-    });
-  });
+    "routes %s into centered, handwritten title layout",
+    (command) => {
+      expect(directCommand(command)).toEqual({
+        name: "canvas.text",
+        args: {
+          text: "牛顿第二定律",
+          role: "title",
+          presentation: "handwritten",
+          placement: "center",
+          sourceIds: [],
+        },
+      });
+    },
+  );
 
   it("adopts only contiguous target transitions owned by the exact active request", () => {
     const router = new CommandRouter();

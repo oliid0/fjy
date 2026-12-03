@@ -16,6 +16,49 @@ import { FactoryColorWheel } from "./FactoryColorWheel";
 
 import type { FcboardImperativeAPI, UIAppState } from "../types";
 
+export const FactoryColorPicker = (
+  props: Parameters<typeof FactoryColorWheel>[0],
+) => {
+  const [wheel, setWheel] = useState(false);
+  const colorButton = useRef<HTMLButtonElement>(null);
+  return (
+    <ClickAwayListener onClickAway={() => setWheel(false)}>
+      <div className="fc-pen-color-picker">
+        <button
+          ref={colorButton}
+          type="button"
+          className="fc-pen-custom-color"
+          aria-label={t("fcboard.custom_pen_colour")}
+          aria-expanded={wheel}
+          onClick={() => setWheel(!wheel)}
+        />
+        <Popper
+          open={wheel}
+          anchorEl={colorButton.current}
+          placement="right-start"
+          modifiers={[
+            {
+              name: "flip",
+              options: { fallbackPlacements: ["top-end", "left-start"] },
+            },
+            { name: "preventOverflow", options: { padding: 12 } },
+          ]}
+          sx={{ zIndex: 1400 }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setWheel(false);
+              colorButton.current?.focus();
+            }
+          }}
+        >
+          <FactoryColorWheel {...props} />
+        </Popper>
+      </div>
+    </ClickAwayListener>
+  );
+};
+
 // menu_pen_select.xml icons and spacing, extended to the requested 12 pens.
 const pens = [
   ["hard", "normal_brush", "penCommonBody", "penNormalNib"],
@@ -177,8 +220,7 @@ export const FactoryPenSettings = ({
     state.activeTool.type === "laser"
       ? "laser"
       : state.currentItemInkAssist || state.currentItemPenMode || "hard";
-  const [wheel, setWheel] = useState(false);
-  const colorButton = useRef<HTMLButtonElement>(null);
+
   return (
     <div className="fc-factory-pen-settings">
       <div
@@ -360,56 +402,23 @@ export const FactoryPenSettings = ({
             </button>
           );
         })}
-        <ClickAwayListener onClickAway={() => setWheel(false)}>
-          <div className="fc-pen-color-picker">
-            <button
-              ref={colorButton}
-              type="button"
-              className="fc-pen-custom-color"
-              aria-label={t("fcboard.custom_pen_colour")}
-              aria-expanded={wheel}
-              onClick={() => setWheel(!wheel)}
-            />
-            <Popper
-              open={wheel}
-              anchorEl={colorButton.current}
-              placement="right-start"
-              modifiers={[
-                {
-                  name: "flip",
-                  options: { fallbackPlacements: ["top-end", "left-start"] },
-                },
-                { name: "preventOverflow", options: { padding: 12 } },
-              ]}
-              sx={{ zIndex: 1400 }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  event.stopPropagation();
-                  setWheel(false);
-                  colorButton.current?.focus();
-                }
-              }}
-            >
-              <FactoryColorWheel
-                value={state.currentItemStrokeColor}
-                opacity={state.currentItemOpacity}
-                onChange={(color) =>
-                  app.api.updateScene({
-                    appState: {
-                      currentItemStrokeColor: color,
-                      currentItemInkGradient: undefined,
-                    },
-                  })
-                }
-                onOpacityChange={(opacity) =>
-                  app.api.updateScene({
-                    appState: { currentItemOpacity: opacity },
-                  })
-                }
-              />
-            </Popper>
-          </div>
-        </ClickAwayListener>
+        <FactoryColorPicker
+          value={state.currentItemStrokeColor}
+          opacity={state.currentItemOpacity}
+          onChange={(color) =>
+            app.api.updateScene({
+              appState: {
+                currentItemStrokeColor: color,
+                currentItemInkGradient: undefined,
+              },
+            })
+          }
+          onOpacityChange={(opacity) =>
+            app.api.updateScene({
+              appState: { currentItemOpacity: opacity },
+            })
+          }
+        />
       </div>
       <div className="fc-pen-heading">{t("fcboard.preview")}</div>
       <PenPreview state={state} thickness={thickness} />

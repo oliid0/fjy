@@ -27,7 +27,7 @@ final class AiRequestClient {
             }
         }
     }
-    synchronized void start(Context context, String id, String endpoint, String auth, String body,
+    synchronized void start(Context context, String id, String endpoint, String auth, String idempotencyKey, String body,
             AIStreamTransport.Callback callback) throws IOException {
         Job job = new Job();
         if (closed || id == null || body == null || body.length() > 24_000_000 ||
@@ -38,7 +38,7 @@ final class AiRequestClient {
                 ParcelFileDescriptor[] pair = ParcelFileDescriptor.createSocketPair();
                 try (ParcelFileDescriptor client = pair[0]; ParcelFileDescriptor service = pair[1]) {
                     job.attach(client);
-                    remote.start(service, endpoint, auth);
+                    remote.start(service, endpoint, auth, idempotencyKey);
                     service.close();
                     try (DataOutputStream out = new DataOutputStream(new ParcelFileDescriptor.AutoCloseOutputStream(
                             ParcelFileDescriptor.dup(client.getFileDescriptor())));

@@ -24,8 +24,9 @@ export const quizTypes = [
 export type QuizQuestion = {
   id?: string;
   image?: {
-    method: "draw";
-    spec: QuizFigure;
+    method: "draw" | "source";
+    spec?: QuizFigure;
+    url?: string;
     caption: string;
     status: "pending" | "ready" | "error";
     dataURL?: string;
@@ -226,7 +227,7 @@ export const generateQuiz = async (
                 getLanguage().code
               }. The app renders fixed HTML cards; return compact JSON only: {"type":"${
                 task.type || quizTypes.join("|")
-              }","question":"complete question","options":["choice without letter"],"answer":["answer"]}. Options are only for choice questions. Single has one A-H answer, multiple at least two; true_false uses ["true"] or ["false"]. Fill uses ____ and ordered answers. Other types need question and answer only; explanation and steps are optional. Use escaped LaTeX where useful. Read the supplied screenshot directly. Follow handwritten quiz requirements, and use its visible lesson text, equations and diagrams as source evidence. Do not invent labels or source facts that are illegible. A necessary scientific/mathematical diagram MUST be returned in this SAME JSON as "figure": {"caption":"...","mode":"vega|vega-lite","spec":{inline Vega specification}} or {"caption":"...","mode":"jsxgraph","boundingbox":[-5,5,5,-5],"axis":false,"elements":[{"id":"A","type":"point","parents":[0,0],"attributes":{"name":"A"}}]}. JSXGraph supports point,line,segment,arrow,polygon,circle,angle,curve,text; use earlier element IDs as parents, numeric coordinate arrays for curves; no JavaScript/functions. Use only inline data and meaningful labels, units and geometry. Figure data must exactly match the question without revealing its answer. NEVER request generated images, photographs, pictorial counting questions such as counting apples, HTML, image URLs or a separate drawing task. Prefer self-contained text questions when no schematic is needed. Do not search, review, or call another model. ${
+              }","question":"complete question","options":["choice without letter"],"answer":["answer"]}. Options are only for choice questions. Single has one A-H answer, multiple at least two; true_false uses ["true"] or ["false"]. Fill uses ____ and ordered answers. Other types need question and answer only; explanation and steps are optional. Use escaped LaTeX where useful. Read the supplied screenshot directly. Follow handwritten quiz requirements, and use its visible lesson text, equations and diagrams as source evidence. Do not invent labels or source facts that are illegible. A necessary scientific/mathematical diagram MUST be returned in this SAME JSON as "figure": {"caption":"...","mode":"vega|vega-lite","spec":{inline Vega specification}} or {"caption":"...","mode":"jsxgraph","boundingbox":[-5,5,5,-5],"axis":false,"elements":[{"id":"A","type":"point","parents":[0,0],"attributes":{"name":"A"}}]}. JSXGraph supports point,line,segment,arrow,polygon,circle,angle,curve,text; use earlier element IDs as parents, numeric coordinate arrays for curves; no JavaScript/functions. Use only inline data and meaningful labels, units and geometry. Figure data must exactly match the question without revealing its answer. For a relevant photograph or existing illustration found by web search, return "sourceImage":{"url":"direct HTTPS raster image URL from the source","caption":"description"} and cite its page in sources instead of returning a figure. Never invent image URLs. Prefer self-contained text questions when no schematic is needed. Use web search for reliable educational sources when relevant. Verify the answer independently. Include consulted source links in an optional sources array of {title,url}. ${
                 task.type
                   ? `Use type ${task.type}.`
                   : "Choose the appropriate type."
@@ -244,15 +245,44 @@ export const generateQuiz = async (
               image,
             ),
           ];
+          const request = { maxTokens: 3000, quickVision: true };
           const response = await chat(messages, signal, modelSettings, {
-            maxTokens: 3000,
-
-            quickVision: true,
+            ...request,
+            webSearch: true,
+          }).catch((error: unknown) => {
+            signal.throwIfAborted();
+            const reason = String(error);
+            if (
+              !/\b(?:400|404|422)\b/.test(reason) ||
+              !/web[_ -]?search|unsupported tool|tool.{0,30}not supported/i.test(
+                reason,
+              )
+            ) {
+              throw error;
+            }
+            return chat(
+              [
+                ...messages,
+                {
+                  role: "user",
+                  content:
+                    "Web search is unavailable. Generate the question from the supplied material and requirements. Cite only sources supplied in the request. Omit sourceImage.",
+                },
+              ],
+              signal,
+              modelSettings,
+              request,
+            );
           });
           signal.throwIfAborted();
           const candidate = parseJSON(response) as QuizQuestion & {
             figure?: QuizFigure & { caption?: string };
+            sourceImage?: { url: string; caption: string };
           };
+          const sources =
+            (candidate as { sources?: Quiz["sources"] }).sources || [];
+          validateSources(sources);
+
           const question = validateQuiz(
             {
               title: plan.title,
@@ -296,9 +326,34 @@ export const generateQuiz = async (
                     status: "pending" as const,
                   },
                 }
+              : candidate.sourceImage &&
+                typeof candidate.sourceImage.url === "string" &&
+                candidate.sourceImage.url.startsWith("https://")
+              ? {
+                  image: {
+                    method: "source" as const,
+                    url: candidate.sourceImage.url,
+                    caption:
+                      typeof candidate.sourceImage.caption === "string"
+                        ? candidate.sourceImage.caption
+                        : "",
+                    status: "pending" as const,
+                  },
+                }
               : {}),
           };
-          value = { ...value, questions: [...value.questions, ready] };
+          value = {
+            ...value,
+            sources: [
+              ...new Map(
+                [...value.sources, ...sources].map((source) => [
+                  source.url,
+                  source,
+                ]),
+              ).values(),
+            ],
+            questions: [...value.questions, ready],
+          };
           publish();
           if (ready.image) {
             illustrations.push(

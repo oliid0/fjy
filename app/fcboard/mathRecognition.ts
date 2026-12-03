@@ -1,3 +1,5 @@
+import { validateVisualization } from "@fcboard/fcboard/visualizationRuntime";
+
 import {
   compileExpression,
   defaultPlot,
@@ -111,6 +113,66 @@ export const validatedPlot = (value: Record<string, unknown>): Plot => {
       return validatedPlot({ ...plot, compare: undefined, expression })
         .expression;
     });
+  }
+  if (value.vegaMarks !== undefined) {
+    const { spec } = validateVisualization({
+      mode: "vega",
+      spec: { marks: value.vegaMarks },
+    });
+    if (
+      !Array.isArray(spec.marks) ||
+      spec.marks.length !== 1 ||
+      spec.marks[0]?.type !== "group" ||
+      spec.marks[0]?.from?.facet?.data !== "curves" ||
+      !Array.isArray(spec.marks[0]?.marks) ||
+      spec.marks[0].marks[0]?.type !== "line"
+    ) {
+      throw new Error("Invalid Vega function marks");
+    }
+    const group = spec.marks[0];
+    const facet = group.from.facet;
+    const line = group.marks[0];
+    const encode = line.encode?.update;
+    if (
+      group.marks.length !== 1 ||
+      typeof facet.name !== "string" ||
+      !Array.isArray(facet.groupby) ||
+      !["series", "branch"].every((field) => facet.groupby.includes(field)) ||
+      line.from?.data !== facet.name ||
+      encode?.x?.scale !== "x" ||
+      encode.x.field !== "x" ||
+      encode?.y?.scale !== "y" ||
+      encode.y.field !== "y" ||
+      encode.stroke?.field !== "color"
+    ) {
+      throw new Error("Invalid Vega curve coordinates");
+    }
+    // Import only the supported curve binding. The board owns frame, interaction and sampling.
+    plot.vegaMarks = [
+      {
+        type: "group",
+        from: {
+          facet: {
+            name: facet.name,
+            data: "curves",
+            groupby: ["series", "branch"],
+          },
+        },
+        marks: [
+          {
+            type: "line",
+            from: { data: line.from.data },
+            encode: {
+              update: {
+                x: { scale: encode.x.scale, field: encode.x.field },
+                y: { scale: encode.y.scale, field: encode.y.field },
+                stroke: { field: encode.stroke.field },
+              },
+            },
+          },
+        ],
+      },
+    ];
   }
   samplePlot(plot);
   return plot;

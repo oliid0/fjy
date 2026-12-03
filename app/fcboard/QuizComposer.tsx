@@ -15,10 +15,12 @@ import type { QuizQuestion } from "./quiz";
 export const QuizComposer = ({
   open,
   onClose,
+  onLibrary,
   onSubmit,
 }: {
   open: boolean;
   onClose: () => void;
+  onLibrary?: () => void;
   onSubmit: (
     prompt: string,
     type?: QuizQuestion["type"],
@@ -162,6 +164,11 @@ export const QuizComposer = ({
           </label>
         </div>
         <footer>
+          {onLibrary && (
+            <button type="button" onClick={onLibrary}>
+              {t("fcboard.quizLibrary.history")}
+            </button>
+          )}
           <button type="button" onClick={onClose}>
             {t("buttons.cancel")}
           </button>

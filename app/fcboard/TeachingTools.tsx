@@ -15,6 +15,8 @@ import { useToolbarItems } from "@fcboard/fcboard/toolbarPreferences";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
+import { ToolWindows } from "./FloatingToolWindows";
+
 import { TransientMessage } from "./TransientMessage";
 
 import { NativeToolbarItems } from "./NativeToolbarItems";
@@ -214,23 +216,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
         if (!widget.params.running) {
           continue;
         }
-        if (
-          widget.kind === "timer" &&
-          widgetTime(widget.params) >= widget.params.duration
-        ) {
-          renderWidget(
-            api,
-            {
-              ...widget,
-              params: {
-                ...widget.params,
-                running: false,
-                elapsed: widget.params.duration,
-              },
-            },
-            false,
-          );
-        } else if (["timer", "pendulum", "projectile"].includes(widget.kind)) {
+        if (["pendulum", "projectile"].includes(widget.kind)) {
           renderWidget(api, widget, false);
         }
       }
@@ -345,8 +331,8 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
     const widget = id
       ? readWidgets(api).find((item) => item.id === id)
       : selectedRef.current;
-    if (!widget || !["timer", "pendulum", "projectile"].includes(widget.kind)) {
-      throw new Error(t("fcboard.select_a_timer_or_animated_experiment"));
+    if (!widget || !["pendulum", "projectile"].includes(widget.kind)) {
+      throw new Error(t("fcboard.select_a_teaching_tool_first"));
     }
     const running = enabled === undefined ? !widget.params.running : enabled;
     return change(
@@ -648,7 +634,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       ),
       classroomCommands.register(
         "tools.configure",
-        "Configure the selected teaching object or args.id: rotation,size,length,gravity,angle,vx,vy,duration (seconds),names. Solids accept solid:{stroke:hex,border:boolean}; cube/cylinder also accept solid:{unfold:0|1,net:zero-based index,colors:{faceId:hex}}. Folding animates and colors stay attached to physical faces.",
+        "Configure the selected teaching object or args.id: rotation,size,length,gravity,angle,vx,vy,names. Solids accept solid:{stroke:hex,border:boolean}; cube/cylinder also accept solid:{unfold:0|1,net:zero-based index,colors:{faceId:hex}}. Folding animates and colors stay attached to physical faces.",
         (args) =>
           change(args, typeof args.id === "string" ? args.id : undefined),
         {
@@ -666,7 +652,6 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
                   { type: "number", minimum, maximum },
                 ]),
               ),
-              duration: { type: "number" },
               names: { type: "string" },
               running: { type: "boolean" },
               solid: {
@@ -755,7 +740,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       ),
       classroomCommands.register(
         "tools.play",
-        "Start or pause a timer or experiment; optional boolean args.enabled and args.id.",
+        "Start or pause an animated experiment; optional boolean args.enabled and args.id. Use tools.timer for the independent countdown window.",
         (args) =>
           play(
             typeof args.enabled === "boolean" ? args.enabled : undefined,
@@ -952,8 +937,9 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       <NativeToolbarItems api={api} />
       <FactoryGizmos api={api} />
       <FactoryShapes api={api} />
-      <Calculator api={api} />
-      <ToolTimer api={api} />
+      <ToolWindows />
+      <Calculator />
+      <ToolTimer />
       <Curtain />
       <SplitBoard api={api} />
       <Voting />
@@ -1067,29 +1053,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
                   </label>
                 );
               })}
-              {selected.kind === "timer" && (
-                <label>
-                  {t("fcboard.duration_minutes")}
-                  <input
-                    aria-label={t("fcboard.countdown_duration_minutes")}
-                    type="number"
-                    min="0.1"
-                    max="120"
-                    step="0.5"
-                    value={selected.params.duration / 60}
-                    onChange={(event) =>
-                      attempt(() =>
-                        change({
-                          duration: Number(event.target.value) * 60,
-                          elapsed: 0,
-                          started: Date.now(),
-                        }),
-                      )
-                    }
-                  />
-                </label>
-              )}
-              {["timer", "pendulum", "projectile"].includes(selected.kind) && (
+              {["pendulum", "projectile"].includes(selected.kind) && (
                 <div className="fc-actions">
                   <button
                     aria-label={

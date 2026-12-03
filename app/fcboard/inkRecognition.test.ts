@@ -239,12 +239,41 @@ it.each([
   },
 );
 
-it("passes handwritten LaTeX to the existing plot parser without a local OCR candidate", async () => {
-  saveSettings({ ...defaults, ocr: "cloud", apiKey: "configured" }, false);
+it("passes every cloud curve to the Vega renderer in one request", async () => {
+  saveSettings(
+    { ...defaults, mathRecognition: "cloud", apiKey: "configured" },
+    false,
+  );
   const recognize = vi.spyOn(ocr, "recognizeHandwriting");
-  const model = vi
-    .spyOn(ai, "chat")
-    .mockResolvedValue(String.raw`y=\frac{x^2}{2}`);
+  const spec = {
+    usermeta: { expressions: ["x", "x^2"] },
+    marks: [
+      {
+        type: "group",
+        from: {
+          facet: {
+            data: "curves",
+            name: "curve",
+            groupby: ["series", "branch"],
+          },
+        },
+        marks: [
+          {
+            type: "line",
+            from: { data: "curve" },
+            encode: {
+              update: {
+                x: { scale: "x", field: "x" },
+                y: { scale: "y", field: "y" },
+                stroke: { field: "color" },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  };
+  const model = vi.spyOn(ai, "chat").mockResolvedValue(JSON.stringify(spec));
   const result = await recognizeInkContent(
     "function",
     async () => "data:image/png;base64,function",
@@ -253,12 +282,10 @@ it("passes handwritten LaTeX to the existing plot parser without a local OCR can
   );
   expect(result).toMatchObject({
     kind: "function",
-    plot: { expression: "((x^2)/(2))" },
+    plot: { expression: "x", compare: ["x^2"], vegaMarks: spec.marks },
   });
-  expect(recognize).toHaveBeenCalledTimes(1);
-  expect(JSON.stringify(model.mock.calls[0][0])).toContain(
-    "data:image/png;base64,function",
-  );
+  expect(model).toHaveBeenCalledTimes(1);
+  expect(recognize).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -320,9 +347,11 @@ it.each([
   "places the locally calculated answer at the written completion mark",
   async (strokes, layout) => {
     saveSettings({ ...defaults, ocr: "cloud", apiKey: "configured" }, false);
-    const recognize = vi.spyOn(ocr, "recognizeHandwriting");
+    const recognize = vi
+      .spyOn(ocr, "recognizeHandwriting")
+      .mockResolvedValue(layout ? "1\n+1\n----" : "1+1=");
     const calculate = vi.spyOn(computation, "calculateAsync");
-    vi.spyOn(ai, "chat").mockResolvedValue(layout ? "1\n+1\n----" : "1+1=");
+
     const result = await recognizeInkContent(
       "calculation",
       async () => "data:image/png;base64,calculation",
@@ -341,7 +370,7 @@ it.each([
 
 it("starts all three pens promptly and overlaps local math inference with the completion pause", async () => {
   saveSettings(
-    { ...defaults, ocr: "cloud", translationProvider: "cloud" },
+    { ...defaults, mathRecognition: "cloud", translationProvider: "cloud" },
     false,
   );
   expect(inkRecognitionDelay("function", [])).toBe(250);
@@ -357,10 +386,13 @@ it("starts all three pens promptly and overlaps local math inference with the co
 });
 
 it("isolates an unreadable region from simultaneous successful cloud transcriptions", async () => {
-  saveSettings({ ...defaults, apiKey: "configured", ocr: "cloud" }, false);
+  saveSettings(
+    { ...defaults, apiKey: "configured", mathRecognition: "cloud" },
+    false,
+  );
   vi.spyOn(ai, "chat")
     .mockRejectedValueOnce(new Error("unreadable"))
-    .mockResolvedValueOnce("11+1=");
+    .mockResolvedValueOnce("12");
   vi.spyOn(
     await import("./localOcr"),
     "recognizeLocalHandwriting",

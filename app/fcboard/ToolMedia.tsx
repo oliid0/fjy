@@ -23,7 +23,8 @@ import {
   openFileTypes,
 } from "./fileTypes";
 
-import type { InkStroke } from "./documents";
+import { toolWindows } from "./toolWindows";
+
 import type { DocumentInput } from "./documentInput";
 
 export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
@@ -174,12 +175,12 @@ export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
     };
     const stopFiles = classroomCommands.register(
       "files.pick",
-      "Open the system file picker and route BZD to the editable board importer, images to canvas, audio/video to the media object, and documents to the existing internal viewer.",
+      "Open the system file picker and route BZD to the editable board importer, images to canvas, audio/video to a media window, and documents to the existing internal viewer.",
       open,
     );
     const stopControl = classroomCommands.register(
       "media.control",
-      "Control the selected or latest media object, optionally by id. action=read|play|pause|seek|speed|next|previous|enhance|close. Seek uses seconds, speed uses 0.25..3 and Android enhancement uses level 0..3.",
+      "Control the media window, optionally by id. action=read|play|pause|seek|speed|next|previous|enhance|close. Seek uses seconds, speed uses 0.25..3 and Android enhancement uses level 0..3.",
       (args) => {
         if (
           ![
@@ -196,28 +197,11 @@ export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
         ) {
           throw new Error(t("fcboard.invalid_style_parameters"));
         }
-        const doc = classroomCommands.read("document") as
-          | { ink: InkStroke[]; selection?: string[] }
-          | undefined;
-        const ids = doc
-          ? doc.ink
-              .filter((stroke) => stroke.resource?.id === mediaResourceId)
-              .map((stroke) => stroke.id)
-          : api
-              .getSceneElements()
-              .filter(
-                (el) =>
-                  !el.isDeleted &&
-                  el.customData?.fcInteractiveResource?.id === mediaResourceId,
-              )
-              .map((el) => el.id);
-        const selected = doc
-          ? doc.selection || []
-          : Object.keys(api.getAppState().selectedElementIds);
+        const ids = toolWindows()
+          .filter((item) => item.resource.id === mediaResourceId)
+          .map((item) => item.id);
         const target =
-          args.id === undefined
-            ? ids.find((id) => selected.includes(id)) || ids.at(-1)
-            : ids.find((id) => id === args.id);
+          args.id === undefined ? ids.at(-1) : ids.find((id) => id === args.id);
         if (!target) {
           if (
             args.id === undefined &&

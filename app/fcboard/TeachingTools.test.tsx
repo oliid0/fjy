@@ -22,13 +22,17 @@ import { TeachingTools } from "./TeachingTools";
 import { classroomCommands } from "./commands";
 import { readWidgets } from "./widgets";
 import { registerCanvasCommands } from "./canvasCommands";
+import { closeToolWindow, toolWindows } from "./toolWindows";
 
 const render = (children: React.ReactElement) =>
   renderEditor(
     <Fcboard UIOptions={{ unifiedToolbar: true }}>{children}</Fcboard>,
   );
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  act(() => toolWindows().forEach(({ id }) => closeToolWindow(id)));
+  vi.restoreAllMocks();
+});
 
 const emptyApi = () =>
   ({
@@ -88,16 +92,14 @@ it("opens the built-in calculator without any installed OEM app and rejects unkn
         args: { tool: "signal" },
       }),
     ).rejects.toThrow(t("fcboard.this_tool_is_not_installed_on_this_display"));
-    const calculator = api.getSceneElements()[0];
-    const originalX = calculator.x;
-    const originalWidth = calculator.width;
-    expect(calculator.type).toBe("iframe");
-    expect(calculator.customData?.fcInteractiveResource.id).toBe(
-      "builtin-calculator",
-    );
-    expect(calculator.height).toBe(392);
-    expect(calculator.width).toBe(280);
-    expect(calculator.customData?.fcInteractiveResource.html).toBe("");
+    const calculator = toolWindows()[0];
+    const originalX = calculator.bounds.x;
+    const originalWidth = calculator.bounds.width;
+    expect(api.getSceneElements()).toHaveLength(0);
+    expect(calculator.resource.id).toBe("builtin-calculator");
+    expect(calculator.bounds.height).toBe(392);
+    expect(calculator.bounds.width).toBe(280);
+    expect(calculator.resource.html).toBe("");
     for (const name of ["1", "+", "1", "+"]) {
       fireEvent.click(keypad.getByRole("button", { name }));
     }
@@ -126,30 +128,13 @@ it("opens the built-in calculator without any installed OEM app and rejects unkn
       );
     }
     await act(() => classroomCommands.execute({ name: "tools.calculator" }));
-    expect(api.getSceneElements()).toHaveLength(1);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.select",
-        args: { ids: [calculator.id] },
-      }),
-    );
-    expect(api.getAppState().whiteboardSelection?.elementIds).toEqual([
-      calculator.id,
-    ]);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.move",
-        args: { ids: [calculator.id], dx: 40, dy: 20 },
-      }),
-    );
-    expect(api.getSceneElements()[0].x).toBeCloseTo(originalX + 40);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.action",
-        args: { action: "undo" },
-      }),
-    );
-    expect(api.getSceneElements()[0].x).toBeCloseTo(originalX);
+    expect(toolWindows()).toHaveLength(1);
+    const drag = keypad.getByRole("button", {
+      name: t("fcboard.calculatorUi.title"),
+    });
+    fireEvent.keyDown(drag, { key: "ArrowRight" });
+    expect(toolWindows()[0].bounds.x).toBeCloseTo(originalX + 16);
+    expect(api.getSceneElements()).toHaveLength(0);
     const resize = screen.getByRole("button", { name: t("fcboard.size") });
     for (const [type, x, y] of [
       ["pointerdown", 100, 100],
@@ -167,20 +152,14 @@ it("opens the built-in calculator without any installed OEM app and rejects unkn
         }),
       );
     }
-    expect(api.getSceneElements()[0].width).toBeCloseTo(originalWidth + 30);
+    expect(toolWindows()[0].bounds.width).toBeCloseTo(originalWidth + 30);
     expect(
       screen.getByRole("group", {
         name: t("fcboard.calculatorUi.title"),
       }),
     ).toBe(calculatorPanel);
     expect(keypad.getByRole("status")).toHaveTextContent(/^5$/);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.action",
-        args: { action: "undo" },
-      }),
-    );
-    expect(api.getSceneElements()[0].width).toBeCloseTo(originalWidth);
+    expect(api.getSceneElements()).toHaveLength(0);
     await act(() =>
       classroomCommands.execute({
         name: "tools.calculator",
@@ -188,15 +167,10 @@ it("opens the built-in calculator without any installed OEM app and rejects unkn
       }),
     );
     expect(api.getSceneElements()).toHaveLength(0);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.action",
-        args: { action: "undo" },
-      }),
-    );
-    expect(api.getSceneElements().map((element) => element.id)).toContain(
-      calculator.id,
-    );
+    expect(toolWindows()).toHaveLength(0);
+    expect(
+      screen.queryByRole("group", { name: t("fcboard.calculatorUi.title") }),
+    ).toBeNull();
   } finally {
     stop();
     view.unmount();
@@ -429,7 +403,7 @@ it("closes the tool picker with the toolbar and allows the AI to show it again",
   ).toBeInTheDocument();
 });
 
-it("executes one AI request that inserts, configures and starts a timer before React commits the selection", async () => {
+it("starts the independent timer without creating a teaching object and rejects its obsolete insertion path", async () => {
   let scene: readonly FcboardElement[] = [];
   const api = {
     getSceneElements: () => scene,
@@ -453,19 +427,18 @@ it("executes one AI request that inserts, configures and starts a timer before R
   await render(<TeachingTools api={api} />);
   await act(async () => {
     await classroomCommands.execute({
-      name: "tools.insert",
-      args: { kind: "timer" },
-    });
-    await classroomCommands.execute({
-      name: "tools.configure",
-      args: { duration: 300 },
-    });
-    await classroomCommands.execute({
-      name: "tools.play",
-      args: { enabled: true },
+      name: "tools.timer",
+      args: { action: "start", seconds: 300 },
     });
   });
-  const timer = readWidgets(api)[0];
-  expect(timer.params.duration).toBe(300);
-  expect(timer.params.running).toBe(true);
+  expect(toolWindows()[0].resource.timer).toMatchObject({ duration: 300000 });
+  expect(toolWindows()[0].resource.timer?.started).toEqual(expect.any(Number));
+  expect(readWidgets(api)).toEqual([]);
+  expect(scene).toEqual([]);
+  await expect(
+    classroomCommands.execute({
+      name: "tools.insert",
+      args: { kind: "timer" },
+    }),
+  ).rejects.toThrow(t("fcboard.this_teaching_tool_is_unavailable"));
 });

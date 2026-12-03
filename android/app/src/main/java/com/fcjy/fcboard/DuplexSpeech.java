@@ -1,6 +1,9 @@
 package com.fcjy.fcboard;
 
+import android.content.res.AssetManager;
 import com.getcapacitor.JSObject;
+import com.k2fsa.sherpa.onnx.Vad;
+import com.k2fsa.sherpa.onnx.VadModelConfig;
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -25,7 +28,14 @@ final class DuplexSpeech {
     private final java.util.Set<String> opening = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final class Session {
         final String id;
-        volatile boolean replyAllowed, listening, cancelling;
+        volatile boolean replyAllowed;
+        volatile boolean suppliedAudio;
+        volatile String suppliedResponseId;
+        volatile String questionId;
+        String unsolicitedResponseId;
+        Vad vad;
+        boolean localSpeech;
+        volatile boolean playing;
         final CountDownLatch ready = new CountDownLatch(1);
         volatile boolean closed;
         volatile String error;
@@ -34,7 +44,11 @@ final class DuplexSpeech {
         Session(String id) { this.id = id; }
     }
     private final java.util.function.Consumer<JSObject> listener;
-    DuplexSpeech(java.util.function.Consumer<JSObject> listener) { this.listener = listener; }
+    private final AssetManager assets;
+    DuplexSpeech(AssetManager assets, java.util.function.Consumer<JSObject> listener) {
+        this.assets = assets;
+        this.listener = listener;
+    }
     private void emit(Session session, JSONObject event) {
         if (!session.closed && active == session) {
             listener.accept(new JSObject().put("session", session.id).put("event", event));
@@ -72,7 +86,10 @@ final class DuplexSpeech {
             }
             try {
                 NativeVoiceAudio nativeAudio = new NativeVoiceAudio(
-                    (playing) -> emit(session, new JSObject().put("type", "audio.playing").put("playing", playing)),
+                    (playing) -> {
+                        session.playing = playing;
+                        emit(session, new JSObject().put("type", "audio.playing").put("playing", playing));
+                    },
                     (message) -> fail(session, message)
                 );
                 synchronized (this) {
@@ -93,18 +110,28 @@ final class DuplexSpeech {
                             if (text.length() > 2 * 1024 * 1024) throw new IOException("Live speech response is too large");
                             JSONObject event = new JSONObject(text);
                             String type = event.optString("type");
-                            if ("response.done".equals(type)) session.replyAllowed = false;
+                            if ("response.output_text.delta".equals(type) && !session.replyAllowed) {
+                                session.unsolicitedResponseId = event.optString("response_id");
+                            }
+                            if ("response.output_audio.started".equals(type)) {
+                                String question = event.optString("question_id");
+                                session.suppliedAudio = session.replyAllowed && !event.optString("response_id").equals(session.unsolicitedResponseId) && (session.questionId == null
+                                    ? "chat_tts_text".equals(event.optString("tts_type"))
+                                    : session.questionId.equals(question));
+                                if (session.suppliedAudio) session.suppliedResponseId = event.optString("response_id");
+                            }
+                            if ("response.output_audio.done".equals(type)) {
+                                if (!event.optString("response_id").equals(session.suppliedResponseId)) return;
+                                session.replyAllowed = false;
+                                session.suppliedResponseId = null;
+                            }
                             if ("response.canceled".equals(type)) {
                                 muteReply(session);
-                                session.cancelling = false;
-                            }
-                            if ("response.output_audio.started".equals(type) && session.listening && !session.cancelling) {
-                                session.replyAllowed = true;
                             }
                             if (session.audio != null) {
                                 if ("response.output_audio.delta".equals(type)) {
                                     synchronized (session) {
-                                        if (session.replyAllowed) session.audio.play(Base64.decode(event.optString("audio", event.optString("delta", "")), Base64.DEFAULT));
+                                        if (session.replyAllowed && session.suppliedAudio) session.audio.play(Base64.decode(event.optString("audio", event.optString("delta", "")), Base64.DEFAULT));
                                     }
                                     return; // PCM is consumed natively; do not duplicate base64 traffic through WebView.
                                 }
@@ -148,6 +175,9 @@ final class DuplexSpeech {
     private void muteReply(Session session) {
         synchronized (session) {
             session.replyAllowed = false;
+            session.questionId = null;
+            session.suppliedAudio = false;
+            session.suppliedResponseId = null;
             if (session.audio != null) session.audio.interrupt();
         }
     }
@@ -162,28 +192,77 @@ final class DuplexSpeech {
                 String type = event.optString("type");
                 if (!("input_audio_mute.commit".equals(type) || "input_audio_unmute.commit".equals(type) ||
                       "input_audio_buffer.append".equals(type) || "response.cancel".equals(type) ||
-                      "speech_text_buffer.replacement.append".equals(type) || "speech_text_buffer.replacement.commit".equals(type))) {
+                      "conversation.item.create".equals(type) || "speech_text_buffer.replacement.append".equals(type) ||
+                      "speech_text_buffer.replacement.commit".equals(type) || "speech_text_buffer.commit".equals(type) || "speech_text_buffer.append".equals(type))) {
                     throw new IOException("Unsupported live speech event");
                 }
                 send(session, event); call.resolve();
-            } catch (Exception error) { call.reject(error.getMessage()); }
+            } catch (Exception | LinkageError error) { call.reject(error.toString()); }
         });
+    }
+    // Analyze the same microphone frames sent to Seeduplex. Only ASR can dispatch a command.
+    private void detectSpeech(Session session, String audio) {
+        byte[] bytes = Base64.decode(audio, Base64.DEFAULT);
+        java.nio.ShortBuffer pcm = java.nio.ByteBuffer.wrap(bytes)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+        float[] samples = new float[pcm.remaining()];
+        for (int i = 0; i < samples.length; i++) samples[i] = pcm.get() / 32768f;
+        synchronized (session) {
+            if (session.closed || session.vad == null) return;
+            session.vad.acceptWaveform(samples);
+            while (!session.vad.empty()) session.vad.pop();
+            boolean speaking = session.vad.isSpeechDetected();
+            if (speaking == session.localSpeech) return;
+            session.localSpeech = speaking;
+            if (speaking && (session.replyAllowed || session.playing)) muteReply(session);
+            emit(session, new JSObject().put("type", "audio.local_activity").put("speaking", speaking));
+        }
     }
     private void send(Session session, JSONObject event) throws IOException {
         if (session != active || session.closed || session.error != null) throw new IOException("The live speech session ended");
         String type = event.optString("type");
+        if ("input_audio_unmute.commit".equals(type)) {
+            synchronized (session) {
+                if (session.closed) throw new IOException("The live speech session ended");
+                if (session.vad == null) {
+                    VadModelConfig config = new VadModelConfig();
+                    config.getSileroVadModelConfig().setModel("speech/vad/silero_vad.onnx");
+                    config.getSileroVadModelConfig().setMinSpeechDuration(0.032f);
+                    session.vad = new Vad(assets, config);
+                }
+            }
+        }
+        if ("input_audio_mute.commit".equals(type)) {
+            synchronized (session) {
+                if (session.vad != null) session.vad.reset();
+                session.localSpeech = false;
+            }
+        }
         if ("response.cancel".equals(type)) {
-            session.cancelling = true;
             muteReply(session);
         }
-        if ("input_audio_mute.commit".equals(type)) session.listening = false;
-        if ("input_audio_unmute.commit".equals(type) || "input_audio_buffer.append".equals(type)) session.listening = true;
-        if ("speech_text_buffer.replacement.append".equals(type)) session.replyAllowed = true;
+        if ("conversation.item.create".equals(type) || "speech_text_buffer.replacement.append".equals(type)) {
+            session.questionId = event.optString("question_id", "");
+            event.remove("question_id");
+            session.replyAllowed = !session.questionId.isEmpty();
+            if ("conversation.item.create".equals(type)) {
+                JSONObject item = event.optJSONArray("items").optJSONObject(0);
+                session.replyAllowed &= !item.optJSONArray("content").optJSONObject(0).optString("text").isEmpty();
+            }
+        }
+        if ("speech_text_buffer.append".equals(type)) {
+            session.questionId = null;
+            session.replyAllowed = true;
+        }
         if (session.socket.queueSize() > 320000 || !session.socket.send(event.toString())) throw new IOException("Live speech upload is too slow");
+        if ("input_audio_buffer.append".equals(type)) detectSpeech(session, event.optString("audio"));
     }
     private synchronized void release(Session session) {
         if (session.closed) return;
-        session.closed = true;
+        synchronized (session) {
+            session.closed = true;
+            if (session.vad != null) { session.vad.release(); session.vad = null; }
+        }
         session.ready.countDown();
         if (session.audio != null) session.audio.close();
         if (session.socket != null) session.socket.cancel();

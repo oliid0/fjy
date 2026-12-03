@@ -15,12 +15,11 @@ import {
 
 import { ResourceWindow } from "@fcboard/fcboard/components/ResourceWindow";
 
-import { newElementWith, CaptureUpdateAction } from "@fcboard/element";
-
 import type { InteractiveResourceFrameProps } from "@fcboard/fcboard/components/InteractiveResourceFrame";
-import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import type { TimerState } from "@fcboard/fcboard/interactiveHtml";
+
+import { openToolWindow, closeToolWindow, toolWindows } from "./toolWindows";
 
 import { classroomCommands } from "./commands";
 import { TimerWheel } from "./TimerWheel";
@@ -80,70 +79,31 @@ const advanceTimer = (
   }
   return next;
 };
-export const ToolTimer = ({ api }: { api: FcboardImperativeAPI }) => {
-  const act = useCallback(
-    async (args: Record<string, unknown>) => {
-      const selected = api.getAppState().selectedElementIds;
-      const timers = api
-        .getSceneElements()
-        .filter(
-          (item) =>
-            item.customData?.fcInteractiveResource?.id === timerResourceId,
-        );
-      const object = timers.find((item) => selected[item.id]) ?? timers.at(-1);
-      const resource = object?.customData?.fcInteractiveResource;
-      const timer = advanceTimer(resource?.timer ?? defaultTimer, args);
-      if (args.action === "close") {
-        if (object) {
-          api.updateScene({
-            elements: api
-              .getSceneElementsIncludingDeleted()
-              .map((item) =>
-                item.id === object.id
-                  ? newElementWith(item, { isDeleted: true })
-                  : item,
-              ),
-            captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-          });
-        }
-      } else if (args.action !== "read") {
-        if (object) {
-          api.updateScene({
-            elements: api.getSceneElementsIncludingDeleted().map((item) =>
-              item.id === object.id
-                ? newElementWith(item, {
-                    customData: {
-                      ...item.customData,
-                      fcInteractiveResource: { ...resource, timer },
-                    },
-                  })
-                : item,
-            ),
-            captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-          });
-        } else {
-          await classroomCommands.execute({
-            name: "canvas.resource",
-            args: {
-              resource: {
-                id: timerResourceId,
-                title: t("fcboard.timer"),
-                html: "",
-                timer,
-              },
-            },
-          });
-        }
+export const ToolTimer = () => {
+  const act = useCallback(async (args: Record<string, unknown>) => {
+    const object = toolWindows().find(
+      (item) => item.resource.id === timerResourceId,
+    );
+    const timer = advanceTimer(object?.resource.timer ?? defaultTimer, args);
+    if (args.action === "close") {
+      if (object) {
+        closeToolWindow(object.id);
       }
-      const remaining = Math.max(0, timer.duration - timerValue(timer)) / 1000;
-      return {
-        ...timer,
-        remaining,
-        running: timer.started !== null && remaining > 0,
-      };
-    },
-    [api],
-  );
+    } else if (args.action !== "read") {
+      openToolWindow({
+        id: timerResourceId,
+        title: t("fcboard.timer"),
+        html: "",
+        timer,
+      });
+    }
+    const remaining = Math.max(0, timer.duration - timerValue(timer)) / 1000;
+    return {
+      ...timer,
+      remaining,
+      running: timer.started !== null && remaining > 0,
+    };
+  }, []);
   useEffect(
     () =>
       classroomCommands.register(
@@ -187,7 +147,14 @@ export const TimerObject = ({
   const [full, setFull] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const change = () => setFull(document.fullscreenElement === panel.current);
+    let wasFullscreen = false;
+    const change = () => {
+      const native = document.fullscreenElement === panel.current;
+      if (native || wasFullscreen) {
+        setFull(native);
+      }
+      wasFullscreen = native;
+    };
     document.addEventListener("fullscreenchange", change);
     return () => document.removeEventListener("fullscreenchange", change);
   }, []);
@@ -323,23 +290,32 @@ export const TimerObject = ({
     setEditing(true);
   };
   return (
-    <div className="fc-timer-object" ref={panel}>
+    <div
+      className="fc-timer-object"
+      ref={panel}
+      role="dialog"
+      aria-label={resource.title}
+    >
       {full ? (
         <section
           className="fc-timer-full"
-          role="dialog"
-          aria-label={t("fcboard.timer")}
           tabIndex={0}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => {
-            void document.exitFullscreen();
+            setFull(false);
+            if (document.fullscreenElement === panel.current) {
+              void document.exitFullscreen().catch(() => {});
+            }
             reveal();
           }}
           onKeyDown={(event) => {
             if (["Escape", "Enter", " "].includes(event.key)) {
               event.preventDefault();
               event.stopPropagation();
-              void document.exitFullscreen();
+              setFull(false);
+              if (document.fullscreenElement === panel.current) {
+                void document.exitFullscreen().catch(() => {});
+              }
               reveal();
             }
           }}
@@ -480,8 +456,9 @@ export const TimerObject = ({
                         type="button"
                         aria-label={t("fcboard.fullscreen")}
                         onClick={() => {
+                          setFull(true);
                           void panel.current
-                            ?.requestFullscreen()
+                            ?.requestFullscreen?.()
                             .catch(() => {});
                         }}
                       >

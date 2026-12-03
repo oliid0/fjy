@@ -236,9 +236,9 @@ export const runResponsesAgent = async (options: {
   updates?: () => string[];
   requireActions?: boolean;
   answerTool?: boolean;
-  liveDialogue?: boolean;
   requireMutation?: boolean;
   userRequest?: string;
+  callId?: string;
   verifyToolFailures?: boolean;
   responseLanguage?: AIResponseLanguage;
   observeAfterTools?: () => Promise<Message>;
@@ -268,11 +268,7 @@ export const runResponsesAgent = async (options: {
       available.push({
         type: "function",
         name: "voice_answer",
-        description: `${
-          options.liveDialogue
-            ? "For ordinary conversation already handled by the live speech session call this with empty text. "
-            : ""
-        }Answer a purely conversational or explanatory question, or report actual tool results. Never use this instead of a requested board operation. A success claim requires a successful action receipt. A running task or file picker is pending, never complete.`,
+        description: `Answer a purely conversational or explanatory question, or report actual tool results. Never use this instead of a requested board operation. A success claim requires a successful action receipt. A running task or file picker is pending, never complete.`,
         parameters: {
           type: "object",
           properties: { text: { type: "string" } },
@@ -653,7 +649,6 @@ export const runResponsesAgent = async (options: {
     const preview =
       options.onTextPreview &&
       !errors.size &&
-      (!options.liveDialogue || mutations || executed.size) &&
       (!options.answerTool || mutations || !options.requireMutation)
         ? (delta?: string) => {
             if (delta) {
@@ -673,7 +668,7 @@ export const runResponsesAgent = async (options: {
         model: settings.model,
         input,
         tools: tools(),
-        ...((options.requireMutation || options.liveDialogue) && !mutations
+        ...(options.requireMutation && !mutations
           ? { tool_choice: "required" }
           : {}),
         stream: true,
@@ -687,6 +682,7 @@ export const runResponsesAgent = async (options: {
         body,
         request.signal,
         (chunk) => stream.push(chunk),
+        round && options.callId ? `${options.callId}.${round}` : options.callId,
       );
       request.signal.throwIfAborted();
       check();
@@ -732,7 +728,9 @@ export const runResponsesAgent = async (options: {
       (item) => item.type === "function_call",
     );
     const updates = [...amendments, ...(options.updates?.() || [])];
-    if (functions.length || updates?.length) {
+    const singleAnswer =
+      functions.length === 1 && functions[0].name === "voice_answer";
+    if (updates.length || (functions.length && !singleAnswer)) {
       preview?.();
     }
     if (updates.length && ![...early.values()].some((entry) => entry.started)) {
@@ -763,16 +761,6 @@ export const runResponsesAgent = async (options: {
         )
         .map((part) => part.text)
         .join("\n");
-      if (
-        options.liveDialogue &&
-        !options.requireMutation &&
-        !mutations &&
-        !executed.size &&
-        !errors.size
-      ) {
-        // Unsolicited model text on an actionless turn would duplicate the live voice reply.
-        return { summary: undefined, canvas: classroomCommands.read("canvas") };
-      }
       if (
         (mutations ||
           (options.requireActions === false &&
@@ -875,8 +863,7 @@ export const runResponsesAgent = async (options: {
             (options.requireMutation && !mutations) ||
             errors.size ||
             typeof answer?.text !== "string" ||
-            (!answer.text.trim() &&
-              (!options.liveDialogue || mutations || options.requireMutation))
+            !answer.text.trim()
           ) {
             throw new Error(t("fcboard.invalid_ai_follow_up_action"));
           }

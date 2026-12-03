@@ -94,6 +94,7 @@ export { prepareCalculation } from "./calculationSyntax";
 
 export type Plot = {
   expression: string;
+  vegaMarks?: import("vega").Spec["marks"];
   equation?: string;
   compare?: string[];
   surface: boolean;

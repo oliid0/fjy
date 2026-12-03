@@ -1,4 +1,3 @@
-import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { calculationNotation } from "./mathNotation";
@@ -20,12 +19,11 @@ export const calculateAsync = async (
           .replace(/\s*[=＝]\s*$/, "")
       : undefined;
   const expression =
-    latex === undefined && !Capacitor.isNativePlatform()
-      ? calculationNotation(normalized)
-      : undefined;
+    latex === undefined ? calculationNotation(normalized) : undefined;
   if (expression && /^[\d\s.eE+\-*/%()]+$/.test(expression)) {
-    const { prepareCalculation, evaluateNumericCalculation } =
-      await import("./calculationSyntax");
+    const { prepareCalculation, evaluateNumericCalculation } = await import(
+      "./calculationSyntax"
+    );
     signal?.throwIfAborted();
     return evaluateNumericCalculation(prepareCalculation(normalized).node!);
   }

@@ -297,7 +297,9 @@ const iconStyles = Object.entries(iconFiles)
 
 const layout = `
   html,body { margin:0; overflow:hidden; overscroll-behavior:none; }
-  .x-spreadsheet { display:flex; flex-direction:column; height:100dvh; }
+  html,body { height:100%; }
+  .x-spreadsheet { display:flex; flex-direction:column; height:100%; }
+  .x-spreadsheet-overlayer { touch-action:none; }
 
   .x-spreadsheet-toolbar {
     display:flex; align-items:center; min-width:0;
@@ -464,8 +466,11 @@ export const SheetOfficeView = ({
   dark,
   actions,
   requestedCell,
+  editing,
+  onEditingChange,
   supportsLinks,
   onNavigateCell,
+  onSheetEdge,
   onOpenLink,
   onFind,
   onFocus,
@@ -478,7 +483,10 @@ export const SheetOfficeView = ({
   dark: boolean;
   actions: ReactNode;
   requestedCell?: SheetCell;
+  editing: boolean;
+  onEditingChange: (editing: boolean) => void;
   supportsLinks: boolean;
+  onSheetEdge: (direction: -1 | 1, column: number) => void;
   onNavigateCell: (cell: SheetCell, sheet?: string) => void;
   onOpenLink: (url: string) => void;
   onFind: (replace: boolean) => void;
@@ -491,6 +499,7 @@ export const SheetOfficeView = ({
   const { langCode } = useI18n();
   const frame = useRef<HTMLIFrameElement>(null);
   const engine = useRef<SheetEngine | undefined>(undefined);
+  const draft = useRef<EditableSheetData | undefined>(undefined);
   const [ready, setReady] = useState(false);
   const [address, setAddress] = useState(
     cellName({ row: page.start, column: 0 }),
@@ -514,6 +523,7 @@ export const SheetOfficeView = ({
   const callbacks = useRef({
     page,
     requestedCell,
+    onSheetEdge,
     onFind,
     onFocus,
     onChange,
@@ -525,6 +535,7 @@ export const SheetOfficeView = ({
   callbacks.current = {
     page,
     requestedCell,
+    onSheetEdge,
     onFind,
     onFocus,
     onChange,
@@ -706,7 +717,7 @@ export const SheetOfficeView = ({
         data.cols?.len || 0,
         (requested?.column ?? 0) + 1,
       );
-      const loaded = structuredClone(data);
+      const loaded = structuredClone(draft.current ?? data);
       const current = callbacks.current.page;
       const unlocked = new Set(
         current.unlocked?.map(
@@ -723,12 +734,15 @@ export const SheetOfficeView = ({
       loaded.cols = { ...loaded.cols, len };
       const pane = win.x_spreadsheet(root, {
         showBottomBar: false,
-        mode: current.protected && !unlocked.size ? "read" : "edit",
+        showToolbar: editing,
+        showContextmenu: editing,
+        mode:
+          !editing || (current.protected && !unlocked.size) ? "read" : "edit",
         row: { len: Math.max(26, end - start + 1), height: 25 },
         col: { len, width: 100, indexWidth: 60, minWidth: 60 },
         view: {
-          height: () => Math.max(130, win.innerHeight),
-          width: () => Math.max(160, win.innerWidth),
+          height: () => win.innerHeight,
+          width: () => win.innerWidth,
         },
       }) as SheetEngine;
       mountSaveCommands(
@@ -737,6 +751,119 @@ export const SheetOfficeView = ({
         () => setSaveFormat("xlsx"),
       );
       engine.current = pane;
+      const grid = root.querySelector(".x-spreadsheet-overlayer");
+      const vertical = root.querySelector<HTMLElement>(
+        ".x-spreadsheet-scrollbar.vertical",
+      );
+      const horizontal = root.querySelector<HTMLElement>(
+        ".x-spreadsheet-scrollbar.horizontal",
+      );
+      const atEdge = (direction: -1 | 1) =>
+        !vertical ||
+        (direction === -1
+          ? vertical.scrollTop <= 1
+          : vertical.scrollHeight -
+              vertical.clientHeight -
+              vertical.scrollTop <=
+            1);
+      const nextSection = (direction: -1 | 1) => {
+        callbacks.current.onSheetEdge(
+          direction,
+          Math.max(0, pane.sheet.data.selector.ci),
+        );
+      };
+      grid?.addEventListener(
+        "mousewheel",
+        (event) => {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        },
+        { capture: true, passive: false },
+      );
+      let lastWheel = -Infinity;
+      grid?.addEventListener(
+        "wheel",
+        (event) => {
+          const wheel = event as WheelEvent;
+          if (wheel.ctrlKey || wheel.metaKey || wheel.defaultPrevented) {
+            return;
+          }
+          wheel.preventDefault();
+          wheel.stopImmediatePropagation();
+          const unit =
+            wheel.deltaMode === 1
+              ? 25
+              : wheel.deltaMode === 2
+              ? win.innerHeight
+              : 1;
+          const x = (wheel.shiftKey ? wheel.deltaY : wheel.deltaX) * unit;
+          const y = (wheel.shiftKey ? 0 : wheel.deltaY) * unit;
+          const now = performance.now();
+          const fresh = now - lastWheel > 200;
+          lastWheel = now;
+          if (
+            !editing &&
+            fresh &&
+            Math.abs(y) > Math.abs(x) &&
+            atEdge(y < 0 ? -1 : 1)
+          ) {
+            nextSection(y < 0 ? -1 : 1);
+            return;
+          }
+          pane.sheet.verticalScrollbar.move({
+            top: (vertical?.scrollTop ?? 0) + y,
+          });
+          pane.sheet.horizontalScrollbar.move({
+            left: (horizontal?.scrollLeft ?? 0) + x,
+          });
+          activity();
+        },
+        { capture: true, passive: false },
+      );
+      let touchEdge:
+        | { y: number; x: number; top: boolean; bottom: boolean }
+        | undefined;
+      grid?.addEventListener(
+        "touchstart",
+        (event) => {
+          const touches = (event as TouchEvent).touches;
+          touchEdge =
+            !editing && touches.length === 1
+              ? {
+                  y: touches[0].clientY,
+                  x: touches[0].clientX,
+                  top: atEdge(-1),
+                  bottom: atEdge(1),
+                }
+              : undefined;
+        },
+        { passive: true },
+      );
+      grid?.addEventListener(
+        "touchend",
+        (event) => {
+          const start = touchEdge;
+          touchEdge = undefined;
+          const end = (event as TouchEvent).changedTouches[0];
+          if (!start || !end) {
+            return;
+          }
+          const distance = start.y - end.clientY;
+          if (
+            Math.abs(distance) < 32 ||
+            Math.abs(distance) <= Math.abs(start.x - end.clientX)
+          ) {
+            return;
+          }
+          if ((distance < 0 && start.top) || (distance > 0 && start.bottom)) {
+            nextSection(distance < 0 ? -1 : 1);
+          }
+        },
+        { passive: true },
+      );
+      grid?.addEventListener("touchcancel", () => {
+        touchEdge = undefined;
+      });
       if (start) {
         const draw = pane.sheet.table.draw;
         const label = draw.fillText.bind(draw);
@@ -837,6 +964,7 @@ export const SheetOfficeView = ({
         } else {
           committed = next;
         }
+        draft.current = committed;
         callbacks.current.onChange(structuredClone(committed));
         activity();
       };
@@ -851,16 +979,17 @@ export const SheetOfficeView = ({
             proxy.getRect({ sri: row, eri: row, sci: column, eci: column }),
           viewport: () => pane.sheet.getTableOffset(),
           anchor: (id) => proxy.pictureAnchors?.[id],
-          commit: current.protected
-            ? undefined
-            : (id, anchor) => {
-                proxy.history.add(proxy.getData());
-                proxy.pictureAnchors = {
-                  ...proxy.pictureAnchors,
-                  [id]: anchor,
-                };
-                change(proxy.getData());
-              },
+          commit:
+            !editing || current.protected
+              ? undefined
+              : (id, anchor) => {
+                  proxy.history.add(proxy.getData());
+                  proxy.pictureAnchors = {
+                    ...proxy.pictureAnchors,
+                    [id]: anchor,
+                  };
+                  change(proxy.getData());
+                },
         });
       }
       const filter = proxy.setAutoFilter.bind(proxy);
@@ -963,7 +1092,7 @@ export const SheetOfficeView = ({
       doc.removeEventListener("keydown", keys, true);
       doc.removeEventListener("click", keepMenusVisible);
     };
-  }, [langCode, supportsLinks, syncCell]);
+  }, [editing, langCode, supportsLinks, syncCell]);
   return (
     <div className="fc-sheet-office">
       {saveFormat && (
@@ -1127,80 +1256,83 @@ export const SheetOfficeView = ({
           </div>
         </form>
       )}
-      <div
-        className="fc-sheet-formula"
-        role="group"
-        aria-label={t("fcboard.office_formula_bar")}
-      >
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const pane = engine.current;
-            const cell = parseCell(address);
-            if (!pane || !cell) {
-              setAddress(cellName(activeCell));
-              return;
-            }
-            if (
-              cell.row < page.start ||
-              cell.row > page.end ||
-              cell.column >= pane.sheet.data.cols.len
-            ) {
-              onNavigateCell(cell);
-              setAddress(cellName(activeCell));
-              return;
-            }
-            selectSheetCell(
-              pane,
-              displayedRow(pane, cell.row - page.start),
-              cell.column,
-            );
-            syncCell(pane);
-          }}
+      {editing && (
+        <div
+          className="fc-sheet-formula"
+          role="group"
+          aria-label={t("fcboard.office_formula_bar")}
         >
-          <input
-            aria-label={t("fcboard.office_cell_address")}
-            value={address}
-            disabled={!ready}
-            onChange={(event) => setAddress(event.target.value)}
-            onKeyDown={onBarKeyDown}
-          />
-        </form>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const pane = engine.current;
-            if (
-              pane &&
-              formulaEditable &&
-              formula !== (pane.sheet.data.getSelectedCell()?.text || "")
-            ) {
-              const data = pane.sheet.data;
-              data.history.add(data.getData());
-              data.setSelectedCellText(formula, "input");
-              pane.sheet.toolbar.reset();
-              pane.reRender();
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const pane = engine.current;
+              const cell = parseCell(address);
+              if (!pane || !cell) {
+                setAddress(cellName(activeCell));
+                return;
+              }
+              if (
+                cell.row < page.start ||
+                cell.row > page.end ||
+                cell.column >= pane.sheet.data.cols.len
+              ) {
+                onNavigateCell(cell);
+                setAddress(cellName(activeCell));
+                return;
+              }
+              selectSheetCell(
+                pane,
+                displayedRow(pane, cell.row - page.start),
+                cell.column,
+              );
               syncCell(pane);
-            }
-          }}
-        >
-          <input
-            aria-label={t("fcboard.office_cell_formula")}
-            value={formula}
-            disabled={!ready || !formulaEditable}
-            onChange={(event) => setFormula(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && engine.current) {
-                syncCell(engine.current);
-              } else {
-                onBarKeyDown(event);
+            }}
+          >
+            <input
+              aria-label={t("fcboard.office_cell_address")}
+              value={address}
+              disabled={!ready}
+              onChange={(event) => setAddress(event.target.value)}
+              onKeyDown={onBarKeyDown}
+            />
+          </form>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const pane = engine.current;
+              if (
+                pane &&
+                formulaEditable &&
+                formula !== (pane.sheet.data.getSelectedCell()?.text || "")
+              ) {
+                const data = pane.sheet.data;
+                data.history.add(data.getData());
+                data.setSelectedCellText(formula, "input");
+                pane.sheet.toolbar.reset();
+                pane.reRender();
+                syncCell(pane);
               }
             }}
-          />
-        </form>
-      </div>
+          >
+            <input
+              aria-label={t("fcboard.office_cell_formula")}
+              value={formula}
+              disabled={!ready || !formulaEditable}
+              onChange={(event) => setFormula(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && engine.current) {
+                  syncCell(engine.current);
+                } else {
+                  onBarKeyDown(event);
+                }
+              }}
+            />
+          </form>
+        </div>
+      )}
       <div className="fc-sheet-office-pane">
         <iframe
+          key={String(editing)}
           ref={frame}
           title={page.name}
           sandbox="allow-same-origin allow-scripts"
@@ -1214,6 +1346,13 @@ export const SheetOfficeView = ({
             onClick={() => onFind(false)}
           >
             <OfficeControlIcon name="search" />
+          </button>
+          <button
+            type="button"
+            aria-pressed={editing}
+            onClick={() => onEditingChange(!editing)}
+          >
+            {t(editing ? "labels.viewMode" : "buttons.edit")}
           </button>
           {actions}
         </div>

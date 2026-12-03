@@ -114,6 +114,7 @@ for (const name of [
       const worksheetTab = document
         .locator(".fc-office-sheet-nav [role=tab]")
         .first();
+      await document.getByRole("button", { name: "编辑", exact: true }).click();
       const cell = document.getByRole("textbox", { name: "单元格地址" });
       const formula = document.getByRole("textbox", {
         name: "单元格内容或公式",

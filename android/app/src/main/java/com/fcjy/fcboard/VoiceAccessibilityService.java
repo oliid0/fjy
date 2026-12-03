@@ -21,8 +21,6 @@ public final class VoiceAccessibilityService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
     @Override public void onInterrupt() { }
 
-    static boolean isConnected() { return connected != null; }
-
     static int actionFor(String command) {
         switch (command.toLowerCase(Locale.ROOT)) {
             case "返回上一级": case "go back": return GLOBAL_ACTION_BACK;

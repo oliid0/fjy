@@ -189,14 +189,12 @@ export const NativeInkInteraction = ({
         return;
       }
       startupReport = fallback;
-      void ink
-        .ready({ owner: api.id, fallback })
-        .catch((error) => {
-          if (startupReport === fallback) {
-            startupReport = undefined;
-          }
-          console.error("[startup-ready]", error);
-        });
+      void ink.ready({ owner: api.id, fallback }).catch((error) => {
+        if (startupReport === fallback) {
+          startupReport = undefined;
+        }
+        console.error("[startup-ready]", error);
+      });
     };
     const contacts = new Map<
       string,

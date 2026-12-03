@@ -7,10 +7,8 @@ import {
 } from "@testing-library/react";
 import { convertToFcboardElements } from "@fcboard/fcboard";
 import { t } from "@fcboard/fcboard/i18n";
-import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
-import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
-import { newElementWith } from "@fcboard/element";
-import { useEffect, useSyncExternalStore } from "react";
+import { TimerRendererContext } from "@fcboard/fcboard/components/InteractiveResourceFrame";
+import { useEffect } from "react";
 
 import type { AppState, FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import type { FcboardElement } from "@fcboard/element/types";
@@ -20,6 +18,10 @@ import { BoardSwitcher } from "./BoardSwitcher";
 import { classroomCommands } from "./commands";
 import { registerCanvasCommands } from "./canvasCommands";
 import { render } from "./test/render";
+import { ToolWindows } from "./FloatingToolWindows";
+import { closeToolWindow, toolWindows } from "./toolWindows";
+import { Calculator } from "./Calculator";
+import { TimerObject, ToolTimer } from "./ToolTimer";
 
 import type { ReactNode } from "react";
 
@@ -144,6 +146,7 @@ const setup = async () => {
   };
 };
 afterEach(() => {
+  act(() => toolWindows().forEach(({ id }) => closeToolWindow(id)));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -402,79 +405,131 @@ it("keeps the original list after persistence failure and cancels a pending dest
 
 const NoteScene = ({ api }: { api: FcboardImperativeAPI }) => {
   useEffect(() => registerCanvasCommands(api), [api]);
-  const elements = useSyncExternalStore(
-    api.onChange,
-    api.getSceneElementsIncludingDeleted,
-  );
-  const note = elements.find(
-    (element) =>
-      !element.isDeleted &&
-      element.customData?.fcInteractiveResource?.id === stickyNoteResourceId,
-  );
-  const resource = note?.customData?.fcInteractiveResource;
-  const update = (patch: Parameters<typeof newElementWith>[1]) =>
-    api.updateScene({
-      elements: elements.map((element) =>
-        element === note ? newElementWith(element, patch) : element,
-      ),
-    });
   return (
-    <>
+    <TimerRendererContext.Provider value={TimerObject}>
       <NativeToolbarItems api={api} />
-      {note && resource && (
-        <InteractiveResourceFrame
-          objectId={note.id}
-          surface="whiteboard"
-          resource={resource}
-          onResourceChange={(value) =>
-            update({
-              customData: { ...note.customData, fcInteractiveResource: value },
-            })
-          }
-          window={{
-            bounds: note,
-            onCommit: vi.fn(),
-            onClose: () => update({ isDeleted: true }),
-          }}
-        />
-      )}
-    </>
+      <Calculator />
+      <ToolTimer />
+      <ToolWindows />
+    </TimerRendererContext.Provider>
   );
 };
 
-it("keeps an editable floating note when switching boards", async () => {
+it("keeps note ink local, closes notes on page changes and carries calculator and timer windows without saving objects", async () => {
   const { api, pressCanvas } = await setup();
   act(pressCanvas);
   const tools = render(<NoteScene api={api} />);
   fireEvent.click(
     screen.getAllByRole("button", { name: t("fcboard.sticky_notes") })[0],
   );
-  const note = await screen.findByRole("textbox", {
-    name: t("fcboard.sticky_notes"),
+  const note = await waitFor(() => {
+    const node = document.querySelector<SVGSVGElement>(".fc-sticky-note svg");
+    expect(node).not.toBeNull();
+    return node!;
   });
-  fireEvent.change(note, { target: { value: "study" } });
+  note.setPointerCapture = vi.fn();
+  vi.spyOn(note, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: 300,
+    bottom: 200,
+    width: 300,
+    height: 200,
+    toJSON: () => ({}),
+  });
+  const pointer = (type: string, x: number, y: number) =>
+    fireEvent(
+      note,
+      Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+        pointerId: 1,
+        button: 0,
+        clientX: x,
+        clientY: y,
+      }),
+    );
+  const before = api.getSceneElements();
+  pointer("pointerdown", 30, 40);
+  pointer("pointermove", 90, 80);
+  pointer("pointerup", 90, 80);
+  pointer("pointermove", 120, 100);
+  expect(note.querySelector("path")).toHaveAttribute(
+    "d",
+    "M100,200l0.01,0 L300,400",
+  );
+  expect(api.getSceneElements()).toEqual(before);
+  const region = within(
+    screen.getByRole("region", { name: t("fcboard.sticky_notes") }),
+  );
+  const bounds = toolWindows()[0].bounds;
+  fireEvent.keyDown(
+    region.getByRole("button", { name: t("fcboard.sticky_notes") }),
+    { key: "ArrowLeft" },
+  );
+  fireEvent.keyDown(region.getByRole("button", { name: t("fcboard.size") }), {
+    key: "ArrowRight",
+  });
+  expect(toolWindows()[0].bounds).toMatchObject({
+    x: bounds.x - 16,
+    width: bounds.width + 16,
+  });
+  expect(note.querySelector("path")).toHaveAttribute(
+    "d",
+    "M100,200l0.01,0 L300,400",
+  );
+  await act(async () => {
+    await classroomCommands.execute({ name: "tools.calculator" });
+    await classroomCommands.execute({
+      name: "tools.timer",
+      args: { action: "start", seconds: 300 },
+    });
+  });
   await act(async () =>
     classroomCommands.execute({ name: "board.switch", args: { id: "second" } }),
   );
+  expect(document.querySelector(".fc-sticky-note")).toBeNull();
   expect(
-    screen.getByRole("textbox", { name: t("fcboard.sticky_notes") }),
-  ).toHaveValue("study");
+    screen.getByRole("group", { name: t("fcboard.calculatorUi.title") }),
+  ).toBeVisible();
+  expect(
+    screen.getByRole("dialog", { name: t("fcboard.timer") }),
+  ).toBeVisible();
+  expect(
+    await classroomCommands.execute({
+      name: "tools.timer",
+      args: { action: "read" },
+    }),
+  ).toMatchObject({ running: true });
+  const pages = (await classroomCommands.execute({
+    name: "board.pages",
+  })) as Workspace;
+  expect(
+    pages.boards.every((page) =>
+      page.elements.every(
+        (element) => !element.customData?.fcInteractiveResource,
+      ),
+    ),
+  ).toBe(true);
   expect(
     api
       .getSceneElements()
       .some((item) => item.type === "text" && item.text === "second"),
   ).toBe(true);
-  tools.unmount();
-  render(<NoteScene api={api} />);
+  fireEvent.click(
+    screen.getAllByRole("button", { name: t("fcboard.sticky_notes") })[0],
+  );
+  await waitFor(() =>
+    expect(document.querySelector(".fc-sticky-note svg")).not.toBeNull(),
+  );
   expect(
-    screen.getByRole("textbox", { name: t("fcboard.sticky_notes") }),
-  ).toHaveValue("study");
+    document.querySelector(".fc-sticky-note svg")?.querySelector("path"),
+  ).toBeNull();
   fireEvent.click(
     within(
       screen.getByRole("region", { name: t("fcboard.sticky_notes") }),
     ).getByRole("button", { name: t("buttons.close") }),
   );
-  expect(
-    screen.queryByRole("textbox", { name: t("fcboard.sticky_notes") }),
-  ).toBeNull();
+  expect(document.querySelector(".fc-sticky-note")).toBeNull();
+  tools.unmount();
 });

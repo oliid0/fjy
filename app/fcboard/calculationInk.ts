@@ -34,7 +34,7 @@ export const calculationInk = (input: InkInput) => {
     letters.map(height).sort((a, b) => a - b)[Math.floor(letters.length / 2)] ||
     0;
   const horizontal = (box: typeof bounds[number]) =>
-    height(box) <= Math.max(3, typical * 0.15) && width(box) >= typical * 0.35;
+    height(box) <= Math.max(3, typical * 0.16) && width(box) >= typical * 0.22;
   const last = bounds.at(-1);
   const previous = bounds.at(-2);
   if (!last || !typical) {
@@ -195,6 +195,56 @@ export const numericSumCandidate = (input: InkInput, candidate: string) => {
     return undefined;
   });
   return values.every(Boolean) ? `${values.join("+")}${match[2]}` : candidate;
+};
+
+/** Only split a detached horizontal stroke between two operands spanning its
+ * midline. Crossed plus signs, equals signs and fraction bars fail this test. */
+export const subtractionOperands = (
+  input: InkInput,
+): InkInput[] | undefined => {
+  const bounds = boxes(input);
+  const signs = bounds
+    .filter((bar) => {
+      if (width(bar) < 4 || height(bar) > Math.max(2, width(bar) * 0.22)) {
+        return false;
+      }
+      const y = (bar.top + bar.bottom) / 2;
+      const others = bounds.filter((box) => box !== bar);
+      if (
+        others.some((box) => box.left <= bar.right && box.right >= bar.left)
+      ) {
+        return false;
+      }
+      const left = others
+        .filter((box) => box.right < bar.left)
+        .sort((a, b) => b.right - a.right)[0];
+      const right = others
+        .filter((box) => box.left > bar.right)
+        .sort((a, b) => a.left - b.left)[0];
+      return [left, right].every(
+        (box) =>
+          box &&
+          height(box) >= width(bar) * 0.55 &&
+          y > box.top &&
+          y < box.bottom,
+      );
+    })
+    .sort((a, b) => a.left - b.left);
+  if (!signs.length || signs.length > 7) {
+    return;
+  }
+  const operands: InkInput[] = Array.from(
+    { length: signs.length + 1 },
+    () => [],
+  );
+  for (const box of bounds) {
+    if (!signs.includes(box)) {
+      operands[signs.filter((bar) => bar.right < box.left).length].push(
+        input[box.index],
+      );
+    }
+  }
+  return operands;
 };
 
 const divisionSigns = (bounds: ReturnType<typeof boxes>, typical: number) => {

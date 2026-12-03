@@ -17,6 +17,8 @@ import type {
   FcboardImperativeAPI,
 } from "@fcboard/fcboard/types";
 
+import { ToolWindows } from "./FloatingToolWindows";
+
 import { defaults, saveSettings } from "./settings";
 
 import { render } from "./test/render";
@@ -3247,72 +3249,34 @@ it("uses the actual courseware circle for a word card while keeping whole-object
   }
 });
 
-it("fits a usable calculator on the visible courseware page and keeps its selection/move/close/undo out of the hidden board", async () => {
+it("opens a working floating calculator without entering either scene history", async () => {
   const host = await setup();
-  const stop = registerCanvasCommands(host.api);
-  const calculator = render(<Calculator api={host.api} />);
-  const read = () =>
-    classroomCommands.read("document") as {
-      ink: InkStroke[];
-      selection: string[];
-    };
+  const calculator = render(
+    <>
+      <Calculator />
+      <ToolWindows />
+    </>,
+  );
   try {
     await act(() => classroomCommands.execute({ name: "tools.calculator" }));
-    const original = read().ink[0];
-    expect(original.resource?.id).toBe("builtin-calculator");
-    const { scale, viewport } = classroomCommands.read("document.layout") as {
-      scale: number;
-      viewport: { left: number; top: number; right: number; bottom: number };
-    };
-    const visibleWidth = (viewport.right - viewport.left) * scale;
-    const visibleHeight = (viewport.bottom - viewport.top) * scale;
-    const { width, height } = original.resource!;
-    expect(width * scale).toBeCloseTo(Math.min(280, visibleWidth * 0.96));
-    expect(height * scale).toBeCloseTo(Math.min(392, visibleHeight * 0.96));
-    expect(original.points[0][0] + width / 2).toBeCloseTo(
-      (viewport.left + viewport.right) / 2,
-    );
-    expect(original.points[0][1] + height / 2).toBeCloseTo(
-      (viewport.top + viewport.bottom) / 2,
-    );
     const panel = screen.getByRole("group", {
       name: t("fcboard.calculatorUi.title"),
     });
-    expect(panel.querySelector("iframe")).toBeNull();
     for (const key of ["4", "/", "2", "Enter", "+", "1", "Enter"]) {
       fireEvent.keyDown(panel, { key });
     }
     expect(within(panel).getByRole("status")).toHaveTextContent(/^3$/);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.select",
-        args: { ids: [original.id] },
-      }),
-    );
-    expect(read().selection).toEqual([original.id]);
-    await act(() =>
-      classroomCommands.execute({
-        name: "canvas.move",
-        args: { ids: [original.id], dx: 35, dy: 20 },
-      }),
-    );
-    expect(read().ink[0].points[0][0]).toBeCloseTo(original.points[0][0] + 35);
-    expect(within(panel).getByRole("status")).toHaveTextContent(/^3$/);
-    await act(() => classroomCommands.execute({ name: "document.undo" }));
-    expect(read().ink[0].points).toEqual(original.points);
+    expect(classroomCommands.read("document")).toMatchObject({ ink: [] });
+    expect(host.api.getSceneElements()).toHaveLength(0);
     await act(() =>
       classroomCommands.execute({
         name: "tools.calculator",
         args: { open: false },
       }),
     );
-    expect(read().ink).toHaveLength(0);
-    await act(() => classroomCommands.execute({ name: "document.undo" }));
-    expect(read().ink[0].id).toBe(original.id);
-    expect(host.api.getSceneElements()).toHaveLength(0);
+    expect(panel).not.toBeInTheDocument();
   } finally {
     calculator.unmount();
-    stop();
     host.unmount();
   }
 });

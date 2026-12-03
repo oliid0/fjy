@@ -333,20 +333,15 @@ describe("document ink and classroom tools", () => {
       htmlText("<p>课件原文</p><script>code()</script><style>body{}</style>"),
     ).toBe("课件原文");
   });
-  it("uses elapsed real time for a resumed timer and keeps seconds below 60", () => {
+  it("uses elapsed real time for resumed animated experiments", () => {
     const params = {
       ...widgetDefaults(),
       running: true,
       elapsed: 20,
       started: 1000,
-      duration: 80,
     };
     expect(widgetTime(params, 2200)).toBeCloseTo(21.2);
-    const text = widgetShapes(
-      { id: "timer", kind: "timer", params, position: { x: 0, y: 0 } },
-      2200,
-    ).find((shape) => shape.type === "text");
-    expect(text?.type === "text" && text.text).toBe("00:59");
+    expect(teachingTools).not.toHaveProperty("timer");
   });
   it("renders native geometry for every palette item and validates physical parameters", () => {
     for (const kind of Object.keys(

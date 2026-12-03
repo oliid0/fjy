@@ -116,9 +116,6 @@ final class CoursewareSource {
             if (parts.length == 2 && "slides".equals(parts[1])) {
                 return json(CoursewarePptx.metadata(file));
             }
-            if (parts.length == 2 && "word".equals(parts[1])) {
-                return json(new JSObject().put("count", CoursewareWord.pageCount(file)));
-            }
             if ("csv".equals(parts[1]) || "tsv".equals(parts[1])) {
                 boolean tsv = "tsv".equals(parts[1]);
                 if (parts.length == 2) return json(CoursewareCsv.pages(file, tsv));
@@ -157,15 +154,14 @@ final class CoursewareSource {
             if (parts.length == 3 && "sheets".equals(parts[1]) && parts[2].matches("[0-9]{1,9}")) {
                 return json(CoursewareSheets.page(file, Integer.parseInt(parts[2])));
             }
-            if (parts.length != 3 || !("slides".equals(parts[1]) || "word".equals(parts[1])) ||
+            if (parts.length != 3 || !"slides".equals(parts[1]) ||
                     !parts[2].matches("[0-9]{1,9}")) {
                 return empty(404, "Not Found", new HashMap<>());
             }
             int index = Integer.parseInt(parts[2]);
             page = File.createTempFile("courseware-page-", ".zip", context.getCacheDir());
             try (FileOutputStream output = new FileOutputStream(page)) {
-                if ("slides".equals(parts[1])) CoursewarePptx.page(file, index, output);
-                else CoursewareWord.page(file, index, output);
+                CoursewarePptx.page(file, index, output);
             }
             File completed = page;
             InputStream input = new FilterInputStream(new FileInputStream(completed)) {

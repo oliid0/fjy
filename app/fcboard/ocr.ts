@@ -13,6 +13,7 @@ import {
   preservesMathInkStructure,
   trailingPowerInk,
   standaloneRadicand,
+  subtractionOperands,
 } from "./calculationInk";
 import { hasDigitalInk, recognizeDigitalInk } from "./digitalInk";
 
@@ -52,9 +53,19 @@ export const recognizeHandwriting = async (
     kind === "math" && strokes ? calculationInk(strokes) : undefined;
   const equals = ending?.complete && ending.strokes === strokes;
   const recognitionStrokes = equals ? strokes!.slice(0, -2) : strokes;
+  const subtraction =
+    !structured && kind === "math" && recognitionStrokes
+      ? subtractionOperands(recognitionStrokes)
+      : undefined;
   const columnRows =
     kind === "math" && strokes ? columnInkRows(strokes) : undefined;
   const accepted = (text: string) => {
+    if (
+      subtraction &&
+      (text.match(/[-−－–]/g)?.length || 0) < subtraction.length - 1
+    ) {
+      return false;
+    }
     if (columnRows) {
       const rows = unwrapMathColumn(text)
         .trim()
@@ -136,17 +147,9 @@ export const recognizeHandwriting = async (
     }
     throw new Error("Native handwriting could not recognize this ink");
   };
-  const useCloud =
-    !localOnly && settings.ocr !== "local" && !!settings.apiKey.trim();
-  const cloudFirst = settings.ocr === "cloud" && useCloud;
-  if (cloudFirst) {
-    try {
-      const value = await cloud(signal);
-      signal.throwIfAborted();
-      return value;
-    } catch {
-      signal.throwIfAborted();
-    }
+  if (!localOnly && settings.ocr === "cloud") {
+    progress(t("fcboard.recognizing_handwriting"));
+    return cloud(signal);
   }
   if (columnRows) {
     progress(t("fcboard.recognizing_handwriting_locally"));
@@ -212,6 +215,27 @@ export const recognizeHandwriting = async (
       signal.throwIfAborted();
       if (text) {
         return text;
+      }
+      if (subtraction) {
+        const numbers: string[] = [];
+        for (const operand of subtraction) {
+          const [number] = await recognizeDigitalInk(
+            operand,
+            signal,
+            "math",
+            languageHint,
+          );
+          if (!/^\d+(?:\.\d+)?$/.test(number?.trim() || "")) {
+            break;
+          }
+          numbers.push(number.trim());
+        }
+        if (numbers.length === subtraction.length) {
+          const restored = await selectCandidate([numbers.join("-")]);
+          if (restored) {
+            return restored;
+          }
+        }
       }
       throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
     } catch (error) {
@@ -338,29 +362,16 @@ export const recognizeHandwriting = async (
       }
     }
   }
-  try {
-    if (
-      (import.meta.env.VITE_NATIVE_INFERENCE === "true" || hasDigitalInk()) &&
-      mathFailure
-    ) {
-      throw mathFailure;
-    }
-    if (structured) {
-      throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
-    }
-    const value = await local(signal);
-    signal.throwIfAborted();
-    return value;
-  } catch (failure) {
-    signal.throwIfAborted();
-    if (!useCloud || cloudFirst) {
-      throw failure;
-    }
-    // Automatic routing is sequential: a successful local task never starts
-    // a cloud competitor, and cloud cancellation cannot cancel local inference.
-    progress(t("fcboard.recognizing_handwriting"));
-    const value = await cloud(signal);
-    signal.throwIfAborted();
-    return value;
+  if (
+    (import.meta.env.VITE_NATIVE_INFERENCE === "true" || hasDigitalInk()) &&
+    mathFailure
+  ) {
+    throw mathFailure;
   }
+  if (structured) {
+    throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
+  }
+  const value = await local(signal);
+  signal.throwIfAborted();
+  return value;
 };

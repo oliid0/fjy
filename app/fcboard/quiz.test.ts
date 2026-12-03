@@ -77,7 +77,7 @@ it("starts questions immediately with the chosen model and reports an invalid ty
   );
   expect(chat).toHaveBeenCalledTimes(1);
   expect(chat.mock.calls[0][3]).toMatchObject({ quickVision: true });
-  expect(chat.mock.calls[0][3]?.webSearch).toBeUndefined();
+  expect(chat.mock.calls[0][3]?.webSearch).toBe(true);
   expect(chat.mock.calls[0][2]).toMatchObject({ model: "chosen-model" });
   expect(result.questions).toEqual([]);
   expect(result.errors![0]).toContain(
@@ -113,7 +113,7 @@ it.each([
     );
     expect(result.questions).toHaveLength(count);
     expect(chat).toHaveBeenCalledTimes(count);
-    expect(chat.mock.calls[0][3]?.webSearch).toBeUndefined();
+    expect(chat.mock.calls[0][3]?.webSearch).toBe(true);
     expect(JSON.stringify(chat.mock.calls[0][0][1].content)).toContain(
       "data:image/png;base64,actual-board",
     );

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DocxEditor } from "@eigenpal/docx-editor-react";
 import { t } from "@fcboard/fcboard/i18n";
 
@@ -113,6 +113,9 @@ export const WordOfficeView = ({
   onError: (error: Error) => void;
   onActivity: () => void;
 }) => {
+  const [mode, setMode] = useState<"viewing" | "editing" | "suggesting">(
+    "viewing",
+  );
   const editor = useRef<DocxEditorRef>(null);
   const host = useRef<HTMLDivElement>(null);
   const dirty = useRef(false);
@@ -141,9 +144,23 @@ export const WordOfficeView = ({
       onScrollCapture={onActivity}
       onKeyDown={(event) => event.stopPropagation()}
     >
+      {mode === "viewing" && (
+        <header className="fc-office-reader-bar">
+          <strong title={name}>{name}</strong>
+          <button type="button" onClick={() => setMode("editing")}>
+            {t("buttons.edit")}
+          </button>
+          {actions}
+        </header>
+      )}
       <DocxEditor
         ref={editor}
         documentBuffer={file}
+        mode={mode}
+        onModeChange={setMode}
+        showToolbar={mode !== "viewing"}
+        showRuler={mode !== "viewing"}
+        renderLogo={() => null}
         documentName={name}
         documentNameEditable={false}
         showFileOpen={false}

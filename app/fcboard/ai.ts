@@ -19,6 +19,7 @@ import {
 } from "./settings";
 import { Classroom, captureRegion } from "./native";
 import { handwritingText } from "./handwriting";
+import { boardCanvasSize, boardPageExportOptions } from "./boardExport";
 
 import type { AIResponseLanguage } from "./aiLocale";
 
@@ -243,6 +244,7 @@ export const boardContext = async (
   region?: ContentRect,
   captureImage = true,
   background = true,
+  visibleSurface = true,
 ): Promise<{
   elements: readonly FcboardElement[];
   text: string;
@@ -258,11 +260,15 @@ export const boardContext = async (
       .filter((el) => el.type === "text")
       .map((el) => (el.type === "text" ? el.text : "")),
     ...handwritingText(elements),
+    ...elements.flatMap((element) => {
+      const resource = element.customData?.fcInteractiveResource;
+      return resource?.title ? [resource.title] : [];
+    }),
   ].join("\n");
   if (!captureImage || (!elements.length && !wholeBoard && !region)) {
     return { elements, text, image: undefined };
   }
-  if (background && Capacitor.isNativePlatform()) {
+  if (visibleSurface && background && Capacitor.isNativePlatform()) {
     const state = api.getAppState();
     const zoom = state.zoom.value;
     const padding = 8 / zoom;
@@ -315,6 +321,7 @@ export const boardContext = async (
     };
   }
   if (
+    visibleSurface &&
     (region || wholeBoard) &&
     background &&
     !document.documentElement.classList.contains("fc-native-scene")
@@ -396,6 +403,18 @@ export const boardContext = async (
         ),
       );
     }
+  }
+  if (!visibleSurface && wholeBoard && background) {
+    const state = api.getAppState();
+    const blob = await exportToBlob({
+      ...boardPageExportOptions(
+        { elements, files: api.getFiles(), view: state },
+        boardCanvasSize(state),
+        1280,
+      ),
+      mimeType: "image/png",
+    });
+    return { elements, text, image: await getDataURL(blob) };
   }
   if (!elements.length) {
     return { elements, text };

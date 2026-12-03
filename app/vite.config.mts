@@ -177,6 +177,15 @@ export default defineConfig(({ mode, command }) => {
       {
         name: "fcboard-client-runtime-boundary",
         apply: "build",
+        buildStart() {
+          if (nativeInference) {
+            this.emitFile({
+              type: "chunk",
+              id: path.resolve(__dirname, "fcboard/overlayOrb.tsx"),
+              fileName: "assets/voice-orb.js",
+            });
+          }
+        },
         async writeBundle(options) {
           if (options.dir) {
             const target = path.join(options.dir, "vditor/dist");

@@ -666,20 +666,14 @@ export const documentMarkup = (content: string, styles = "") =>
   `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; font-src data:; script-src 'unsafe-inline'"><style>html,body{margin:0;background:white;color:#222;font:16px system-ui,sans-serif}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>${styles}</head><body>${content}</body></html>`;
 
 const readWord = async (source: DocumentInput): Promise<DocumentReader> => {
-  const { wordText } = await import("./officeWord");
-  const native = isNativeDocumentInput(source);
-  const url = native ? `${nativeDocumentUrl(source)}/word` : "";
-  const { count } = native ? await (await request(url)).json() : { count: 1 };
+  const [{ wordText }, word] = await Promise.all([
+    import("./officeWord"),
+    documentBlob(source),
+  ]);
   return {
-    pages: pagesOf(count),
+    pages: pagesOf(1),
     showThumbnails: false,
-    render: async (index, _width, signal) => {
-      const word = native
-        ? await (await request(`${url}/${index}`, signal)).blob()
-        : source;
-      const text = await wordText(word);
-      return { ratio: 0, text, word };
-    },
+    render: async () => ({ ratio: 0, text: await wordText(word), word }),
     close() {},
   };
 };
@@ -875,20 +869,38 @@ export const openDocumentReader = async (
       const pageBytes = 64 * 1024;
       const count = Math.max(1, Math.ceil(source.size / pageBytes));
       const readPage = async (index: number, signal?: AbortSignal) => {
-        if (!Number.isInteger(index) || index < 0 || index >= count) throw unavailable();
+        if (!Number.isInteger(index) || index < 0 || index >= count) {
+          throw unavailable();
+        }
         const start = index * pageBytes;
         const end = Math.min(source.size, start + pageBytes);
         const through = Math.min(source.size, end + 3);
-        if (!through) return "";
+        if (!through) {
+          return "";
+        }
         const buffer = isNativeDocumentInput(source)
-          ? await (await request(`${nativeDocumentUrl(source)}?range=${start}-${through - 1}`, signal)).arrayBuffer()
+          ? await (
+              await request(
+                `${nativeDocumentUrl(source)}?range=${start}-${through - 1}`,
+                signal,
+              )
+            ).arrayBuffer()
           : await source.slice(start, through).arrayBuffer();
         const bytes = new Uint8Array(buffer);
         // A code point split at a page boundary belongs to the preceding page.
-        let first = 0, last = end - start;
-        if (start) while (first < 3 && (bytes[first] & 0xc0) === 0x80) first++;
-        while (last < bytes.length && (bytes[last] & 0xc0) === 0x80) last++;
-        return new TextDecoder("utf-8", { ignoreBOM: index > 0 }).decode(bytes.subarray(first, last));
+        let first = 0;
+        let last = end - start;
+        if (start) {
+          while (first < 3 && (bytes[first] & 0xc0) === 0x80) {
+            first++;
+          }
+        }
+        while (last < bytes.length && (bytes[last] & 0xc0) === 0x80) {
+          last++;
+        }
+        return new TextDecoder("utf-8", { ignoreBOM: index > 0 }).decode(
+          bytes.subarray(first, last),
+        );
       };
       return {
         pages: pagesOf(count),

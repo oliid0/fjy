@@ -1,6 +1,10 @@
 /** Stable final transcript segments form ordered commands while capture stays open. */
 export const createVoiceTurns = (
-  execute: (text: string, signal: AbortSignal) => Promise<void>,
+  execute: (
+    text: string,
+    signal: AbortSignal,
+    brain?: import("./duplexSpeech").BrainReply,
+  ) => Promise<void>,
   onError: (failure: unknown) => void,
   delay = 3000,
   options: {
@@ -27,7 +31,7 @@ export const createVoiceTurns = (
     fragments = [];
     cancelRequests();
   };
-  const flush = () => {
+  const flush = (brain?: import("./duplexSpeech").BrainReply) => {
     clearTimeout(timer);
     const text = fragments.join(" ").trim();
     fragments = [];
@@ -44,7 +48,11 @@ export const createVoiceTurns = (
     const task = previous
       .then(async () => {
         if (!request.signal.aborted) {
-          await execute(text, request.signal);
+          if (brain) {
+            await execute(text, request.signal, brain);
+          } else {
+            await execute(text, request.signal);
+          }
         }
       })
       .catch((failure) => {
@@ -71,7 +79,11 @@ export const createVoiceTurns = (
         timer = setTimeout(flush, delay);
       }
     },
-    push(text: string) {
+    push(
+      text: string,
+      endOfTurn = false,
+      brain?: import("./duplexSpeech").BrainReply,
+    ) {
       if (stopped || !text.trim()) {
         return;
       }
@@ -87,8 +99,8 @@ export const createVoiceTurns = (
       }
       fragments.push(text.trim());
       clearTimeout(timer);
-      if (immediate) {
-        flush();
+      if (immediate || endOfTurn) {
+        flush(brain);
       } else {
         timer = setTimeout(flush, delay);
       }

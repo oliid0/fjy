@@ -3,6 +3,15 @@ package com.fcjy.fcboard;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import android.Manifest;
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.PermissionCallback;
+import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -38,30 +47,86 @@ import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 
 /** Paired, opt-in LAN uploads. Reading received files stays inside Capacitor's bridge. */
-@CapacitorPlugin(name = "FcboardClassroom")
+@CapacitorPlugin(name = "FcboardClassroom", permissions = @Permission(alias = "wakeMic", strings = Manifest.permission.RECORD_AUDIO))
 public class ClassroomPlugin extends Plugin {
     private final AiRequestClient aiTransport = new AiRequestClient();
 
-    @PluginMethod public void configureAssistant(PluginCall call) {
+    private void wakeStatus(PluginCall call) {
+        call.resolve(new JSObject().put("enabled", VoiceWakeService.active != null && VoiceWakeService.permitted(getContext())));
+    }
+    @PluginMethod public void voiceWakeStatus(PluginCall call) { getActivity().runOnUiThread(() -> wakeStatus(call)); }
+    @PluginMethod public void setVoiceWake(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (!call.getBoolean("enabled", false)) {
+                getContext().stopService(new Intent(getContext(), VoiceWakeService.class));
+                call.resolve(new JSObject().put("enabled", false));
+                return;
+            }
+            try {
+                if (!VoiceWakeService.accessibilityEnabled(getContext())) startActivityForResult(call, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "afterAccessibility");
+                else overlayPermission(call);
+            } catch (RuntimeException error) { call.reject(error.toString()); }
+        });
+    }
+    @ActivityCallback private void afterAccessibility(PluginCall call, ActivityResult ignored) {
+        if (call == null) return;
+        if (VoiceWakeService.accessibilityEnabled(getContext())) overlayPermission(call);
+        else wakeStatus(call);
+    }
+    private void overlayPermission(PluginCall call) {
+        if (Settings.canDrawOverlays(getContext())) { microphonePermission(call); return; }
+        new android.app.AlertDialog.Builder(getActivity()).setTitle("权限设置")
+            .setMessage("唤醒需要在应用管理中开启悬浮窗权限")
+            .setPositiveButton("去开启", (dialog, which) -> {
+                try { startActivityForResult(call, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName())), "afterOverlay"); }
+                catch (RuntimeException error) { call.reject(error.toString()); }
+            }).setNegativeButton("下次再说", (dialog, which) -> wakeStatus(call))
+            .setOnCancelListener(dialog -> wakeStatus(call)).show();
+    }
+    @ActivityCallback private void afterOverlay(PluginCall call, ActivityResult ignored) {
+        if (call != null) microphonePermission(call);
+    }
+    private void microphonePermission(PluginCall call) {
+        if (!VoiceWakeService.permitted(getContext())) { wakeStatus(call); return; }
+        if (getPermissionState("wakeMic") == PermissionState.GRANTED) startWake(call);
+        else requestPermissionForAlias("wakeMic", call, "startWake");
+    }
+    @PermissionCallback private void startWake(PluginCall call) {
+        if (getPermissionState("wakeMic") != PermissionState.GRANTED) { wakeStatus(call); return; }
         try {
-            getActivity().startActivity(new android.content.Intent(getActivity(), AssistantSettingsActivity.class));
-            call.resolve();
-        } catch (RuntimeException error) { call.reject(error.toString()); }
+            VoiceWakeService.startup = error -> {
+                if (error != null) call.reject(error);
+                else wakeStatus(call);
+            };
+            getContext().startForegroundService(new Intent(getContext(), VoiceWakeService.class));
+        } catch (RuntimeException error) { VoiceWakeService.startup = null; call.reject(error.toString()); }
+    }
+    @PluginMethod public void voiceCaptureOwner(PluginCall call) {
+        getActivity().runOnUiThread(() -> VoiceWakeService.captureOwner(call.getBoolean("claimed", false), call::resolve));
+    }
+    @PluginMethod public void voiceOrbState(PluginCall call) {
+        getActivity().runOnUiThread(() -> { VoiceWakeService.update(call.getString("state", "paused")); call.resolve(); });
     }
 
-    @Override public void load() { deliverVoiceCommand(getActivity().getIntent()); }
+    static volatile boolean foreground;
+    @Override protected void handleOnResume() { foreground = true; }
+    @Override public void load() {
+        VoiceWakeService.stopped = () -> notifyListeners("voiceWakeStopped", new JSObject());
+        deliverVoiceCommand(getActivity().getIntent());
+    }
     @Override protected void handleOnNewIntent(android.content.Intent intent) { deliverVoiceCommand(intent); }
     private void deliverVoiceCommand(android.content.Intent intent) {
         String token = intent == null ? null : intent.getStringExtra("voiceToken");
-        if (token == null || !token.matches("[a-f0-9-]{36}")) return;
-        File file = new File(getContext().getCacheDir(), "voice-command-" + token);
+        if (token == null || !token.matches("voice-command-[a-f0-9-]{36}")) return;
+        File file = new File(getContext().getCacheDir(), token);
         if (!file.isFile()) return;
         try {
             if (file.length() <= 65536 && System.currentTimeMillis() - file.lastModified() < 60000) {
                 String text = new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8);
-                notifyListeners("assistantCommand", new JSObject().put("text", text), true);
+                notifyListeners("assistantCommand", new JSObject(text), true);
             }
-        } catch (IOException error) { android.util.Log.w("FcboardVoice", "Command unavailable", error); }
+        } catch (Exception error) { android.util.Log.w("FcboardVoice", "Command unavailable", error); }
         finally { file.delete(); intent.removeExtra("voiceToken"); }
     }
 
@@ -206,7 +271,7 @@ public class ClassroomPlugin extends Plugin {
         try {
             String id = call.getString("id");
             JSObject inputHeaders = call.getObject("headers", new JSObject());
-            aiTransport.start(getContext(), id, call.getString("url"), inputHeaders.getString("Authorization", ""),
+            aiTransport.start(getContext(), id, call.getString("url"), inputHeaders.getString("Authorization", ""), inputHeaders.getString("Idempotency-Key", ""),
                 call.getString("body"), new AIStreamTransport.Callback() {
                 public void chunk(String chunk) {
                     JSObject event = new JSObject(); event.put("id", id); event.put("chunk", chunk);
@@ -670,6 +735,7 @@ public class ClassroomPlugin extends Plugin {
 
     @Override
     protected void handleOnPause() {
+        foreground = false;
         closeSignalResource();
     }
 
@@ -679,6 +745,8 @@ public class ClassroomPlugin extends Plugin {
             if (searchBrowser != null) searchBrowser.close();
             searchBrowser = null;
         });
+        VoiceWakeService.stopped = null;
+        VoiceWakeService.hostCapturing = false;
         aiTransport.close();
         closeSignalResource();
         WebResourceDialog resource = webResource;

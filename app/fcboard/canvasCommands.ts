@@ -11,12 +11,7 @@ import {
   newElementWith,
   newIframeElement,
 } from "@fcboard/element";
-import {
-  calculatorResourceId,
-  stickyNoteResourceId,
-  timerResourceId,
-  validateInteractiveResource,
-} from "@fcboard/fcboard/interactiveHtml";
+import { validateInteractiveResource } from "@fcboard/fcboard/interactiveHtml";
 import { FONT_FAMILY, sceneCoordsToViewportCoords } from "@fcboard/common";
 import { switchWhiteboardPen } from "@fcboard/fcboard/whiteboardPen";
 import { eraseSceneRegion } from "@fcboard/fcboard/eraser/stroke";
@@ -62,7 +57,7 @@ import { resourcePlacement } from "./resourcePlacement";
 import { shrinkBoardErasure } from "./insertionWritingTables";
 import { registerResourceCommands } from "./resourceControls";
 import { registerLanguageCommands } from "./languageCommands";
-import { focusedDocument } from "./documentWindows";
+import { isToolWindow, openToolWindow } from "./toolWindows";
 import { registerPenAgent } from "./penAgent";
 import { inkAssistMode } from "./inkRecognition";
 import {
@@ -1341,41 +1336,10 @@ export const registerCanvasCommands = (
           args.signal.throwIfAborted();
         }
         const resource = validateInteractiveResource(args.resource);
-        if (resource.document) {
-          const documents = api
-            .getSceneElements()
-            .filter(
-              (element) =>
-                element.type === "iframe" &&
-                !element.isDeleted &&
-                element.customData?.fcInteractiveResource?.document,
-            );
-          const existing =
-            documents.find((element) => element.id === focusedDocument()) ||
-            documents.at(-1);
-          if (existing) {
-            api.updateScene({
-              elements: api.getSceneElementsIncludingDeleted().map((element) =>
-                element.id === existing.id
-                  ? newElementWith(element, {
-                      customData: {
-                        ...element.customData,
-                        fcInteractiveResource: resource,
-                      },
-                    })
-                  : element,
-              ),
-              captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-            });
-            return { ids: [existing.id] };
-          }
+        if (isToolWindow(resource.id)) {
+          return openToolWindow(resource);
         }
-        if (
-          resource.id !== timerResourceId &&
-          !resource.document &&
-          !resource.media &&
-          classroomCommands.has("document.resource")
-        ) {
+        if (classroomCommands.has("document.resource")) {
           return classroomCommands.execute({
             name: "document.resource",
             args: { ...args, resource },
@@ -1383,21 +1347,7 @@ export const registerCanvasCommands = (
         }
         const viewport = contentViewport(api);
         const scale = api.getAppState().zoom.value;
-        const position = resourcePlacement(
-          viewport,
-          scale,
-          resource.id === calculatorResourceId
-            ? "calculator"
-            : resource.id === stickyNoteResourceId
-            ? "note"
-            : resource.id === timerResourceId
-            ? "timer"
-            : resource.media
-            ? resource.media.video
-              ? "video"
-              : "audio"
-            : "lesson",
-        );
+        const position = resourcePlacement(viewport, scale, "lesson");
         const ids = insertElements(api, [
           newIframeElement({
             type: "iframe",
@@ -1405,13 +1355,7 @@ export const registerCanvasCommands = (
             strokeWidth: 0,
             customData: {
               fcInteractiveResource: resource,
-              ...(resource.id !== calculatorResourceId &&
-                resource.id !== stickyNoteResourceId &&
-                resource.id !== timerResourceId &&
-                !resource.media &&
-                !resource.document && {
-                  generationData: { status: "done", html: resource.html },
-                }),
+              generationData: { status: "done", html: resource.html },
             },
           }),
         ]);

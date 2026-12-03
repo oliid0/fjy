@@ -283,11 +283,6 @@ describe("selection-driven classroom controls", () => {
           args: { whole },
         });
       });
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: t("fcboard.quizLibrary.new"),
-        }),
-      );
       expect(
         await screen.findByRole("dialog", {
           name: t("fcboard.quizForm.title"),
@@ -313,11 +308,6 @@ describe("selection-driven classroom controls", () => {
           args: { whole },
         });
       });
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: t("fcboard.quizLibrary.new"),
-        }),
-      );
       expect(
         screen.getByRole("textbox", { name: t("fcboard.quizForm.supplement") }),
       ).toHaveValue("出1道分数题");
@@ -328,11 +318,6 @@ describe("selection-driven classroom controls", () => {
       });
       fireEvent.click(
         screen.getByRole("button", { name: t("fcboard.quizForm.generate") }),
-      );
-      fireEvent.click(
-        await screen.findByRole("button", {
-          name: t("fcboard.quizLibrary.open"),
-        }),
       );
       await waitFor(() =>
         expect(
@@ -395,9 +380,11 @@ describe("selection-driven classroom controls", () => {
       }),
     );
     expect(
-      screen.getByRole("button", {
-        name: t("fcboard.exit_full_screen_summary"),
-      }),
+      screen
+        .getByRole("button", {
+          name: t("fcboard.exit_full_screen_summary"),
+        })
+        .closest("[role=dialog]"),
     ).toHaveTextContent("完整白板总结");
     fireEvent.click(
       screen.getByRole("button", {
@@ -519,9 +506,6 @@ describe("selection-driven classroom controls", () => {
     await act(async () => {
       await classroomCommands.execute({ name: "assistant.open" });
     });
-    fireEvent.click(
-      await screen.findByRole("button", { name: t("fcboard.quizLibrary.new") }),
-    );
     fireEvent.click(
       await screen.findByRole("button", {
         name: t("fcboard.quizForm.generate"),
@@ -725,7 +709,14 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "cloud", "system"] as const)(
     "starts and pauses %s voice from the toolbox while a document operation still owns the UI lock",
     async (provider) => {
-      saveSettings({ ...defaults, speech: provider }, false);
+      saveSettings(
+        {
+          ...defaults,
+          speechKey: provider === "cloud" ? "speech-test" : "",
+          speech: provider,
+        },
+        false,
+      );
       const cancel = vi.fn().mockResolvedValue(undefined);
       const stop = vi.fn();
       const capture = (
@@ -813,7 +804,14 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "cloud", "system"] as const)(
     "keeps %s voice listening across consecutive turns until explicitly stopped",
     async (provider) => {
-      saveSettings({ ...defaults, speech: provider }, false);
+      saveSettings(
+        {
+          ...defaults,
+          speechKey: provider === "cloud" ? "speech-test" : "",
+          speech: provider,
+        },
+        false,
+      );
       let deliver!: (text: string) => void;
       const stop = vi.fn();
       const cancel = vi.fn().mockResolvedValue(undefined);
@@ -912,8 +910,16 @@ describe("selection-driven classroom controls", () => {
     },
   );
 
-  it("executes a corrective voice turn during playback and replaces speech only when its reply arrives", async () => {
-    saveSettings({ ...defaults, speech: "cloud", apiKey: "test" }, false);
+  it("executes a corrective voice turn during playback and immediately suppresses stale speech", async () => {
+    saveSettings(
+      {
+        ...defaults,
+        speech: "cloud",
+        speechKey: "speech-test",
+        apiKey: "test",
+      },
+      false,
+    );
     let deliver!: (text: string) => void;
     const cancelCapture = vi.fn().mockResolvedValue(undefined);
     const view = render(<Classroom api={api} />);
@@ -1050,7 +1056,7 @@ describe("selection-driven classroom controls", () => {
       await act(async () => {
         extendOld();
       });
-      expect(published.at(-1)).toBe("我已经画了三角");
+      expect(published.at(-1)).toBe("我已经画");
       await act(async () => {
         releaseNew();
       });
@@ -1114,7 +1120,15 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("returns committed background work to the same voice session after a foreground reply drains", async () => {
-    saveSettings({ ...defaults, speech: "cloud", apiKey: "test" }, false);
+    saveSettings(
+      {
+        ...defaults,
+        speech: "cloud",
+        speechKey: "speech-test",
+        apiKey: "test",
+      },
+      false,
+    );
     let deliver!: (text: string) => void;
     const cancelCapture = vi.fn().mockResolvedValue(undefined);
     const view = render(<Classroom api={api} />);
@@ -1217,7 +1231,7 @@ describe("selection-driven classroom controls", () => {
               type: "function_call",
               name: "voice_answer",
               call_id: "chitchat",
-              arguments: JSON.stringify({ text: "" }),
+              arguments: JSON.stringify({ text: "物体会保持原有的运动状态。" }),
             },
           ]);
         }
@@ -1251,7 +1265,6 @@ describe("selection-driven classroom controls", () => {
 
       autoplay = true;
       act(() => deliver("为什么有惯性"));
-      heard.push("物体会保持原有的运动状态。"); // Already spoken by the live conversation.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
@@ -1597,7 +1610,10 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("interrupts an uncooperative model immediately, keeps listening, and lets the next spoken command write without an old answer", async () => {
-    saveSettings({ ...currentSettings(), speech: "cloud" }, false);
+    saveSettings(
+      { ...currentSettings(), speech: "cloud", speechKey: "speech-test" },
+      false,
+    );
     let deliver!: (text: string) => void;
     const capture = {
       stop: vi.fn().mockResolvedValue(undefined),
@@ -1775,7 +1791,14 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "cloud"] as const)(
     "shares %s recording transcription across multiple commands without restarting or stopping the microphone",
     async (provider) => {
-      saveSettings({ ...defaults, speech: provider }, false);
+      saveSettings(
+        {
+          ...defaults,
+          speechKey: provider === "cloud" ? "speech-test" : "",
+          speech: provider,
+        },
+        false,
+      );
       vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
       const shared = { getTracks: () => [] } as unknown as MediaStream;
       vi.spyOn(BoardRecorder.prototype, "audioStream", "get").mockReturnValue(
@@ -1876,12 +1899,17 @@ describe("selection-driven classroom controls", () => {
   );
 
   it.each(["question", "summary", "lesson"] as const)(
-    "uses only the visible courseware for %s and never captures the hidden board",
+    "uses visible courseware for %s and includes whiteboard notes for summaries",
     async (operation) => {
       selectText("hidden board secret");
       const capture = vi
         .spyOn(ai, "boardContext")
-        .mockRejectedValue(new Error("hidden board capture"));
+        .mockImplementation(async () => {
+          if (operation !== "summary") {
+            throw new Error("hidden board capture");
+          }
+          return { elements: [], text: "whiteboard notes", image: undefined };
+        });
       const chat = vi
         .spyOn(ai, "chat")
         .mockImplementation(async (...args) =>
@@ -1972,11 +2000,6 @@ describe("selection-driven classroom controls", () => {
           await act(async () => {
             await classroomCommands.execute({ name: "assistant.open" });
           });
-          fireEvent.click(
-            await screen.findByRole("button", {
-              name: t("fcboard.quizLibrary.new"),
-            }),
-          );
           expect(draw).not.toHaveBeenCalled();
           expect(visibleInk).toHaveLength(0);
           fireEvent.change(
@@ -1988,11 +2011,6 @@ describe("selection-driven classroom controls", () => {
           fireEvent.click(
             screen.getByRole("button", {
               name: t("fcboard.quizForm.generate"),
-            }),
-          );
-          fireEvent.click(
-            await screen.findByRole("button", {
-              name: t("fcboard.quizLibrary.open"),
             }),
           );
           await waitFor(() =>
@@ -2023,7 +2041,14 @@ describe("selection-driven classroom controls", () => {
             await waitFor(() => expect(draw).toHaveBeenCalled());
           }
         }
-        expect(capture).not.toHaveBeenCalled();
+        if (operation === "summary") {
+          expect(capture).toHaveBeenCalled();
+          expect(JSON.stringify(chat.mock.calls[0][0])).toContain(
+            "whiteboard notes",
+          );
+        } else {
+          expect(capture).not.toHaveBeenCalled();
+        }
         expect(JSON.stringify(chat.mock.calls[0][0])).toContain(
           operation === "question"
             ? "根据当前课件出1道题"
@@ -2594,9 +2619,6 @@ describe("selection-driven classroom controls", () => {
       await classroomCommands.execute({ name: "assistant.open" });
     });
     fireEvent.click(
-      await screen.findByRole("button", { name: t("fcboard.quizLibrary.new") }),
-    );
-    fireEvent.click(
       await screen.findByRole("button", {
         name: t("fcboard.quizForm.generate"),
       }),
@@ -2606,17 +2628,9 @@ describe("selection-driven classroom controls", () => {
       await classroomCommands.execute({ name: "assistant.open" });
     });
     fireEvent.click(
-      await screen.findByRole("button", { name: t("fcboard.quizLibrary.new") }),
-    );
-    fireEvent.click(
       within(
         screen.getByRole("dialog", { name: t("fcboard.quizForm.title") }),
       ).getByRole("button", { name: t("fcboard.quizForm.generate") }),
-    );
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: t("fcboard.quizLibrary.open"),
-      }),
     );
     await waitFor(() =>
       expect(
@@ -2674,7 +2688,12 @@ describe("selection-driven classroom controls", () => {
     async (provider) => {
       await saveRecordings([]);
       saveSettings(
-        { ...defaults, speech: provider, autoSummary: false },
+        {
+          ...defaults,
+          speechKey: provider === "cloud" ? "speech-test" : "",
+          speech: provider,
+          autoSummary: false,
+        },
         false,
       );
       vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
@@ -2780,7 +2799,12 @@ describe("selection-driven classroom controls", () => {
     async (provider) => {
       await saveRecordings([]);
       saveSettings(
-        { ...defaults, speech: provider, autoSummary: false },
+        {
+          ...defaults,
+          speechKey: provider === "cloud" ? "speech-test" : "",
+          speech: provider,
+          autoSummary: false,
+        },
         false,
       );
       vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
@@ -4259,6 +4283,7 @@ describe("selection-driven classroom controls", () => {
         endpoint: "https://example.com/v1/responses",
         apiKey: "ark",
         speech: "cloud",
+        speechKey: "speech-test",
       },
       false,
     );

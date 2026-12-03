@@ -203,7 +203,14 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
       createdAt: now,
       updatedAt: now,
       status: "generating",
-      quiz: null,
+      quiz: {
+        id,
+        title: title || prompt.slice(0, 160),
+        questions: [],
+        sources: [],
+        generating: true,
+        plannedCount: 1,
+      },
       error: "",
     };
     records.current.set(id, initial);
@@ -214,8 +221,8 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     refresh();
     persist(initial);
     select(id);
-    setQuizOpen(false);
-    setLibraryOpen(true);
+    setQuizOpen(!!sourceContext);
+    setLibraryOpen(false);
     const stopped = () => {
       capturing.current.delete(id);
       requests.current.delete(id);
@@ -267,6 +274,9 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
       if (mounted.current) {
         setCaptureCount(capturing.current.size);
       }
+      if (active.current === id) {
+        setQuizOpen(true);
+      }
       const result = await generateQuiz(
         prompt,
         request.signal,
@@ -307,9 +317,16 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
       return quiz;
     } catch (failure) {
       if (!request.signal.aborted) {
+        if (active.current === id) {
+          setQuizOpen(true);
+        }
         update(id, {
           status: "error",
-          quiz: stoppedQuiz(records.current.get(id)?.quiz || null),
+          quiz: {
+            ...(records.current.get(id)?.quiz || initial.quiz!),
+            generating: false,
+            errors: [failureText(failure)],
+          },
           error: failureText(failure),
         });
       }
@@ -504,12 +521,21 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     const registrations = [
       classroomCommands.register(
         "assistant.open",
-        "Open the saved quiz task list. Create optional grade, type, subject and difficulty requests from its New Quiz action.",
+        "Open the quiz composer to choose grade, type, subject and difficulty.",
         (args) => {
           if (args.whole !== undefined && typeof args.whole !== "boolean") {
             throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
           }
           setQuestionWhole(args.whole === true);
+          setQuizOpen(false);
+          setLibraryOpen(false);
+          setAsking(true);
+        },
+      ),
+      classroomCommands.register(
+        "quiz.library",
+        "Open saved and running quizzes.",
+        () => {
           setAsking(false);
           setQuizOpen(false);
           setLibraryOpen(true);
@@ -653,7 +679,8 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
       {composerRequested && (
         <QuizComposer
           open={asking}
-          onClose={() => {
+          onClose={() => setAsking(false)}
+          onLibrary={() => {
             setAsking(false);
             setLibraryOpen(true);
           }}
@@ -671,8 +698,9 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
       )}
       {visible?.quiz && (
         <QuizPanel
-          open={quizOpen}
+          open={quizOpen && captureCount === 0}
           quiz={visible.quiz}
+          error={visible.error}
           onRetryImage={(id) => {
             void retryImage(visible.id, id);
           }}

@@ -290,63 +290,70 @@ it.each(["chat", "responses"])(
   },
 );
 
-it("sends the current courseware screenshot and text with the cloud utterance", async () => {
-  saveSettings(
-    {
-      ...defaults,
-      speech: "cloud",
-      apiKey: "configured",
-      ocrModel: "configured-vision",
-    },
-    false,
-  );
-  const visible = vi.fn().mockResolvedValue({
-    name: "physics.pptx",
-    page: 2,
-    text: "F=ma",
-    image: "data:image/jpeg;base64,current-window",
-  });
-  const release = classroomCommands.register(
-    "canvas.snapshot",
-    "@internal",
-    visible,
-  );
-  const post = vi.spyOn(transport, "postAI").mockResolvedValue({
-    status: 200,
-    stream: false,
-    data: JSON.stringify({
-      id: "observed",
-      status: "completed",
-      output: [
-        {
-          type: "function_call",
-          name: "voice_answer",
-          call_id: "answer",
-          arguments: JSON.stringify({ text: "力等于质量乘以加速度。" }),
-        },
-      ],
-    }),
-  });
-  try {
-    expect(
-      await runVoiceAgent("解释这一页", [], new AbortController().signal),
-    ).toBe("力等于质量乘以加速度。");
-    expect(visible).toHaveBeenCalledWith(
-      expect.objectContaining({
-        screen: true,
-        signal: expect.any(AbortSignal),
+it.each(["cloud", "local"] as const)(
+  "grounds a %s spoken board question in the current courseware image",
+  async (speech) => {
+    saveSettings(
+      {
+        ...defaults,
+        speech,
+        apiKey: "configured",
+        ocrModel: "configured-vision",
+      },
+      false,
+    );
+    const visible = vi.fn().mockResolvedValue({
+      name: "physics.pptx",
+      page: 2,
+      text: "F=ma",
+      image: "data:image/jpeg;base64,current-window",
+    });
+    const release = classroomCommands.register(
+      "canvas.snapshot",
+      "@internal",
+      visible,
+    );
+    const post = vi.spyOn(transport, "postAI").mockResolvedValue({
+      status: 200,
+      stream: false,
+      data: JSON.stringify({
+        id: "observed",
+        status: "completed",
+        output: [
+          {
+            type: "function_call",
+            name: "voice_answer",
+            call_id: "answer",
+            arguments: JSON.stringify({ text: "力等于质量乘以加速度。" }),
+          },
+        ],
       }),
-    );
-    const request = post.mock.calls[0][2];
-    expect(request.model).toBe("configured-vision");
-    expect(JSON.stringify(request.input)).toContain(
-      "data:image/jpeg;base64,current-window",
-    );
-    expect(JSON.stringify(request.input)).toContain("F=ma");
-  } finally {
-    release();
-  }
-});
+    });
+    try {
+      expect(
+        await runVoiceAgent(
+          "能看到白板内容吗",
+          [],
+          new AbortController().signal,
+        ),
+      ).toBe("力等于质量乘以加速度。");
+      expect(visible).toHaveBeenCalledWith(
+        expect.objectContaining({
+          screen: true,
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      const request = post.mock.calls[0][2];
+      expect(request.model).toBe("configured-vision");
+      expect(JSON.stringify(request.input)).toContain(
+        "data:image/jpeg;base64,current-window",
+      );
+      expect(JSON.stringify(request.input)).toContain("F=ma");
+    } finally {
+      release();
+    }
+  },
+);
 
 it.each(["chat", "responses"])(
   "refreshes the visible screenshot after its own page change using %s",

@@ -1,3 +1,4 @@
+import { currentSettings } from "./settings";
 import { latestFunctionInk } from "./functionInk";
 import { calculationInk } from "./calculationInk";
 import { latestShapeInk } from "./shapeRecognition";
@@ -85,8 +86,12 @@ export class InkRequests {
     ink: (items: readonly T[]) => InkInput,
   ) {
     let fresh = pending.filter((item) => this.available(id(item)));
-    const included = region(ink(fresh), mode);
-    fresh = fresh.filter((_, index) => included.has(index));
+    const groupFunctions =
+      mode === "function" && currentSettings().mathRecognition === "cloud";
+    if (!groupFunctions) {
+      const included = region(ink(fresh), mode);
+      fresh = fresh.filter((_, index) => included.has(index));
+    }
     if (!fresh.length) {
       return [];
     }
@@ -99,7 +104,10 @@ export class InkRequests {
       ) {
         continue;
       }
-      if (extendsInkRequest(entry, ink(fresh))) {
+      if (
+        (groupFunctions && !entry.started && !entry.failed) ||
+        extendsInkRequest(entry, ink(fresh))
+      ) {
         this.cancel(request);
         entry.ids.forEach((value) => selected.add(value));
       }

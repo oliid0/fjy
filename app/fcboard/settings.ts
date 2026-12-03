@@ -12,7 +12,8 @@ export type Settings = {
   ocrModel: string;
   textModel: string;
   imageModel: string;
-  ocr: "auto" | "local" | "cloud";
+  ocr: "local" | "cloud";
+  mathRecognition: "local" | "cloud";
   inkLanguage: "auto" | import("./languagePacks").HandwritingPack["tag"];
   translationProvider: "local" | "cloud";
   apiKey: string;
@@ -39,7 +40,8 @@ export const defaults: Settings = {
   ocrModel: "",
   textModel: "",
   imageModel: "doubao-seedream-5-5-261028",
-  ocr: "auto",
+  ocr: "local",
+  mathRecognition: "local",
   inkLanguage: "auto",
   translationProvider: "local",
   apiKey: "",
@@ -78,6 +80,8 @@ export const loadSettings = (): Settings => {
       ...defaults,
       speech: Capacitor.isNativePlatform() ? "cloud" : defaults.speech,
       ...preferences,
+      ocr: saved.ocr === "cloud" ? "cloud" : "local",
+      mathRecognition: saved.mathRecognition === "cloud" ? "cloud" : "local",
       endpoint: migrateResponseEndpoint(
         typeof preferences.endpoint === "string"
           ? preferences.endpoint

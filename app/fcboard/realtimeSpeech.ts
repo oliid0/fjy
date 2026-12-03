@@ -147,6 +147,7 @@ export const startRealtimeSpeech = async (
   };
   const cloud =
     (separateSpeakers || currentSettings().speech === "cloud") &&
+    !!currentSettings().speechKey.trim() &&
     navigator.onLine !== false;
   transition = open(cloud);
   try {

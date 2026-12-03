@@ -15,7 +15,7 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
 import type { FcboardElement, FileId } from "@fcboard/element/types";
 
-import type { DataURL, FcboardImperativeAPI } from "@fcboard/fcboard/types";
+import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { project3D, samplePlot, sampleInequality } from "./math";
 import { classroomCommands } from "./commands";
@@ -692,7 +692,6 @@ export const drawPlot = (
   keepTool = false,
   sourceBounds?: ContentRect,
   sourceIds?: readonly string[],
-  preview?: DataURL,
 ) => {
   if (!plot.surface && !plot.relation) {
     const color = functionColors[0];
@@ -719,7 +718,6 @@ export const drawPlot = (
       sourceBounds,
       true,
       sourceIds,
-      preview,
     );
   }
   const lines = samplePlot(plot);
@@ -888,7 +886,6 @@ const insertPlot = (
   sourceBounds?: ContentRect,
   raster = false,
   sourceIds?: readonly string[],
-  preview?: DataURL,
 ): string[] => {
   const documentLayout = classroomCommands.read("document.layout") as
     | {
@@ -948,7 +945,6 @@ const insertPlot = (
           sourceBounds,
           raster,
           sourceIds,
-          preview,
         ),
       );
       if (moved) {
@@ -980,8 +976,7 @@ const insertPlot = (
   const first = shapes[0];
   const image =
     raster && first.type === "image"
-      ? preview ||
-        functionGraphImage(plot, first.strokeColor, {
+      ? functionGraphImage(plot, first.strokeColor, {
           width: first.strokeWidth,
           scale: (first.width || plotSize.width) / plotSize.width,
         })

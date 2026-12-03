@@ -36,6 +36,60 @@ describe("explicit handwriting actions", () => {
     saveSettings({ ...defaults, apiKey: "test-key" }, false);
   });
   afterEach(() => vi.useRealTimers());
+  it.each([
+    ["20", "6", "14"],
+    ["11", "2", "9"],
+  ])(
+    "retains the written minus in %s - %s when recognition joins the digits",
+    async (left, right, answer) => {
+      backend.nativeAvailable = true;
+      backend.native
+        .mockResolvedValueOnce([`${left + right}=`])
+        .mockResolvedValueOnce([left])
+        .mockResolvedValueOnce([right]);
+      const ink: import("./digitalInk").InkInput = [
+        [
+          [0, 0],
+          [10, 40],
+        ],
+        [
+          [14, 4],
+          [22, 40],
+        ],
+        [
+          [32, 19],
+          [45, 17],
+        ],
+        [
+          [54, 2],
+          [65, 42],
+        ],
+        [
+          [74, 15],
+          [94, 14],
+        ],
+        [
+          [74, 24],
+          [94, 23],
+        ],
+      ];
+      const expression = await recognizeHandwriting(
+        vi.fn(),
+        new AbortController().signal,
+        vi.fn(),
+        "math",
+        () => true,
+        ink,
+        "en-US",
+        true,
+      );
+      expect(expression).toBe(`${left}-${right}=`);
+      const { calculateAsync } = await import("./mathComputation");
+      expect(await calculateAsync(expression)).toBe(answer);
+      expect(backend.math).not.toHaveBeenCalled();
+      expect(backend.cloud).not.toHaveBeenCalled();
+    },
+  );
   it("prefers structural math over a plausible flattened native answer", async () => {
     backend.nativeAvailable = true;
     backend.native.mockResolvedValue(["12"]);
@@ -74,8 +128,9 @@ describe("explicit handwriting actions", () => {
     expect(backend.cloud).not.toHaveBeenCalled();
     expect(validate).toHaveBeenCalledTimes(1);
   });
-  it("rejects a flattened math-model fraction and asks configured vision for exact LaTeX", async () => {
+  it("uses only configured cloud vision for exact fraction LaTeX", async () => {
     backend.nativeAvailable = true;
+    saveSettings({ ...defaults, ocr: "cloud", apiKey: "test-key" }, false);
     backend.math.mockResolvedValue(["12"]);
     backend.cloud.mockResolvedValue(String.raw`\frac{1}{2}`);
     const strokes: import("./digitalInk").InkInput = [
@@ -540,31 +595,31 @@ describe("explicit handwriting actions", () => {
     expect(backend.cloud).not.toHaveBeenCalled();
     expect(backend.local).toHaveBeenCalledTimes(1);
   });
-  it("falls back from explicitly selected cloud recognition to local on network error", async () => {
+  it("reports a cloud network error without starting local recognition", async () => {
     saveSettings({ ...defaults, apiKey: "test-key", ocr: "cloud" }, false);
     backend.cloud.mockRejectedValue(new Error("network"));
-    backend.local.mockResolvedValue("1+1=");
-    expect(
-      await recognizeHandwriting(
+    await expect(
+      recognizeHandwriting(
         "selection",
         new AbortController().signal,
         vi.fn(),
         "math",
       ),
-    ).toBe("1+1=");
+    ).rejects.toThrow("network");
+    expect(backend.local).not.toHaveBeenCalled();
   });
-  it("does not let an unparseable local result beat valid cloud math", async () => {
+  it("reports an unreadable local candidate without uploading it", async () => {
     backend.local.mockResolvedValue("illegible");
-    backend.cloud.mockResolvedValue("1+1=");
-    expect(
-      await recognizeHandwriting(
+    await expect(
+      recognizeHandwriting(
         "selection",
         new AbortController().signal,
         vi.fn(),
         "math",
         (text) => text === "1+1=",
       ),
-    ).toBe("1+1=");
+    ).rejects.toThrow();
+    expect(backend.cloud).not.toHaveBeenCalled();
   });
   it("uses only local OCR without a key or in explicit offline mode", async () => {
     saveSettings({ ...defaults, apiKey: "" }, false);

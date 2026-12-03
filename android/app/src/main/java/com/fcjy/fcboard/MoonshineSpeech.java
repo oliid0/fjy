@@ -109,7 +109,7 @@ final class MoonshineSpeech {
         completed = new JSArray(); return result;
     }
     void prepareModel() throws Exception {
-        boolean requested = context.getSharedPreferences("system-assistant", 0).getBoolean("english", false);
+        boolean requested = "en".equals(context.getResources().getConfiguration().getLocales().get(0).getLanguage());
         if (session == null && english != requested) {
             release();
             english = requested;

@@ -8,11 +8,10 @@ import {
 import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { TimerRendererContext } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
-import { timerResourceId } from "@fcboard/fcboard/interactiveHtml";
-
-import { newElementWith } from "@fcboard/element";
+import { ToolWindows } from "./FloatingToolWindows";
+import { closeToolWindow, toolWindows } from "./toolWindows";
 
 import { splitSceneAPI } from "./test/scene";
 
@@ -21,7 +20,6 @@ import { pageLocalization } from "./pageLocalization";
 import { render } from "./test/render";
 import { sceneAPI } from "./test/scene";
 import { TimerObject, ToolTimer } from "./ToolTimer";
-import { registerCanvasCommands } from "./canvasCommands";
 
 import { Curtain, moveCurtain } from "./Curtain";
 import { SplitBoard } from "./SplitBoard";
@@ -41,6 +39,7 @@ vi.mock("../share/QRCode", () => ({
   ),
 }));
 afterEach(() => {
+  act(() => toolWindows().forEach(({ id }) => closeToolWindow(id)));
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -52,51 +51,12 @@ const command = async (name: string, args: Record<string, unknown> = {}) => {
   });
   return result;
 };
-const TimerScene = () => {
-  const [api] = useState(splitSceneAPI);
-  useEffect(() => registerCanvasCommands(api), [api]);
-  const elements = useSyncExternalStore(
-    api.onChange,
-    api.getSceneElementsIncludingDeleted,
-  );
-  const object = elements.find(
-    (item) =>
-      !item.isDeleted &&
-      item.customData?.fcInteractiveResource?.id === timerResourceId,
-  );
-  const resource = object?.customData?.fcInteractiveResource;
-  return (
-    <>
-      <ToolTimer api={api} />
-      {object && resource && (
-        <TimerObject
-          resource={resource}
-          objectId={object.id}
-          surface="whiteboard"
-          window={{
-            bounds: object,
-            onCommit: vi.fn(),
-            onClose: () => void command("tools.timer", { action: "close" }),
-          }}
-          onResourceChange={(value) =>
-            api.updateScene({
-              elements: api.getSceneElementsIncludingDeleted().map((item) =>
-                item.id === object.id
-                  ? newElementWith(item, {
-                      customData: {
-                        ...item.customData,
-                        fcInteractiveResource: value,
-                      },
-                    })
-                  : item,
-              ),
-            })
-          }
-        />
-      )}
-    </>
-  );
-};
+const TimerScene = () => (
+  <TimerRendererContext.Provider value={TimerObject}>
+    <ToolTimer />
+    <ToolWindows />
+  </TimerRendererContext.Provider>
+);
 it("counts actual elapsed time across suspension, pauses without drift and resets", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(100000);
@@ -181,7 +141,12 @@ it("edits the original three wheels without committing until play, wraps values 
     seconds: 60,
     muted: true,
   });
-  fireEvent.click(screen.getByRole("button", { name: t("fcboard.settings") }));
+  fireEvent.click(
+    within(screen.getByRole("dialog", { name: t("fcboard.timer") })).getByRole(
+      "button",
+      { name: t("fcboard.settings") },
+    ),
+  );
   expect(
     screen.queryByRole("button", { name: t("fcboard.fullscreen") }),
   ).toBeNull();

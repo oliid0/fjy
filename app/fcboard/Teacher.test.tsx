@@ -92,19 +92,24 @@ const quiz = (title = "Builder quiz"): quizzes.Quiz => ({
 });
 const openLibrary = async () => {
   await act(async () => {
-    await classroomCommands.execute({ name: "assistant.open" });
+    await classroomCommands.execute({ name: "quiz.library" });
   });
   await screen.findByRole("button", { name: t("fcboard.quizLibrary.new") });
 };
 const openBuilder = async () => {
-  await openLibrary();
-  fireEvent.click(
-    screen.getByRole("button", { name: t("fcboard.quizLibrary.new") }),
-  );
+  await act(async () => {
+    await classroomCommands.execute({ name: "assistant.open" });
+  });
   await screen.findByRole("textbox", {
     name: t("fcboard.quizForm.supplement"),
   });
 };
+const closeResult = () =>
+  fireEvent.click(
+    within(
+      screen.getByRole("dialog", { name: t("fcboard.quizForm.results") }),
+    ).getByRole("button", { name: t("buttons.close") }),
+  );
 const select = (title: string) =>
   fireEvent.click(
     screen.getByRole("checkbox", {
@@ -141,7 +146,7 @@ const deferred = () => {
   return { pending, generate };
 };
 
-it("opens the persistent task list from the toolbox, with real empty and bulk disabled states", async () => {
+it("opens the persistent task list from the history command, with real empty and bulk disabled states", async () => {
   const { api } = setup();
   await openLibrary();
   expect(
@@ -166,7 +171,7 @@ it("opens the persistent task list from the toolbox, with real empty and bulk di
   expect(api.updateScene).not.toHaveBeenCalled();
 });
 
-it("submits optional grade/type/subject/difficulty through the same screenshot generation, then opens the completed row", async () => {
+it("submits the optional settings and opens the result directly", async () => {
   const { api } = setup();
   const generate = vi.spyOn(quizzes, "generateQuiz").mockResolvedValue(quiz());
   await openBuilder();
@@ -192,9 +197,7 @@ it("submits optional grade/type/subject/difficulty through the same screenshot g
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizForm.generate") }),
   );
-  const open = await screen.findByRole("button", {
-    name: t("fcboard.quizLibrary.open"),
-  });
+  expect(await screen.findByTitle(/分数加减法/)).toBeVisible();
   expect(generate).toHaveBeenCalledWith(
     expect.stringContaining("Grade 5"),
     expect.any(AbortSignal),
@@ -207,8 +210,6 @@ it("submits optional grade/type/subject/difficulty through the same screenshot g
   expect(generate.mock.calls[0][0]).toContain("Subject: 数学");
   expect(generate.mock.calls[0][0]).toContain("分数加减法");
   expect(api.updateScene).not.toHaveBeenCalled();
-  fireEvent.click(open);
-  expect(await screen.findByTitle(/分数加减法/)).toBeVisible();
 });
 
 it("allows a new quiz with all optional controls unset", async () => {
@@ -221,7 +222,7 @@ it("allows a new quiz with all optional controls unset", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizForm.generate") }),
   );
-  await screen.findByRole("button", { name: t("fcboard.quizLibrary.open") });
+  await screen.findByRole("dialog", { name: t("fcboard.quizForm.results") });
   expect(generate.mock.calls[0][0]).not.toMatch(
     /Grade:|Difficulty:|Subject:|only single/,
   );
@@ -234,6 +235,7 @@ it("keeps simultaneous out-of-order jobs separate and shows Open only after each
   const first = launch("力学");
   const second = launch("数学");
   await waitFor(() => expect(pending).toHaveLength(2));
+  await openLibrary();
   expect(within(row("力学")).queryByRole("button")).toBeNull();
   expect(within(row("数学")).queryByRole("button")).toBeNull();
   await act(async () => {
@@ -269,6 +271,7 @@ it("closes and reopens the list without cancelling requests or generating again"
   const { pending, generate } = deferred();
   const job = launch("持续出题");
   await waitFor(() => expect(pending).toHaveLength(1));
+  closeResult();
   fireEvent.click(screen.getByRole("button", { name: t("buttons.close") }));
   expect(pending[0].signal.aborted).toBe(false);
   await act(async () => {
@@ -298,6 +301,7 @@ it("cancels selected running jobs but retains their records and ignores uncooper
   const first = launch("取消这份");
   const second = launch("继续这份");
   await waitFor(() => expect(pending).toHaveLength(2));
+  await openLibrary();
   select("取消这份");
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizLibrary.cancel") }),
@@ -329,6 +333,7 @@ it("deletes selected running jobs by cancelling and removing them, without late 
   const { pending } = deferred();
   const job = launch("删除这份");
   await waitFor(() => expect(pending).toHaveLength(1));
+  await openLibrary();
   select("删除这份");
   fireEvent.click(screen.getByRole("button", { name: t("labels.delete") }));
   expect(pending[0].signal.aborted).toBe(true);
@@ -357,6 +362,7 @@ it("merges only selected completed records into one real PDF save and supports d
     await launch("第一份");
     await launch("第二份");
   });
+  await openLibrary();
   select("第一份");
   select("第二份");
   fireEvent.click(
@@ -391,6 +397,7 @@ it("restores saved completed and cancelled records after remount, with timestamp
     pending[0].finish(quiz("已完成记录"));
     await completed;
   });
+  await openLibrary();
   select("取消记录");
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizLibrary.cancel") }),
@@ -436,6 +443,7 @@ it("shows real generation and storage errors while preserving input and usable r
     screen.getByRole("button", { name: t("fcboard.quizForm.generate") }),
   );
   expect(await screen.findByRole("alert")).toHaveTextContent("provider busy");
+  closeResult();
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizLibrary.new") }),
   );
@@ -448,6 +456,7 @@ it("shows real generation and storage errors while preserving input and usable r
   await act(async () => {
     await launch("仍可打开");
   });
+  await openLibrary();
   expect(await screen.findByText("storage full")).toBeVisible();
   expect(
     within(row("仍可打开")).getByRole("button", {
@@ -534,7 +543,7 @@ it("uses the exact supplied screenshot without OCR or recapturing and allows the
   ).rejects.toThrow();
 });
 
-it("publishes progress in the list while keeping pending records closed until actual completion", async () => {
+it("opens progressive results and keeps pending history rows from reopening", async () => {
   setup();
   const { pending } = deferred();
   const job = launch("有进度");
@@ -546,6 +555,10 @@ it("publishes progress in the list while keeping pending records closed until ac
       generating: true,
     }),
   );
+  expect(
+    screen.getByRole("dialog", { name: t("fcboard.quizForm.results") }),
+  ).toBeVisible();
+  await openLibrary();
   expect(within(row("有进度")).getByText("1 / 2")).toBeVisible();
   expect(within(row("有进度")).queryByRole("button")).toBeNull();
   expect(
@@ -592,9 +605,6 @@ it("retries a completed scientific diagram locally and saves its own record with
   await act(async () => {
     await launch("图示题");
   });
-  fireEvent.click(
-    screen.getByRole("button", { name: t("fcboard.quizLibrary.open") }),
-  );
   const frame = (await screen.findByTitle("图示题")) as HTMLIFrameElement;
   const post = vi.spyOn(frame.contentWindow!, "postMessage");
   fireEvent.load(frame);
@@ -619,7 +629,7 @@ it("retries a completed scientific diagram locally and saves its own record with
   expect(screen.getByTitle("图示题")).toBe(frame);
 });
 
-it("hides its panels before native PixelCopy and restores the list after capture", async () => {
+it("hides its panels before native PixelCopy and opens results after capture", async () => {
   setup();
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
   const generate = vi.spyOn(quizzes, "generateQuiz").mockResolvedValue(quiz());
@@ -637,7 +647,7 @@ it("hides its panels before native PixelCopy and restores the list after capture
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizForm.generate") }),
   );
-  await screen.findByRole("button", { name: t("fcboard.quizLibrary.open") });
+  await screen.findByRole("dialog", { name: t("fcboard.quizForm.results") });
   expect(generate.mock.calls[0][3]).toBe("data:image/png;base64,board");
 });
 
@@ -670,6 +680,7 @@ it("cancels only a caller-aborted source and retains its cancelled record", asyn
   act(() => caller.abort());
   expect(pending[0].signal.aborted).toBe(true);
   expect(pending[1].signal.aborted).toBe(false);
+  await openLibrary();
   expect(
     within(row("源已擦除")).getByText(t("fcboard.quizLibrary.cancelled")),
   ).toBeVisible();
@@ -692,6 +703,7 @@ it("retains completed questions and reports the actual partial count and failed 
   await act(async () => {
     await launch("部分完成");
   });
+  await openLibrary();
   expect(within(row("部分完成")).getByText("1 / 2")).toBeVisible();
   expect(within(row("部分完成")).getByText("第二题失败")).toBeVisible();
   expect(
@@ -712,6 +724,7 @@ it("restores cancelled and completed rows when durable deletion fails", async ()
     await completed;
   });
   persistence.remove.mockRejectedValue(new Error("delete failed"));
+  await openLibrary();
   select("不能丢的成题");
   select("不能丢的记录");
   fireEvent.click(screen.getByRole("button", { name: t("labels.delete") }));
@@ -747,6 +760,7 @@ it("retains a named screenshot task when cancelled before its first question arr
       generating: true,
     }),
   );
+  await openLibrary();
   select(t("fcboard.quizLibrary.selection"));
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizLibrary.cancel") }),

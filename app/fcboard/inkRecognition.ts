@@ -2,7 +2,7 @@ import { getLanguage, t } from "@fcboard/fcboard/i18n";
 
 import { chat, parseJSON, visualMessage } from "./ai";
 import { recognizeHandwriting } from "./ocr";
-import { recognizeMath } from "./mathRecognition";
+import { recognizeMath, validatedPlot } from "./mathRecognition";
 import { prepareCalculation } from "./math";
 import { currentSettings } from "./settings";
 import { explainLanguage, translateLanguageImage } from "./languageStudy";
@@ -59,7 +59,7 @@ export const inkRecognitionDelay = (mode: InkAssistMode, strokes: InkInput) => {
   const settings = currentSettings();
   if (
     ((mode === "function" || mode === "calculation") &&
-      settings.ocr === "cloud") ||
+      settings.mathRecognition === "cloud") ||
     (mode === "language" && settings.translationProvider === "cloud")
   ) {
     // Briefly coalesce the last character's strokes, then send one request.
@@ -141,6 +141,56 @@ export async function recognizeInkContent(
         targetLanguage,
       };
     }
+    if (
+      (mode === "function" || mode === "calculation") &&
+      settings.mathRecognition === "cloud"
+    ) {
+      const image = await capture();
+      signal.throwIfAborted();
+      const instruction =
+        mode === "function"
+          ? `Interpret all handwritten functions as LaTeX internally. Return one Vega JSON object for the current graph runtime. Put the one to three right-hand side expressions in usermeta.expressions (plain math syntax, e.g. x^2, x-1). The runtime samples the expressions with discontinuity checks and provides curves rows with x, y, color, series, branch and scales x,y. Use exactly this data binding for all curves: {"usermeta":{"expressions":["x^2","x-1"]},"data":[{"name":"curves"}],"marks":[{"type":"group","from":{"facet":{"name":"curve","data":"curves","groupby":["series","branch"]}},"marks":[{"type":"line","clip":true,"from":{"data":"curve"},"encode":{"update":{"x":{"scale":"x","field":"x"},"y":{"scale":"y","field":"y"},"stroke":{"field":"color"},"strokeWidth":{"value":2}}}}]}]}. Replace the example expressions with only those actually written. The application supplies the axes, labels, scale domains and gestures. No external data or Markdown.`
+          : "Read the handwritten expression spatially as LaTeX and calculate it. Return only the final result without an equals sign, restatement, explanation or Markdown. For log base 2 of 4 return 2. If unreadable return an empty string.";
+      const output = (
+        await chat(
+          [
+            { role: "system", content: instruction },
+            visualMessage(
+              mode === "function"
+                ? "Plot these functions."
+                : "Calculate this result.",
+              image,
+            ),
+          ],
+          signal,
+          settings,
+          { quickVision: true, maxTokens: mode === "function" ? 3200 : 128 },
+        )
+      ).trim();
+      signal.throwIfAborted();
+      if (!output) {
+        throw new Error(
+          t("fcboard.no_content_recognized_select_the_area_again"),
+        );
+      }
+      if (mode === "calculation") {
+        return { kind: "calculation", answer: output };
+      }
+      const spec = parseJSON(output) as {
+        usermeta?: { expressions?: unknown };
+        marks?: unknown;
+      };
+      const expressions = spec?.usermeta?.expressions;
+      if (!Array.isArray(expressions) || !expressions.length || !spec.marks) {
+        throw new Error(t("fcboard.functionGraph.invalid"));
+      }
+      const plot = validatedPlot({
+        expression: expressions[0],
+        ...(expressions.length > 1 && { compare: expressions.slice(1) }),
+        vegaMarks: spec.marks,
+      });
+      return { kind: "function", text: expressions.join("\n"), plot };
+    }
     const results = new Map<string, MathResult>();
     const sourceLanguage =
       languageHint ||
@@ -157,8 +207,19 @@ export async function recognizeInkContent(
       mode === "function" ||
       mode === "calculation"
         ? writingArea
-          ? [sourceLanguage, mode === "language", writingArea]
-          : [sourceLanguage, mode === "language"]
+          ? [
+              mode === "function" || mode === "calculation"
+                ? "en-US"
+                : sourceLanguage,
+              mode !== "text",
+              writingArea,
+            ]
+          : [
+              mode === "function" || mode === "calculation"
+                ? "en-US"
+                : sourceLanguage,
+              mode !== "text",
+            ]
         : languageHint
         ? [languageHint]
         : [];

@@ -15,24 +15,6 @@ import { classroomCommands } from "./commands";
 import { TransientMessage } from "./TransientMessage";
 import { RollCall } from "./RollCall";
 
-type StickyNote = { id: string; text: string };
-const noteStorage = "fcboard.sticky-notes";
-const loadNotes = (): StickyNote[] => {
-  try {
-    const value: unknown = JSON.parse(
-      localStorage.getItem(noteStorage) || "[]",
-    );
-    return Array.isArray(value)
-      ? value.filter(
-          (note) =>
-            typeof note?.id === "string" && typeof note.text === "string",
-        )
-      : [];
-  } catch {
-    return [];
-  }
-};
-
 const controls = ["rollcall", "sticky", "period"] as const;
 /** The remaining x.apk entries use the existing real scene/file/resource paths. */
 export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
@@ -59,7 +41,7 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
     return () => stops.forEach((stop) => stop());
   }, [api]);
   const [error, setError] = useState("");
-  const insertNote = (text: string) =>
+  const insertNote = () =>
     classroomCommands.execute({
       name: "canvas.resource",
       args: {
@@ -67,42 +49,9 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
           id: stickyNoteResourceId,
           title: t("fcboard.sticky_notes"),
           html: "",
-          note: text,
         },
       },
     });
-  useEffect(() => {
-    let migrating = false;
-    const migrate = async () => {
-      if (
-        migrating ||
-        !classroomCommands.has("canvas.resource") ||
-        !classroomCommands.read("boards")
-      ) {
-        return;
-      }
-      migrating = true;
-      try {
-        const notes = loadNotes();
-        while (notes.length) {
-          await insertNote(notes[0].text);
-          notes.shift();
-          localStorage.setItem(noteStorage, JSON.stringify(notes));
-        }
-        localStorage.removeItem(noteStorage);
-      } catch (failure) {
-        setError(String(failure));
-      } finally {
-        migrating = false;
-      }
-    };
-    void migrate();
-    return classroomCommands.watch("boards", () => {
-      if (localStorage.getItem(noteStorage)) {
-        void migrate();
-      }
-    });
-  }, []);
   const open = async (id: typeof controls[number]) => {
     setError("");
     window.dispatchEvent(new Event("fcboard:toolbox-close"));
@@ -115,7 +64,7 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
           args: { id: "chemistry:str_periodic_table" },
         });
       } else {
-        await insertNote("");
+        await insertNote();
       }
     } catch (failure) {
       setError(String(failure));

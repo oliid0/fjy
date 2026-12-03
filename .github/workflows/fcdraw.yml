@@ -2,7 +2,7 @@ name: Fcboard verification and Android APK
 
 on:
   push:
-    branches: [main, codex/offline-arm-interactive-math,fyusy]
+    branches: [main, codex/offline-arm-interactive-math, fyusy]
   workflow_dispatch:
     inputs:
       edition:
@@ -54,6 +54,7 @@ jobs:
   android:
     env:
       FCBOARD_EDITION: ${{ inputs.edition || 'normal' }}
+      GRADLE_RO_DEP_CACHE: ${{ github.workspace }}/android/gradle/dependencies
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -74,6 +75,32 @@ jobs:
           packages: platform-tools platforms;android-36 build-tools;35.0.0
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - name: Route Maven Central dependencies through its Google mirror
+        run: |
+          gradle_user_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_user_home/init.d"
+          cat > "$gradle_user_home/init.d/fcboard-maven-central.init.gradle" <<'GRADLE'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+          def mirrorMavenCentral = { repositories ->
+              repositories.withType(MavenArtifactRepository).all { repository ->
+                  if (repository.url?.host == 'repo.maven.apache.org') {
+                      repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2/')
+                  }
+              }
+          }
+
+          gradle.beforeSettings { settings ->
+              mirrorMavenCentral(settings.pluginManagement.repositories)
+              mirrorMavenCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { project ->
+              mirrorMavenCentral(project.buildscript.repositories)
+              mirrorMavenCentral(project.repositories)
+          }
+          GRADLE
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Package web application
         # Models and runtime are shipped with the app; no first-use CDN download.
@@ -126,7 +153,7 @@ jobs:
             if ./gradlew ":app:assemble${FCBOARD_EDITION^}Debug" --no-daemon 2>&1 | tee "$log"; then
               exit 0
             fi
-            if [ "$delay" -eq 0 ] || ! grep -Eq 'repo\.maven\.apache\.org.*429' "$log"; then
+            if [ "$delay" -eq 0 ] || ! grep -Eq 'maven-central\.storage-download\.googleapis\.com.*429' "$log"; then
               exit 1
             fi
             echo "Maven Central rate limited dependency resolution. Retrying in ${delay}s."

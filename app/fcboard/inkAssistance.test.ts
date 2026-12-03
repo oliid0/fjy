@@ -247,6 +247,9 @@ it.each(["text", "shape"] as const)(
   async (mode) => {
     vi.useFakeTimers();
     const { api, ink, draw } = setup(mode);
+    if (mode === "shape") {
+      saveSettings({ ...defaults, apiKey: "mock-key", ocr: "cloud" }, false);
+    }
     let finish!: (value: string) => void;
     const recognizer =
       mode === "text"
@@ -468,8 +471,8 @@ it.each([
         "math",
         expect.any(Function),
         expect.any(Array),
-        undefined,
-        false,
+        "en-US",
+        true,
         { width: 100, height: 60 },
       );
       expect(vi.mocked(ocr.recognizeHandwriting).mock.calls[1][5]).toHaveLength(

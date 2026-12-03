@@ -2779,9 +2779,9 @@
 .fc-classroom button.fc-summary-text {
   display: block;
   width: 100%;
-  min-height: 80px;
+  min-height: 32px;
   border: 0;
-  padding: 12px;
+  padding: 4px;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -2804,8 +2804,7 @@
   max-height: none;
   overflow: auto;
   button.fc-summary-text {
-    min-height: 100%;
-    padding: clamp(16px, 4vw, 64px);
+    padding: 6px;
     font-size: 20px;
   }
 }
@@ -5075,4 +5074,84 @@
   position: absolute;
   inset: auto 0 0;
   z-index: 5;
+}
+
+.fc-tool-window:has(.fc-document-window-view[data-fullscreen], .fc-timer-full) {
+  inset: 0 !important;
+  width: 100vw !important;
+  height: var(--fc-viewport-height, 100vh) !important;
+  z-index: 1400 !important;
+}
+.fc-tool-window .fc-document-object,
+.fc-tool-window .fc-timer-object {
+  width: 100%;
+  height: 100%;
+}
+
+.fc-word-office {
+  display: flex;
+  flex-direction: column;
+  > .docx-editor {
+    flex: 1;
+    min-height: 0;
+  }
+  .docx-editor__scroll-container {
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+  }
+}
+.fc-office-reader-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+  flex: none;
+  > button {
+    padding: 4px 8px;
+    min-height: 32px;
+    font-size: 13px;
+  }
+  strong {
+    flex: 1;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 13px;
+    line-height: 1.1;
+  }
+}
+.fc-sheet-office-pane {
+  display: flex;
+  flex-direction: column;
+}
+.fc-sheet-office-pane iframe {
+  flex: 1;
+  min-height: 0;
+}
+.fc-sheet-office-actions {
+  position: static;
+  flex: none;
+  justify-content: flex-end;
+}
+
+.fc-summary-markdown,
+.fc-summary-plain {
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.fc-summary-markdown {
+  white-space: normal;
+}
+.fc-summary-markdown pre {
+  overflow: auto;
+}
+.fc-summary-plain {
+  white-space: pre-wrap;
+}
+
+.fc-quiz-panel-error {
+  max-height: 5em;
+  overflow: auto;
+  padding: 6px 16px;
 }

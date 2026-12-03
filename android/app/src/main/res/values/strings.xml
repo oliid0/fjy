@@ -8,6 +8,6 @@
     <string name="title_activity_main" translatable="false">Fcboard</string>
     <string name="package_name" translatable="false">com.fcjy.fcboard</string>
     <string name="custom_url_scheme" translatable="false">com.fcjy.fcboard</string>
-    <string name="voice_accessibility_label">白板语音控制</string>
-    <string name="voice_accessibility_description">按指令读取当前窗口文字、点击指定按钮或使用系统导航。使用联网助手时，请求的窗口内容会提供给所配置的模型。</string>
+    <string name="voice_accessibility_label">Whiteboard voice control</string>
+    <string name="voice_accessibility_description">Reads the current window, presses requested buttons, and navigates the system on command. When using the online assistant, requested window content is shared with the configured model.</string>
 </resources>

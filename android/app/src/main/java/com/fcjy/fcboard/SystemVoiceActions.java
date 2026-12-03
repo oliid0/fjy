@@ -24,7 +24,6 @@ final class SystemVoiceActions {
     static boolean execute(Context context, String transcript) throws Exception {
         String text = transcript.trim().replaceFirst("(?i)^(?:请|帮我|please\\s+)", "").replaceFirst("[。！？.!?]+$", "").trim();
         if (VoiceAccessibilityService.actionFor(text) >= 0) {
-            if (context instanceof VoiceOrbService) return VoiceAccessibilityService.execute(text);
             try (WorkerBinding binding = new WorkerBinding(context, LocalSpeechService.class)) {
                 return ILocalSpeech.Stub.asInterface(binding.await()).accessibilityAction(text);
             }

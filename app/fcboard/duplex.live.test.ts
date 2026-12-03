@@ -29,6 +29,7 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
     }) => void;
     let socket: WebSocket | undefined;
     let bytes = 0;
+    const receivedTypes = new Set<string>();
     let audio!: () => void;
     let fail!: (error: Error) => void;
     const heard = new Promise<void>((resolve, reject) => {
@@ -51,6 +52,7 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
           socket.on("error", reject);
           socket.on("message", (data) => {
             const event = JSON.parse(data.toString());
+            receivedTypes.add(event.type);
             receive({ session, event });
             if (event.type === "session.created") {
               resolve({ session });
@@ -60,7 +62,26 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
               audio();
             }
             if (event.type === "error") {
-              reject(new Error("Speech provider error"));
+              const error = new Error(
+                String(
+                  event.error?.message ||
+                    event.message ||
+                    "Speech provider error",
+                ),
+              );
+              reject(error);
+              fail(error);
+            }
+          });
+          socket.on("close", (code) => {
+            if (!bytes) {
+              fail(
+                new Error(
+                  `Speech socket closed (${code}), events: ${[
+                    ...receivedTypes,
+                  ].join(", ")}`,
+                ),
+              );
             }
           });
         }),
@@ -74,7 +95,12 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
       socket?.close();
     });
     const timer = setTimeout(
-      () => fail(new Error("Speech output timed out")),
+      () =>
+        fail(
+          new Error(
+            `Speech output timed out, events: ${[...receivedTypes].join(", ")}`,
+          ),
+        ),
       45000,
     );
     const handle = await startDuplexSpeech({
@@ -84,9 +110,9 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
     });
     try {
       const reply = handle.reply();
-      reply.update("我已经画好了");
-      await reply.finish("我已经画好了三角形。");
+      reply.update("我已经画好了三角形。");
       await heard;
+      await reply.finish("我已经画好了三角形。三条边都是蓝色的。");
       expect(bytes).toBeGreaterThan(0);
     } finally {
       clearTimeout(timer);

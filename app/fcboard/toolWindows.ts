@@ -1,0 +1,74 @@
+import { Emitter } from "@fcboard/common/emitter";
+import {
+  calculatorResourceId,
+  documentResourceId,
+  mediaResourceId,
+  stickyNoteResourceId,
+  timerResourceId,
+} from "@fcboard/fcboard/interactiveHtml";
+
+import type { InteractiveResource } from "@fcboard/fcboard/interactiveHtml";
+
+import { resourcePlacement } from "./resourcePlacement";
+
+const kinds = new Map<string, Parameters<typeof resourcePlacement>[2]>([
+  [calculatorResourceId, "calculator"],
+  [documentResourceId, "document"],
+  [mediaResourceId, "video"],
+  [stickyNoteResourceId, "note"],
+  [timerResourceId, "timer"],
+]);
+export const isToolWindow = (id?: string) => !!id && kinds.has(id);
+type ToolWindow = {
+  id: string;
+  resource: InteractiveResource;
+  bounds: ReturnType<typeof resourcePlacement>;
+};
+let windows: ToolWindow[] = [];
+const changed = new Emitter();
+export const watchWindows = (fn: () => void) => changed.on(fn);
+export const toolWindows = () => windows;
+const publish = (next: ToolWindow[]) => {
+  windows = next;
+  changed.trigger();
+};
+export const focusToolWindow = (id: string) => {
+  const item = windows.find((window) => window.id === id);
+  if (item && windows.at(-1) !== item) {
+    publish([...windows.filter((window) => window !== item), item]);
+  }
+};
+export const closeToolWindow = (id: string) =>
+  publish(windows.filter((item) => item.id !== id));
+export const updateToolWindow = (
+  id: string,
+  changes: Partial<Omit<ToolWindow, "id">>,
+) =>
+  publish(
+    windows.map((item) => (item.id === id ? { ...item, ...changes } : item)),
+  );
+export const openToolWindow = (resource: InteractiveResource) => {
+  const existing =
+    resource.id !== stickyNoteResourceId &&
+    windows.find((item) => item.resource.id === resource.id);
+  if (existing) {
+    updateToolWindow(existing.id, { resource });
+    focusToolWindow(existing.id);
+    return { ids: [existing.id] };
+  }
+  const id = crypto.randomUUID();
+  const bounds = resourcePlacement(
+    { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+    1,
+    resource.media && !resource.media.video ? "audio" : kinds.get(resource.id),
+  );
+  publish([...windows, { id, bounds, resource }]);
+  return { ids: [id] };
+};
+export const closePageTools = () =>
+  publish(
+    windows.filter(
+      ({ resource }) =>
+        resource.id !== stickyNoteResourceId && !resource.media?.video,
+    ),
+  );

@@ -27,6 +27,7 @@ export const mathNotation = (input: string): string => {
   input = unwrapMathColumn(input);
   let text = input
     .trim()
+    .replace(/^\*?(\d[\d\s.+*/×÷()（）－−-]*[=＝])\*$/, "$1")
     .replace(/[０-９]/g, (digit) => String(digit.charCodeAt(0) - 0xff10))
     .replace(/（/g, "(")
     .replace(/）/g, ")")

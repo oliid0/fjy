@@ -8,7 +8,7 @@ import type { WorkbookSheet } from "./workbookStructure";
 import type { OfficeSheet } from "./officeSheets";
 import type { DocumentInput } from "./documentInput";
 
-const sources = createStore("fcboard-document-sources", "sources");
+let currentSource: { key: string; file: DocumentInput } | undefined;
 const drafts = createStore("fcboard-office-drafts", "drafts");
 export const officeDraft = (fingerprint: string) =>
   get<{
@@ -34,7 +34,15 @@ const opening = new Map<
 >();
 
 export const documentSource = (key: string) =>
-  Promise.resolve(opening.get(key)?.file ?? get<DocumentInput>(key, sources));
+  Promise.resolve(
+    opening.get(key)?.file ??
+      (currentSource?.key === key ? currentSource.file : undefined),
+  );
+export const releaseDocumentSource = (key: string) => {
+  if (currentSource?.key === key) {
+    currentSource = undefined;
+  }
+};
 export const focusedDocument = () => activeDocument;
 export const watchDocumentFocus = (listener: () => void) => focus.on(listener);
 export const focusDocument = (id?: string) => {
@@ -60,11 +68,11 @@ export const openDocumentWindow = async (
     signal?.throwIfAborted();
   }
   const key = crypto.randomUUID();
-  await set(key, file, sources);
   signal?.throwIfAborted();
   if (revision !== openRevision) {
     throw new DOMException("Document replaced", "AbortError");
   }
+  currentSource = { key, file };
   for (const request of opening.values()) {
     request.settle(new DOMException("Document replaced", "AbortError"));
   }

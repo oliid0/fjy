@@ -704,6 +704,7 @@ it("streams voice_answer function text before its completed response without exe
   expect(caption).toHaveBeenLastCalledWith("已经画好了。");
   finish();
   await expect(pending).resolves.toMatchObject({ summary: "已经画好了。" });
+  expect(caption).toHaveBeenLastCalledWith("已经画好了。");
 });
 
 it.each([

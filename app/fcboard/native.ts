@@ -198,9 +198,23 @@ export const Classroom = registerPlugin<{
     pages: string[];
     format?: "png" | "pdf";
   }): Promise<void>;
-  openCalendarEvent(options: { title: string; start: number; end: number }): Promise<{ status: "editorOpened" }>;
-  configureAssistant(): Promise<void>;
-  addListener(event: "assistantCommand", listener: (command: { text: string }) => void): Promise<PluginListenerHandle>;
+  openCalendarEvent(options: {
+    title: string;
+    start: number;
+    end: number;
+  }): Promise<{ status: "editorOpened" }>;
+  addListener(
+    event: "voiceWakeStopped",
+    listener: () => void,
+  ): Promise<PluginListenerHandle>;
+  voiceWakeStatus(): Promise<{ enabled: boolean }>;
+  setVoiceWake(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  voiceCaptureOwner(options: { claimed: boolean }): Promise<void>;
+  voiceOrbState(options: { state: string }): Promise<void>;
+  addListener(
+    event: "assistantCommand",
+    listener: (command: { text: string; toggle: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
   inspectSystemWindow(): Promise<{
     packageName: string;
     windowId: number;

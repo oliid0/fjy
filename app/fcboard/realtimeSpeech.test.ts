@@ -141,20 +141,23 @@ it("does not reopen a microphone when cancelled during a delayed cloud failure c
   expect(lines).not.toHaveBeenCalled();
 });
 
-it("uses local directly when explicitly selected and reports its terminal runtime error once", async () => {
-  saveSettings({ ...defaults, speech: "local" }, false);
-  const localHandle = capture();
-  const offline = vi
-    .spyOn(local, "startLocalSpeech")
-    .mockResolvedValue(localHandle);
-  const start = vi.spyOn(cloud, "startCloudSpeech");
-  const error = vi.fn();
-  const handle = await startRealtimeSpeech(vi.fn(), error);
-  offline.mock.calls[0][1]("local microphone lost");
-  expect(error).toHaveBeenCalledWith("local microphone lost");
-  expect(start).not.toHaveBeenCalled();
-  await handle.cancel();
-});
+it.each(["local", "cloud"] as const)(
+  "starts offline immediately with %s selected and no keys",
+  async (speech) => {
+    saveSettings({ ...defaults, speech }, false);
+    const localHandle = capture();
+    const offline = vi
+      .spyOn(local, "startLocalSpeech")
+      .mockResolvedValue(localHandle);
+    const start = vi.spyOn(cloud, "startCloudSpeech");
+    const error = vi.fn();
+    const handle = await startRealtimeSpeech(vi.fn(), error);
+    offline.mock.calls[0][1]("local microphone lost");
+    expect(error).toHaveBeenCalledWith("local microphone lost");
+    expect(start).not.toHaveBeenCalled();
+    await handle.cancel();
+  },
+);
 
 it("keeps reopening healthy but idle cloud sessions instead of exhausting a lifetime retry counter", async () => {
   vi.useFakeTimers();

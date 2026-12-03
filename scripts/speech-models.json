@@ -91,6 +91,16 @@
           "crc32c": "B7s10Q=="
         }
       ]
+    },
+    "vad": {
+      "baseUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/",
+      "files": [
+        {
+          "name": "silero_vad.onnx",
+          "size": 643854,
+          "crc32c": "ngY9Hg=="
+        }
+      ]
     }
   }
 }

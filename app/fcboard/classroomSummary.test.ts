@@ -47,7 +47,7 @@ const setup = (count: number) => {
   };
 };
 afterEach(() => vi.restoreAllMocks());
-it("includes every page actually used by the lesson, ignores unrelated pages and does not navigate", async () => {
+it("includes all workbook pages, including pages outside the lesson and does not navigate", async () => {
   const host = setup(3);
   try {
     const messages = await classroomSummaryMessages(host.api, {
@@ -55,11 +55,11 @@ it("includes every page actually used by the lesson, ignores unrelated pages and
       text: "当前第三页结论",
       image: "data:image/png;base64,current",
     });
-    expect(messages).toHaveLength(3);
+    expect(messages).toHaveLength(4);
     expect(JSON.stringify(messages)).toContain("白板 1");
     expect(JSON.stringify(messages)).toContain("当前第三页结论");
-    expect(JSON.stringify(messages)).not.toContain("白板 4");
-    expect(host.read).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(messages)).toContain("白板 4");
+    expect(host.read).toHaveBeenCalledTimes(3);
     expect(host.api.updateScene).not.toHaveBeenCalled();
   } finally {
     host.stop();
@@ -79,7 +79,7 @@ it("batches long classes without omitting earlier pages or sending unlimited pag
     });
     expect(chat).toHaveBeenCalledTimes(2);
     expect(chat.mock.calls[0][0]).toHaveLength(5);
-    expect(chat.mock.calls[1][0]).toHaveLength(3);
+    expect(chat.mock.calls[1][0]).toHaveLength(4);
     expect(JSON.stringify(messages)).toContain("前四页推导");
     expect(JSON.stringify(messages)).toContain("最后两页结论");
   } finally {

@@ -16,7 +16,14 @@ afterEach(() => {
 it.each(["cloud", "local"] as const)(
   "uses the configured %s stream for question dictation",
   async (provider) => {
-    saveSettings({ ...defaults, speech: provider }, false);
+    saveSettings(
+      {
+        ...defaults,
+        speech: provider,
+        speechKey: provider === "cloud" ? "test-key" : "",
+      },
+      false,
+    );
     const handle = { stop: vi.fn(), cancel: vi.fn() };
     const start =
       provider === "cloud"

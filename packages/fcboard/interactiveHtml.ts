@@ -36,7 +36,6 @@ export type InteractiveResource = {
   media?: { key: string; video: boolean };
   document?: { key: string };
   calculator?: CalculatorState;
-  note?: string;
   timer?: TimerState;
   visualization?: Visualization;
   libraries?: ResourceLibrary[];
@@ -160,7 +159,6 @@ export const validateInteractiveResource = (
       id: resource.id,
       title: resource.title.trim(),
       html: "",
-      note: typeof resource.note === "string" ? resource.note : "",
     };
   }
   if (resource.id === calculatorResourceId) {

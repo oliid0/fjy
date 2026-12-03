@@ -648,7 +648,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               {
                 role: "system",
                 content:
-                  "Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. If the question is absent or illegible, return ∅. Return the actual answer only, with no OCR transcript, preface, Markdown, JSON, HTML or image. The app presents the answer using the selected handwriting style.",
+                  "Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. Interpret handwriting, diagrams and objects together. Explain the relevant concepts and reasoning, including the answer when a question is present. If no explicit question is written, explain what the selection shows. Return ∅ only for wholly unreadable content. The app presents the answer using the selected handwriting style.",
               },
               visualMessage(
                 "Answer the question inside this exact selected region.",

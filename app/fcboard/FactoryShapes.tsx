@@ -1,3 +1,4 @@
+import { FactoryColorPicker } from "@fcboard/fcboard/components/FactoryPenSettings";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { getCommonBounds } from "@fcboard/element";
@@ -675,6 +676,16 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
                 <span style={{ background: color }} />
               </button>
             ))}
+            <FactoryColorPicker
+              value={color}
+              onChange={(value) =>
+                api.updateScene({
+                  appState: {
+                    whiteboardShapeStyle: { color: value, fill: filled },
+                  },
+                })
+              }
+            />
             <button
               type="button"
               aria-label={t("labels.fill")}

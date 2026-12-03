@@ -18,6 +18,16 @@ export type { Spec };
 // SVGStringRenderer is exported by Vega 6.4.0 but missing from vega-typings.
 // Its four methods follow the installed vega-scenegraph source exactly.
 export const vega = runtime as typeof runtime & {
+  CanvasRenderer: new () => {
+    initialize(
+      target: null,
+      width: number,
+      height: number,
+      origin: number[],
+      scale: number,
+      options: { externalContext: CanvasRenderingContext2D },
+    ): { render(root: unknown): void };
+  };
   SVGStringRenderer: new (loader?: Loader) => {
     initialize: (
       target: null,

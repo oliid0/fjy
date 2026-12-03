@@ -17,23 +17,19 @@ export const classroomSummaryMessages = async (
   api: FcboardImperativeAPI,
   current: Awaited<ReturnType<typeof boardContext>>,
 ): Promise<Message[]> => {
-  const classroom = classroomCommands.read("classroom.scope") as
-    | { boards?: string[] }
-    | undefined;
-  const ids = classroom?.boards;
   const revision = classroomCommands.revision;
   const assertCurrent = () => {
     if (classroomCommands.revision !== revision) {
       throw new DOMException("Classroom changed", "AbortError");
     }
   };
-  if (!ids?.length || !classroomCommands.has("board.pages")) {
+  if (!classroomCommands.has("board.pages")) {
     return [visualMessage(`Current board: ${current.text}`, current.image)];
   }
   const workspace = (await classroomCommands.execute({
     name: "board.pages",
   })) as Workspace;
-  const pages = workspace.boards.filter((page) => ids.includes(page.id));
+  const pages = workspace.boards;
   const messages: Message[] = [];
   for (const [index, page] of pages.entries()) {
     assertCurrent();
@@ -53,6 +49,11 @@ export const classroomSummaryMessages = async (
               getAppState: () => ({ ...api.getAppState(), ...page.view }),
             },
             true,
+            undefined,
+            undefined,
+            true,
+            true,
+            false,
           );
     messages.push(
       visualMessage(

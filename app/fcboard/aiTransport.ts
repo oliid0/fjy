@@ -215,10 +215,12 @@ export const postAI = async (
   body: Record<string, unknown>,
   signal: AbortSignal,
   onChunk: (text: string) => void,
+  idempotencyKey?: string,
 ): Promise<{ status: number; data: string; stream: boolean }> => {
   const headers = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${key}`,
+    ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
   };
   if (Capacitor.isNativePlatform()) {
     const id = crypto.randomUUID();

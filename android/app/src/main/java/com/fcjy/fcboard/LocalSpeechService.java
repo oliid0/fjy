@@ -8,11 +8,10 @@ import java.util.concurrent.Executors;
 
 public final class LocalSpeechService extends Service {
     private final java.util.Map<String, Session> sessions = new java.util.HashMap<>();
-    private final BilingualSpeech.Model model = new BilingualSpeech.Model(this);
     private final ExecutorService teardown = Executors.newSingleThreadExecutor();
 
     private final class Session extends ILocalSpeech.Stub {
-        private final BilingualSpeech speech = new BilingualSpeech(model);
+        private final BilingualSpeech speech = new BilingualSpeech(((FcboardApplication)getApplication()).speechModel());
         private com.k2fsa.sherpa.onnx.Vad vad;
         private boolean closed;
         public synchronized boolean wakeSpeech(byte[] pcm) {
@@ -39,7 +38,7 @@ public final class LocalSpeechService extends Service {
         public boolean accessibilityAction(String command) { return VoiceAccessibilityService.execute(command); }
         public synchronized void prepare() {
             requireOpen();
-            try { model.prepare(); model.releaseWhenIdle(); }
+            try { speech.prewarm(); }
             catch (Exception | LinkageError error) { throw new IllegalStateException(error.toString()); }
         }
         public synchronized String start() {
@@ -76,7 +75,6 @@ public final class LocalSpeechService extends Service {
         sessions.clear();
         teardown.execute(() -> {
             for (Session session : remaining) session.close();
-            model.close();
         });
         teardown.shutdown();
         super.onDestroy();

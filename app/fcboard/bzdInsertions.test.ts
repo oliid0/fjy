@@ -226,7 +226,9 @@ it.each([
     expect(paper.position.y).toBeCloseTo(y);
     const written = board.elements.find((element) => element.type === "text")!;
     // HAlphabetObject.calcTextRect expands the saved matrix bounds for words.
-    expect(paper.width).toBeCloseTo(Math.max(width, 320 + written.width));
+    expect(paper.width).toBeCloseTo(
+      Math.max(width, 4 * Math.min(80, width / 8) + written.width),
+    );
     expect(paper.height).toBeCloseTo(height);
     expect(paper.text).toBe("Hello");
     const native = nativeOnly(serializeBzd([board]));

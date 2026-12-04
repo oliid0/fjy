@@ -9,7 +9,7 @@ import {
   verifyBoardCommandResult,
   commandObjectIds,
 } from "./commands";
-import { currentSettings, defaults, ARK_VISION_MODEL } from "./settings";
+import { currentSettings, visionModel } from "./settings";
 import { agentResponsesEndpoint, runResponsesAgent } from "./responsesAgent";
 import { describeBoardTools, isBoardObservation } from "./realtimeTools";
 import {
@@ -211,13 +211,7 @@ export const registerBoardAgents = (
       ? boardObservationAfterTools(visible, signal, current)
       : undefined;
     if (useVision && (visible?.image || configured.speech === "cloud")) {
-      settings.model =
-        configured.ocrModel ||
-        (endpoint &&
-        new URL(endpoint).hostname === "ark.cn-beijing.volces.com" &&
-        configured.model === defaults.model
-          ? ARK_VISION_MODEL
-          : configured.model);
+      settings.model = visionModel(configured);
     }
     const permitted = workerCommand;
     const messages: Message[] = [

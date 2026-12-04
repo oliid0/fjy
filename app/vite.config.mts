@@ -1,5 +1,5 @@
 import path from "path";
-import { cp, copyFile, rm } from "node:fs/promises";
+import { cp, copyFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 
 import { defineConfig, loadEnv, normalizePath } from "vite";
@@ -13,7 +13,10 @@ import Sitemap from "vite-plugin-sitemap";
 
 import { resourceAssetAliases } from "../config/resourceAssets.mjs";
 import { assertClientRuntimeBoundary } from "../config/clientRuntimeBoundary";
-import { assertNativeInferenceBoundary } from "../config/nativeInferenceBoundary";
+import {
+  assertNativeInferenceBoundary,
+  isBrowserInferenceImport,
+} from "../config/nativeInferenceBoundary";
 import { isolatePptxFileReader } from "../config/pptxRuntimeBoundary";
 
 import { woff2BrowserPlugin } from "../scripts/woff2/woff2-vite-plugins";
@@ -21,6 +24,7 @@ const require = createRequire(import.meta.url);
 
 export default defineConfig(({ mode, command }) => {
   const nativeInference = process.env.VITE_NATIVE_INFERENCE === "true";
+  const publicAssets = path.resolve(__dirname, "../public");
   const markdownAssets = path.dirname(require.resolve("vditor"));
   // To load .env variables
   const envDir = path.resolve(__dirname, "../config");
@@ -105,7 +109,9 @@ export default defineConfig(({ mode, command }) => {
     },
     build: {
       outDir: nativeInference ? "build-android" : "build",
+      copyPublicDir: !nativeInference,
       rollupOptions: {
+        external: nativeInference ? isBrowserInferenceImport : [],
         input: {
           app: path.resolve(__dirname, "index.html"),
           ...(nativeInference
@@ -163,7 +169,7 @@ export default defineConfig(({ mode, command }) => {
           },
         },
       },
-      sourcemap: envVars.VITE_APP_DISABLE_SENTRY !== "true",
+      sourcemap: !nativeInference && envVars.VITE_APP_DISABLE_SENTRY !== "true",
       // Keep small toolbar vectors/sprites in their owning bundle, ready at first paint.
       assetsInlineLimit: 8192,
     },
@@ -201,19 +207,27 @@ export default defineConfig(({ mode, command }) => {
             );
           }
           if (nativeInference && options.dir) {
-            // Retire the old APK precache on upgrades at its registered URL.
-            await copyFile(
-              path.resolve(__dirname, "../public/service-worker.js"),
-              path.join(options.dir, "sw.js"),
-            );
-            await Promise.all(
-              ["ocr", "local-models", "dictionary"].map((name) =>
-                rm(path.join(options.dir!, name), {
+            const output = options.dir;
+            await Promise.all([
+              ...[
+                "factory-resources",
+                "fcboard.svg",
+                "favicon-32x32.png",
+                "favicon-16x16.png",
+                "favicon.ico",
+                "apple-touch-icon.png",
+                "fc-pcm-worklet.js",
+              ].map((name) =>
+                cp(path.join(publicAssets, name), path.join(output, name), {
                   recursive: true,
-                  force: true,
                 }),
               ),
-            );
+              // Retire registrations made by old APKs at their existing URL.
+              copyFile(
+                path.join(publicAssets, "service-worker.js"),
+                path.join(output, "sw.js"),
+              ),
+            ]);
           }
         },
         generateBundle(_options, bundle) {
@@ -223,13 +237,14 @@ export default defineConfig(({ mode, command }) => {
           }
         },
       },
-      Sitemap({
-        hostname: "http://www.fcjyboard.com",
-        outDir: nativeInference ? "build-android" : "build",
-        changefreq: "monthly",
-        // its static in public folder
-        generateRobotsTxt: false,
-      }),
+      !nativeInference &&
+        Sitemap({
+          hostname: "http://www.fcjyboard.com",
+          outDir: "build",
+          changefreq: "monthly",
+          // its static in public folder
+          generateRobotsTxt: false,
+        }),
       woff2BrowserPlugin(nativeInference),
       react(),
       // CI checks types/lint separately; packaging must not spawn duplicate checkers.
@@ -427,6 +442,6 @@ export default defineConfig(({ mode, command }) => {
         minify: true,
       }),
     ],
-    publicDir: "../public",
+    publicDir: publicAssets,
   };
 });

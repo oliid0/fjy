@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 // Download pinned, verified model assets for the APK; no compilation happens here.
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -18,7 +25,8 @@ export const crc32c = (bytes) => {
 };
 
 export const verifyModel = (bytes, file) =>
-  bytes.length === file.size && (file.sha256
+  bytes.length === file.size &&
+  (file.sha256
     ? createHash("sha256").update(bytes).digest("hex") === file.sha256
     : crc32c(bytes) === file.crc32c);
 
@@ -27,8 +35,9 @@ export const fetchSpeechModels = async () => {
   const manifest = JSON.parse(
     await readFile(new URL("./speech-models.json", import.meta.url), "utf8"),
   );
+  const speechAssets = path.join(root, "android/app/src/main/assets/speech");
   for (const [language, model] of Object.entries(manifest.models)) {
-    const target = path.join(root, "android/app/src/main/assets/speech", language);
+    const target = path.join(speechAssets, language);
     await mkdir(target, { recursive: true });
     for (const file of model.files) {
       const output = path.join(target, file.name);
@@ -54,6 +63,15 @@ export const fetchSpeechModels = async () => {
       await writeFile(`${output}.pending`, bytes);
       await rename(`${output}.pending`, output);
       console.info(`Verified ${file.name} (${bytes.length} bytes)`);
+    }
+  }
+  const currentModels = Object.keys(manifest.models);
+  for (const entry of await readdir(speechAssets)) {
+    if (!currentModels.includes(entry)) {
+      await rm(path.join(speechAssets, entry), {
+        recursive: true,
+        force: true,
+      });
     }
   }
 };

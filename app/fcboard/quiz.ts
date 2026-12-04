@@ -7,6 +7,7 @@ import { quizText, quizDiagram } from "./quizContent";
 import { generateQuizImage } from "./quizRequests";
 import { validateQuizFigure } from "./quizFigure";
 
+import type { Message } from "./ai";
 import type { QuizFigure } from "./quizFigure";
 
 import type { QuizDiagram } from "./quizContent";
@@ -177,10 +178,6 @@ export const generateQuiz = async (
   ) {
     throw new Error(t("fcboard.aiMessages.quizDescribeRequest"));
   }
-  const modelSettings = {
-    ...settings,
-    model: settings.model,
-  };
   // Independent questions start immediately; no research/planning round blocks them.
   const plan = {
     title: prompt.trim().split(/\s+/).join(" ").slice(0, 200).trimEnd(),
@@ -215,13 +212,55 @@ export const generateQuiz = async (
     publish();
   };
   publish();
+  let searchAvailable = true;
+  const requestQuestion = async (messages: Message[]) => {
+    const options = {
+      maxTokens: 3000,
+      quickVision: true,
+      jsonObject: true,
+      responseLanguage: "explicit" as const,
+    };
+    if (searchAvailable) {
+      try {
+        return await chat(messages, signal, settings, {
+          ...options,
+          webSearch: true,
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        const reason = String(error);
+        if (
+          !/\b(?:400|404|422)\b/.test(reason) ||
+          !/web[_ -]?search|unsupported tool|tool.{0,30}not supported/i.test(
+            reason,
+          )
+        ) {
+          throw error;
+        }
+        searchAvailable = false;
+      }
+    }
+    return chat(
+      [
+        ...messages,
+        {
+          role: "user",
+          content:
+            "Web search is unavailable. Generate the question from the supplied material and requirements. Cite only sources supplied in the request.",
+        },
+      ],
+      signal,
+      settings,
+      options,
+    );
+  };
   const tasks = plan.tasks.entries();
   await Promise.all(
     Array.from({ length: Math.min(3, count) }, async () => {
       for (const [index, task] of tasks) {
         signal.throwIfAborted();
         try {
-          const messages: import("./ai").Message[] = [
+          const messages: Message[] = [
             {
               role: "system",
               content: `Generate ONE original independent quiz question in interface language ${
@@ -241,44 +280,11 @@ export const generateQuiz = async (
                 sources: plan.sources,
                 task: index + 1,
                 brief: task,
-                otherBriefs: plan.tasks.map((other) => other.focus),
               }),
               image,
             ),
           ];
-          const request = {
-            maxTokens: 3000,
-            quickVision: true,
-            responseLanguage: "explicit" as const,
-          };
-          const response = await chat(messages, signal, modelSettings, {
-            ...request,
-            webSearch: true,
-          }).catch((error: unknown) => {
-            signal.throwIfAborted();
-            const reason = String(error);
-            if (
-              !/\b(?:400|404|422)\b/.test(reason) ||
-              !/web[_ -]?search|unsupported tool|tool.{0,30}not supported/i.test(
-                reason,
-              )
-            ) {
-              throw error;
-            }
-            return chat(
-              [
-                ...messages,
-                {
-                  role: "user",
-                  content:
-                    "Web search is unavailable. Generate the question from the supplied material and requirements. Cite only sources supplied in the request.",
-                },
-              ],
-              signal,
-              modelSettings,
-              request,
-            );
-          });
+          const response = await requestQuestion(messages);
           signal.throwIfAborted();
           const jsonResponse = response.replace(
             /\\\\|\\(?=(?:frac|times|theta|beta|rightarrow|right|neq)\b)/g,

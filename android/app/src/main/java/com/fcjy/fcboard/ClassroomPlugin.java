@@ -321,7 +321,7 @@ public class ClassroomPlugin extends Plugin {
             try {
                 String url = WebResourceDialog.checkedUrl(call.getString("url"));
                 if (webResource != null) webResource.dismiss();
-                webResource = new WebResourceDialog(getActivity(), url, call.getString("language", java.util.Locale.getDefault().toLanguageTag()), selected -> notifyListeners("webSelection", selected), call.getBoolean("teaching", false));
+                webResource = new WebResourceDialog(getActivity(), url, call.getString("language", java.util.Locale.getDefault().toLanguageTag()), selected -> notifyListeners("webSelection", selected), call.getBoolean("teaching", false), call.getString("browserKeyword"));
                 webResource.show();
                 call.resolve();
             } catch (Exception error) { call.reject("Unable to open the teaching page: " + error.getMessage(), error); }

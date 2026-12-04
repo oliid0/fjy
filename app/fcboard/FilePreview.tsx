@@ -2704,10 +2704,7 @@ export const FilePreview = ({
               ),
             ],
             signal,
-            {
-              ...settings,
-              ocrModel: settings.ocrModel || settings.model,
-            },
+            settings,
           );
           return { page: snapshot.page, answer };
         },

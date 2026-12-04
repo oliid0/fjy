@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 import { selectMenu } from "./menu";
-import { openQuizResult } from "./quiz";
+import { quizResult } from "./quiz";
 import { zoomFunctionGraph } from "./function-graph";
 import {
   installVoice,
@@ -441,11 +441,9 @@ test("continuous voice answers concepts and delegates real math, board writing a
     )
     .toBe(0);
   await say(page, "用白板演示这个方程并出一道题");
-  await openQuizResult(page);
-  await expect(page.locator(".fc-quiz-panel iframe")).toHaveAttribute(
-    "title",
-    /x\+1=3/,
-  );
+  const panel = quizResult(page);
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("iframe")).toHaveAttribute("title", /x\+1=3/);
   const quiz = page.frameLocator(".fc-quiz-panel iframe");
   await expect(quiz.locator("h2")).toContainText("x+1=3");
   await quiz.locator("input").nth(0).check();

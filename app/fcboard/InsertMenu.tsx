@@ -16,6 +16,7 @@ import { TransientMessage } from "./TransientMessage";
 import { MaterialPanel } from "./MaterialPanel";
 
 import { classroomCommands } from "./commands";
+import { browserSearchEngine } from "./searchService";
 import { contentViewport, insertionPoint } from "./board";
 import {
   configureInsertion,
@@ -366,10 +367,10 @@ export const InsertMenu = ({ api }: { api: FcboardImperativeAPI }) => {
       return classroomCommands.execute({
         name: "web.open",
         args: {
-          url:
-            getLanguage().code === "zh-CN"
-              ? "https://image.baidu.com/search/index?tn=baiduimage&word=%E5%A3%81%E7%BA%B8"
-              : "https://www.google.com/",
+          browserKeyword:
+            browserSearchEngine(getLanguage().code) === "baidu"
+              ? "壁纸"
+              : "wallpaper",
           signal,
         },
       });

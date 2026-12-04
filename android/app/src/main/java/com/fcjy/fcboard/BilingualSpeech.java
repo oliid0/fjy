@@ -77,6 +77,13 @@ final class BilingualSpeech {
 
     BilingualSpeech(Model model) { this.model = model; }
 
+    void prewarm() {
+        synchronized (model) {
+            model.prepare();
+            model.releaseWhenIdle();
+        }
+    }
+
     JSObject start() {
         synchronized (model) {
             if (stream != null) throw new IllegalStateException("Speech session already active");

@@ -65,7 +65,9 @@ export const animateSolid = (
       cleanup();
       try {
         if (restore) {
-          renderWidget(api, transaction.rollback || original, false);
+          renderWidget(api, transaction.rollback || original, false, {
+            preview: true,
+          });
         }
       } catch (error) {
         reject(error);
@@ -105,6 +107,7 @@ export const animateSolid = (
               elapsed === 1 && transaction.remember !== false
                 ? before
                 : undefined,
+            preview: elapsed !== 1 || transaction.remember === false,
           },
         );
         last = JSON.stringify(

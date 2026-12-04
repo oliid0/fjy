@@ -18,6 +18,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import android.widget.ImageButton;
+import android.widget.Button;
+import android.widget.EditText;
 import android.content.Context;
 import android.content.res.Configuration;
 import java.util.Locale;
@@ -49,6 +51,12 @@ final class WebResourceDialog extends VisualDialog {
     private int displayWidth;
     private int displayHeight;
     private final String controlRuntime;
+    private final String browserStyle;
+    private final boolean googleSearch;
+    private String browserKeyword;
+    private BrowserTab browserTab = BrowserTab.WEB;
+    private EditText browserInput;
+    private final Map<BrowserTab, Button> browserTabs = new java.util.EnumMap<>(BrowserTab.class);
     private int pageEpoch;
     private boolean loading = true;
     private boolean pageFailed;
@@ -81,8 +89,8 @@ final class WebResourceDialog extends VisualDialog {
         call.resolve(response);
     }
 
-    private static String readRuntime(Context context) {
-        try (InputStream input = context.getAssets().open("web-controls.js");
+    private static String readAsset(Context context, String name) {
+        try (InputStream input = context.getAssets().open(name);
             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
             int size;
@@ -101,14 +109,19 @@ final class WebResourceDialog extends VisualDialog {
     WebResourceDialog(Activity activity, String url, String language) { this(activity, url, language, ignored -> {}); }
     private final boolean teaching;
     WebResourceDialog(Activity activity, String url, String language, java.util.function.Consumer<JSObject> selected) { this(activity, url, language, selected, false); }
-    WebResourceDialog(Activity activity, String url, String language, java.util.function.Consumer<JSObject> selected, boolean teaching) {
+    WebResourceDialog(Activity activity, String url, String language, java.util.function.Consumer<JSObject> selected, boolean teaching) { this(activity, url, language, selected, teaching, null); }
+    WebResourceDialog(Activity activity, String url, String language, java.util.function.Consumer<JSObject> selected, boolean teaching, String browserKeyword) {
         super(activity);
         onSelection = selected;
         this.teaching = teaching;
         Configuration config = new Configuration(activity.getResources().getConfiguration());
         config.setLocale(Locale.forLanguageTag(language));
         text = activity.createConfigurationContext(config);
-        controlRuntime = readRuntime(activity);
+        controlRuntime = readAsset(activity, "web-controls.js");
+        this.browserKeyword = browserKeyword;
+        googleSearch = browserKeyword != null && isGoogleHost(Uri.parse(url).getHost());
+        browserStyle = browserKeyword == null ? null : readAsset(activity,
+            googleSearch ? "browser-search-google.css" : "browser-search.css");
         setCanceledOnTouchOutside(false);
         setOwnerActivity(activity);
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -132,6 +145,7 @@ final class WebResourceDialog extends VisualDialog {
         LinearLayout controls = new LinearLayout(activity);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         web = new WebView(activity);
+        if (browserStyle != null) addBrowserControls(root);
         status = new TextView(activity);
         status.setVisibility(android.view.View.GONE);
         spinner = new ProgressBar(activity);
@@ -240,6 +254,15 @@ final class WebResourceDialog extends VisualDialog {
             }
             @Override public void onPageFinished(WebView view, String current) {
                 if (closed || view != web) return;
+                if (browserStyle != null) {
+                    if (!java.util.Objects.equals(current, view.getUrl())) return;
+                    Uri uri = Uri.parse(current);
+                    BrowserTab tab = BrowserTab.from(uri, googleSearch);
+                    if (tab != null) {
+                        syncBrowserTab(uri, tab);
+                        view.evaluateJavascript("(function(css){if(!document.getElementById('fcboard-browser-style')){var style=document.createElement('style');style.id='fcboard-browser-style';style.textContent=css;document.head.appendChild(style);}})(" + JSONObject.quote(browserStyle) + ")", null);
+                    }
+                }
                 moveHandle.setText(view.getTitle());
                 loading = false;
                 spinner.setVisibility(android.view.View.GONE);
@@ -273,6 +296,121 @@ final class WebResourceDialog extends VisualDialog {
         });
         setOnDismissListener(dialog -> releaseWebView(false));
         web.loadUrl(checkedUrl(url));
+    }
+
+    private static boolean isGoogleHost(String host) {
+        return "www.google.com".equals(host) || "google.com".equals(host) || "m.google.com".equals(host);
+    }
+
+    private enum BrowserTab {
+        WEB(null, R.string.web_search_pages),
+        IMAGES("image_content", R.string.web_search_images),
+        VIDEOS("video", R.string.web_search_videos);
+
+        final String category;
+        final int label;
+        BrowserTab(String category, int label) { this.category = category; this.label = label; }
+
+        String url(String keyword, boolean googleSearch) {
+            if (googleSearch) {
+                Uri.Builder google = new Uri.Builder().scheme("https").authority("www.google.com")
+                    .path("/search").appendQueryParameter("q", keyword);
+                if (this != WEB) google.appendQueryParameter("udm", this == IMAGES ? "2" : "7");
+                return google.build().toString();
+            }
+            Uri.Builder url = new Uri.Builder().scheme("https").authority("m.baidu.com");
+            if (this == WEB) return url.path("/s").appendQueryParameter("wd", keyword).build().toString();
+            return url.path("/sf/vsearch").appendQueryParameter("word", keyword).appendQueryParameter("pd", category)
+                .appendQueryParameter("tn", "vsearch").appendQueryParameter("sa", "vs_tab")
+                .appendQueryParameter("ms", "1").appendQueryParameter("atn", this == IMAGES ? "page" : "index").build().toString();
+        }
+
+        static BrowserTab from(Uri url, boolean googleSearch) {
+            if (googleSearch) {
+                if (!isGoogleHost(url.getHost()) || !"/search".equals(url.getPath()) || url.getQueryParameter("q") == null) return null;
+                String category = url.getQueryParameter("udm");
+                if ("2".equals(category)) return IMAGES;
+                if ("7".equals(category) || "vids".equals(category)) return VIDEOS;
+                return WEB;
+            }
+            if (!"m.baidu.com".equals(url.getHost())) return null;
+            String path = url.getPath();
+            if (path != null && path.endsWith("/s") && (url.getQueryParameter("wd") != null || url.getQueryParameter("word") != null)) return WEB;
+            if (!"/sf/vsearch".equals(path)) return null;
+            String category = url.getQueryParameter("pd");
+            if (IMAGES.category.equals(category)) return IMAGES;
+            return VIDEOS.category.equals(category) ? VIDEOS : null;
+        }
+    }
+
+    private void addBrowserControls(LinearLayout root) {
+        Context context = root.getContext();
+        LinearLayout form = new LinearLayout(context);
+        form.setPadding(dp(8), 0, dp(8), 0);
+        browserInput = new EditText(context);
+        browserInput.setSingleLine(true);
+        browserInput.setText(browserKeyword);
+        browserInput.setHint(text.getString(R.string.web_search_submit));
+        browserInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        browserInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(10000)});
+        Runnable submit = () -> {
+            String keyword = browserInput.getText().toString().trim();
+            if (keyword.isEmpty()) return;
+            browserKeyword = keyword;
+            android.view.inputmethod.InputMethodManager keyboard = context.getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(browserInput.getWindowToken(), 0);
+            web.requestFocus();
+            openBrowserTab(browserTab);
+        };
+        browserInput.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            submit.run();
+            return true;
+        });
+        form.addView(browserInput, new LinearLayout.LayoutParams(0, dp(40), 1));
+        Button search = new Button(context);
+        search.setText(text.getString(R.string.web_search_submit));
+        search.setOnClickListener(view -> submit.run());
+        form.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
+        root.addView(form);
+        LinearLayout tabs = new LinearLayout(context);
+        tabs.setPadding(dp(8), 0, dp(8), dp(4));
+        for (BrowserTab tab : BrowserTab.values()) {
+            Button button = new Button(context);
+            button.setText(text.getString(tab.label));
+            button.setSingleLine(true);
+            button.setOnClickListener(view -> openBrowserTab(tab));
+            tabs.addView(button, new LinearLayout.LayoutParams(0, dp(36), 1));
+            browserTabs.put(tab, button);
+        }
+        root.addView(tabs);
+        updateBrowserTabs();
+    }
+
+    private void openBrowserTab(BrowserTab tab) {
+        if (closed) return;
+        browserTab = tab;
+        updateBrowserTabs();
+        web.loadUrl(tab.url(browserKeyword, googleSearch));
+    }
+
+    private void syncBrowserTab(Uri url, BrowserTab tab) {
+        browserTab = tab;
+        String keyword = url.getQueryParameter(googleSearch ? "q" : tab == BrowserTab.WEB ? "wd" : "word");
+        if (keyword == null && !googleSearch) keyword = url.getQueryParameter("word");
+        if (keyword != null && !keyword.isEmpty() && !keyword.equals(browserKeyword)) {
+            browserKeyword = keyword;
+            if (!browserInput.hasFocus()) browserInput.setText(keyword);
+        }
+        updateBrowserTabs();
+    }
+
+    private void updateBrowserTabs() {
+        for (Map.Entry<BrowserTab, Button> item : browserTabs.entrySet()) {
+            boolean selected = item.getKey() == browserTab;
+            item.getValue().setSelected(selected);
+            item.getValue().setTextColor(selected ? Color.rgb(22, 72, 134) : Color.DKGRAY);
+        }
     }
 
     private int dp(int value) { return Math.round(value * getContext().getResources().getDisplayMetrics().density); }
@@ -320,6 +458,10 @@ final class WebResourceDialog extends VisualDialog {
     @Override public void show() {
         if (closed) return;
         super.show();
+        if (browserStyle != null) {
+            getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         getOwnerActivity().getWindow().getDecorView().addOnLayoutChangeListener(displayLayout);
         resizeToDisplay();
@@ -398,8 +540,8 @@ final class WebResourceDialog extends VisualDialog {
         displayWidth = bounds.width();
         displayHeight = bounds.height();
         android.view.WindowManager.LayoutParams current = getWindow().getAttributes();
-        int width = first ? Math.min(dp(teaching ? 900 : 400), Math.max(1, displayWidth - dp(24))) : current.width;
-        int height = first ? Math.min(dp(600), Math.max(1, displayHeight - dp(24))) : current.height;
+        int width = first ? Math.min(dp(teaching ? 900 : browserStyle != null ? 560 : 400), Math.max(1, displayWidth - dp(24))) : current.width;
+        int height = first ? Math.min(dp(browserStyle != null ? 760 : 600), Math.max(1, displayHeight - dp(24))) : current.height;
         setWindowBounds(first ? (teaching ? (displayWidth - width) / 2 : displayWidth - width - dp(12)) : current.x,
             first ? (displayHeight - height) / 2 : current.y, width, height);
     }
@@ -438,7 +580,7 @@ final class WebResourceDialog extends VisualDialog {
         android.view.WindowManager.LayoutParams next = getWindow().getAttributes();
         next.gravity = Gravity.TOP | Gravity.LEFT;
         next.width = Math.max(Math.min(dp(260), displayWidth), Math.min(displayWidth, width));
-        next.height = Math.max(Math.min(dp(180), displayHeight), Math.min(displayHeight, height));
+        next.height = Math.max(Math.min(dp(browserStyle != null ? 250 : 180), displayHeight), Math.min(displayHeight, height));
         next.x = Math.max(0, Math.min(displayWidth - next.width, x));
         next.y = Math.max(0, Math.min(displayHeight - next.height, y));
         getWindow().setAttributes(next);

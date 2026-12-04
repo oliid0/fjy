@@ -1,0 +1,26 @@
+/* The app supplies the search field and category row above the WebView. */
+#page-hd,
+#page-pre,
+#page-tips,
+#page-copyright,
+.ec_wise_ad,
+.sfc-image-content-promote-topbar,
+.sfc-image-content-adbar,
+.sfc-image-content-toprs,
+.sfc-image-content-widget-wrapper {
+  display: none !important;
+}
+
+#results > .c-result:has([data-tuiguang], .ec-tuiguang, a[href*="/baidu.php"]) {
+  display: none !important;
+}
+
+#page,
+#page-bd,
+#results,
+#super-frame,
+.sfc-image-content-waterfall {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}

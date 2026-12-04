@@ -60,18 +60,18 @@ final class SystemVoiceActions {
                 .appendPath("time").appendPath(Long.toString(System.currentTimeMillis())).build());
         } else if (text.matches("(?i)打开浏览器|open (?:the )?browser")) {
             intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER);
-        } else if (text.matches("(查看|打开|查询)天气")) {
+        } else if (text.matches("(?i)(?:查看|打开|查询)天气|(?:check|show|open) (?:the )?weather")) {
             intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.weather.com.cn/"));
-        } else if (text.matches("(?i)打开\\s*(wi-?fi|无线网络)")) {
+        } else if (text.matches("(?i)(?:打开\\s*|(?:open|enable|turn on) )(?:wi-?fi|无线网络)")) {
             WifiManager wifi = context.getApplicationContext().getSystemService(WifiManager.class);
             try {
                 if (wifi != null && (wifi.isWifiEnabled() || wifi.setWifiEnabled(true))) return true;
             } catch (SecurityException restricted) { /* Delegate to the system Wi-Fi panel below. */ }
             intent = new Intent(android.os.Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_WIFI : Settings.ACTION_WIFI_SETTINGS);
             if (intent.resolveActivity(context.getPackageManager()) == null) intent = new Intent(Settings.ACTION_WIFI_SETTINGS);
-        } else if (text.matches("(调高|提高|增大|调低|降低|减小)音量")) {
+        } else if (text.matches("(?i)(?:调高|提高|增大|调低|降低|减小)音量|(?:volume (?:up|down)|(?:raise|increase|lower|decrease) (?:the )?volume)")) {
             AudioManager audio = context.getSystemService(AudioManager.class);
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, text.matches("(调低|降低|减小).*")
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, text.matches("(?i)(?:调低|降低|减小|lower |decrease ).*|volume down")
                 ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
             return true;
         } else if (open.matches()) {

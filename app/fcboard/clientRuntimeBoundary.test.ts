@@ -9,13 +9,20 @@ const chunk = (
   modules: string[] = [],
 ): Pick<
   OutputChunk,
-  "type" | "name" | "fileName" | "isEntry" | "imports" | "modules"
+  | "type"
+  | "name"
+  | "fileName"
+  | "isEntry"
+  | "imports"
+  | "dynamicImports"
+  | "modules"
 > => ({
   type: "chunk",
   name,
   fileName: `${name}.js`,
   isEntry: name === "app",
   imports,
+  dynamicImports: [],
   modules: Object.fromEntries(
     modules.map((id) => [
       id,
@@ -111,9 +118,22 @@ it("Android permits native bridges, geometry and plotting without any web model 
 it.each([
   "assets/ort-wasm-simd-threaded.wasm",
   "assets/localInference.worker-123.js",
+  "assets/worker-entry-C9UNuyOJ-EhIzhVdm.js",
   "model.onnx",
 ])("rejects orphan web inference asset %s in Android", (name) => {
   expect(() =>
     assertNativeInferenceBoundary({ [name]: { type: "asset" } }),
   ).toThrow(/web inference asset/);
+});
+
+it.each([
+  "./localOcr",
+  "../localOcr.ts",
+  "/workspace/app/fcboard/localOcr.ts?import",
+])("rejects a surviving browser OCR import %s in Android", (id) => {
+  expect(() =>
+    assertNativeInferenceBoundary({
+      "app.js": { ...chunk("app"), dynamicImports: [id] },
+    }),
+  ).toThrow(/Android imports web inference/);
 });

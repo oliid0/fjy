@@ -1,6 +1,47 @@
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import { getLanguage, t } from "@fcboard/fcboard/i18n";
 
+export const browserSearchTabs = {
+  web: "fcboard.search_web",
+  photo: "fcboard.search_images",
+  video: "fcboard.search_videos",
+} as const;
+
+export const browserSearchEngine = (language: string) =>
+  language.toLowerCase().startsWith("zh") ? "baidu" : "google";
+
+export type BrowserSearchEngine = ReturnType<typeof browserSearchEngine>;
+
+export const browserSearchUrl = (
+  kind: keyof typeof browserSearchTabs,
+  keyword: string,
+  engine: BrowserSearchEngine,
+) => {
+  if (engine === "google") {
+    const parameters = new URLSearchParams({ q: keyword });
+    if (kind !== "web") {
+      parameters.set("udm", kind === "photo" ? "2" : "7");
+    }
+    return `https://www.google.com/search?${parameters}`;
+  }
+  const photo = kind === "photo";
+  const parameters = new URLSearchParams(
+    kind === "web"
+      ? { wd: keyword }
+      : {
+          word: keyword,
+          pd: photo ? "image_content" : "video",
+          tn: "vsearch",
+          sa: "vs_tab",
+          ms: "1",
+          atn: photo ? "page" : "index",
+        },
+  );
+  return `https://m.baidu.com${
+    kind === "web" ? "/s" : "/sf/vsearch"
+  }?${parameters}`;
+};
+
 export type SearchKind = "web" | "photo" | "video";
 export type SearchHit = {
   url: string;

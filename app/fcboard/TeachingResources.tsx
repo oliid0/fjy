@@ -37,6 +37,11 @@ import { classroomCommands, executeBoardCommand } from "./commands";
 import { insertionPoint, insertElements } from "./board";
 import { Classroom } from "./native";
 import { insertWebSelection } from "./webSelection";
+import {
+  browserSearchEngine,
+  browserSearchTabs,
+  browserSearchUrl,
+} from "./searchService";
 import { selectionSignature } from "./selection";
 import { documentSourceSignature } from "./documents";
 import {
@@ -47,6 +52,7 @@ import {
 
 import type { GeneratedResource } from "./generatedResources";
 import type { InkStroke } from "./documents";
+import type { BrowserSearchEngine } from "./searchService";
 
 const PeriodicTable = lazy(() =>
   import("./PeriodicTable").then((module) => ({
@@ -77,6 +83,11 @@ export type TeachingResource = {
   cover?: string;
   url?: string;
   action?: string;
+};
+type BrowserSearch = {
+  keyword: string;
+  tab: keyof typeof browserSearchTabs;
+  engine: BrowserSearchEngine;
 };
 export const teachingResources: TeachingResource[] = catalogue.items;
 const resourceById = new Map(teachingResources.map((item) => [item.id, item]));
@@ -140,7 +151,9 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     url: string;
     title: string;
     bounds: ResourceWindowBounds;
+    browser?: BrowserSearch;
   }>();
+  const [browserDraft, setBrowserDraft] = useState("");
   const [webRevision, setWebRevision] = useState(0);
   const webState = useRef<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
@@ -152,6 +165,19 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
   const foregroundGeneration = useRef(new Set<AbortController>());
   const panel = useRef<HTMLElement>(null);
   const native = Capacitor.isNativePlatform();
+  const browser = web?.browser;
+  const navigateBrowser = (
+    tab: keyof typeof browserSearchTabs,
+    keyword: string,
+  ) => {
+    if (!web?.browser || !keyword || keyword.length > 10000) {
+      return;
+    }
+    const url = browserSearchUrl(tab, keyword, web.browser.engine);
+    setWeb({ ...web, url, browser: { ...web.browser, keyword, tab } });
+    webState.current = { url, title: web.title };
+    setWebRevision((value) => value + 1);
+  };
   const webUrl = web?.url;
   useEffect(() => {
     if (!webUrl) {
@@ -330,6 +356,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     url: unknown,
     title = t("fcboard.website"),
     teaching = false,
+    browser?: BrowserSearch,
   ) => {
     if (typeof url !== "string") {
       throw new Error(t("fcboard.enter_a_website_address"));
@@ -349,13 +376,18 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
         url: parsed.href,
         language: getLanguage().code,
         teaching,
+        ...(browser ? { browserKeyword: browser.keyword } : {}),
       });
     } else {
-      const width = Math.min(teaching ? 900 : 400, innerWidth - 32);
-      const height = Math.min(600, innerHeight - 24);
+      const width = Math.min(
+        teaching ? 900 : browser ? 560 : 400,
+        innerWidth - 32,
+      );
+      const height = Math.min(browser ? 760 : 600, innerHeight - 24);
       setWeb({
         url: parsed.href,
         title,
+        browser,
         bounds: {
           x: teaching ? (innerWidth - width) / 2 : innerWidth - width - 12,
           y: (innerHeight - height) / 2,
@@ -363,6 +395,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
           height,
         },
       });
+      setBrowserDraft(browser?.keyword ?? "");
     }
     webState.current = { url: parsed.href, title };
     setOpen(false);
@@ -734,8 +767,27 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       ),
       classroomCommands.register(
         "web.open",
-        "Open a web page inside the whiteboard; args.url must be an HTTP/HTTPS URL.",
-        (args) => openWeb(args.url),
+        "Open an HTTP/HTTPS page with args.url, or open the browser search tabs with args.browserKeyword.",
+        (args) => {
+          if (args.browserKeyword === undefined) {
+            return openWeb(args.url);
+          }
+          if (
+            typeof args.browserKeyword !== "string" ||
+            !args.browserKeyword.trim() ||
+            args.browserKeyword.length > 10000
+          ) {
+            throw new Error(t("fcboard.search_empty"));
+          }
+          const keyword = args.browserKeyword.trim();
+          const engine = browserSearchEngine(getLanguage().code);
+          return openWeb(
+            browserSearchUrl("web", keyword, engine),
+            t("fcboard.website"),
+            false,
+            { keyword, tab: "web", engine },
+          );
+        },
       ),
       classroomCommands.context("resources", () => ({
         count: teachingResources.length + generated.length,
@@ -1247,7 +1299,9 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       )}
       {web && (
         <MaterialPanel
-          className="fc-web-resource fc-surface"
+          className={`fc-web-resource fc-surface${
+            web.browser ? " fc-browser-resource" : ""
+          }`}
           role="dialog"
           aria-label={web.title}
           style={{
@@ -1280,19 +1334,82 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
             }}
             onReload={() => setWebRevision((value) => value + 1)}
           >
-            <iframe
-              key={webRevision}
-              title={web.title}
-              src={web.url}
-              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-              allow="fullscreen"
-              style={{
-                width: "100%",
-                height: "100%",
-                border: 0,
-                display: "block",
-              }}
-            />
+            {browser && (
+              <div className="fc-browser-search">
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    navigateBrowser(browser.tab, browserDraft.trim());
+                  }}
+                >
+                  <input
+                    aria-label={t("fcboard.search")}
+                    value={browserDraft}
+                    maxLength={10000}
+                    onChange={(event) => setBrowserDraft(event.target.value)}
+                  />
+                  <button type="submit" disabled={!browserDraft.trim()}>
+                    {t("fcboard.search")}
+                  </button>
+                </form>
+                <div
+                  className="fc-browser-search-tabs"
+                  role="group"
+                  aria-label={t("fcboard.search")}
+                >
+                  {(
+                    Object.keys(
+                      browserSearchTabs,
+                    ) as (keyof typeof browserSearchTabs)[]
+                  ).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      aria-pressed={browser.tab === tab}
+                      onClick={() => navigateBrowser(tab, browser.keyword)}
+                    >
+                      {t(browserSearchTabs[tab])}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {browser?.engine !== "google" && (
+              <iframe
+                key={webRevision}
+                title={web.title}
+                src={web.url}
+                sandbox={
+                  browser
+                    ? "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+                    : "allow-scripts allow-same-origin allow-forms allow-popups"
+                }
+                allow="fullscreen"
+                style={{
+                  width: "100%",
+                  ...(browser ? { flex: 1, minHeight: 0 } : { height: "100%" }),
+                  border: 0,
+                  display: "block",
+                }}
+              />
+            )}
+            {browser?.engine === "google" && (
+              <p className="fc-browser-embedding-note">
+                {t(
+                  "fcboard.this_page_is_loaded_by_its_provider_if_embedding_is_blocked_choose_open_in_browser",
+                )}
+              </p>
+            )}
+            {web.browser && (
+              <a
+                className="fc-browser-external"
+                href={web.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t("fcboard.open_in_browser")}
+              </a>
+            )}
           </ResourceWindow>
         </MaterialPanel>
       )}

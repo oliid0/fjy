@@ -1,8 +1,9 @@
 // Asset preparation only: verify pinned bytes, then place models outside WebView.
 import { createHash } from "node:crypto";
-import { readFile, mkdir, copyFile, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdir, writeFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 
 const source = new URL("../public/local-models/", import.meta.url);
 const target = new URL(
@@ -12,7 +13,12 @@ const target = new URL(
 const manifest = JSON.parse(
   await readFile(new URL("./local-models.json", import.meta.url), "utf8"),
 );
-for (const file of manifest.files) {
+const nativeFiles = manifest.files.filter(({ name }) =>
+  /(?:\.onnx|\/tokenizer\.json)$/.test(name),
+);
+await rm(target, { recursive: true, force: true });
+const modelSizes = {};
+for (const file of nativeFiles) {
   const input = new URL(file.name, source);
   const bytes = await readFile(input);
   const actual = file.sha256
@@ -27,14 +33,19 @@ for (const file of manifest.files) {
   ) {
     throw new Error(`Native inference asset checksum mismatch: ${file.name}`);
   }
-  const output = new URL(file.name, target);
+  const isModel = file.name.endsWith(".onnx");
+  const output = new URL(isModel ? `${file.name}.gz` : file.name, target);
   await mkdir(dirname(fileURLToPath(output)), { recursive: true });
-  await copyFile(input, output);
+  await writeFile(output, isModel ? gzipSync(bytes) : bytes);
+  if (isModel) {
+    modelSizes[file.name] = file.size;
+  }
 }
 await writeFile(
   new URL("LICENSES.txt", target),
   "OPUS-MT ONNX models: Apache-2.0.\nSources and immutable revisions are recorded in scripts/local-models.json.\n",
 );
-await writeFile(new URL("manifest.json", target), JSON.stringify(manifest));
-await rm(new URL("comer/", target), { recursive: true, force: true });
-console.info("Verified native OPUS translation assets");
+await writeFile(new URL("manifest.json", target), JSON.stringify(modelSizes));
+console.info(
+  "Verified native OPUS translation assets and compressed ONNX weights",
+);

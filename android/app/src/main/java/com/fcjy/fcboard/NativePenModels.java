@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPInputStream;
 import org.json.JSONObject;
 
 /** Private CPU-only Marian translator with cached decoding and repetition limits. */
@@ -63,24 +64,29 @@ final class NativePenModels implements AutoCloseable {
             return new JSONObject(bytes.toString("UTF-8"));
         }
     }
-    private File model(String name) throws Exception {
+    private File model(String name, long expected) throws Exception {
         // Parallel first-use callers must not write/rename the same .pending file.
         synchronized (NativePenModels.class) {
             File file = new File(context.getNoBackupFilesDir(), "inference-v1/" + name);
             // Assets are checksum verified before packaging; this versioned private
             // copy lets ORT load by path without an entire model byte[] in ART.
-            long expected;
-            try (android.content.res.AssetFileDescriptor descriptor = context.getAssets().openFd("inference/" + name)) { expected = descriptor.getLength(); }
+            if (expected <= 0) throw new IllegalArgumentException("Invalid native model size");
             if (file.isFile() && file.length() == expected) return file;
             File parent = file.getParentFile();
             if (!parent.isDirectory() && !parent.mkdirs()) throw new IllegalStateException("Cannot prepare local model directory");
             File pending = new File(file.getPath() + ".pending");
-            try (InputStream input = context.getAssets().open("inference/" + name); FileOutputStream output = new FileOutputStream(pending)) {
-                byte[] buffer = new byte[131072]; int count;
-                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            try {
+                try (InputStream compressed = context.getAssets().open("inference/" + name + ".gz");
+                     InputStream input = new GZIPInputStream(compressed, 131072);
+                     FileOutputStream output = new FileOutputStream(pending)) {
+                    byte[] buffer = new byte[131072]; int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
+                if (pending.length() != expected || !pending.renameTo(file)) throw new IllegalStateException("Incomplete native model copy");
+                return file;
+            } finally {
+                if (pending.isFile()) pending.delete();
             }
-            if (pending.length() != expected || !pending.renameTo(file)) throw new IllegalStateException("Incomplete native model copy");
-            return file;
         }
     }
     private void ensure(String key) throws Exception {
@@ -93,8 +99,11 @@ final class NativePenModels implements AutoCloseable {
             options.addConfigEntry("session.intra_op.allow_spinning", "0");
             options.addConfigEntry("session.inter_op.allow_spinning", "0");
             options.setMemoryPatternOptimization(false); options.setCPUArenaAllocator(false);
-            encoder = environment.createSession(model(key + "/onnx/encoder_model_quantized.onnx").getPath(), options);
-            decoder = environment.createSession(model(key + "/onnx/decoder_model_merged_quantized.onnx").getPath(), options);
+            JSONObject sizes = json("manifest.json");
+            String encoderName = key + "/onnx/encoder_model_quantized.onnx";
+            String decoderName = key + "/onnx/decoder_model_merged_quantized.onnx";
+            encoder = environment.createSession(model(encoderName, sizes.getLong(encoderName)).getPath(), options);
+            decoder = environment.createSession(model(decoderName, sizes.getLong(decoderName)).getPath(), options);
             tokenizer = new MarianTokenizer(json(key + "/tokenizer.json"));
         } catch (Exception | LinkageError error) { close(); throw error; }
         loaded = key;

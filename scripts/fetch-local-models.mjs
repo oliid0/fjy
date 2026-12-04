@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readFile, mkdir, writeFile, rename, rm } from "node:fs/promises";
+import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
 
 const root = new URL("../public/local-models/", import.meta.url);
 const manifest = JSON.parse(
@@ -83,6 +83,3 @@ await writeFile(
   new URL("LICENSES.txt", root),
   "OPUS-MT ONNX models: Apache-2.0.\nSources and immutable revisions are recorded in scripts/local-models.json.\n",
 );
-for (const directory of ["comer/", "runtime/math/"]) {
-  await rm(new URL(directory, root), { recursive: true, force: true });
-}

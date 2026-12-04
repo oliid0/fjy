@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-import { submitQuiz, openQuizResult } from "./quiz";
+import { submitQuiz, quizResult } from "./quiz";
+import { routeModelResponses } from "./voice";
 
-const endpoint = "https://quiz-test.example/v1/chat/completions";
+const endpoint = "https://quiz-test.example/v1/responses";
 const figure = {
   mode: "jsxgraph",
   caption: "小车受力示意图",
@@ -78,10 +79,11 @@ for (const viewport of [
   { width: 3080, height: 1240 },
   { width: 390, height: 844 },
 ]) {
-  test(`quiz composer starts all questions concurrently and renders same-response diagram JSON, grades and preserves answers at ${viewport.width}`, async ({
+  test(`quiz streams questions in batches, renders diagrams, and preserves answers at ${viewport.width}`, async ({
     page,
   }, info) => {
     await page.setViewportSize(viewport);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(
       (endpoint) =>
         localStorage.setItem(
@@ -101,41 +103,16 @@ for (const viewport of [
       releaseText = resolve;
     });
     let questionRequests = 0;
-    await page.route(endpoint, async (route) => {
-      const body = route.request().postDataJSON();
-      const system = String(body.messages[0].content);
-      let result: unknown;
-      if (
-        system.startsWith("Generate ONE original independent quiz question")
-      ) {
-        questionRequests++;
-        const content = body.messages[1].content;
-        const text =
-          typeof content === "string"
-            ? content
-            : content.find((part: { type: string }) => part.type === "text")
-                .text;
-        const index = JSON.parse(text).task - 1;
-        if (index > 0) {
-          await textGate;
-        }
-        result = question(index);
-      } else {
-        throw new Error(`Unexpected model request: ${system.slice(0, 100)}`);
+    await routeModelResponses(page, endpoint, async ({ system, user }) => {
+      expect(system).toMatch(
+        /^Generate ONE original independent quiz question/,
+      );
+      questionRequests++;
+      const index = JSON.parse(user).task - 1;
+      if (index > 0) {
+        await textGate;
       }
-      await route.fulfill({
-        json: {
-          choices: [
-            {
-              finish_reason: "stop",
-              message: {
-                content:
-                  typeof result === "string" ? result : JSON.stringify(result),
-              },
-            },
-          ],
-        },
-      });
+      return question(index);
     });
     try {
       await page.goto("/");
@@ -143,33 +120,27 @@ for (const viewport of [
         page,
         "出10道初中物理关于牛顿定律的选择题和计算题，图示使用 JSXGraph 绘制。",
       );
-      const library = page.locator(".fc-quiz-library");
-      await expect(library).toBeVisible();
-      await expect(library.getByText("1 / 10", { exact: true })).toBeVisible();
-      await expect.poll(() => questionRequests).toBe(10);
-      await expect(
-        library.getByRole("button", { name: "打开", exact: true }),
-      ).toHaveCount(0);
-      releaseText();
-      await openQuizResult(page);
-      const panel = page.locator(".fc-quiz-panel");
+      const panel = quizResult(page);
       await expect(panel).toBeVisible();
       await expect(panel.locator("iframe")).toHaveAttribute(
         "title",
         /牛顿定律/,
       );
       const frame = page.frameLocator(".fc-quiz-panel iframe");
-      await expect(frame.locator("article.card")).toHaveCount(10);
-      await expect(
-        frame.locator('article.card[data-ready="true"]'),
-      ).toHaveCount(10);
-      expect(questionRequests).toBe(10);
-      const first = frame.locator("article.card").first();
+      const cards = frame.locator('article.card[data-ready="true"]');
+      await expect(cards).toHaveCount(1);
+      await expect.poll(() => questionRequests).toBe(4);
+      const first = cards.first();
       await first.locator("input").nth(1).check();
       await expect(first.locator(".verdict")).toHaveAttribute(
         "data-correct",
         "false",
       );
+      releaseText();
+      await expect(frame.locator("article.card")).toHaveCount(10);
+      await expect(cards).toHaveCount(10);
+      expect(questionRequests).toBe(10);
+      await expect(first.locator("input").nth(1)).toBeChecked();
       await first.locator("input").nth(0).check();
       await expect(first.locator(".verdict")).toHaveAttribute(
         "data-correct",
@@ -187,6 +158,7 @@ for (const viewport of [
       const index = Number(await calculation.getAttribute("data-index"));
       for (let step = 1; step < index; step++) {
         await frame.locator("#next").click();
+        await expect(frame.locator("#page")).toHaveText(`${step + 2} / 10`);
       }
       await expect(frame.locator("#page")).toHaveText(`${index + 1} / 10`);
       await calculation.locator(".answer > summary").click();
@@ -218,6 +190,7 @@ for (const viewport of [
       );
       for (let step = index; step > 0; step--) {
         await frame.locator("#prev").click();
+        await expect(frame.locator("#page")).toHaveText(`${step} / 10`);
       }
       await expect(first.locator("input").nth(0)).toBeChecked();
       const box = (await panel.boundingBox())!;
@@ -282,38 +255,21 @@ test("failed figures leave the question and answer usable and an image-only retr
     );
   });
   let questions = 0;
-  await page.route(endpoint, async (route) => {
-    const system = String(route.request().postDataJSON().messages[0].content);
-    let result: unknown;
-    if (system.startsWith("Generate ONE original")) {
-      questions++;
-      result = {
-        ...question(1),
-        type: "single",
-        options: ["1 m/s²", "2 m/s²", "4 m/s²"],
-        answer: ["B"],
-      };
-    } else {
-      throw new Error(`Unexpected model request: ${system.slice(0, 100)}`);
-    }
-    await route.fulfill({
-      json: {
-        choices: [
-          {
-            finish_reason: "stop",
-            message: { content: JSON.stringify(result) },
-          },
-        ],
-      },
-    });
+  await routeModelResponses(page, endpoint, ({ system }) => {
+    expect(system).toMatch(/^Generate ONE original independent quiz question/);
+    questions++;
+    return {
+      ...question(1),
+      type: "single",
+      options: ["1 m/s²", "2 m/s²", "4 m/s²"],
+      answer: ["B"],
+    };
   });
   await page.goto("/");
   await submitQuiz(page, "使用 JSXGraph 出1道牛顿定律选择题。");
-  await openQuizResult(page);
-  await expect(page.locator(".fc-quiz-panel iframe")).toHaveAttribute(
-    "title",
-    /牛顿定律/,
-  );
+  const panel = quizResult(page);
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("iframe")).toHaveAttribute("title", /牛顿定律/);
   const frame = page.frameLocator(".fc-quiz-panel iframe");
   const card = frame.locator(".card");
   await expect(card.locator("h2")).toContainText("小车质量");

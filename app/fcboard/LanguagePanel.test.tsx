@@ -82,7 +82,9 @@ const setup = () => {
   const chat = vi
     .spyOn(ai, "chat")
     .mockImplementation(async (messages) =>
-      String(messages[0].content).includes("Output the translation alone")
+      String(messages[0].content).includes(
+        "Output the translated plain text only",
+      )
         ? languageStudy.translation
         : JSON.stringify(languageStudy),
     );

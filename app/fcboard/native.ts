@@ -113,6 +113,7 @@ export const Classroom = registerPlugin<{
     url: string;
     language?: string;
     teaching?: boolean;
+    browserKeyword?: string;
   }): Promise<void>;
   addListener(
     event: "webSelection",

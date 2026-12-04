@@ -1,0 +1,20 @@
+/* Search and category controls already exist above the browser viewport. */
+#searchform,
+#hdtb-msb,
+#top_nav [role="tablist"],
+#tads,
+#tadsb,
+#bottomads,
+div[aria-label="Ads"],
+div[aria-label="广告"],
+div[aria-label="Sponsored results"] {
+  display: none !important;
+}
+
+#rcnt,
+#center_col,
+#rso {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}

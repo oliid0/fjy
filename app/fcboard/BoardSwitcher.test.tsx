@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react";
 import { convertToFcboardElements } from "@fcboard/fcboard";
+import { getDefaultAppState } from "@fcboard/fcboard/appState";
 import { t } from "@fcboard/fcboard/i18n";
 import { TimerRendererContext } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 import { useEffect } from "react";
@@ -81,6 +82,7 @@ const setup = async () => {
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   let elements: readonly FcboardElement[] = workspace.boards[0].elements;
   let state = {
+    ...getDefaultAppState(),
     ...workspace.boards[0].view,
     isLoading: false,
     toolbarHidden: false,
@@ -531,16 +533,21 @@ it("keeps note ink local and retains all three floating tools across page change
   fireEvent.click(
     screen.getAllByRole("button", { name: t("fcboard.sticky_notes") })[0],
   );
-  await waitFor(() =>
-    expect(document.querySelector(".fc-sticky-note svg")).not.toBeNull(),
-  );
-  expect(
-    document.querySelector(".fc-sticky-note svg")?.querySelector("path"),
-  ).toBeNull();
+  const secondNote = await waitFor(() => {
+    const notes = screen.getAllByRole("dialog", {
+      name: t("fcboard.sticky_notes"),
+    });
+    expect(notes).toHaveLength(2);
+    return notes.find((dialog) => !dialog.contains(note))!;
+  });
+  const blank = secondNote.querySelector("canvas")!;
+  expect(blank).toBeInstanceOf(HTMLCanvasElement);
+  const empty = document.createElement("canvas");
+  empty.width = blank.width;
+  empty.height = blank.height;
+  expect(blank.toDataURL()).toBe(empty.toDataURL());
   fireEvent.click(
-    within(
-      screen.getByRole("dialog", { name: t("fcboard.sticky_notes") }),
-    ).getByRole("button", { name: t("buttons.close") }),
+    within(secondNote).getByRole("button", { name: t("buttons.close") }),
   );
   expect(document.querySelector(".fc-sticky-note canvas")).toBe(note);
   tools.unmount();

@@ -12,7 +12,7 @@ import { withAILanguagePolicy } from "./aiLocale";
 
 import { AIStream, postAI, readAIResult } from "./aiTransport";
 import {
-  ARK_VISION_MODEL,
+  visionModel,
   currentSettings,
   defaults,
   responsesEndpoint,
@@ -51,6 +51,7 @@ export const chat = async (
     onReset?: () => void;
     timeoutMs?: number;
     webSearch?: boolean;
+    jsonObject?: boolean;
     quickVision?: boolean;
     stream?: boolean;
   } = {},
@@ -62,9 +63,8 @@ export const chat = async (
         Array.isArray(message.content) &&
         message.content.some((part) => part.type === "image_url"),
     );
-  const hasConfiguredModel =
-    settings.model.trim() || (visual && settings.ocrModel.trim());
-  if (!settings.apiKey || !hasConfiguredModel) {
+  const model = visual ? visionModel(settings) : settings.model.trim();
+  if (!settings.apiKey || !model) {
     throw new Error(
       t(
         "fcboard.set_an_api_key_and_a_vision_model_or_endpoint_id_in_ai_settings",
@@ -77,6 +77,10 @@ export const chat = async (
     !!options.onDelta ||
     !!options.webSearch;
   const endpoint = new URL(responsesEndpoint(settings.endpoint));
+  const builtIn =
+    endpoint.href === defaults.endpoint &&
+    model === defaults.model &&
+    settings.modelSource !== "manual";
   if (!streaming) {
     endpoint.pathname = endpoint.pathname.replace(
       /\/responses$/,
@@ -84,18 +88,10 @@ export const chat = async (
     );
   }
   const url = endpoint.href;
-  const ark = new URL(url).hostname === "ark.cn-beijing.volces.com";
-  const model = (
-    visual
-      ? settings.ocrModel.trim() ||
-        (ark && settings.model === defaults.model
-          ? ARK_VISION_MODEL
-          : settings.model)
-      : settings.model
-  ).trim();
-  // Only the shipped text model opts into fast. Vision and custom models use
-  // the provider's ordinary schema, without model-specific tuning parameters.
-  const fast = ark && !visual && model === defaults.model && streaming;
+  const ark = endpoint.hostname === "ark.cn-beijing.volces.com";
+  // Ark's low-latency Responses API supports custom functions, while
+  // web_search requires the ordinary tier.
+  const fast = builtIn && streaming && !visual && !options.webSearch;
   const localizedMessages = withAILanguagePolicy(
     messages,
     options.responseLanguage,
@@ -137,13 +133,15 @@ export const chat = async (
         }
       : { messages: localizedMessages }),
     stream: streaming,
-    ...(options.quickVision &&
-    visual &&
-    ark &&
-    [ARK_VISION_MODEL, defaults.model].includes(model)
+    ...(options.quickVision && visual && ark && model === defaults.model
       ? { thinking: { type: "disabled" } }
       : {}),
     ...(options.webSearch ? { tools: [{ type: "web_search" }] } : {}),
+    ...(builtIn && options.jsonObject
+      ? streaming
+        ? { text: { format: { type: "json_object" } } }
+        : { response_format: { type: "json_object" } }
+      : {}),
     ...(options.maxTokens
       ? { [streaming ? "max_output_tokens" : "max_tokens"]: options.maxTokens }
       : {}),
@@ -202,7 +200,7 @@ export const chat = async (
         ) {
           options.onDelta?.(delta);
         }
-      });
+      }, options.jsonObject);
       try {
         const response = await postAI(
           url,
@@ -232,7 +230,11 @@ export const chat = async (
         }
         const result = response.stream
           ? output.finish()
-          : readAIResult(response.data, streaming ? "responses" : "chat");
+          : readAIResult(
+              response.data,
+              streaming ? "responses" : "chat",
+              options.jsonObject,
+            );
         if (deferPreview) {
           options.onDelta?.(result);
         }

@@ -215,11 +215,11 @@ it("places new document insertions in the actual scrolled viewport and sizes fou
           kind,
           position:
             kind === "fourline"
-              ? { x: 400, y: 1060 }
+              ? { x: 450 - 500 / 16, y: 1100 - 400 / 16 }
               : kind === "mindmap"
               ? { x: expect.any(Number), y: expect.any(Number) }
               : { x: 260, y: 960 },
-          ...(kind === "fourline" ? { width: 100, height: 80 } : {}),
+          ...(kind === "fourline" ? { width: 500 / 8, height: 400 / 8 } : {}),
         }),
       );
       if (kind === "mindmap") {

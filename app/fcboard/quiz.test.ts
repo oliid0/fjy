@@ -117,6 +117,25 @@ it.each([
   },
 );
 
+it("skips repeat search attempts after the gateway rejects the tool", async () => {
+  const chat = vi
+    .spyOn(ai, "chat")
+    .mockImplementation(async (messages, _signal, _settings, options) => {
+      if (options?.webSearch) {
+        throw new Error("400 web_search is unsupported");
+      }
+      return JSON.stringify(candidate(taskIndex(messages)));
+    });
+  const result = await generateQuiz("出6道题", new AbortController().signal);
+  expect(result.questions).toHaveLength(6);
+  expect(
+    chat.mock.calls.filter(([, , , options]) => options?.webSearch),
+  ).toHaveLength(3);
+  expect(chat.mock.calls.every(([, , , options]) => options?.jsonObject)).toBe(
+    true,
+  );
+});
+
 it.each(["出零道题", "出0道题", "出五十一道题", "出一百道题"])(
   "rejects invalid count before any model: %s",
   async (prompt) => {

@@ -8,7 +8,7 @@ import {
   commandObjectIds,
   executeBoardCommand,
 } from "./commands";
-import { currentSettings, responsesEndpoint } from "./settings";
+import { currentSettings, responsesEndpoint, visionModel } from "./settings";
 import { runResponsesAgent } from "./responsesAgent";
 import {
   observeBoard,
@@ -217,7 +217,7 @@ export const registerPenAgent = (api: FcboardImperativeAPI) =>
         const settings = currentSettings();
         await runResponsesAgent({
           endpoint: responsesEndpoint(settings.endpoint),
-          settings: { ...settings, model: settings.ocrModel || settings.model },
+          settings: { ...settings, model: visionModel(settings) },
           signal,
           current,
           allowed: permitted,

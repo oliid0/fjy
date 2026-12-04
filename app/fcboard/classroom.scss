@@ -3592,6 +3592,57 @@
     font-size: calc(11 * var(--fc-unit));
   }
 }
+.fc-browser-resource {
+  .fc-resource-window-content {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .fc-browser-search {
+    flex: none;
+    padding: 6px 8px;
+    form,
+    .fc-browser-search-tabs {
+      display: flex;
+      gap: 5px;
+    }
+    input {
+      flex: 1;
+      min-width: 0;
+    }
+    button {
+      min-height: 28px;
+      padding: 2px 8px;
+      border: 0;
+      border-radius: 5px;
+    }
+    .fc-browser-search-tabs {
+      margin-top: 4px;
+      button {
+        flex: 1;
+        min-width: 0;
+      }
+    }
+    [aria-pressed="true"] {
+      background: #e1ebf8;
+      color: #164886;
+      font-weight: 600;
+    }
+  }
+  .fc-browser-external {
+    align-self: flex-end;
+    padding: 2px 8px;
+    color: #164886;
+  }
+  .fc-browser-embedding-note {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    margin: 0;
+    padding: 12px;
+    text-align: center;
+  }
+}
 .fc-insert-error {
   position: absolute;
   z-index: 25;

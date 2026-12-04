@@ -25,7 +25,7 @@ export const mountBallot = (
   const legend = document.createElement("legend");
   const submit = document.createElement("button");
   const status = document.createElement("p");
-  status.role = "status";
+  status.setAttribute("role", "status");
   title.textContent = ui.connecting;
   submit.textContent = ui.submit;
   submit.disabled = true;

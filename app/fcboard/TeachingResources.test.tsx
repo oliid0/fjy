@@ -564,6 +564,94 @@ it("generates, discovers and reuses an interactive lesson through the same canva
   }
 });
 
+it("opens the browser keyword in one results viewport and switches between real Baidu tabs", async () => {
+  await setLanguage(languages.find((lang) => lang.code === "zh-CN")!);
+  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+  const view = render(<TeachingResources api={api} />);
+  try {
+    await act(async () => {
+      await classroomCommands.execute({
+        name: "web.open",
+        args: { browserKeyword: "海粟" },
+      });
+    });
+    const panel = screen.getByRole("dialog", { name: t("fcboard.website") });
+    const content = within(panel);
+    const address = () => new URL(panel.querySelector("iframe")!.src);
+    expect(address().origin + address().pathname).toBe("https://m.baidu.com/s");
+    expect(address().searchParams.get("wd")).toBe("海粟");
+    fireEvent.click(
+      content.getByRole("button", { name: t("fcboard.search_images") }),
+    );
+    expect(address().searchParams.get("pd")).toBe("image_content");
+    expect(address().searchParams.get("word")).toBe("海粟");
+    fireEvent.click(
+      content.getByRole("button", { name: t("fcboard.search_videos") }),
+    );
+    expect(address().searchParams.get("pd")).toBe("video");
+    const search = content.getByRole("textbox", { name: t("fcboard.search") });
+    fireEvent.change(search, { target: { value: "刘海粟" } });
+    fireEvent.click(
+      content.getByRole("button", { name: t("fcboard.search"), exact: true }),
+    );
+    expect(address().searchParams.get("pd")).toBe("video");
+    expect(address().searchParams.get("word")).toBe("刘海粟");
+    expect(panel.querySelectorAll("iframe")).toHaveLength(1);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("uses Google for other languages and keeps the keyword across tabs", async () => {
+  await setLanguage(languages.find((lang) => lang.code === "en")!);
+  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+  const view = render(<TeachingResources api={api} />);
+  try {
+    await act(async () => {
+      await classroomCommands.execute({
+        name: "web.open",
+        args: { browserKeyword: "ww" },
+      });
+    });
+    const panel = screen.getByRole("dialog", { name: t("fcboard.website") });
+    const content = within(panel);
+    const link = content.getByRole("link", {
+      name: t("fcboard.open_in_browser"),
+    });
+    expect(link).toHaveAttribute("href", "https://www.google.com/search?q=ww");
+    expect(panel.querySelector("iframe")).toBeNull();
+    fireEvent.click(
+      content.getByRole("button", { name: t("fcboard.search_images") }),
+    );
+    expect(link).toHaveAttribute(
+      "href",
+      "https://www.google.com/search?q=ww&udm=2",
+    );
+    fireEvent.click(
+      content.getByRole("button", { name: t("fcboard.search_videos") }),
+    );
+    expect(link).toHaveAttribute(
+      "href",
+      "https://www.google.com/search?q=ww&udm=7",
+    );
+    fireEvent.change(
+      content.getByRole("textbox", { name: t("fcboard.search") }),
+      {
+        target: { value: "waterfall & river" },
+      },
+    );
+    fireEvent.click(
+      content.getByRole("button", { name: t("fcboard.search"), exact: true }),
+    );
+    expect(link).toHaveAttribute(
+      "href",
+      "https://www.google.com/search?q=waterfall+%26+river&udm=7",
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
 it("opens Insert Website at the original right-hand margin and vertical center while leaving the board available", async () => {
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
   const view = render(<TeachingResources api={api} />);

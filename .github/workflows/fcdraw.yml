@@ -123,7 +123,9 @@ jobs:
         run: node scripts/prepare-native-inference.mjs
       - uses: actions/cache@v4
         with:
-          path: android/app/src/main/assets/speech
+          path: |
+            android/app/src/main/assets/speech/zh-en
+            android/app/src/main/assets/speech/vad
           key: fcboard-speech-${{ hashFiles('scripts/speech-models.json') }}
       - name: Bundle bilingual offline speech model
         run: node scripts/fetch-speech-models.mjs

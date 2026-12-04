@@ -20,6 +20,7 @@ const abortable = <T>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
 export const readAIResult = (
   data: string,
   protocol: "responses" | "chat" = "responses",
+  finalMessageOnly = false,
 ): string => {
   let value;
   try {
@@ -41,6 +42,9 @@ export const readAIResult = (
     );
   }
   const content = choice?.message?.content;
+  const messages = Array.isArray(value.output)
+    ? value.output.filter((item: { type: string }) => item.type === "message")
+    : undefined;
   const result =
     protocol === "chat"
       ? choice?.finish_reason === "stop" &&
@@ -53,9 +57,8 @@ export const readAIResult = (
               .map((part) => part.text)
               .join("")
           : content)
-      : value.output
-          ?.filter((item: { type: string }) => item.type === "message")
-          .flatMap(
+      : (finalMessageOnly ? messages?.slice(-1) : messages)
+          ?.flatMap(
             (item: { content?: { type: string; text: string }[] }) =>
               item.content || [],
           )
@@ -138,7 +141,10 @@ export class AIStream {
   private completed = false;
   private stream = new ResponsesEventStream((packet) => this.receive(packet));
 
-  constructor(private onDelta: (text: string) => void) {}
+  constructor(
+    private onDelta: (text: string) => void,
+    private finalMessageOnly = false,
+  ) {}
 
   push(chunk: string) {
     this.stream.push(chunk);
@@ -180,7 +186,11 @@ export class AIStream {
     }
     if (packet.type === "response.completed") {
       // The terminal response is authoritative; never accept a broken partial JSON command.
-      const final = readAIResult(JSON.stringify(packet.response));
+      const final = readAIResult(
+        JSON.stringify(packet.response),
+        "responses",
+        this.finalMessageOnly,
+      );
       if (!this.text) {
         this.onDelta(final);
       }

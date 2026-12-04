@@ -576,16 +576,24 @@ it("starts a real native voting session, displays its LAN QR/results, and ends w
     multiple: false,
     localization: pageLocalization(),
   });
-  expect(
-    screen.getAllByRole("progressbar").map((bar) => bar.getAttribute("value")),
-  ).toEqual(["1", "1"]);
+  const checkResults = () => {
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(session.options.length);
+    session.options.forEach((option, index) => {
+      expect(rows[index]).toHaveTextContent(option);
+      expect(rows[index]).toHaveTextContent(
+        t("fcboard.remotePages.votes", { number: session.counts[index] }),
+      );
+    });
+  };
+  checkResults();
   fireEvent.click(screen.getByRole("button", { name: t("fcboard.vote_end") }));
   await waitFor(() =>
     expect(screen.getByRole("status")).toHaveTextContent(
       t("fcboard.vote_ended"),
     ),
   );
-  expect(screen.getAllByRole("progressbar")).toHaveLength(2);
+  checkResults();
   expect(voteBridge.end).toHaveBeenCalledTimes(1);
 });
 it("does not let a late voting poll replace a newly started session with old results", async () => {

@@ -15,7 +15,7 @@ import {
 } from "./insertObjects";
 import { shapeInk } from "./documents";
 
-it("uses HAlphabetObject's native colors, 80px line insets, 50px corners and 4px lines", () => {
+it("uses HAlphabetObject's native colors, responsive line insets, 50px corners and 4px lines", () => {
   const shapes = insertionShapes({
     ...insertionDefaults("fourline", { x: 0, y: 0 }),
     width: 384,
@@ -32,7 +32,7 @@ it("uses HAlphabetObject's native colors, 80px line insets, 50px corners and 4px
   expect(lines).toHaveLength(4);
   expect(lines.map((shape) => shape.y)).toEqual([43.2, 86.4, 129.6, 172.8]);
   expect(lines[0]).toMatchObject({
-    x: 80,
+    x: 48,
     strokeWidth: 4,
     strokeColor: "#8aedd2",
     opacity: (200 / 255) * 100,
@@ -40,7 +40,7 @@ it("uses HAlphabetObject's native colors, 80px line insets, 50px corners and 4px
   if (lines[0].type === "line") {
     expect(lines[0].points).toEqual([
       [0, 0],
-      [224, 0],
+      [288, 0],
     ]);
   }
 });
@@ -86,8 +86,8 @@ it("grows four-line paper for a word without shrinking its handwriting and remov
   expect(word.type === "text" && word.text).toBe("Hello world");
   expect(body.width).toBeGreaterThan(paper.width);
   expect(word.height).toBeCloseTo(paper.height * 0.66);
-  expect(word.x).toBeCloseTo(body.x + 80 / 3);
-  expect(body.width).toBeCloseTo(320 / 3 + word.width);
+  expect(word.x).toBeCloseTo(body.x + paper.width / 8);
+  expect(body.width).toBeCloseTo(paper.width / 2 + word.width);
   await renderInsertion(api, { ...readInsertions(api)[0], text: "" }, true, {
     select: false,
   });

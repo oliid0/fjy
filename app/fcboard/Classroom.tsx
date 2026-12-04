@@ -3741,7 +3741,11 @@ export const Classroom = ({
                       <ModelInput
                         value={settings.model}
                         onSave={(value) =>
-                          setSettings({ ...settings, model: value })
+                          setSettings({
+                            ...settings,
+                            model: value,
+                            modelSource: value ? "manual" : undefined,
+                          })
                         }
                       />
                     </label>

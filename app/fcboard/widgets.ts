@@ -492,6 +492,7 @@ export const renderWidget = (
   remember = true,
   transaction: {
     before?: readonly InkStroke[];
+    preview?: boolean;
     exact?: boolean;
     onDocumentCommit?: (commit: Promise<unknown>) => void;
   } = {},
@@ -546,7 +547,9 @@ export const renderWidget = (
       });
       api.updateScene({
         elements: moved,
-        captureUpdate: remember
+        captureUpdate: transaction.preview
+          ? CaptureUpdateAction.EVENTUALLY
+          : remember
           ? CaptureUpdateAction.IMMEDIATELY
           : CaptureUpdateAction.NEVER,
       });
@@ -708,7 +711,9 @@ export const renderWidget = (
           return element === firstExisting ? elements : [];
         })
       : [...existing, ...elements],
-    captureUpdate: remember
+    captureUpdate: transaction.preview
+      ? CaptureUpdateAction.EVENTUALLY
+      : remember
       ? CaptureUpdateAction.IMMEDIATELY
       : CaptureUpdateAction.NEVER,
     ...(existing.some(

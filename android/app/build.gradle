@@ -23,9 +23,9 @@ android {
         system { dimension "edition" }
     }
     androidResources {
-        // Direct packaged reads: no on-demand ZIP inflation for local UI/code/models.
-        // AndroidResources.noCompress is the public Android Gradle API.
-        noCompress += ["js", "css", "svg", "json", "wasm", "onnx", "bin", "woff2"]
+        // Keep startup UI and direct speech-model reads fast. OPUS weights are
+        // already gzip-compressed and extracted by the translation process.
+        noCompress += ["js", "css", "svg", "wasm", "onnx", "gz", "bin", "woff2"]
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     packagingOptions {

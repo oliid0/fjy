@@ -261,15 +261,15 @@ export const recognizeHandwriting = async (
     throw unreadable();
   }
 
-  if (import.meta.env.VITE_NATIVE_INFERENCE === "true") {
-    throw new Error("Native handwriting could not recognize this ink");
+  if (import.meta.env.VITE_NATIVE_INFERENCE !== "true") {
+    const { recognizeLocalHandwriting } = await import("./localOcr");
+    const text = await selectCandidate([
+      await recognizeLocalHandwriting(await capture(), signal, progress),
+    ]);
+    if (!text) {
+      throw unreadable();
+    }
+    return text;
   }
-  const { recognizeLocalHandwriting } = await import("./localOcr");
-  const text = await selectCandidate([
-    await recognizeLocalHandwriting(await capture(), signal, progress),
-  ]);
-  if (!text) {
-    throw unreadable();
-  }
-  return text;
+  throw new Error("Native handwriting could not recognize this ink");
 };

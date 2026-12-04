@@ -2,7 +2,7 @@ import { Capacitor } from "@capacitor/core";
 
 import { chat } from "./ai";
 import { AIStream, postAI } from "./aiTransport";
-import { defaults } from "./settings";
+import { currentSettings, defaults, saveSettings } from "./settings";
 import { Classroom } from "./native";
 
 vi.mock("./native", () => ({
@@ -28,6 +28,8 @@ describe("incremental AI transport", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
   });
   it("parses arbitrarily split SSE frames and streams text before completion", () => {
     const onDelta = vi.fn();
@@ -156,6 +158,19 @@ describe("incremental AI transport", () => {
       },
       { onDelta: vi.fn() },
     );
+    saveSettings({ ...settings, modelSource: "manual" }, false);
+    await chat(
+      [{ role: "user", content: "manually entered the built-in model ID" }],
+      undefined,
+      currentSettings(),
+      { onDelta: vi.fn(), jsonObject: true },
+    );
+    await chat(
+      [{ role: "user", content: "research a quiz question" }],
+      undefined,
+      settings,
+      { webSearch: true, jsonObject: true },
+    );
     const bodies = fetcher.mock.calls.map((call) => JSON.parse(call[1].body));
     expect(bodies[0]).toMatchObject({
       model: "doubao-seed-2-1-lite-260915",
@@ -166,6 +181,35 @@ describe("incremental AI transport", () => {
     expect(bodies[0].thinking).toBeUndefined();
     expect(bodies[2].service_tier).toBeUndefined();
     expect(bodies[2].prompt_cache_key).toBeUndefined();
+    expect(bodies[3].model).toBe(defaults.model);
+    expect(bodies[3].service_tier).toBeUndefined();
+    expect(bodies[3].text).toBeUndefined();
+    expect(bodies[4].service_tier).toBeUndefined();
+    expect(bodies[4].tools).toEqual([{ type: "web_search" }]);
+    expect(bodies[4].text).toEqual({ format: { type: "json_object" } });
+    expect(fetcher).toHaveBeenCalledTimes(5);
+  });
+  it("uses the final JSON message after search narration", () => {
+    const output = new AIStream(vi.fn(), true);
+    const result = '{"question":"1+1","answer":["2"]}';
+    const message = (text: string) => ({
+      type: "message",
+      content: [{ type: "output_text", text }],
+    });
+    output.push(
+      frame({
+        type: "response.completed",
+        response: {
+          status: "completed",
+          output: [
+            message("I'll search first."),
+            { type: "web_search_call" },
+            message(result),
+          ],
+        },
+      }),
+    );
+    expect(output.finish()).toBe(result);
   });
   it("reads Android chunks incrementally and removes the listener after completion", async () => {
     vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);

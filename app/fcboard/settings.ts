@@ -9,6 +9,7 @@ export const BRAND = {
 export type Settings = {
   endpoint: string;
   model: string;
+  modelSource?: "manual";
   ocrModel: string;
   imageModel: string;
   mathRecognition: "local" | "cloud";
@@ -29,7 +30,8 @@ export type Settings = {
   answerStyle: "match" | "handwritten" | "text";
 };
 
-export const ARK_VISION_MODEL = "doubao-seed-2-1-lite-260915";
+export const visionModel = (settings: Settings) =>
+  settings.ocrModel.trim() || settings.model.trim();
 
 export const defaults: Settings = {
   endpoint: "https://ark.cn-beijing.volces.com/api/v3/responses",
@@ -71,6 +73,7 @@ export const loadSettings = (): Settings => {
         .filter((key) => Object.hasOwn(saved, key))
         .map((key) => [key, saved[key]]),
     );
+    const model = typeof saved.model === "string" ? saved.model.trim() : "";
     return {
       ...defaults,
       speech: Capacitor.isNativePlatform() ? "cloud" : defaults.speech,
@@ -81,7 +84,10 @@ export const loadSettings = (): Settings => {
           ? preferences.endpoint
           : defaults.endpoint,
       ),
-      model: saved.model?.trim() || defaults.model,
+      model: model || defaults.model,
+      ...(model && (saved.modelSource === "manual" || model !== defaults.model)
+        ? { modelSource: "manual" }
+        : {}),
       imageModel:
         saved.imageGenerationVersion !== 1 &&
         saved.imageModel === "doubao-seedream-5-0-flash-260915"

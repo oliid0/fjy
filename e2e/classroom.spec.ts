@@ -168,7 +168,7 @@ for (const viewport of [
       settings.getByRole("button", { name: "手写识别语言包", exact: true }),
     ).toHaveCount(0);
     const recognition = settings.getByRole("combobox", {
-      name: "手写识别",
+      name: "数学识别",
       exact: true,
     });
     await recognition.click();
@@ -178,11 +178,11 @@ for (const viewport of [
     await expect(settings).toBeVisible();
     for (const [key, label, options] of [
       [
-        "ocr",
-        "手写识别",
+        "mathRecognition",
+        "数学识别",
         [
-          ["local", "本地"],
-          ["cloud", "云端"],
+          ["cloud", "云端 · 需要配置密钥"],
+          ["local", "本地 · 离线，无需密钥"],
         ],
       ],
       [

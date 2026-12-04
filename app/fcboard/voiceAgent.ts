@@ -9,7 +9,7 @@ import {
   verifyBoardCommandResult,
 } from "./commands";
 import { agentResponsesEndpoint, runResponsesAgent } from "./responsesAgent";
-import { currentSettings, defaults, ARK_VISION_MODEL } from "./settings";
+import { currentSettings, visionModel } from "./settings";
 import { voiceBoardCommand } from "./boardAgents";
 import { localMathIntent } from "./intent";
 import {
@@ -115,17 +115,9 @@ export const runVoiceAgent = async (
   const observeAfterTools = useVision
     ? boardObservationAfterTools(visible, signal, current)
     : undefined;
-  const textModel = configured.model;
-  const visionModel =
-    configured.ocrModel ||
-    (endpoint &&
-    new URL(endpoint).hostname === "ark.cn-beijing.volces.com" &&
-    configured.model === defaults.model
-      ? ARK_VISION_MODEL
-      : configured.model);
   const settings = {
     ...configured,
-    model: useVision ? visionModel : textModel,
+    model: useVision ? visionModel(configured) : configured.model,
   };
   const allowed = (name: string) =>
     !["agent.say", "agent.checkpoint"].includes(name) &&

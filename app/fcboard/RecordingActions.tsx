@@ -18,7 +18,13 @@ import {
 
 import type { Recording } from "./recording";
 
-export const RecordingActions = ({ recording }: { recording: Recording }) => {
+export const RecordingActions = ({
+  recording,
+  library = false,
+}: {
+  recording: Recording;
+  library?: boolean;
+}) => {
   const native = Capacitor.isNativePlatform();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,21 +40,25 @@ export const RecordingActions = ({ recording }: { recording: Recording }) => {
   useEffect(() => {
     setUrls([]);
     setDownloadMenu(null);
-    const files = native
-      ? []
-      : recordingFiles(recording).map((file) => ({
-          name: file.name,
-          url: URL.createObjectURL(file),
-        }));
-    setDownloads(files);
     return () => {
       pending.current?.abort();
       const current = prepared.current;
       prepared.current = undefined;
       void current?.close().catch(() => {});
-      files.forEach((file) => URL.revokeObjectURL(file.url));
     };
-  }, [recording, native]);
+  }, [recording]);
+  useEffect(() => {
+    if (!downloadMenu) {
+      setDownloads([]);
+      return;
+    }
+    const files = recordingFiles(recording).map((file) => ({
+      name: file.name,
+      url: URL.createObjectURL(file),
+    }));
+    setDownloads(files);
+    return () => files.forEach((file) => URL.revokeObjectURL(file.url));
+  }, [downloadMenu, recording]);
   const closeShare = () => {
     setUrls([]);
     const current = prepared.current;
@@ -72,6 +82,10 @@ export const RecordingActions = ({ recording }: { recording: Recording }) => {
     setError("");
     try {
       if (!native) {
+        if (action === "share") {
+          await navigator.share({ files: recordingFiles(recording) });
+          return;
+        }
         await (action === "media"
           ? saveRecordingMedia(recording)
           : saveRecordingFiles(recording));
@@ -110,15 +124,19 @@ export const RecordingActions = ({ recording }: { recording: Recording }) => {
   return (
     <>
       <div className="fc-actions">
-        <Button disabled={busy || !ready} onClick={() => void run("save")}>
-          {t("buttons.saveAs")}
-        </Button>
-        <Button disabled={busy || !ready} onClick={() => void run("media")}>
-          {t("fcboard.download_recording")}
-        </Button>
-        {native && (
+        {!library && (
+          <>
+            <Button disabled={busy || !ready} onClick={() => void run("save")}>
+              {t("buttons.saveAs")}
+            </Button>
+            <Button disabled={busy || !ready} onClick={() => void run("media")}>
+              {t("fcboard.download_recording")}
+            </Button>
+          </>
+        )}
+        {(native || typeof navigator.share === "function") && (
           <Button disabled={busy || !ready} onClick={() => void run("share")}>
-            {t("fcboard.qr_share")}
+            {t(native ? "fcboard.qr_share" : "labels.share")}
           </Button>
         )}
         {busy && (
@@ -126,7 +144,7 @@ export const RecordingActions = ({ recording }: { recording: Recording }) => {
             {t("buttons.cancel")}
           </Button>
         )}
-        {!!downloads.length && (
+        {!native && ready && (!library || !navigator.share) && (
           <Button
             aria-haspopup="menu"
             aria-expanded={!!downloadMenu}

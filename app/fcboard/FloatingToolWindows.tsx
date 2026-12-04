@@ -1,6 +1,11 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
 import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
+import type { ResourceWindowBounds } from "@fcboard/fcboard/components/ResourceWindow";
+import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
+
+import { StickyNote } from "./StickyNote";
 import { classroomCommands } from "./commands";
 import {
   closePageTools,
@@ -11,7 +16,7 @@ import {
   watchWindows,
 } from "./toolWindows";
 
-export const ToolWindows = () => {
+export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
   const windows = useSyncExternalStore(watchWindows, toolWindows);
   useEffect(() => {
     const board = () =>
@@ -26,42 +31,52 @@ export const ToolWindows = () => {
       previous = active;
     });
   }, []);
+  const mounted = windows
+    .map((item, index) => ({ ...item, rank: index + 1 }))
+    .sort((left, right) => left.id.localeCompare(right.id));
   return (
-    <>
-      {windows.map(({ id, bounds, resource }) => (
-        <div
-          key={id}
-          className="fc-tool-window"
-          onPointerDownCapture={() => focusToolWindow(id)}
-          style={{
-            position: "fixed",
-            zIndex: 10,
-            pointerEvents: "auto",
-            left: bounds.x,
-            top: bounds.y,
-            width: bounds.width,
-            height: bounds.height,
-          }}
-        >
-          <InteractiveResourceFrame
-            objectId={id}
-            surface="whiteboard"
-            resource={resource}
-            onResourceChange={(resource) => updateToolWindow(id, { resource })}
-            window={{
-              bounds,
-              viewport: {
-                left: 0,
-                top: 0,
-                right: innerWidth,
-                bottom: innerHeight,
-              },
-              onCommit: (bounds) => updateToolWindow(id, { bounds }),
-              onClose: () => closeToolWindow(id),
+    <div
+      style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 10 }}
+    >
+      {mounted.map(({ id, bounds, resource, rank }) => {
+        const frame = {
+          bounds,
+          viewport: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+          onCommit: (bounds: ResourceWindowBounds) =>
+            updateToolWindow(id, { bounds }),
+          onClose: () => closeToolWindow(id),
+        };
+        return (
+          <div
+            key={id}
+            className="fc-tool-window"
+            onPointerDownCapture={() => focusToolWindow(id)}
+            style={{
+              position: "fixed",
+              zIndex: rank,
+              pointerEvents: "auto",
+              left: bounds.x,
+              top: bounds.y,
+              width: bounds.width,
+              height: bounds.height,
             }}
-          />
-        </div>
-      ))}
-    </>
+          >
+            {resource.id === stickyNoteResourceId ? (
+              <StickyNote api={api} title={resource.title} frame={frame} />
+            ) : (
+              <InteractiveResourceFrame
+                objectId={id}
+                surface="whiteboard"
+                resource={resource}
+                onResourceChange={(resource) =>
+                  updateToolWindow(id, { resource })
+                }
+                window={frame}
+              />
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 };

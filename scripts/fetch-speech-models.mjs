@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Download pinned, verified model assets for the APK; no compilation happens here.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,9 @@ export const crc32c = (bytes) => {
 };
 
 export const verifyModel = (bytes, file) =>
-  bytes.length === file.size && crc32c(bytes) === file.crc32c;
+  bytes.length === file.size && (file.sha256
+    ? createHash("sha256").update(bytes).digest("hex") === file.sha256
+    : crc32c(bytes) === file.crc32c);
 
 export const fetchSpeechModels = async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));

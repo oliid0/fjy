@@ -179,7 +179,7 @@ export const generateQuiz = async (
   }
   const modelSettings = {
     ...settings,
-    model: settings.textModel || settings.model,
+    model: settings.model,
   };
   // Independent questions start immediately; no research/planning round blocks them.
   const plan = {
@@ -215,11 +215,12 @@ export const generateQuiz = async (
     publish();
   };
   publish();
-  const illustrations: Promise<void>[] = [];
+  const tasks = plan.tasks.entries();
   await Promise.all(
-    plan.tasks.map((task, index) =>
-      Promise.resolve()
-        .then(async () => {
+    Array.from({ length: Math.min(3, count) }, async () => {
+      for (const [index, task] of tasks) {
+        signal.throwIfAborted();
+        try {
           const messages: import("./ai").Message[] = [
             {
               role: "system",
@@ -227,7 +228,7 @@ export const generateQuiz = async (
                 getLanguage().code
               }. The app renders fixed HTML cards; return compact JSON only: {"type":"${
                 task.type || quizTypes.join("|")
-              }","question":"complete question","options":["choice without letter"],"answer":["answer"]}. Options are only for choice questions. Single has one A-H answer, multiple at least two; true_false uses ["true"] or ["false"]. Fill uses ____ and ordered answers. Other types need question and answer only; explanation and steps are optional. Use escaped LaTeX where useful. Read the supplied screenshot directly. Follow handwritten quiz requirements, and use its visible lesson text, equations and diagrams as source evidence. Do not invent labels or source facts that are illegible. A necessary scientific/mathematical diagram MUST be returned in this SAME JSON as "figure": {"caption":"...","mode":"vega|vega-lite","spec":{inline Vega specification}} or {"caption":"...","mode":"jsxgraph","boundingbox":[-5,5,5,-5],"axis":false,"elements":[{"id":"A","type":"point","parents":[0,0],"attributes":{"name":"A"}}]}. JSXGraph supports point,line,segment,arrow,polygon,circle,angle,curve,text; use earlier element IDs as parents, numeric coordinate arrays for curves; no JavaScript/functions. Use only inline data and meaningful labels, units and geometry. Figure data must exactly match the question without revealing its answer. For a relevant photograph or existing illustration found by web search, return "sourceImage":{"url":"direct HTTPS raster image URL from the source","caption":"description"} and cite its page in sources instead of returning a figure. Never invent image URLs. Prefer self-contained text questions when no schematic is needed. Use web search for reliable educational sources when relevant. Verify the answer independently. Include consulted source links in an optional sources array of {title,url}. ${
+              }","question":"complete question","options":["first choice","second choice","third choice","fourth choice"],"answer":["B"]}. Options are only for choice questions. Single has one A-H answer, multiple at least two; true_false uses ["true"] or ["false"]. Fill uses ____ and ordered answers. Other types need question and answer only; explanation and steps are optional. Write math in Unicode (√, ×, ², π). Use plain strings with no LaTeX escapes. Read the supplied screenshot directly. Follow handwritten quiz requirements, and use its visible lesson text, equations and diagrams as source evidence. Do not invent labels or source facts that are illegible. A necessary scientific/mathematical diagram MUST be returned in this SAME JSON as "figure": {"caption":"...","mode":"vega|vega-lite","spec":{inline Vega specification}} or {"caption":"...","mode":"jsxgraph","boundingbox":[-5,5,5,-5],"axis":false,"elements":[{"id":"A","type":"point","parents":[0,0],"attributes":{"name":"A"}}]}. JSXGraph supports point,line,segment,arrow,polygon,circle,angle,curve,text; use earlier element IDs as parents, numeric coordinate arrays for curves; no JavaScript/functions. Use only inline data and meaningful labels, units and geometry. Figure data must exactly match the question without revealing its answer. Return only a JSXGraph or Vega configuration for a figure. Verify the answer independently. Include consulted source links in an optional sources array of {title,url}. ${
                 task.type
                   ? `Use type ${task.type}.`
                   : "Choose the appropriate type."
@@ -245,7 +246,11 @@ export const generateQuiz = async (
               image,
             ),
           ];
-          const request = { maxTokens: 3000, quickVision: true };
+          const request = {
+            maxTokens: 3000,
+            quickVision: true,
+            responseLanguage: "explicit" as const,
+          };
           const response = await chat(messages, signal, modelSettings, {
             ...request,
             webSearch: true,
@@ -266,7 +271,7 @@ export const generateQuiz = async (
                 {
                   role: "user",
                   content:
-                    "Web search is unavailable. Generate the question from the supplied material and requirements. Cite only sources supplied in the request. Omit sourceImage.",
+                    "Web search is unavailable. Generate the question from the supplied material and requirements. Cite only sources supplied in the request.",
                 },
               ],
               signal,
@@ -275,10 +280,64 @@ export const generateQuiz = async (
             );
           });
           signal.throwIfAborted();
-          const candidate = parseJSON(response) as QuizQuestion & {
+          const jsonResponse = response.replace(
+            /\\\\|\\(?=(?:frac|times|theta|beta|rightarrow|right|neq)\b)/g,
+            () => "\\\\",
+          );
+          let parsed: unknown;
+          try {
+            parsed = parseJSON(jsonResponse);
+          } catch (error) {
+            // Preserve legitimate JSON escapes. Some models emit raw LaTeX in JSON strings.
+            const escaped = jsonResponse.replace(
+              /\\(?:["\\/bfnrt]|u[0-9a-f]{4})|\\/gi,
+              (token) => (token.length === 1 ? "\\\\" : token),
+            );
+            if (escaped === jsonResponse) {
+              throw error;
+            }
+            parsed = parseJSON(escaped);
+          }
+          const candidate = parsed as QuizQuestion & {
             figure?: QuizFigure & { caption?: string };
-            sourceImage?: { url: string; caption: string };
           };
+          candidate.type ??= task.type!;
+          if (!Array.isArray(candidate.answer) && candidate.answer != null) {
+            candidate.answer = [String(candidate.answer)];
+          }
+          if (
+            candidate.type === "true_false" &&
+            Array.isArray(candidate.answer)
+          ) {
+            candidate.answer = candidate.answer.map((answer) => {
+              const token = String(answer).trim().toLowerCase();
+              if (["正确", "對", "对", "正確", "√", "✓"].includes(token)) {
+                return "true";
+              }
+              if (["错误", "錯誤", "错", "錯", "×", "✗"].includes(token)) {
+                return "false";
+              }
+              return token;
+            });
+          }
+          if (
+            Array.isArray(candidate.options) &&
+            Array.isArray(candidate.answer) &&
+            (candidate.type === "single" || candidate.type === "multiple")
+          ) {
+            const bare = (s: string) =>
+              s.trim().replace(/^[A-H][.、:：)）]\s*/i, "");
+            candidate.options = candidate.options.map(bare);
+            candidate.answer = candidate.answer.flatMap((raw) => {
+              const value = String(raw).trim();
+              const index = candidate.options!.indexOf(bare(value));
+              if (index >= 0) {
+                return String.fromCharCode(65 + index);
+              }
+              const letters = value.toUpperCase().replace(/[、,，\s]+/g, "");
+              return /^[A-H]+$/.test(letters) ? [...letters] : [value];
+            });
+          }
           const sources =
             (candidate as { sources?: Quiz["sources"] }).sources || [];
           validateSources(sources);
@@ -326,20 +385,6 @@ export const generateQuiz = async (
                     status: "pending" as const,
                   },
                 }
-              : candidate.sourceImage &&
-                typeof candidate.sourceImage.url === "string" &&
-                candidate.sourceImage.url.startsWith("https://")
-              ? {
-                  image: {
-                    method: "source" as const,
-                    url: candidate.sourceImage.url,
-                    caption:
-                      typeof candidate.sourceImage.caption === "string"
-                        ? candidate.sourceImage.caption
-                        : "",
-                    status: "pending" as const,
-                  },
-                }
               : {}),
           };
           value = {
@@ -356,35 +401,32 @@ export const generateQuiz = async (
           };
           publish();
           if (ready.image) {
-            illustrations.push(
-              generateQuizImage(ready, signal).then(
-                (dataURL) => {
-                  update({
-                    ...ready,
-                    image: { ...ready.image!, status: "ready", dataURL },
-                  });
-                },
-                (failure) => {
-                  if (signal.aborted) {
-                    return;
-                  }
-                  update({
-                    ...ready,
-                    image: {
-                      ...ready.image!,
-                      status: "error",
-                      error:
-                        failure instanceof Error
-                          ? failure.message
-                          : String(failure),
-                    },
-                  });
-                },
-              ),
+            await generateQuizImage(ready, signal).then(
+              (dataURL) => {
+                update({
+                  ...ready,
+                  image: { ...ready.image!, status: "ready", dataURL },
+                });
+              },
+              (failure) => {
+                if (signal.aborted) {
+                  return;
+                }
+                update({
+                  ...ready,
+                  image: {
+                    ...ready.image!,
+                    status: "error",
+                    error:
+                      failure instanceof Error
+                        ? failure.message
+                        : String(failure),
+                  },
+                });
+              },
             );
           }
-        })
-        .catch((failure) => {
+        } catch (failure) {
           signal.throwIfAborted();
           value = {
             ...value,
@@ -398,10 +440,10 @@ export const generateQuiz = async (
             ],
           };
           publish();
-        }),
-    ),
+        }
+      }
+    }),
   );
-  await Promise.all(illustrations);
   signal.throwIfAborted();
   value = { ...value, generating: false };
   publish();

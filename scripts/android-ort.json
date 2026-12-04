@@ -15,11 +15,5 @@
     "url": "https://raw.githubusercontent.com/aask1357/fastenhancer/8d2d41931b1de316f10da15583f431761bf903ad/LICENSE",
     "size": 1070,
     "sha256": "38164c22720cdccceb5f0dbb8f7218dcf17bac97ac536cad2e77c33dfbc45a18"
-  },
-  "moonshine": {
-    "url": "https://repo.maven.apache.org/maven2/ai/moonshine/moonshine-voice/0.1.5/moonshine-voice-0.1.5.aar",
-    "fallback": "https://maven-central.storage-download.googleapis.com/maven2/ai/moonshine/moonshine-voice/0.1.5/moonshine-voice-0.1.5.aar",
-    "size": 24321396,
-    "sha256": "ee2d95c21150683c743db8f3aef66281fd5408bcefc94be3ca1d2545ada1f571"
   }
 }

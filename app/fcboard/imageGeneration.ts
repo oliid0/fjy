@@ -1,5 +1,6 @@
 import { t } from "@fcboard/fcboard/i18n";
 import { getCommonBounds } from "@fcboard/element";
+import { getDataURL } from "@fcboard/fcboard/data/blob";
 
 import type { FileId } from "@fcboard/element/types";
 
@@ -10,8 +11,6 @@ import type {
 } from "@fcboard/fcboard/types";
 
 import { postAI } from "./aiTransport";
-
-import { aiLanguagePolicy } from "./aiLocale";
 
 import { currentSettings, validateEndpoint } from "./settings";
 import { contentViewport, insertElements, insertionPoint } from "./board";
@@ -63,7 +62,7 @@ export const generateImage = async (
   );
   const body = {
     model: settings.imageModel.trim(),
-    prompt: `${prompt}\n\n${aiLanguagePolicy()}`,
+    prompt,
     response_format: "b64_json",
     size: /^doubao-seedream-5-5-/.test(settings.imageModel)
       ? "1K"
@@ -92,7 +91,19 @@ export const generateImage = async (
       () => {},
     );
     const status = response.status;
-    let data = JSON.parse(response.data);
+    let data;
+    try {
+      data = JSON.parse(response.data);
+    } catch {
+      throw new Error(
+        t("fcboard.image_generation_failed_status_message", {
+          status,
+          message:
+            response.data.trim().slice(0, 200) ||
+            t("fcboard.check_the_image_model_and_permissions"),
+        }),
+      );
+    }
     signal.throwIfAborted();
     if (typeof data === "string") {
       data = JSON.parse(data);
@@ -110,6 +121,7 @@ export const generateImage = async (
     const items = data?.data as
       | {
           b64_json?: string;
+          url?: string;
           error?: { message?: string };
         }[]
       | undefined;
@@ -158,7 +170,38 @@ export const generateImage = async (
     signal.throwIfAborted();
     return { image, dataURL, mimeType };
   };
-  const generated = await decodeImage((await requestImage(body))[0].b64_json);
+  const item = (await requestImage(body))[0];
+  let encoded = item.b64_json;
+  if (!encoded && item.url) {
+    const download = new URL(item.url);
+    if (
+      download.protocol !== "https:" ||
+      download.username ||
+      download.password
+    ) {
+      throw new Error(t("fcboard.the_image_service_returned_no_valid_image"));
+    }
+    const reply = await fetch(download, {
+      signal,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+    });
+    if (!reply.ok || Number(reply.headers.get("Content-Length")) > 22500000) {
+      throw new Error(
+        t("fcboard.image_generation_failed_status_message", {
+          status: reply.status,
+          message: t("fcboard.the_image_service_returned_no_valid_image"),
+        }),
+      );
+    }
+    const blob = await reply.blob();
+    if (blob.size > 22500000) {
+      throw new Error(t("fcboard.the_image_service_returned_no_valid_image"));
+    }
+    const dataURL = await getDataURL(blob);
+    encoded = dataURL.slice(dataURL.indexOf(",") + 1);
+  }
+  const generated = await decodeImage(encoded);
   signal.throwIfAborted();
   return {
     dataURL: generated.dataURL,

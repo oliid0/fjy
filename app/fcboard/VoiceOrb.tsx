@@ -18,7 +18,7 @@ export const VoiceOrb = ({
   caption?: string;
   status?: string;
   hidden?: boolean;
-  overlay?: { move(dx: number, dy: number, dock: boolean): void };
+  overlay?: { move(dx: number, dy: number, finished: boolean): void };
 }) => {
   const [position, setPosition] = useState<{ right: number; bottom: number }>();
   const pointer = useRef<
@@ -115,20 +115,7 @@ export const VoiceOrb = ({
               if (!drag.dragged) {
                 return;
               }
-              if (overlay) {
-                overlay.move(0, 0, true);
-              } else {
-                setPosition(
-                  (previous) =>
-                    previous && {
-                      ...previous,
-                      right:
-                        previous.right > (innerWidth - 64) / 2
-                          ? innerWidth - 64
-                          : 0,
-                    },
-                );
-              }
+              overlay?.move(0, 0, true);
             }}
             style={
               overlay

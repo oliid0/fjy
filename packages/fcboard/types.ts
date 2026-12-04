@@ -1014,6 +1014,7 @@ export interface FcboardImperativeAPI {
   registerNativeSceneRenderer?: InstanceType<
     typeof App
   >["registerNativeSceneRenderer"];
+  setGizmoPreview?: InstanceType<typeof App>["setGizmoPreview"];
   setSceneProjection?: InstanceType<typeof App>["setSceneProjection"];
   getSceneProjection?: () =>
     | import("./scene/types").SceneProjection

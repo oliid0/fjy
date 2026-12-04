@@ -2,9 +2,7 @@
 
 The pinned Sherpa AAR statically links ORT on ARM/x64, but shares ORT1.28.2
 on x86. ORT's versioned C API preserves older API tables, so its runtime serves
-both Sherpa API28 and Java JNI API23. Moonshine also needs API23, but bundles
-a reduced runtime. Keep the full official runtime and remove Moonshine's
-duplicate libraries. Preserve every retained entry byte-for-byte.
+both Sherpa API28 and Java JNI API23.  Preserve every retained entry byte-for-byte.
 """
 import hashlib
 import io
@@ -103,14 +101,10 @@ def main():
     source = download(manifest, libs / "onnxruntime-android-source.aar")
     prepare(source, (libs / "sherpa-onnx-1.13.8.aar").read_bytes(),
             libs / f'onnxruntime-android-{manifest["version"]}.aar', manifest, speech)
-    moonshine = download(manifest["moonshine"], libs / "moonshine-voice-source.aar")
-    strip_libraries(moonshine, libs / "moonshine-voice-0.1.5.aar", {
-        f"jni/{abi}/libonnxruntime.so" for abi in ["arm64-v8a", "armeabi-v7a", "x86_64"]
-    })
     media = ROOT / "android/app/src/main/assets/media"
     download(manifest["fastenhancer"], media / "fastenhancer-s-48khz.onnx")
     download(manifest["fastenhancerLicense"], media / "fastenhancer-LICENSE")
-    print("Verified full ORT runtime; Moonshine duplicates removed, x86 uses pinned Sherpa")
+    print("Verified full ORT runtime; x86 uses pinned Sherpa")
 
 
 if __name__ == "__main__":

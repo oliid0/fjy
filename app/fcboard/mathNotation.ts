@@ -65,6 +65,7 @@ export const mathNotation = (input: string): string => {
     .replace(/\\(?:left|right)\b/g, "")
     .replace(/\\(?:cdot|times)\b/g, "*")
     .replace(/\\div(?![A-Za-z])/g, "/")
+    .replace(/\\%/g, "%")
     .replace(/\\pi\b/g, "pi")
     .replace(/\\(?:,|;|!|quad\b|qquad\b)/g, " ")
     .replace(

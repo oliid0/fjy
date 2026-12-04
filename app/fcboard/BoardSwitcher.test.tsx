@@ -410,12 +410,12 @@ const NoteScene = ({ api }: { api: FcboardImperativeAPI }) => {
       <NativeToolbarItems api={api} />
       <Calculator />
       <ToolTimer />
-      <ToolWindows />
+      <ToolWindows api={api} />
     </TimerRendererContext.Provider>
   );
 };
 
-it("keeps note ink local, closes notes on page changes and carries calculator and timer windows without saving objects", async () => {
+it("keeps note ink local and retains all three floating tools across page changes", async () => {
   const { api, pressCanvas } = await setup();
   act(pressCanvas);
   const tools = render(<NoteScene api={api} />);
@@ -423,10 +423,23 @@ it("keeps note ink local, closes notes on page changes and carries calculator an
     screen.getAllByRole("button", { name: t("fcboard.sticky_notes") })[0],
   );
   const note = await waitFor(() => {
-    const node = document.querySelector<SVGSVGElement>(".fc-sticky-note svg");
+    const node = document.querySelector<HTMLCanvasElement>(
+      ".fc-sticky-note canvas",
+    );
     expect(node).not.toBeNull();
     return node!;
   });
+  const context = {
+    beginPath: vi.fn(),
+    lineTo: vi.fn(),
+    moveTo: vi.fn(),
+    setTransform: vi.fn(),
+    setLineDash: vi.fn(),
+    stroke: vi.fn(),
+  };
+  vi.spyOn(note, "getContext").mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  );
   note.setPointerCapture = vi.fn();
   vi.spyOn(note, "getBoundingClientRect").mockReturnValue({
     x: 0,
@@ -454,19 +467,18 @@ it("keeps note ink local, closes notes on page changes and carries calculator an
   pointer("pointermove", 90, 80);
   pointer("pointerup", 90, 80);
   pointer("pointermove", 120, 100);
-  expect(note.querySelector("path")).toHaveAttribute(
-    "d",
-    "M100,200l0.01,0 L300,400",
-  );
+  expect(context.lineTo.mock.calls).toEqual([
+    [30, 40],
+    [90, 80],
+  ]);
   expect(api.getSceneElements()).toEqual(before);
   const region = within(
-    screen.getByRole("region", { name: t("fcboard.sticky_notes") }),
+    screen.getByRole("dialog", { name: t("fcboard.sticky_notes") }),
   );
   const bounds = toolWindows()[0].bounds;
-  fireEvent.keyDown(
-    region.getByRole("button", { name: t("fcboard.sticky_notes") }),
-    { key: "ArrowLeft" },
-  );
+  fireEvent.keyDown(region.getByRole("button", { name: t("buttons.close") }), {
+    key: "ArrowLeft",
+  });
   fireEvent.keyDown(region.getByRole("button", { name: t("fcboard.size") }), {
     key: "ArrowRight",
   });
@@ -474,10 +486,10 @@ it("keeps note ink local, closes notes on page changes and carries calculator an
     x: bounds.x - 16,
     width: bounds.width + 16,
   });
-  expect(note.querySelector("path")).toHaveAttribute(
-    "d",
-    "M100,200l0.01,0 L300,400",
-  );
+  expect(context.lineTo.mock.calls).toEqual([
+    [30, 40],
+    [90, 80],
+  ]);
   await act(async () => {
     await classroomCommands.execute({ name: "tools.calculator" });
     await classroomCommands.execute({
@@ -488,7 +500,7 @@ it("keeps note ink local, closes notes on page changes and carries calculator an
   await act(async () =>
     classroomCommands.execute({ name: "board.switch", args: { id: "second" } }),
   );
-  expect(document.querySelector(".fc-sticky-note")).toBeNull();
+  expect(document.querySelector(".fc-sticky-note canvas")).toBe(note);
   expect(
     screen.getByRole("group", { name: t("fcboard.calculatorUi.title") }),
   ).toBeVisible();
@@ -527,9 +539,9 @@ it("keeps note ink local, closes notes on page changes and carries calculator an
   ).toBeNull();
   fireEvent.click(
     within(
-      screen.getByRole("region", { name: t("fcboard.sticky_notes") }),
+      screen.getByRole("dialog", { name: t("fcboard.sticky_notes") }),
     ).getByRole("button", { name: t("buttons.close") }),
   );
-  expect(document.querySelector(".fc-sticky-note")).toBeNull();
+  expect(document.querySelector(".fc-sticky-note canvas")).toBe(note);
   tools.unmount();
 });

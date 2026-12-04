@@ -20,6 +20,7 @@ import { contentViewport, insertionPoint } from "./board";
 import {
   configureInsertion,
   insertionDefaults,
+  mindMapNodes,
   readInsertions,
   renderInsertion,
   changeTableTrack,
@@ -234,6 +235,25 @@ export const InsertMenu = ({ api }: { api: FcboardImperativeAPI }) => {
         };
       }
     }
+    if (kind === "mindmap") {
+      const area = visible || contentViewport(api);
+      const nodes = mindMapNodes(base);
+      base.nodePositions = nodes.map(({ x, y }) => ({ x, y }));
+      base.nodeStyles = nodes.map((node, index) => ({
+        width: Math.min(
+          node.width,
+          Math.max(1, (area.right - area.left) * 0.16),
+        ),
+        height: Math.min(
+          node.height,
+          Math.max(1, (area.bottom - area.top) * 0.16),
+        ),
+        color: node.color,
+        opacity: node.opacity,
+        direction: node.direction,
+        columns: base.nodeStyles?.[index]?.columns ?? node.depth + 1,
+      }));
+    }
     base.color =
       kind === "fourline"
         ? "#0ed49f"
@@ -262,15 +282,15 @@ export const InsertMenu = ({ api }: { api: FcboardImperativeAPI }) => {
       if (visible) {
         base.width = Math.max(
           0.1,
-          Math.min(1600, (visible.right - visible.left) / 5),
+          Math.min(1600, (visible.right - visible.left) / 8),
         );
         base.height = Math.max(
           0.1,
-          Math.min(1200, (visible.bottom - visible.top) / 5),
+          Math.min(1200, (visible.bottom - visible.top) / 8),
         );
       } else if (!document) {
-        base.width = state.width / state.zoom.value / 5;
-        base.height = state.height / state.zoom.value / 5;
+        base.width = state.width / state.zoom.value / 8;
+        base.height = state.height / state.zoom.value / 8;
         base.position = {
           x: -state.scrollX + (state.width / state.zoom.value - base.width) / 2,
           y:

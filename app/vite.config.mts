@@ -108,6 +108,9 @@ export default defineConfig(({ mode, command }) => {
       rollupOptions: {
         input: {
           app: path.resolve(__dirname, "index.html"),
+          ...(nativeInference
+            ? { vote: path.resolve(__dirname, "vote.html") }
+            : {}),
         },
         output: {
           // Keep shared geometry dependencies out of inference chunks. Otherwise

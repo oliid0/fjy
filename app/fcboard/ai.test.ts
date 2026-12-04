@@ -318,7 +318,7 @@ vi.mock("@capacitor/core", async (original) => ({
   CapacitorHttp: { post: vi.fn() },
 }));
 
-it("migrates the old native system default to WSS when a speech key was configured, preserving new explicit choices", () => {
+it("migrates the old native system default to WSS when a speech key was configured, including newly saved keys", () => {
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
   localStorage.setItem(
     "fcboard-settings",
@@ -329,7 +329,7 @@ it("migrates the old native system default to WSS when a speech key was configur
     { ...defaults, speech: "system", speechKey: "speech-test" },
     false,
   );
-  expect(currentSettings().speech).toBe("system");
+  expect(currentSettings().speech).toBe("cloud");
   vi.restoreAllMocks();
   localStorage.clear();
   sessionStorage.clear();

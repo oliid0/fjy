@@ -59,6 +59,7 @@ final class MediaWindow {
     private final Button speed;
     private final Button enhance;
     private final Button fullscreen;
+    private final Button resize;
     private final SeekBar volume;
     private final Player player;
     private final VoiceEnhancementProcessor processor;
@@ -228,6 +229,16 @@ final class MediaWindow {
         FrameLayout.LayoutParams boostPosition = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         boostPosition.topMargin = dp(48);
         root.addView(boost, boostPosition);
+        resize = button("↘", label("size", "Display size"), this::cycleVideoSize);
+        resize.setMinimumWidth(0);
+        resize.setMinWidth(0);
+        resize.setMinimumHeight(0);
+        resize.setMinHeight(0);
+        resize.setPadding(0, 0, 0, 0);
+        resize.setBackgroundColor(0xbf202124);
+        resize.setOnTouchListener(videoResize());
+        resize.setVisibility(View.GONE);
+        root.addView(resize, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM | Gravity.RIGHT));
 
         dialog.setContentView(root);
         dialog.setOnDismissListener(ignored -> close.run());
@@ -291,6 +302,7 @@ final class MediaWindow {
         }
         video.setVisibility(visual ? View.VISIBLE : View.GONE);
         fullscreen.setVisibility(visual ? View.VISIBLE : View.GONE);
+        resize.setVisibility(visual && !expanded ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams bounds = (FrameLayout.LayoutParams) controls.getLayoutParams();
         bounds.topMargin = visual ? 0 : dp(48);
         controls.setLayoutParams(bounds);
@@ -446,6 +458,7 @@ final class MediaWindow {
 
     private void toggleFullscreen() {
         expanded = !expanded;
+        resize.setVisibility(visual && !expanded ? View.VISIBLE : View.GONE);
         fullscreen.setContentDescription(expanded ? label("exitFullscreen", "Exit full screen") : label("fullscreen", "Full screen"));
         video.setResizeMode(expanded ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
             : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
@@ -514,6 +527,71 @@ final class MediaWindow {
         attributes.height = expanded ? ViewGroup.LayoutParams.MATCH_PARENT
             : visual || selectedOnBoard ? height : ViewGroup.LayoutParams.WRAP_CONTENT;
         window.setAttributes(attributes);
+    }
+
+    private void resizeVideo(int target, float ratio) {
+        int availableWidth = Math.max(1, board.getWidth() - left);
+        int availableHeight = Math.max(1, board.getHeight() - top);
+        int maximum = Math.max(1, Math.min(availableWidth, Math.round(availableHeight * ratio)));
+        width = Math.max(Math.min(dp(140), maximum), Math.min(target, maximum));
+        height = Math.max(1, Math.round(width / ratio));
+        layout();
+    }
+
+    private void commitVideoSize(int beforeWidth, int beforeHeight) {
+        if (width == beforeWidth && height == beforeHeight) return;
+        movedWindow.accept(new JSObject().put("dw", (width - beforeWidth) / cssScale)
+            .put("dh", (height - beforeHeight) / cssScale));
+    }
+
+    private void cycleVideoSize() {
+        if (expanded || width <= 0 || height <= 0) return;
+        int beforeWidth = width, beforeHeight = height;
+        float ratio = (float) width / height;
+        int room = Math.min(board.getWidth() - left, Math.round((board.getHeight() - top) * ratio));
+        resizeVideo(Math.round(room * (width > room * .65f ? .45f : .9f)), ratio);
+        commitVideoSize(beforeWidth, beforeHeight);
+    }
+
+    private View.OnTouchListener videoResize() {
+        return new View.OnTouchListener() {
+            private float x, y, ratio;
+            private int beforeWidth, beforeHeight;
+            private boolean moved;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                if (expanded) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        x = event.getRawX();
+                        y = event.getRawY();
+                        beforeWidth = width;
+                        beforeHeight = height;
+                        ratio = (float) width / Math.max(1, height);
+                        moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                    case MotionEvent.ACTION_UP:
+                        float dx = event.getRawX() - x;
+                        float dy = event.getRawY() - y;
+                        moved |= Math.hypot(dx, dy) > dp(4);
+                        if (moved) {
+                            resizeVideo(beforeWidth + Math.round((dx + dy / ratio) / (1 + 1 / (ratio * ratio))), ratio);
+                        }
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                            if (moved) commitVideoSize(beforeWidth, beforeHeight);
+                            else view.performClick();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        width = beforeWidth;
+                        height = beforeHeight;
+                        layout();
+                        return true;
+                    default: return true;
+                }
+            }
+        };
     }
 
     private View.OnTouchListener windowDrag() {

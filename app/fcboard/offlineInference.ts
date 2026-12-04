@@ -2,22 +2,12 @@ import { t } from "@fcboard/fcboard/i18n";
 
 import { queueLocalInference } from "./localInferenceQueue";
 
-export type OfflineTask =
-  | {
-      kind: "math";
-      tensor: Float32Array;
-      mask: Uint8Array;
-      height: number;
-      width: number;
-      maskHeight: number;
-      maskWidth: number;
-    }
-  | {
-      kind: "translation";
-      text: string;
-      source: "en" | "zh";
-      target: "en" | "zh";
-    };
+export type OfflineTask = {
+  kind: "translation";
+  text: string;
+  source: "en" | "zh";
+  target: "en" | "zh";
+};
 const createModel = () => {
   let worker: Worker | undefined;
   return {
@@ -81,9 +71,7 @@ export const offlineInference = (
     );
   signal.addEventListener("abort", abort, { once: true });
   void queueLocalInference(
-    input.kind === "translation"
-      ? `${input.kind}:${input.source}:${input.target}`
-      : input.kind,
+    `${input.kind}:${input.source}:${input.target}`,
     createModel,
     async (resident) => {
       if (done || !payload) {
@@ -126,15 +114,7 @@ export const offlineInference = (
           `${import.meta.env.BASE_URL}local-models/`,
           location.href,
         ).href;
-        worker.postMessage(
-          { id, task, base },
-          task.kind === "math"
-            ? [
-                task.tensor.buffer as ArrayBuffer,
-                task.mask.buffer as ArrayBuffer,
-              ]
-            : [],
-        );
+        worker.postMessage({ id, task, base });
       } catch (error) {
         settle(undefined, error);
       }

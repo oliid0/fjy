@@ -213,13 +213,30 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
     const document = await Promise.race([loading.promise, transferFailed]);
     const optionalContent = document.getOptionalContentConfig();
     void optionalContent.catch(() => {});
-    const textOf = async (page: Awaited<ReturnType<typeof document.getPage>>) =>
-      (await page.getTextContent()).items
-        .map((item) =>
-          "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : "",
-        )
-        .join("")
-        .trim();
+    let lastText: { index: number; result: Promise<string> } | undefined;
+    const text = (index: number) => {
+      if (lastText?.index === index) {
+        return lastText.result;
+      }
+      const result = document
+        .getPage(index + 1)
+        .then((page) => page.getTextContent())
+        .then((content) =>
+          content.items
+            .map((item) =>
+              "str" in item ? item.str + (item.hasEOL ? "\n" : " ") : "",
+            )
+            .join("")
+            .trim(),
+        );
+      lastText = { index, result };
+      void result.catch(() => {
+        if (lastText?.result === result) {
+          lastText = undefined;
+        }
+      });
+      return result;
+    };
     return {
       pages: pagesOf(document.numPages),
       showThumbnails: true,
@@ -241,7 +258,7 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
           signal.removeEventListener("abort", cancel);
         }
       },
-      text: async (index) => textOf(await document.getPage(index + 1)),
+      text,
       attachments: async () => {
         const attachments = (await document.getAttachments()) as Record<
           string,
@@ -414,10 +431,11 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
         }
         try {
           await task.promise;
+          signal?.throwIfAborted();
           return {
             ratio: base.width / base.height,
             naturalWidth: (base.width * 96) / 72,
-            text: width < 256 ? "" : await textOf(page),
+            text: "",
             image: await documentCanvasBlob(canvas),
           };
         } finally {

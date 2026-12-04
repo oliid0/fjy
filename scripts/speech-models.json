@@ -1,94 +1,34 @@
 {
-  "source": "https://github.com/moonshine-ai/moonshine/blob/234f60faa0eb388b01cdf7e60aca232af37aefda/core/moonshine-model-file-metadata.generated.cpp",
-  "license": "MIT",
+  "source": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20",
+  "license": "Apache-2.0",
   "models": {
-    "zh": {
-      "baseUrl": "https://download.moonshine.ai/model/tiny-streaming-zh/quantized_26_08_24/",
+    "zh-en": {
+      "baseUrl": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20/resolve/98590b7ed6443e77b714204da2757d75e1a642f4/",
       "files": [
         {
-          "name": "adapter.ort",
-          "size": 1318472,
-          "crc32c": "hr7j6g=="
+          "name": "encoder-epoch-99-avg-1.int8.onnx",
+          "size": 181895032,
+          "sha256": "8fa764187a261844f859d7143ebaa563af5d10adfece4c18a8f414c88cba2a9b"
         },
         {
-          "name": "cross_kv.ort",
-          "size": 1288120,
-          "crc32c": "fiGyHw=="
+          "name": "decoder-epoch-99-avg-1.onnx",
+          "size": 13876452,
+          "sha256": "2e3b5ec371f8899ee6acd829fd753ba45772df57a91bdf37cde3136354e7db7d"
         },
         {
-          "name": "decoder_kv.ort",
-          "size": 19717336,
-          "crc32c": "rr9O2A=="
+          "name": "joiner-epoch-99-avg-1.onnx",
+          "size": 12833618,
+          "sha256": "5f2adc585dd1bec6421c8bb8660d2a73fc8b9ceb24491ef51399ba2a2f0fc31b"
         },
         {
-          "name": "encoder.ort",
-          "size": 7772792,
-          "crc32c": "BHPY3w=="
+          "name": "tokens.txt",
+          "size": 56317,
+          "sha256": "a8e0e4ec53810e433789b54a5c0134a7eaa2ffca595a6334d54c00da858841d3"
         },
         {
-          "name": "frontend.model.ort",
-          "size": 27608,
-          "crc32c": "4gF+xg=="
-        },
-        {
-          "name": "frontend.weights.ort",
-          "size": 2090728,
-          "crc32c": "Kv1kYQ=="
-        },
-        {
-          "name": "streaming_config.json",
-          "size": 509,
-          "crc32c": "wH/VeA=="
-        },
-        {
-          "name": "tokenizer.bin",
-          "size": 74587,
-          "crc32c": "nQJxPQ=="
-        }
-      ]
-    },
-    "en": {
-      "baseUrl": "https://download.moonshine.ai/model/tiny-streaming-en/quantized_26_08_21/",
-      "files": [
-        {
-          "name": "adapter.ort",
-          "size": 1319664,
-          "crc32c": "kwQ+Bw=="
-        },
-        {
-          "name": "cross_kv.ort",
-          "size": 1287544,
-          "crc32c": "76wzFQ=="
-        },
-        {
-          "name": "decoder_kv.ort",
-          "size": 32583720,
-          "crc32c": "KJjeNw=="
-        },
-        {
-          "name": "encoder.ort",
-          "size": 7675440,
-          "crc32c": "UjAIpQ=="
-        },
-        {
-          "name": "frontend.model.ort",
-          "size": 23344,
-          "crc32c": "aM/+wQ=="
-        },
-        {
-          "name": "frontend.weights.ort",
-          "size": 2093464,
-          "crc32c": "WYZ7EQ=="
-        },
-        {
-          "name": "streaming_config.json",
-          "size": 509,
-          "crc32c": "HGL0Ug=="
-        },
-        {
-          "name": "tokenizer.bin",
-          "size": 249974,
-          "crc32c": "B7s10Q=="
+          "name": "bpe.vocab",
+          "size": 12564,
+          "sha256": "d0b642f3a2eacd5fadefdeff9e0e1358cab729647cbb7fe58cf738e1f7407029"
         }
       ]
     },

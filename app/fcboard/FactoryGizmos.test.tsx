@@ -159,7 +159,8 @@ it("moves a ruler as one undo, rolls back interrupted rotation, and draws one co
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(readWidgets(api)[0].params.rotation).toBeCloseTo(90);
+    expect(group.getAttribute("transform")).toMatch(/rotate\(90/);
+    expect(readWidgets(api)[0].params.rotation).toBe(0);
     pointer(rotate, "pointercancel", 255, 510);
     expect(readWidgets(api)[0].params.rotation).toBe(0);
     const edge = group.querySelector('[data-gizmo-edge="horizontal"]')!;
@@ -563,7 +564,10 @@ it("stretches only the ruler width on its rotated axis and restores a cancelled 
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(readWidgets(api)[0].params.stretchX).toBeCloseTo(240 / 360);
+    expect(
+      Number(group.querySelector("rect")?.getAttribute("width")),
+    ).toBeCloseTo(240);
+    expect(readWidgets(api)[0].params.stretchX).toBeCloseTo(480 / 360);
     pointer(resize, "pointercancel", ...end);
     expect(readWidgets(api)[0].params.stretchX).toBeCloseTo(480 / 360);
   } finally {
@@ -626,13 +630,15 @@ it("pinches the native protractor around its center, reverses immediately at its
     pointer(body, "pointerdown", 640, 180, 12);
     pointer(body, "pointermove", 740, 180, 12);
     await frame();
-    expect(readWidgets(api)[0].params.size).toBeCloseTo(1.4);
+    expect(group.getAttribute("transform")).toMatch(/scale\(1\.4/);
     pointer(body, "pointermove", 840, 180, 12);
     await frame();
-    expect(readWidgets(api)[0].params.size).toBeCloseTo(1.5);
+    expect(group.getAttribute("transform")).toMatch(/scale\(1\.5/);
     pointer(body, "pointermove", 830, 180, 12);
     await frame();
-    expect(readWidgets(api)[0].params.size).toBeCloseTo(1.45);
+    expect(
+      Number(group.getAttribute("transform")?.match(/scale\(([^)]+)\)/)?.[1]),
+    ).toBeCloseTo(1.45);
     pointer(body, "pointerup", 830, 180, 12);
     const next = readWidgets(api)[0];
     expect(gizmoPoint(next, 180, 180)).toEqual(center);

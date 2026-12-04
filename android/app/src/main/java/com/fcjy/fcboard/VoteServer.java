@@ -1,9 +1,14 @@
 package com.fcjy.fcboard;
 
+import android.content.res.AssetManager;
 import fi.iki.elonen.NanoHTTPD;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -13,26 +18,46 @@ import java.util.UUID;
 /** apkxa Vote IndexController: one current ballot per device; replacing a ballot never adds a voter. */
 final class VoteServer extends NanoHTTPD {
     final String token = UUID.randomUUID().toString().replace("-", "");
+    private static final Pattern ASSET = Pattern.compile("(?:src|href)=\"(?:\\./|/)?assets/([A-Za-z0-9_.-]+\\.(?:js|css))\"");
+    private final AssetManager assets;
+    private final Set<String> pageAssets = new HashSet<>();
     private final String page;
     private final String topic;
     private final JSONArray options;
     private final boolean multiple;
     private boolean accepting = true;
     private final Map<String, Set<Integer>> ballots = new HashMap<>();
-    VoteServer(String page, String topic, JSONArray options, boolean multiple) throws Exception {
+    VoteServer(AssetManager assets, String topic, JSONArray options, boolean multiple) throws Exception {
         super("0.0.0.0", 0);
         if (topic == null || topic.trim().isEmpty() || topic.length() > 200 || options == null || options.length() < 2 || options.length() > 8) throw new IllegalArgumentException("Enter a topic and 2-8 options");
         for (int i = 0; i < options.length(); i++) {
             Object item = options.get(i);
             if (!(item instanceof String) || ((String) item).trim().isEmpty() || ((String) item).length() > 120) throw new IllegalArgumentException("Each option must contain 1-120 characters");
         }
-        this.page = page; this.topic = topic.trim(); this.options = new JSONArray(options.toString()); this.multiple = multiple;
+        this.assets = assets;
+        JSONObject localization = PageLocalization.snapshot();
+        try (InputStream input = assets.open("public/vote.html")) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+            String html = output.toString("UTF-8");
+            Matcher matcher = ASSET.matcher(html);
+            while (matcher.find()) pageAssets.add(matcher.group(1));
+            if (pageAssets.stream().noneMatch(name -> name.endsWith(".js"))) {
+                throw new IllegalStateException("Voting page is unavailable");
+            }
+            this.page = PageLocalization.render(
+                html.replaceAll("=\"(?:\\./|/)?assets/", "=\"./assets/"),
+                localization);
+        }
+        this.topic = topic.trim(); this.options = new JSONArray(options.toString()); this.multiple = multiple;
     }
     synchronized void setAccepting(boolean value) { accepting = value; }
     synchronized JSONObject snapshot(String voter) throws Exception {
         JSONArray counts = new JSONArray();
         for (int i = 0; i < options.length(); i++) { int count = 0; for (Set<Integer> ballot : ballots.values()) if (ballot.contains(i)) count++; counts.put(count); }
-        return new JSONObject().put("localization", PageLocalization.snapshot()).put("topic", topic).put("options", options).put("multiple", multiple).put("accepting", accepting)
+        return new JSONObject().put("topic", topic).put("options", options).put("multiple", multiple).put("accepting", accepting)
             .put("participants", ballots.size()).put("counts", counts).put("selection", new JSONArray(ballots.getOrDefault(voter, java.util.Collections.emptySet())));
     }
     synchronized void submit(String voter, JSONArray choices) throws Exception {
@@ -65,11 +90,24 @@ final class VoteServer extends NanoHTTPD {
         try {
             String voter = cookie(session);
             String path = session.getUri().substring(root.length());
-            if ((path.isEmpty() || path.equals("/")) && session.getMethod() == Method.GET) {
-                Response response = newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", PageLocalization.render(page));
+            if (path.isEmpty() && session.getMethod() == Method.GET) {
+                Response redirect = newFixedLengthResponse(Response.Status.REDIRECT, "text/plain", "");
+                redirect.addHeader("Location", root + "/");
+                return redirect;
+            }
+            if (path.equals("/") && session.getMethod() == Method.GET) {
+                Response response = newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", page);
                 if (voter == null) response.addHeader("Set-Cookie", "fcvote=" + UUID.randomUUID().toString().replace("-", "") + "; Path=" + root + "; HttpOnly; SameSite=Strict");
                 response.addHeader("Cache-Control", "no-store");
-                response.addHeader("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+                response.addHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+                return response;
+            }
+            if (path.startsWith("/assets/") && session.getMethod() == Method.GET) {
+                String asset = path.substring("/assets/".length());
+                if (!pageAssets.contains(asset)) return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found");
+                Response response = newChunkedResponse(Response.Status.OK,
+                    asset.endsWith(".css") ? "text/css" : "text/javascript", assets.open("public/assets/" + asset));
+                response.addHeader("X-Content-Type-Options", "nosniff");
                 return response;
             }
             if (path.equals("/api") && session.getMethod() == Method.GET) return json(Response.Status.OK, snapshot(voter));

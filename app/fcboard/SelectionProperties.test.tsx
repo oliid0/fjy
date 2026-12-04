@@ -107,7 +107,7 @@ it.each(["image", "rectangle"] as const)(
     select([API.createElement({ type })]);
     expect(row().queryByRole("button", { name: "AI" })).not.toBeNull();
     try {
-      act(() => saveSettings({ ...defaults, ocr: "cloud" }, false));
+      act(() => saveSettings({ ...defaults }, false));
       click("AI");
       expect(
         screen.getByRole("menuitem", { name: t("fcboard.selection_question") }),

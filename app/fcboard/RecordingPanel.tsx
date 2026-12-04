@@ -1,32 +1,34 @@
-import { useEffect, useRef, useState } from "react";
-import Button from "@mui/material/Button";
-import IconButton from "@mui/material/IconButton";
-import Tooltip from "@mui/material/Tooltip";
-import List from "@mui/material/List";
-import ListItemButton from "@mui/material/ListItemButton";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
-import Tabs from "@mui/material/Tabs";
-import Tab from "@mui/material/Tab";
-import Menu from "@mui/material/Menu";
-import MenuItem from "@mui/material/MenuItem";
+import { useEffect, useState, useRef } from "react";
 import TextField from "@mui/material/TextField";
-import LinearProgress from "@mui/material/LinearProgress";
+import Button from "@mui/material/Button";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
-import {
-  microphoneIcon,
-  playerPlayIcon,
-  playerStopFilledIcon,
-} from "@fcboard/fcboard/components/icons";
 
 import { SummaryText } from "./SummaryText";
 import { RecordingActions } from "./RecordingActions";
-import { timestamp } from "./recording";
-import { transcriptText } from "./speech";
+import { MediaPanel } from "./MediaPanel";
+import { timestamp, type Recording, type RecordingMode } from "./recording";
+import { transcriptText, type TranscriptLine } from "./speech";
 
-import type { Recording, RecordingMode } from "./recording";
-import type { TranscriptLine } from "./speech";
+function useMediaUrl(blob?: Blob) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!blob) {
+      setUrl(undefined);
+      return;
+    }
+    const value = URL.createObjectURL(blob);
+    setUrl(value);
+    return () => URL.revokeObjectURL(value);
+  }, [blob]);
+  return url;
+}
 
+function Thumbnail({ blob }: { blob: Blob }) {
+  const url = useMediaUrl(blob);
+  return (
+    <video src={url} preload="metadata" muted playsInline aria-hidden="true" />
+  );
+}
 export type RecordingPhase =
   | "idle"
   | "starting"
@@ -51,399 +53,322 @@ export const RecordingPanel = (props: {
   busy: boolean;
   controlBusy: boolean;
   manualStart: boolean;
-  onStart: () => void;
+  onStart: (mode?: RecordingMode) => void;
+  preview?: MediaStream;
+  onClose: () => void;
+  onSwap: () => void;
   onStop: () => void;
   onPause: () => void;
   onTranscribe: () => void;
   onSummary: () => void;
-  onDelete: () => void;
+  onDelete: (id?: string) => void;
   onNotes: (value: string) => void;
   onRead: () => void;
   onStopRead: () => void;
 }) => {
   useI18n();
-  const [tab, setTab] = useState("transcript");
-  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const [history, setHistory] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
   const [editing, setEditing] = useState(false);
   const [notes, setNotes] = useState("");
-  const [url, setUrl] = useState<string>();
+  const [playTime, setPlayTime] = useState(0);
   const player = useRef<HTMLVideoElement>(null);
-  const log = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
+  const livePlayer = useRef<HTMLVideoElement>(null);
   const active = props.records.find((item) => item.id === props.activeId);
-  const processing = ["starting", "stopping", "summarizing"].includes(
-    props.phase,
-  );
-  const live = props.recording || processing;
+  const busy =
+    props.busy || ["starting", "stopping", "summarizing"].includes(props.phase);
+  const live =
+    props.recording || ["starting", "stopping"].includes(props.phase);
   const lines = live
     ? [...props.transcript, ...(props.interim ? [props.interim] : [])]
     : active?.transcript || [];
-  const activeBlob = active?.blob;
+  const url = useMediaUrl(active?.blob);
+  const video = live ? !!props.preview : active && active.mode !== "audio";
+  let caption = lines.at(-1);
+  if (!live) {
+    let i = lines.length - 1;
+    while (i >= 0 && lines[i].time > playTime) {
+      i--;
+    }
+    caption = lines[i];
+  }
+  const latest = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    setEditing(false);
-    setMenu(null);
-  }, [props.activeId]);
+    if (live) {
+      latest.current?.lastElementChild?.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [live, lines.length, props.interim]);
   useEffect(() => {
-    if (!activeBlob) {
-      setUrl(undefined);
+    const element = livePlayer.current;
+    if (!element || !props.preview) {
       return;
     }
-    const value = URL.createObjectURL(activeBlob);
-    setUrl(value);
-    return () => URL.revokeObjectURL(value);
-  }, [activeBlob]);
+    element.srcObject = props.preview;
+    return () => {
+      element.srcObject = null;
+    };
+  }, [props.preview]);
   useEffect(() => {
-    if (live && following.current && log.current) {
-      log.current.scrollTop = log.current.scrollHeight;
-    }
-  }, [live, lines.length, props.interim?.text]);
-  const controls = (
-    <div
-      className="fc-recording-commandbar"
-      role="toolbar"
-      aria-label={t("fcboard.recording")}
+    setShowSummary(false);
+    setEditing(false);
+    setPlayTime(0);
+  }, [props.activeId]);
+  const actions = (
+    <button
+      disabled={live || busy}
+      aria-label={t("fcboard.local_recordings")}
+      onClick={() => setHistory(!history)}
     >
-      {props.recording ? (
+      ☷
+    </button>
+  );
+  return (
+    <MediaPanel
+      title={t("fcboard.recording")}
+      actions={actions}
+      onClose={props.onClose}
+      width={live || active || history ? 660 : 430}
+    >
+      {history ? (
         <>
-          <span className="fc-recording-clock" data-paused={props.paused}>
-            <i />
-            {props.paused
-              ? t("fcboard.recording_paused")
-              : t("fcboard.recording")}{" "}
-            · {timestamp(props.elapsed)}
-          </span>
-          <Tooltip
-            title={t(
-              props.paused
-                ? "fcboard.recording_resume"
-                : "fcboard.recording_pause",
-            )}
+          <button
+            onClick={() => {
+              props.onSelect("");
+              setHistory(false);
+            }}
           >
-            <span>
-              <IconButton
-                disabled={processing || props.controlBusy}
-                aria-label={t(
+            {t("fcboard.new_recording")}
+          </button>
+          <ul className="fc-record-library">
+            {props.records.map((item) => (
+              <li key={item.id}>
+                {item.thumbnail ? (
+                  <img
+                    src={item.thumbnail}
+                    width={72}
+                    height={48}
+                    alt=""
+                    loading="lazy"
+                    style={{ objectFit: "cover" }}
+                  />
+                ) : (
+                  item.mode !== "audio" && <Thumbnail blob={item.blob} />
+                )}
+                <button
+                  onClick={() => {
+                    props.onSelect(item.id);
+                    setHistory(false);
+                  }}
+                >
+                  {t("fcboard.quizLibrary.open")} ·{" "}
+                  {new Date(item.created).toLocaleString()} ·{" "}
+                  {timestamp(item.duration)}
+                </button>
+                <RecordingActions recording={item} library />
+                <button onClick={() => props.onDelete(item.id)}>
+                  {t("fcboard.delete_recording")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : !live && !active ? (
+        <div className="fc-mode-grid">
+          {(
+            [
+              ["audio", "microphone"],
+              ["camera", "microphone_camera"],
+              ["screen", "microphone_board"],
+              ["combined", "microphone_camera_board"],
+            ] as const
+          ).map(([mode, key]) => (
+            <button
+              key={mode}
+              disabled={busy}
+              data-fcboard-manual-only={props.manualStart || undefined}
+              onClick={() => {
+                props.onMode(mode);
+                props.onStart(mode);
+              }}
+            >
+              {t(`fcboard.${key}`)}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <>
+          {live ? (
+            <div className="fc-recording-commandbar">
+              <time>{timestamp(props.elapsed)}</time>
+              <button
+                disabled={busy || props.controlBusy}
+                onClick={props.onPause}
+              >
+                {t(
                   props.paused
                     ? "fcboard.recording_resume"
                     : "fcboard.recording_pause",
                 )}
-                onClick={props.onPause}
-              >
-                {props.paused ? (
-                  playerPlayIcon
-                ) : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="currentColor" d="M6 4h4v16H6zm8 0h4v16h-4z" />
-                  </svg>
-                )}
-              </IconButton>
-            </span>
-          </Tooltip>
-          <Button
-            color="error"
-            variant="contained"
-            disableElevation
-            disabled={processing}
-            startIcon={playerStopFilledIcon}
-            onClick={props.onStop}
-          >
-            {t("fcboard.stop_recording")}
-          </Button>
-        </>
-      ) : processing ? (
-        <span role="status">
-          {t("fcboard.processing")}{" "}
-          {props.phase === "summarizing" ? t("fcboard.ai_summary") : ""}
-        </span>
-      ) : (
-        <Button
-          variant="contained"
-          color="error"
-          disableElevation
-          startIcon={microphoneIcon}
-          disabled={props.busy}
-          data-fcboard-manual-only={props.manualStart ? "true" : undefined}
-          onClick={props.onStart}
-        >
-          {t("fcboard.start_recording")}
-        </Button>
-      )}
-    </div>
-  );
-  return (
-    <div className="fc-recording-workspace">
-      <nav
-        className="fc-recordings-list"
-        aria-label={t("fcboard.local_recordings")}
-      >
-        <Button
-          disabled={live || props.busy}
-          onClick={() => props.onSelect("")}
-        >
-          {t("fcboard.new_recording")}
-        </Button>
-        <List disablePadding>
-          {props.records.map((item) => (
-            <ListItemButton
-              component="button"
-              key={item.id}
-              disabled={live || props.busy}
-              selected={item.id === props.activeId}
-              onClick={() => props.onSelect(item.id)}
-            >
-              <span>
-                {new Date(item.created).toLocaleString()}
-                <small>{timestamp(item.duration)}</small>
-              </span>
-            </ListItemButton>
-          ))}
-        </List>
-      </nav>
-      <main className="fc-recording-main">
-        <div className="fc-recording-topbar">
-          {!active && !live && (
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={props.mode}
-              aria-label={t("fcboard.recording_mode")}
-              onChange={(_, mode) => {
-                if (mode) {
-                  props.onMode(mode);
-                }
-              }}
-            >
-              {(
-                [
-                  ["audio", "microphone"],
-                  ["camera", "microphone_camera"],
-                  ["screen", "microphone_board"],
-                  ["combined", "microphone_camera_board"],
-                ] as const
-              ).map(([mode, key]) => (
-                <ToggleButton key={mode} value={mode}>
-                  {t(`fcboard.${key}`)}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          )}
-          {active && !live ? (
-            <>
-              <strong>{new Date(active.created).toLocaleString()}</strong>
-              <RecordingActions recording={active} />
-              <IconButton
-                disabled={props.busy}
-                aria-label={t("buttons.edit")}
-                onClick={(event) => setMenu(event.currentTarget)}
-              >
-                ⋮
-              </IconButton>
-            </>
-          ) : (
-            controls
-          )}
-        </div>
-        {processing && <LinearProgress aria-label={t("fcboard.processing")} />}
-        {!live && !active ? (
-          <div className="fc-recording-empty">
-            {microphoneIcon}
-            <p>{t("fcboard.recording_mode")}</p>
-            <small>
-              {t(
-                "fcboard.close_this_panel_to_keep_writing_while_recording_board_mode_captures_the_canvas_combined_mode",
+              </button>
+              <button disabled={busy} onClick={props.onStop}>
+                {t("fcboard.stop_recording")}
+              </button>
+              {props.mode === "combined" && (
+                <button onClick={props.onSwap}>
+                  {t("fcboard.swap_recording_views")}
+                </button>
               )}
-            </small>
-          </div>
-        ) : (
-          <>
-            {!live && (
-              <Tabs
-                className="fc-recording-mobile-tabs"
-                value={tab}
-                onChange={(_, value) => setTab(value)}
-                aria-label={t("fcboard.recording")}
-              >
-                <Tab
-                  value="transcript"
-                  label={t("fcboard.transcript_timeline")}
-                />
-                <Tab value="summary" label={t("fcboard.ai_summary")} />
-              </Tabs>
-            )}
-            <div className={`fc-recording-panes${live ? " is-live" : ""}`}>
-              <section
-                className="fc-recording-transcript-pane"
-                data-active={live || tab === "transcript"}
-                aria-label={t("fcboard.transcript_timeline")}
-              >
-                <div className="fc-recording-pane-header">
-                  <strong>{t("fcboard.transcript_timeline")}</strong>
-                  {!live && (
-                    <Button disabled={props.busy} onClick={props.onTranscribe}>
-                      {t("fcboard.transcribe_transcribe_again")}
-                    </Button>
-                  )}
-                </div>
-                <div
-                  ref={log}
-                  className="fc-recording-lines"
-                  role={live ? "log" : undefined}
-                  onScroll={() => {
-                    const node = log.current;
-                    if (node) {
-                      following.current =
-                        node.scrollHeight - node.scrollTop - node.clientHeight <
-                        48;
+            </div>
+          ) : (
+            active && (
+              <>
+                <button
+                  disabled={busy || !lines.length}
+                  onClick={() => {
+                    setShowSummary(true);
+                    if (!active.summary) {
+                      props.onSummary();
                     }
                   }}
                 >
-                  {lines.length ? (
-                    lines.map((line, index) => (
-                      <Button
-                        key={index}
-                        className="fc-recording-line"
-                        data-interim={
-                          live && !!props.interim && index === lines.length - 1
-                            ? true
-                            : undefined
-                        }
-                        disabled={live}
-                        onClick={() => {
-                          if (player.current) {
-                            player.current.currentTime = line.time;
-                            void player.current.play().catch(() => {});
-                          }
-                        }}
-                      >
-                        <time>{timestamp(line.time)}</time>
-                        <span>{transcriptText(line)}</span>
-                      </Button>
-                    ))
-                  ) : (
-                    <p className="fc-recording-empty-text">
-                      {t(
-                        live
-                          ? "fcboard.listening"
-                          : "fcboard.no_transcript_yet_use_a_custom_speech_service_or_add_notes_manually",
-                      )}
-                    </p>
-                  )}
-                </div>
-              </section>
-              {!live && active && (
-                <section
-                  className="fc-recording-summary-pane"
-                  data-active={tab === "summary"}
-                  aria-label={t("fcboard.ai_summary")}
-                >
-                  <div className="fc-recording-pane-header">
-                    <strong>{t("fcboard.ai_summary")}</strong>
-                    <Button
-                      disabled={props.busy || !lines.length}
+                  {t("fcboard.ai_summary")}
+                </button>
+                {showSummary && (
+                  <section className="fc-record-document">
+                    <SummaryText
+                      value={active.summary}
+                      placeholder={busy ? t("fcboard.processing") : ""}
+                    />
+                    <button
+                      disabled={busy || !lines.length}
                       onClick={props.onSummary}
                     >
                       {t("fcboard.generate_ai_summary")}
-                    </Button>
+                    </button>
                     {active.summary && (
                       <>
-                        <IconButton
-                          disabled={props.busy}
-                          aria-label={t("fcboard.read_summary_aloud")}
-                          onClick={props.onRead}
-                        >
-                          {playerPlayIcon}
-                        </IconButton>
-                        <IconButton
-                          aria-label={t("fcboard.stop_playback")}
-                          onClick={props.onStopRead}
-                        >
-                          {playerStopFilledIcon}
-                        </IconButton>
+                        <button onClick={props.onRead}>
+                          {t("fcboard.read_summary_aloud")}
+                        </button>
+                        <button onClick={props.onStopRead}>
+                          {t("fcboard.stop_playback")}
+                        </button>
                       </>
                     )}
-                  </div>
-                  <div className="fc-recording-summary-content">
-                    <SummaryText
-                      value={active.summary}
-                      placeholder={t(
-                        "fcboard.no_summary_yet_generate_one_below",
-                      )}
-                    />
-                  </div>
-                </section>
+                  </section>
+                )}
+              </>
+            )
+          )}
+          <div className="fc-record-media">
+            {live && props.preview && (
+              <video ref={livePlayer} playsInline muted autoPlay />
+            )}
+            {!live && active && (
+              <video
+                ref={player}
+                controls
+                src={url}
+                aria-label={t("fcboard.recording_playback")}
+                style={video ? undefined : { height: 48 }}
+                onTimeUpdate={(e) => setPlayTime(e.currentTarget.currentTime)}
+              />
+            )}
+            {video &&
+              caption &&
+              (live
+                ? props.mode !== "combined"
+                : !active?.embeddedCaptions) && (
+                <div className="fc-record-caption">
+                  {transcriptText(caption)}
+                </div>
+              )}
+          </div>
+          {(!video || !live) && (
+            <div
+              ref={latest}
+              className="fc-record-document"
+              role={live ? "log" : undefined}
+            >
+              {!lines.length && (
+                <p>
+                  {t(
+                    live
+                      ? "fcboard.listening"
+                      : "fcboard.no_transcript_yet_use_a_custom_speech_service_or_add_notes_manually",
+                  )}
+                </p>
+              )}
+              {lines.map((line, i) =>
+                live ? (
+                  <p key={i}>{transcriptText(line)}</p>
+                ) : (
+                  <button
+                    key={i}
+                    onClick={() => {
+                      if (player.current) {
+                        player.current.currentTime = line.time;
+                      }
+                    }}
+                  >
+                    <time>{timestamp(line.time)}</time> {transcriptText(line)}
+                  </button>
+                ),
               )}
             </div>
-            {!live && active && (
-              <div className="fc-recording-playback">
-                <video
-                  ref={player}
-                  controls
-                  src={url}
-                  aria-label={t("fcboard.recording_playback")}
-                  className={active.mode === "audio" ? "is-audio" : ""}
-                />
-              </div>
-            )}
-          </>
-        )}
-        <Menu
-          anchorEl={menu}
-          open={!!menu}
-          onClose={() => setMenu(null)}
-          disablePortal
-        >
-          <MenuItem
-            onClick={() => {
-              setNotes(
-                lines
-                  .map(
-                    (line) => `${timestamp(line.time)} ${transcriptText(line)}`,
-                  )
-                  .join("\n"),
-              );
-              setEditing(true);
-              setMenu(null);
-            }}
-          >
-            {t("buttons.edit")}
-          </MenuItem>
-          <MenuItem
-            onClick={() => {
-              setMenu(null);
-              props.onDelete();
-            }}
-          >
-            {t("fcboard.delete_recording")}
-          </MenuItem>
-        </Menu>
-        {editing && (
-          <div className="fc-recording-notes">
-            <TextField
-              multiline
-              minRows={3}
-              maxRows={6}
-              fullWidth
-              label={t(
-                "fcboard.add_transcript_one_paragraph_per_line_optional_00_30_timestamp",
-              )}
-              value={notes}
-              onChange={(event) => setNotes(event.target.value)}
-            />
-            <Button
-              disabled={props.busy || !notes.trim()}
-              onClick={() => {
-                props.onNotes(notes);
-                setEditing(false);
-              }}
-            >
-              {t("fcboard.save_transcript_notes")}
-            </Button>
-            <Button onClick={() => setEditing(false)}>
-              {t("buttons.cancel")}
-            </Button>
-          </div>
-        )}
-      </main>
-    </div>
+          )}
+          {!live && active && (
+            <>
+              <RecordingActions recording={active} />
+              <button disabled={busy} onClick={props.onTranscribe}>
+                {t("fcboard.transcribe_transcribe_again")}
+              </button>
+              <button
+                onClick={() => {
+                  setNotes(
+                    lines
+                      .map(
+                        (line) =>
+                          `${timestamp(line.time)} ${transcriptText(line)}`,
+                      )
+                      .join("\n"),
+                  );
+                  setEditing(true);
+                }}
+              >
+                {t("buttons.edit")}
+              </button>
+            </>
+          )}
+          {editing && (
+            <div className="fc-recording-notes">
+              <TextField
+                multiline
+                minRows={3}
+                maxRows={6}
+                fullWidth
+                label={t(
+                  "fcboard.add_transcript_one_paragraph_per_line_optional_00_30_timestamp",
+                )}
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+              />
+              <Button
+                disabled={props.busy || !notes.trim()}
+                onClick={() => {
+                  props.onNotes(notes);
+                  setEditing(false);
+                }}
+              >
+                {t("fcboard.save_transcript_notes")}
+              </Button>
+              <Button onClick={() => setEditing(false)}>
+                {t("buttons.cancel")}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </MediaPanel>
   );
 };

@@ -411,6 +411,7 @@ export const createNativeSceneRenderer = (
       !config.appState.width ||
       !config.appState.height ||
       !!config.renderConfig.projection ||
+      !!config.renderConfig.gizmoPreviewId ||
       classroomCommands.has("document.draw")
     ) {
       return;
@@ -419,6 +420,7 @@ export const createNativeSceneRenderer = (
     const stamp = epoch;
     try {
       const state = config.appState;
+      const viewportWidth = innerWidth;
       const viewport = JSON.stringify([
         state.width,
         state.height,
@@ -428,7 +430,7 @@ export const createNativeSceneRenderer = (
         state.scrollY,
         state.zoom.value,
         config.scale,
-        innerWidth,
+        viewportWidth,
       ]);
       const changedView = viewport !== view;
       const selectionState = api.getAppState();
@@ -501,7 +503,10 @@ export const createNativeSceneRenderer = (
         config.renderConfig.renderGrid,
       ]);
       const activate = () => {
-        if (latest?.renderConfig.projection) {
+        if (
+          latest?.renderConfig.projection ||
+          latest?.renderConfig.gizmoPreviewId
+        ) {
           return;
         }
         if (!ready) {
@@ -527,8 +532,26 @@ export const createNativeSceneRenderer = (
       const erasureRemovals = [...removals].filter(
         ([, through]) => through > 0,
       );
-      for (const [id, through] of dirty) {
-        const source = sources.get(id);
+      const updates = [...dirty].map(
+        ([id, through]) => [id, through, sources.get(id)] as const,
+      );
+      const selectedGesture = selectionThrough;
+      const erased = eraseThrough;
+      dirty.clear();
+      removals.clear();
+      selectionThrough = "";
+      eraseThrough = 0;
+      // Raster/encode large deltas in short slices. Edits that arrive in the
+      // meantime belong to the next revision and retain their own erase sequence.
+      let deadline = performance.now() + 8;
+      for (const [id, through, source] of updates) {
+        if (performance.now() >= deadline) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (!alive || stamp !== epoch) {
+            return;
+          }
+          deadline = performance.now() + 8;
+        }
         const node = source && nativeSceneNode(source, config, through);
         if (node) {
           const local = source && finished.get(source);
@@ -543,34 +566,31 @@ export const createNativeSceneRenderer = (
             node.inkBirth = local.birth;
           }
           nodes.push(node);
-          if (node.bitmap) {
-            bitmaps.add(id);
-          } else {
-            bitmaps.delete(id);
+          if (sources.get(id) === source) {
+            if (node.bitmap) {
+              bitmaps.add(id);
+            } else {
+              bitmaps.delete(id);
+            }
           }
         } else {
           deleted.add(id);
         }
       }
-      dirty.clear();
-      removals.clear();
       const request = ++revision;
       const acknowledged = erasureRemovals.reduce(
         (maximum, [, through]) => Math.max(maximum, through),
         nodes.reduce(
           (maximum, node) => Math.max(maximum, node.through),
-          eraseThrough,
+          erased,
         ),
       );
-      const selectedGesture = selectionThrough;
-      selectionThrough = "";
-      eraseThrough = 0;
       await native.synchronize({
         owner: api.id,
         epoch: stamp,
         revision: request,
         reset,
-        viewportWidth: innerWidth,
+        viewportWidth,
         x: state.offsetLeft,
         y: state.offsetTop,
         width: state.width,
@@ -621,6 +641,7 @@ export const createNativeSceneRenderer = (
       busy = false;
       if (
         !latest?.renderConfig.projection &&
+        !latest?.renderConfig.gizmoPreviewId &&
         (dirty.size ||
           removals.size ||
           eraseThrough ||
@@ -636,6 +657,7 @@ export const createNativeSceneRenderer = (
     awaitingRender = false;
     if (
       config.renderConfig.projection ||
+      config.renderConfig.gizmoPreviewId ||
       classroomCommands.has("document.draw")
     ) {
       selectionWaiters.forEach((resolve) => resolve());

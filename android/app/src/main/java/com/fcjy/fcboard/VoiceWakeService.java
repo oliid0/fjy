@@ -20,16 +20,19 @@ import org.json.*;
 
 public final class VoiceWakeService extends Service {
     private static final java.util.regex.Pattern WAKE = java.util.regex.Pattern.compile(
-        "^(?:嘿[，,、 ]*小方|hey[，, ]+xiao\\s*fang(?![a-z]))[，,。.!！?？、 ]*",
+        "^(?:嘿|嗨|hey)[，,、 ]*(?:white\\s*board(?![a-z])|小\\s*方|xiao\\s*fang(?![a-z]))[，,。.!！?？、 ]*",
         java.util.regex.Pattern.CASE_INSENSITIVE);
 
     static VoiceWakeService active;
     static Runnable stopped;
     static volatile boolean hostCapturing;
-    static volatile String state = "paused";
+    static volatile String state = "hidden";
     static java.util.function.Consumer<String> startup;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        task.run();
+    }, "fcboard-voice-wake"));
     private volatile boolean closed;
     private volatile long handoffUntil;
     private boolean capturing;
@@ -69,7 +72,6 @@ public final class VoiceWakeService extends Service {
             startForeground(34, new Notification.Builder(this, channel)
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now).setContentTitle("白板语音指令")
                 .setContentText("语音唤醒已开启").setContentIntent(open).setOngoing(true).build());
-            if (window == null) showOrb();
             active = this;
             refresh();
             if (startup != null) startup.accept(null);
@@ -82,8 +84,7 @@ public final class VoiceWakeService extends Service {
     private void refresh() {
         main.removeCallbacks(refresh);
         if (closed) return;
-        if (!permitted(this)) { stopSelf(); return; }
-        if (!capturing && !hostCapturing && SystemClock.elapsedRealtime() >= handoffUntil) {
+        if (!capturing) {
             capturing = true;
             worker.execute(this::capture);
         }
@@ -110,8 +111,8 @@ public final class VoiceWakeService extends Service {
         window.addJavascriptInterface(new Object() {
             @JavascriptInterface public String currentState() { return state; }
             @JavascriptInterface public void toggle() { main.post(() -> activate("", true)); }
-            @JavascriptInterface public void move(double dx, double dy, boolean dock) {
-                main.post(() -> moveWindow(dx, dy, dock));
+            @JavascriptInterface public void move(double dx, double dy, boolean finished) {
+                main.post(() -> moveWindow(dx, dy, finished));
             }
         }, "VoiceWindow");
         window.loadDataWithBaseURL("https://orb.invalid/", "<meta name='viewport' content='width=device-width,initial-scale=1'><body style='margin:0;background:transparent'><div id='root'></div><script type='module' src='/assets/voice-orb.js'></script>", "text/html", "UTF-8", null);
@@ -119,26 +120,23 @@ public final class VoiceWakeService extends Service {
         layout = new WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
         layout.gravity = Gravity.TOP | Gravity.LEFT;
-        layout.x = getPreferencesX();
+        layout.x = getSharedPreferences("voice-orb", 0).getInt("x", getResources().getDisplayMetrics().widthPixels * 3 / 4);
         layout.y = getSharedPreferences("voice-orb", 0).getInt("y", getResources().getDisplayMetrics().heightPixels / 2);
         getSystemService(WindowManager.class).addView(window, layout);
         moveWindow(0, 0, true);
     }
-    private int getPreferencesX() {
-        return getSharedPreferences("voice-orb", 0).getBoolean("left", false) ? 0 : getResources().getDisplayMetrics().widthPixels;
-    }
     @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
         super.onConfigurationChanged(configuration);
-        if (window != null) { layout.x = getPreferencesX(); moveWindow(0, 0, true); }
+        if (window != null) moveWindow(0, 0, true);
     }
-    private void moveWindow(double dx, double dy, boolean dock) {
+    private void moveWindow(double dx, double dy, boolean finished) {
         if (closed || window == null) return;
         android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
         int width = Math.max(0, metrics.widthPixels - layout.width);
-        if (dock) {
-            layout.x = layout.x < width / 2 ? 0 : width;
+        if (finished) {
+            layout.x = Math.max(0, Math.min(width, layout.x));
             dragX = dragY = null;
-            getSharedPreferences("voice-orb", 0).edit().putBoolean("left", layout.x == 0).putInt("y", layout.y).apply();
+            getSharedPreferences("voice-orb", 0).edit().putInt("x", layout.x).putInt("y", layout.y).apply();
         } else {
             if (dragX == null) { dragX = layout.x; dragY = layout.y; }
             layout.x = Math.max(0, Math.min(width, dragX + (int)Math.round(dx * metrics.density)));
@@ -149,7 +147,13 @@ public final class VoiceWakeService extends Service {
     }
     static void update(String value) {
         state = value;
-        if (active != null && active.window != null) active.window.evaluateJavascript(
+        if (active == null) return;
+        if ("hidden".equals(value)) {
+            active.hideOrb();
+            return;
+        }
+        if (active.window == null) active.showOrb();
+        active.window.evaluateJavascript(
             "window.renderVoiceState?.(" + JSONObject.quote(value) + ")", null);
     }
     private boolean otherRecorder(int ownSession) {
@@ -173,40 +177,59 @@ public final class VoiceWakeService extends Service {
         String command = null;
         AudioRecord mic = null;
         try {
-            if (hostCapturing || closed || otherRecorder(-1)) return;
+            if (closed) return;
+            if (!permitted(this)) { main.post(this::stopSelf); return; }
+            if (hostCapturing || SystemClock.elapsedRealtime() < handoffUntil || otherRecorder(-1)) return;
             try (WorkerBinding binding = new WorkerBinding(this, LocalSpeechService.class)) {
                 ILocalSpeech engine = ILocalSpeech.Stub.asInterface(binding.await());
-                String id = new JSONObject(engine.start()).getString("session");
+                String id = null;
+                java.util.ArrayDeque<byte[]> preRoll = new java.util.ArrayDeque<>();
+                long lastSpeech = 0;
                 synchronized (this) {
                     if (hostCapturing || closed) return;
                     microphoneReleased = new java.util.concurrent.CompletableFuture<>();
                 }
                 int minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
                 mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(16000, minimum));
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(128000, minimum));
                 mic.startRecording();
                 byte[] buffer = new byte[3200];
-                while (!hostCapturing && !closed && !silenced(mic) && !otherRecorder(mic.getAudioSessionId())) {
+                long checkPermissionAt = 0, checkAudioAt = 0;
+                int audioSession = mic.getAudioSessionId();
+                while (!hostCapturing && !closed) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (now >= checkPermissionAt) {
+                        if (!permitted(this)) { main.post(this::stopSelf); break; }
+                        checkPermissionAt = now + 1000;
+                    }
+                    if (now >= checkAudioAt) {
+                        if (silenced(mic) || otherRecorder(audioSession)) break;
+                        checkAudioAt = now + 250;
+                    }
                     int count = mic.read(buffer, 0, buffer.length);
                     if (count <= 0) break;
-                    JSONArray lines = new JSONObject(engine.push(id, count == buffer.length ? buffer :
-                        java.util.Arrays.copyOf(buffer, count), 16000)).getJSONArray("lines");
+                    byte[] frame = count == buffer.length ? buffer : java.util.Arrays.copyOf(buffer, count);
+                    if (id == null) {
+                        if (preRoll.size() == 8) preRoll.removeFirst();
+                        preRoll.addLast(frame.clone());
+                        if (!engine.wakeSpeech(frame)) continue;
+                        id = new JSONObject(engine.start()).getString("session");
+                        java.io.ByteArrayOutputStream prefix = new java.io.ByteArrayOutputStream();
+                        for (byte[] part : preRoll) prefix.write(part, 0, part.length);
+                        frame = prefix.toByteArray();
+                        preRoll.clear();
+                        lastSpeech = SystemClock.elapsedRealtime();
+                    }
+                    JSONObject recognition = new JSONObject(engine.push(id, frame, 16000));
+                    JSONArray lines = recognition.getJSONArray("lines");
+                    if (recognition.optBoolean("activity")) lastSpeech = SystemClock.elapsedRealtime();
+                    else if (SystemClock.elapsedRealtime() - lastSpeech >= 15000 && !engine.wakeSpeech(frame)) break;
                     for (int i = 0; i < lines.length(); i++) {
                         String text = lines.getJSONObject(i).getString("text").trim();
                         java.util.regex.Matcher match = WAKE.matcher(text);
                         if (match.lookingAt()) { command = text.substring(match.end()).trim(); break; }
                     }
-                    if (command != null) {
-                        if (!command.isEmpty() && !ClassroomPlugin.foreground) {
-                            try {
-                                if (SystemVoiceActions.execute(this, command)) command = null;
-                            } catch (Exception actionError) {
-                                command = null;
-                                main.post(() -> Toast.makeText(this, actionError.toString(), Toast.LENGTH_LONG).show());
-                            }
-                        }
-                        break;
-                    }
+                    if (command != null) break;
                 }
             }
         } catch (Exception | LinkageError error) {
@@ -226,13 +249,14 @@ public final class VoiceWakeService extends Service {
         if (closed) return;
         handoffUntil = SystemClock.elapsedRealtime() + 5000;
         try {
+            if (!toggle) update("listening");
             File file = new File(getCacheDir(), "voice-command-" + UUID.randomUUID());
             try {
                 Files.write(file.toPath(), new JSONObject().put("text", text).put("toggle", toggle).toString().getBytes(StandardCharsets.UTF_8));
                 startActivity(new Intent(this, MainActivity.class).putExtra("voiceToken", file.getName())
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
             } catch (Exception error) { file.delete(); throw error; }
-        } catch (Exception error) { Toast.makeText(this, error.toString(), Toast.LENGTH_LONG).show(); }
+        } catch (Exception error) { update("hidden"); Toast.makeText(this, error.toString(), Toast.LENGTH_LONG).show(); }
     }
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
@@ -240,10 +264,14 @@ public final class VoiceWakeService extends Service {
         if (active == this) { active = null; if (stopped != null) stopped.run(); }
         main.removeCallbacks(refresh);
         worker.shutdown();
+        state = "hidden";
+        hideOrb();
+        super.onDestroy();
+    }
+    private void hideOrb() {
         if (window != null) {
             if (window.isAttachedToWindow()) getSystemService(WindowManager.class).removeView(window);
             window.destroy(); window = null;
         }
-        super.onDestroy();
     }
 }

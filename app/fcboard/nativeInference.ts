@@ -1,24 +1,20 @@
 import { registerPlugin } from "@capacitor/core";
 
-import type { InkInput } from "./digitalInk";
-
 const engine = registerPlugin<{
   infer(options: {
     id: string;
-    kind: "math" | "translation";
-    strokes?: InkInput;
-    text?: string;
-    source?: string;
-    target?: string;
+    kind: "translation";
+    text: string;
+    source: "en" | "zh";
+    target: "en" | "zh";
   }): Promise<{
-    candidates?: string[];
     language?: string;
     translation?: string;
   }>;
   cancel(options: { id: string }): Promise<void>;
 }>("FcboardLocalInference");
 
-/** Only coordinates/text cross the bridge. Model weights and tensors stay native. */
+/** Only text crosses the bridge. Model weights and tensors stay native. */
 export const inferNatively = (
   task: Omit<Parameters<typeof engine.infer>[0], "id">,
   signal: AbortSignal,

@@ -14,6 +14,12 @@ public class MainActivity extends BridgeActivity {
     private final java.util.Set<String> presentedScenes = new java.util.HashSet<>();
     private String startupOwner = "";
     private boolean startupWebReady, startupFallback, startupReleased;
+    private final Runnable startupVisualTimeout = () -> {
+        if (isFinishing() || isDestroyed() || startupWebReady) return;
+        startupWebReady = true;
+        startup("web.visual-timeout");
+        releaseStartup();
+    };
     boolean isBoardUsable() { return startupReleased; }
 
     void nativeScenePresented(String owner) {
@@ -24,13 +30,20 @@ public class MainActivity extends BridgeActivity {
         if (startupReleased) return;
         startupOwner = owner;
         startupFallback = fallback;
+        if (startupWebReady) {
+            releaseStartup();
+            return;
+        }
         android.webkit.WebView web = getBridge().getWebView();
+        web.removeCallbacks(startupVisualTimeout);
+        web.postDelayed(startupVisualTimeout, 1200);
         // The DOM signal follows toolbar commit and input configuration. Wait
         // for Chromium's visual state too, so removing the logo exposes that frame.
         web.postVisualStateCallback(0, new android.webkit.WebView.VisualStateCallback() {
             @Override public void onComplete(long requestId) {
                 web.postOnAnimation(() -> {
                     if (isFinishing() || isDestroyed()) return;
+                    web.removeCallbacks(startupVisualTimeout);
                     startupWebReady = true;
                     releaseStartup();
                 });
@@ -51,6 +64,7 @@ public class MainActivity extends BridgeActivity {
         android.util.Log.i("FcboardStartup",phase+" processMs="+(android.os.SystemClock.uptimeMillis()-android.os.Process.getStartUptimeMillis()));
     }
     private volatile NativeInkPlugin inkInput;
+    BoardInputClient boardInput() { return ((FcboardApplication)getApplication()).boardInput(); }
     private NativeScenePlugin nativeScene;
     void setNativeScene(NativeScenePlugin scene) { nativeScene=scene; }
     NativeSceneView nativeScene(String owner) { return nativeScene==null?null:nativeScene.scene(owner); }
@@ -61,8 +75,7 @@ public class MainActivity extends BridgeActivity {
     void removeInkSurface(String owner,NativeInkView input){if(nativeScene!=null)nativeScene.removeInput(owner,input);}
     void setInkInput(NativeInkPlugin plugin) { inkInput = plugin; }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        NativeInkPlugin input = inkInput;
-        return input != null && input.dispatchKey(event) || super.dispatchKeyEvent(event);
+        return boardInput().dispatchKey(event) || super.dispatchKeyEvent(event);
     }
     // DecorView owns a single touch sequence. Keep its DOWN so locking the
     // sideboard mid-drag can cancel only that device's web/widget gesture.
@@ -84,15 +97,27 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (!startupReleased) return true;
-        visualControl.physicalTouch(getWindow(), event);
         NativeInkPlugin input = inkInput;
+        if (input != null && input.blocksPointer(event)) return true;
+        visualControl.physicalTouch(getWindow(), event);
         if (input != null && input.dispatchInput(event, this::windowTouch)) return true;
         return windowTouch(event);
     }
+    boolean blocksPanelPointer(MotionEvent event) {
+        NativeInkPlugin input = inkInput;
+        return input != null && input.blocksPointer(event);
+    }
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        return blocksPanelPointer(event) || super.dispatchGenericMotionEvent(event);
+    }
     private static volatile boolean foreground;
     static boolean isForeground() { return foreground; }
-    @Override public void onResume() { super.onResume(); foreground = true; }
-    @Override public void onPause() { foreground = false; visualControl.pause(); super.onPause(); }
+    @Override public void onResume() {
+        super.onResume();
+        foreground = true;
+        boardInput().setForeground(true);
+    }
+    @Override public void onPause() { foreground = false; boardInput().setForeground(false); visualControl.pause(); super.onPause(); }
     @Override
     public void onCreate(Bundle savedInstanceState) {
         startup("activity.create");
@@ -120,6 +145,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MailPlugin.class);
         registerPlugin(SkizzePenPlugin.class);
         super.onCreate(savedInstanceState);
+        boardInput().start();
         // Retain the actual launch view while the board renders underneath;
         // a keep-on-screen pre-draw predicate would prevent that rendering.
         splash.setOnExitAnimationListener(view -> { startupSplash = view; releaseStartup(); });

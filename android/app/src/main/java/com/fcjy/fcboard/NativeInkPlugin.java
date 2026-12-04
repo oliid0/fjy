@@ -3,7 +3,6 @@ package com.fcjy.fcboard;
 import android.graphics.RectF;
 import android.view.ViewGroup;
 import android.view.MotionEvent;
-import android.view.KeyEvent;
 import android.view.InputDevice;
 import android.widget.FrameLayout;
 import com.getcapacitor.JSObject;
@@ -26,28 +25,18 @@ public class NativeInkPlugin extends Plugin {
     private final Map<NativeInkView, RectF> inputBounds = new HashMap<>();
     private final NativeInputRouter inputRouter = new NativeInputRouter(inputBounds);
     private final Map<String, Boolean> shortcutSurfaces = new HashMap<>();
-    private final NativeBoardKeys keys = new NativeBoardKeys();
-    // true while locked, false after unlocking until a fresh DOWN starts a gesture.
     private final int[] inputOrigin = new int[2];
-    private final android.util.SparseBooleanArray panelLocks = new android.util.SparseBooleanArray();
-    private android.hardware.input.InputManager inputManager;
-    private final android.hardware.input.InputManager.InputDeviceListener devices=new android.hardware.input.InputManager.InputDeviceListener(){
-        @Override public void onInputDeviceAdded(int id){}
-        @Override public void onInputDeviceChanged(int id){}
-        @Override public void onInputDeviceRemoved(int id){inputRouter.cancelDevice(id);panelLocks.delete(id);notifyPanelLock();}
-    };
+    // Locks are owned by :board_input. Only its published snapshot and the
+    // interrupted gesture tails are used in the native motion hot path.
+    private int[] lockedDevices = new int[0];
+    private final android.util.SparseBooleanArray interrupted = new android.util.SparseBooleanArray();
+    private MainActivity activity() { return (MainActivity)getActivity(); }
     @Override public void load() {
-        ((MainActivity)getActivity()).setInkInput(this);
-        inputManager=(android.hardware.input.InputManager)getContext().getSystemService(android.content.Context.INPUT_SERVICE);
-        if(inputManager!=null)inputManager.registerInputDeviceListener(devices,new android.os.Handler(android.os.Looper.getMainLooper()));
+        activity().setInkInput(this);
+        activity().boardInput().setInkListeners(this::shortcut, this::applyLocks, this::removedDevice);
     }
     /** Route the real event before ViewGroup can cancel another device's stream. */
     boolean dispatchInput(MotionEvent event,java.util.function.Consumer<MotionEvent> forward) {
-        int id = event.getDeviceId();
-        if (panelLocks.indexOfKey(id) >= 0 && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
-            if (panelLocks.get(id) || event.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
-            panelLocks.delete(id);
-        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
             // Insets/fullscreen can move the laid-out view without changing its
             // DOM bounds. Dispatch coordinates are relative to the window.
@@ -62,68 +51,44 @@ public class NativeInkPlugin extends Plugin {
         return inputRouter.dispatch(event,forward);
     }
 
-    private boolean panelLocked() {
-        for (int i = 0; i < panelLocks.size(); i++) if (panelLocks.valueAt(i)) return true;
-        return false;
-    }
-    private void notifyPanelLock() {
-        notifyListeners("panelLock", new JSObject().put("locked", panelLocked()));
-    }
-    private List<Integer> panelPointers(InputDevice keyboard) {
-        List<Integer> result = new ArrayList<>();
-        for (int id : InputDevice.getDeviceIds()) {
-            InputDevice pointer = InputDevice.getDevice(id);
-            if (pointer != null && (pointer.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
-                    || pointer.supportsSource(InputDevice.SOURCE_STYLUS)
-                    || pointer.supportsSource(InputDevice.SOURCE_MOUSE))
-                && (id == keyboard.getId() || NativeBoardKeys.pointerPeer(
-                    keyboard.getName(), keyboard.getVendorId(), keyboard.getProductId(),
-                    pointer.getName(), pointer.getVendorId(), pointer.getProductId()))) result.add(id);
+    boolean blocksPointer(MotionEvent event) {
+        if (!event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return false;
+        int id = event.getDeviceId();
+        if (java.util.Arrays.binarySearch(lockedDevices, id) >= 0) return true;
+        if (!interrupted.get(id)) return false;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            interrupted.delete(id);
         }
-        return result;
+        return action != MotionEvent.ACTION_DOWN;
     }
-    boolean dispatchKey(KeyEvent event) {
-        InputDevice device = event.getDevice();
-        if (device == null) return false;
-        int key = event.getKeyCode();
-        boolean bsd = NativeBoardKeys.bsd(device.getName(), device.getVendorId(), device.getProductId())
-            || (device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) && NativeBoardKeys.mergedPanelKey(key, event.getScanCode()));
-        boolean hid = NativeBoardKeys.hidPanel(device.getName(), device.getVendorId(), device.getProductId());
-        if (!bsd && !hid) return false;
-        String action = bsd ? NativeBoardKeys.vendorAction(key) : null;
-        if (hid) {
-            if (key == KeyEvent.KEYCODE_PAGE_UP) action = "previous";
-            else if (key == KeyEvent.KEYCODE_PAGE_DOWN) action = "next";
-            else if (event.isCtrlPressed() && event.isAltPressed() && event.isMetaPressed())
-                action = NativeBoardKeys.chordAction(key);
+    private void removedDevice(int id) {
+        interrupted.delete(id);
+        inputRouter.cancelDevice(id);
+        activity().cancelPanelWindowTouch(id);
+    }
+    private void applyLocks(int[] next) {
+        boolean changed = (lockedDevices.length == 0) != (next.length == 0);
+        int[] previous = lockedDevices;
+        lockedDevices = next;
+        for (int id : next) {
+            if (java.util.Arrays.binarySearch(previous, id) >= 0) continue;
+            interrupted.put(id, true);
+            inputRouter.cancelDevice(id);
+            activity().cancelPanelWindowTouch(id);
         }
-        if (action == null) return false;
-        List<Integer> pointers = panelPointers(device);
-        boolean locked = false;
-        for (int id : pointers) locked |= panelLocks.get(id);
-        boolean lockAction = action.equals("lock") || action.equals("unlock") || action.equals("toggleLock");
-        String owner = null;
+        if (changed) notifyListeners("panelLock", new JSObject().put("locked", next.length != 0), true);
+    }
+    private void shortcut(String action) {
         for (Map.Entry<String, Boolean> surface : shortcutSurfaces.entrySet()) {
-            if (surface.getValue()) { owner = surface.getKey(); break; }
-        }
-        if (owner == null && !(lockAction && locked)) return false;
-        if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0) return true;
-        if (!keys.accept(action, bsd, event.getEventTime())) return true;
-        if (lockAction) {
-            boolean next = action.equals("lock") || action.equals("toggleLock") && !locked;
-            for (int id : pointers) {
-                panelLocks.put(id, next);
-                if (next) {
-                    inputRouter.cancelDevice(id);
-                    ((MainActivity)getActivity()).cancelPanelWindowTouch(id);
-                }
+            if (surface.getValue()) {
+                notifyListeners("shortcut", new JSObject().put("owner", surface.getKey()).put("action", action));
+                return;
             }
-            notifyPanelLock();
-            return true;
         }
-        android.util.Log.d("NativeInk", "Panel action=" + action + " device=" + event.getDeviceId());
-        notifyListeners("shortcut", new JSObject().put("owner", owner).put("action", action));
-        return true;
+    }
+    private void refreshShortcuts() {
+        activity().boardInput().setShortcuts(shortcutSurfaces.containsValue(true));
     }
     private void layer() {
         if (layer != null) return;
@@ -177,7 +142,9 @@ public class NativeInkPlugin extends Plugin {
                 view.setMultiStroke(call.getBoolean("multiStroke", true));
                 view.setRecognitionEnabled(call.getBoolean("recognitionEnabled", false));
                 view.setRetainedScene(() -> overlayPreview ? null : ((MainActivity)getActivity()).nativeScene(owner), !"object".equals(call.getString("eraserMode", "stroke")));
-                shortcutSurfaces.put(owner, call.getBoolean("shortcutsEnabled", false));
+                boolean shortcuts = call.getBoolean("shortcutsEnabled", false);
+                Boolean previousShortcuts = shortcutSurfaces.put(owner, shortcuts);
+                if (previousShortcuts == null || previousShortcuts != shortcuts) refreshShortcuts();
                 notifyPanelLock();
                 view.configure(token, call.getBoolean("enabled", false), (float)x, (float)y, scale, (float)penWidth, call.getFloat("unit", 1f), (float)opacity, call.getString("color", "#000000"), call.getBoolean("dashed", false), call.getFloat("palm", 36f), blocked, call.getObject("thick"), call.getFloat("thickThreshold", 0f), call.getString("mode", "pen"), call.getBoolean("palmEnabled", true), call.getFloat("eraserSize", 60f), call.getObject("appearance"));
                 int[] web = new int[2], origin = new int[2]; getBridge().getWebView().getLocationInWindow(web); inputLayer.getLocationInWindow(origin);
@@ -216,14 +183,16 @@ public class NativeInkPlugin extends Plugin {
         getActivity().runOnUiThread(() -> { NativeInkView view = surfaces.get(call.getString("owner", "")); if (view != null) view.acknowledge(call.getString("id", ""),call.getString("elementId", ""),call.getBoolean("complete",false)); call.resolve(); });
     }
     @PluginMethod public void remove(PluginCall call) {
-        getActivity().runOnUiThread(() -> { String owner = call.getString("owner", ""); shortcutSurfaces.remove(owner); NativeInkView view = surfaces.remove(owner); if (view != null) { view.cancel(); ((MainActivity)getActivity()).removeInkSurface(owner,view); inputRouter.remove(view); inputBounds.remove(view); detach(view); } if (surfaces.isEmpty()) keys.reset(); call.resolve(); });
+        getActivity().runOnUiThread(() -> { String owner = call.getString("owner", ""); shortcutSurfaces.remove(owner); NativeInkView view = surfaces.remove(owner); if (view != null) { view.cancel(); ((MainActivity)getActivity()).removeInkSurface(owner,view); inputRouter.remove(view); inputBounds.remove(view); detach(view); } refreshShortcuts(); call.resolve(); });
     }
-    @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { for (NativeInkView view : surfaces.values()) view.cancel(); inputRouter.clear(); panelLocks.clear(); notifyPanelLock(); keys.reset(); }); }
+    @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { for (NativeInkView view : surfaces.values()) view.cancel(); inputRouter.clear(); interrupted.clear(); }); }
     private static void detach(android.view.View view) {
         if (view.getParent() instanceof ViewGroup) ((ViewGroup)view.getParent()).removeView(view);
     }
     @Override protected void handleOnDestroy() {
-        if(inputManager!=null)inputManager.unregisterInputDeviceListener(devices);
-        getActivity().runOnUiThread(() -> { ((MainActivity)getActivity()).setInkInput(null); for (NativeInkView view : surfaces.values()) view.cancel(); surfaces.clear(); inputBounds.clear(); inputRouter.clear(); publisher.shutdown(); if (layer != null) { detach(layer); layer = null; } if (overlay != null) { detach(overlay); overlay = null; } });
+        getActivity().runOnUiThread(() -> {
+            activity().boardInput().setInkListeners(null, null, null);
+            activity().boardInput().setShortcuts(false);
+            activity().setInkInput(null); for (NativeInkView view : surfaces.values()) view.cancel(); surfaces.clear(); inputBounds.clear(); inputRouter.clear(); publisher.shutdown(); if (layer != null) { detach(layer); layer = null; } if (overlay != null) { detach(overlay); overlay = null; } });
     }
 }

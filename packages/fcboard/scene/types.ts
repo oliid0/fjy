@@ -27,6 +27,7 @@ export type RenderableElementsMap = NonDeletedElementsMap &
 export type StaticCanvasRenderConfig = {
   canvasBackgroundColor: AppState["viewBackgroundColor"];
   projection?: SceneProjection;
+  gizmoPreviewId?: string;
   // extra options passed to the renderer
   // ---------------------------------------------------------------------------
   imageCache: AppClassProperties["imageCache"];

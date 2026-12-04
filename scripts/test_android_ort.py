@@ -30,11 +30,11 @@ class NativeRuntimePackagingTest(unittest.TestCase):
         duplicates = {f"jni/{abi}/libonnxruntime.so" for abi in
                       ("arm64-v8a", "armeabi-v7a", "x86_64")}
         retained = {"classes.jar": b"java", "META-INF/LICENSE": b"license",
-                    "jni/arm64-v8a/libmoonshine.so": b"speech",
-                    "jni/arm64-v8a/libmoonshine-jni.so": b"jni"}
+                    "jni/arm64-v8a/libexample.so": b"speech",
+                    "jni/arm64-v8a/libexample-jni.so": b"jni"}
         source = archive({**retained, **{name: b"runtime" for name in duplicates}})
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "moonshine.aar"
+            target = Path(directory) / "example.aar"
             runtime.strip_libraries(source, target, duplicates)
             with ZipFile(target) as result:
                 self.assertEqual(set(result.namelist()), set(retained))
@@ -99,7 +99,6 @@ class NativeRuntimePackagingTest(unittest.TestCase):
         manifest = json.loads((runtime.ROOT / "scripts/android-ort.json").read_text())
         resources = [
             (manifest, "android/app/libs/onnxruntime-android-source.aar"),
-            (manifest["moonshine"], "android/app/libs/moonshine-voice-source.aar"),
             (manifest["fastenhancer"], "android/app/src/main/assets/media/fastenhancer-s-48khz.onnx"),
             (manifest["fastenhancerLicense"], "android/app/src/main/assets/media/fastenhancer-LICENSE"),
         ]

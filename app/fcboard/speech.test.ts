@@ -1,7 +1,7 @@
 import { t, setLanguage, languages } from "@fcboard/fcboard/i18n";
 
 import { startSystemSpeech, transcribe } from "./speech";
-import { defaults, saveSettings } from "./settings";
+import { currentSettings, defaults, saveSettings } from "./settings";
 
 const offline = vi.hoisted(() => ({
   start: vi.fn(),
@@ -19,9 +19,6 @@ const native = vi.hoisted(() => ({
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => true, isPluginAvailable: () => false },
   registerPlugin: () => native,
-}));
-vi.mock("@capacitor-community/speech-recognition", () => ({
-  SpeechRecognition: native,
 }));
 
 describe("Android system speech", () => {
@@ -44,13 +41,21 @@ describe("Android system speech", () => {
       cancel: offline.cancel,
     });
   });
-  it("falls back to bundled Chinese recognition when Android has no system provider", async () => {
+  it("falls back to bilingual recognition when Android has no system provider", async () => {
+    await setLanguage(languages.find((lang) => lang.code === "en")!);
     native.available.mockResolvedValue({ available: false });
     const stop = await startSystemSpeech(vi.fn(), vi.fn());
     expect(offline.start).toHaveBeenCalled();
     expect(native.start).not.toHaveBeenCalled();
     stop();
     expect(offline.cancel).toHaveBeenCalled();
+  });
+  it("uses a saved speech key immediately with a previously local provider", () => {
+    saveSettings(
+      { ...defaults, speech: "local", speechKey: "speech-key" },
+      false,
+    );
+    expect(currentSettings().speech).toBe("cloud");
   });
   it("requires microphone permission before invoking an Android provider", async () => {
     native.available.mockResolvedValue({ available: true });
@@ -80,13 +85,7 @@ describe("Android system speech", () => {
     const stop = await startSystemSpeech(result, vi.fn());
     await Promise.resolve();
     expect(result).toHaveBeenCalledWith("帮我画个立方体");
-    expect(native.start).toHaveBeenCalledWith(
-      expect.objectContaining({
-        partialResults: false,
-        popup: false,
-        language: "zh-CN",
-      }),
-    );
+    expect(native.start).toHaveBeenCalledTimes(1);
     stop();
   });
   it("ignores a late result after the user stops listening", async () => {
@@ -145,18 +144,16 @@ describe("Android system speech", () => {
     );
     stop();
   });
-  it("follows the interface language despite an obsolete saved speech override", async () => {
+  it("requests automatic language recognition despite an obsolete saved override", async () => {
     saveSettings({ ...defaults, speechLanguage: "en-US" }, false);
     const stop = await startSystemSpeech(vi.fn(), vi.fn());
-    expect(native.start).toHaveBeenCalledWith(
-      expect.objectContaining({ language: "zh-CN" }),
-    );
+    expect(native.start).toHaveBeenCalledTimes(1);
     stop();
   });
 });
 
 it.each(["auto", "ja-JP"])(
-  "ignores obsolete transcription language %s and follows the UI",
+  "lets the transcription service detect mixed speech despite obsolete language %s",
   async (speechLanguage) => {
     saveSettings(
       {
@@ -174,7 +171,7 @@ it.each(["auto", "ja-JP"])(
     try {
       await transcribe(new Blob(["audio"], { type: "audio/webm" }));
       const form = fetcher.mock.calls[0][1]!.body as FormData;
-      expect(form.get("language")).toBe("zh");
+      expect(form.has("language")).toBe(false);
     } finally {
       fetcher.mockRestore();
     }

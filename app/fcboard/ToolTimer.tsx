@@ -281,7 +281,6 @@ export const TimerObject = ({
       Math.max(0, current.current.duration - timerValue(current.current)) /
         1000,
     );
-    act({ action: "pause" });
     setDraft([
       Math.min(23, Math.floor(remaining / 3600)),
       Math.floor(remaining / 60) % 60,
@@ -342,30 +341,19 @@ export const TimerObject = ({
               {(!compact || editing) && (
                 <header>
                   {drag}
-                  <button
-                    type="button"
-                    className="fc-timer-mute"
-                    aria-label={t("fcboard.timer_mute")}
-                    aria-pressed={state.muted}
-                    onClick={() =>
-                      act({ action: "configure", muted: !state.muted })
-                    }
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      aria-hidden="true"
+                  {editing && (
+                    <button
+                      type="button"
+                      className="fc-timer-back"
+                      aria-label={t("fcboard.back")}
+                      onClick={() => {
+                        setEditing(false);
+                        reveal();
+                      }}
                     >
-                      <path d="M10 5 5 9H2v6h3l5 4z" />
-                      {state.muted ? (
-                        <path d="m15 9 6 6m0-6-6 6" />
-                      ) : (
-                        <path d="M14 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />
-                      )}
-                    </svg>
-                  </button>
+                      ←
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label={t("buttons.close")}
@@ -429,25 +417,31 @@ export const TimerObject = ({
                     <button
                       type="button"
                       aria-label={t(
-                        state.started === null
+                        editing
+                          ? "buttons.confirm"
+                          : state.started === null
                           ? "fcboard.play_tool"
                           : "fcboard.pause_tool",
                       )}
                       disabled={editing && !draft.some(Boolean)}
                       onClick={() => {
-                        unlockSound();
                         if (editing) {
                           act({
                             action: "configure",
                             seconds: draft[0] * 3600 + draft[1] * 60 + draft[2],
                           });
+                          setEditing(false);
+                          return;
                         }
+                        unlockSound();
                         act({
                           action: state.started === null ? "start" : "pause",
                         });
                       }}
                     >
-                      {state.started === null
+                      {editing
+                        ? "✓"
+                        : state.started === null
                         ? playerPlayIcon
                         : playerStopFilledIcon}
                     </button>

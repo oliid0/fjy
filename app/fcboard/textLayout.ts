@@ -14,6 +14,7 @@ export type TextPlacement = {
   role?: "title";
   bounds?: ContentRect;
   sourceLines?: number;
+  fitInk?: boolean;
   allowShrink?: boolean;
 };
 
@@ -53,11 +54,26 @@ export const layoutBoardText = (
   ) {
     // Replacement owns the ink's original location. Nearby objects and viewport
     // edges must never relocate it or introduce new wrapping/line breaks.
-    const metrics = measureText(
+    let metrics = measureText(
       text,
       getFontString({ fontFamily, fontSize }),
       lineHeight,
     );
+    if (placement.fitInk && source && metrics.width > 0 && metrics.height > 0) {
+      const ratio = Math.min(
+        1,
+        (source.right - source.left) / metrics.width,
+        (source.bottom - source.top) / metrics.height,
+      );
+      if (ratio > 0 && ratio < 1) {
+        fontSize *= ratio;
+        metrics = measureText(
+          text,
+          getFontString({ fontFamily, fontSize }),
+          lineHeight,
+        );
+      }
+    }
     return {
       x: placement.mode === "absolute" ? preferred.x : source!.left,
       y: placement.mode === "absolute" ? preferred.y : source!.top,

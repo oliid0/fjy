@@ -8,6 +8,7 @@ import { pageLocalization } from "./pageLocalization";
 import { nativeErrorMessage } from "./nativeErrorMessage";
 
 import { classroomCommands } from "./commands";
+import { VoteResults } from "./VoteResults";
 import { FloatingToolPanel } from "./FloatingToolPanel";
 import { Voting as bridge } from "./builtinNative";
 
@@ -138,6 +139,7 @@ export const Voting = () => {
         const value = await bridge.read();
         if (live && stamp === revision.current) {
           setSession(value.active ? value : null);
+          setError("");
         }
       } catch (failure) {
         if (live && stamp === revision.current) {
@@ -161,6 +163,7 @@ export const Voting = () => {
     <FloatingToolPanel
       title={t("fcboard.vote")}
       width={520}
+      className="fc-voting"
       onClose={() => setOpen(false)}
     >
       <div className="fc-builtin-body">
@@ -186,16 +189,7 @@ export const Voting = () => {
                 </a>
               </>
             )}
-            {session.options.map((option, i) => (
-              <div key={i}>
-                {option} · {session.counts[i]}
-                <progress
-                  style={{ width: "100%" }}
-                  max={Math.max(1, session.participants)}
-                  value={session.counts[i]}
-                />
-              </div>
-            ))}
+            <VoteResults options={session.options} counts={session.counts} />
             <button
               type="button"
               disabled={busy}

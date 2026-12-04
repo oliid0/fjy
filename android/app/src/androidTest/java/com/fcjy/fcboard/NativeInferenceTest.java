@@ -29,7 +29,8 @@ public class NativeInferenceTest {
         assertEquals(0, context.getAssets().list("public/local-models").length);
         assertEquals(0, context.getAssets().list("public/dictionary").length);
         try (java.io.InputStream dictionary = context.getAssets().open("dictionary/en-zh.json")) { assertTrue(dictionary.read() >= 0); }
-        for (String path : new String[]{"comer/encoder_int8.onnx", "comer/decoder_int8.onnx", "Xenova/opus-mt-en-zh/onnx/encoder_model_quantized.onnx", "Xenova/opus-mt-zh-en/onnx/decoder_model_merged_quantized.onnx"}) {
+        assertEquals(0, context.getAssets().list("inference/comer").length);
+        for (String path : new String[]{ "Xenova/opus-mt-en-zh/onnx/encoder_model_quantized.onnx", "Xenova/opus-mt-zh-en/onnx/decoder_model_merged_quantized.onnx"}) {
             try (java.io.InputStream asset = context.getAssets().open("inference/" + path)) { assertTrue(asset.read() >= 0); }
         }
     }
@@ -56,37 +57,17 @@ public class NativeInferenceTest {
             assertTrue(result.getString("translation"), result.getString("translation").toLowerCase(java.util.Locale.ROOT).matches(".*(hello|hi).*"));
         }
     }
-    @Test public void nativeMathRunsTheShippedEncoderDecoderAndKeepsDotPixels() throws Exception {
-        float[] points = {0, 0, 0, 80, 30, 40, 70, 40, 50, 20, 50, 60, 100, 0, 100, 80};
-        MathInkTensor dot = new MathInkTensor(new float[]{1, 1}, new int[]{1});
-        boolean white = false;
-        for (int i = 0; i < dot.pixels.limit(); i++) white |= dot.pixels.get(i) > 0;
-        assertTrue("Decimal/division dots must survive rasterization", white);
+    @Test public void recognizesArithmeticWithBundledEnglishInTheComputeProcess() throws Exception {
         try (Connection connection = new Connection()) {
-            Bundle input = new Bundle(); input.putString("kind", "math"); input.putFloatArray("points", points); input.putIntArray("lengths", new int[]{2, 2, 2, 2});
-            Bundle result = connection.request(input); assertFalse(result.getString("error", ""), result.containsKey("error"));
-            java.util.List<String> candidates = result.getStringArrayList("candidates");
-            assertNotNull(candidates);
-            assertTrue(candidates.size() >= 1 && candidates.size() <= 3);
-            assertFalse(candidates.get(0).trim().isEmpty());
-            assertNotEquals(android.os.Process.myPid(), result.getInt("processId"));
-        }
-    }
-    @Test public void bundledFormulaModelReadsRaisedTwoAsPowerOfX() throws Exception {
-        // Two crossing strokes followed by a smaller, raised 2 with a baseline.
-        float[] ink = {10,30, 20,42, 35,60, 35,30, 24,43, 10,60,
-            39,18, 41,15, 45,14, 49,15, 50,18, 49,21, 40,30, 51,30};
-        Bundle input = new Bundle();
-        input.putString("kind", "math");
-        input.putFloatArray("points", ink);
-        input.putIntArray("lengths", new int[]{3, 3, 8});
-        try (Connection connection = new Connection()) {
+            Bundle input = new Bundle();
+            input.putString("sdk", "recognize");
+            input.putString("language", "en-US");
+            input.putString("json", "{\"strokes\":[[[20,20],[20,100]],[[65,60],[105,60]],[[85,40],[85,80]],[[145,20],[145,100]],[[185,50],[225,50]],[[185,70],[225,70]]]}");
             Bundle result = connection.request(input);
             assertFalse(result.getString("error", ""), result.containsKey("error"));
-            java.util.List<String> candidates = result.getStringArrayList("candidates");
-            assertNotNull(candidates);
-            assertTrue("Expected x squared in " + candidates, candidates.stream()
-                .map(value -> value.replace(" ", "")).anyMatch(value -> value.equals("x^{2}") || value.equals("x^2")));
+            org.json.JSONObject value = new org.json.JSONObject(result.getString("json"));
+            assertEquals("1+1=", value.getJSONArray("candidates").getString(0).replace(" ", ""));
+            assertNotEquals(android.os.Process.myPid(), result.getInt("processId"));
         }
     }
 
@@ -99,7 +80,7 @@ public class NativeInferenceTest {
         java.lang.reflect.Field decoder = NativePenModels.class.getDeclaredField("decoder");
         decoder.setAccessible(true);
         try (NativePenModels models = new NativePenModels(context)) {
-            String[] keys = {"comer", "Xenova/opus-mt-en-zh", "Xenova/opus-mt-zh-en"};
+            String[] keys = {"Xenova/opus-mt-en-zh", "Xenova/opus-mt-zh-en"};
             for (String key : keys) {
                 ensure.invoke(models, key);
                 Object session = encoder.get(models);

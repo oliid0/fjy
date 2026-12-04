@@ -247,18 +247,13 @@ it.each(["text", "shape"] as const)(
   async (mode) => {
     vi.useFakeTimers();
     const { api, ink, draw } = setup(mode);
-    if (mode === "shape") {
-      saveSettings({ ...defaults, apiKey: "mock-key", ocr: "cloud" }, false);
-    }
+    const cloud = vi.spyOn(ai, "chat");
     let finish!: (value: string) => void;
-    const recognizer =
-      mode === "text"
-        ? vi.spyOn(ocr, "recognizeHandwriting")
-        : vi.spyOn(ai, "chat");
-    recognizer.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
+    const recognizer = vi.spyOn(ocr, "recognizeHandwriting").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
     );
     const error = vi.fn();
     const stop = observeInkAssistance(api, () => {}, error);
@@ -267,16 +262,16 @@ it.each(["text", "shape"] as const)(
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1200);
       });
-      expect(api.getSceneElements()).toEqual([ink]);
-      expect(recognizer).toHaveBeenCalledTimes(1);
-      expect(recognizer.mock.calls[0][1]?.aborted).toBe(false);
-      await act(async () => {
-        finish(mode === "text" ? "牛顿定律" : '{"shape":"ellipse"}');
-      });
+      if (mode === "text") {
+        expect(api.getSceneElements()).toEqual([ink]);
+        expect(recognizer).toHaveBeenCalledTimes(1);
+        await act(async () => finish("牛顿定律"));
+      }
+      expect(cloud).not.toHaveBeenCalled();
       expect(error.mock.calls).toEqual([]);
       expect(api.getSceneElements()).toHaveLength(1);
       expect(api.getSceneElements()[0].type).toBe(
-        mode === "text" ? "text" : "ellipse",
+        mode === "text" ? "text" : "line",
       );
       expect(api.getSceneElements()[0].strokeColor).toBe("#ff0000");
       expect(api.updateScene).toHaveBeenCalledTimes(1);
@@ -882,7 +877,7 @@ it("measures three triangle corners from one batch without serial OCR work or lo
 it("translates committed language ink while a WebView pointer remains down", async () => {
   vi.useFakeTimers();
   const { api, ink, draw } = setup("language", "down");
-  saveSettings({ ...defaults, apiKey: "", ocr: "local" }, false);
+  saveSettings({ ...defaults, apiKey: "" }, false);
   vi.spyOn(ocr, "recognizeHandwriting").mockResolvedValue("hello");
   const translate = vi
     .spyOn(localTranslation, "translateLocally")

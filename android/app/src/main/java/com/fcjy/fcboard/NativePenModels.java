@@ -2,9 +2,7 @@ package com.fcjy.fcboard;
 
 import android.content.Context;
 import android.os.Bundle;
-import ai.onnxruntime.OnnxJavaType;
 import ai.onnxruntime.OnnxTensor;
-import ai.onnxruntime.OnnxValue;
 import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtSession;
 import java.io.ByteArrayOutputStream;
@@ -21,26 +19,21 @@ import java.util.List;
 import java.util.Map;
 import org.json.JSONObject;
 
-/** ONNX contracts inspected directly from the pinned shipped model protobufs.
- * CoMER decoding follows ink-on 0.1.0 (kimseungdae, Apache-2.0); Marian uses
- * cached autoregressive decoding, EOS and repetition constraints. CPU only.
- * This class is instantiated exclusively by LocalInferenceService. */
+/** Private CPU-only Marian translator with cached decoding and repetition limits. */
 final class NativePenModels implements AutoCloseable {
     private final Context context;
+    private final boolean constrained;
     private final OrtEnvironment environment = OrtEnvironment.getEnvironment();
     private OrtSession encoder, decoder;
     private String loaded;
     private MarianTokenizer tokenizer;
-    private JSONObject vocab;
-    NativePenModels(Context context) { this.context = context; }
+    NativePenModels(Context context) { this(context, FcboardApplication.constrainedDevice(context)); }
+    NativePenModels(Context context, boolean constrained) {
+        this.context = context;
+        this.constrained = constrained;
+    }
+    boolean isLoaded() { return loaded != null; }
     Bundle infer(LocalInferenceService.Job job) throws Exception {
-        if (job.input.getString("kind", "").equals("math")) {
-            ensure("comer");
-            job.check();
-            Bundle result = new Bundle();
-            result.putStringArrayList("candidates", math(job));
-            return result;
-        }
         String source = job.input.getString("source"), target = job.input.getString("target"), text = job.input.getString("text");
         ensure("Xenova/opus-mt-" + source + "-" + target); job.check();
         StringBuilder output = new StringBuilder();
@@ -91,17 +84,18 @@ final class NativePenModels implements AutoCloseable {
         }
     }
     private void ensure(String key) throws Exception {
-        if (!key.equals("comer") && !key.equals("Xenova/opus-mt-en-zh") && !key.equals("Xenova/opus-mt-zh-en")) throw new IllegalArgumentException("Unsupported native pen model");
+        if (!key.equals("Xenova/opus-mt-en-zh") && !key.equals("Xenova/opus-mt-zh-en")) throw new IllegalArgumentException("Unsupported native pen model");
         if (key.equals(loaded)) return;
         close();
         try (OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
-            options.setIntraOpNumThreads(2); options.setInterOpNumThreads(1);
+            options.setIntraOpNumThreads(constrained ? 1 : 2);
+            options.setInterOpNumThreads(1);
+            options.addConfigEntry("session.intra_op.allow_spinning", "0");
+            options.addConfigEntry("session.inter_op.allow_spinning", "0");
             options.setMemoryPatternOptimization(false); options.setCPUArenaAllocator(false);
-            boolean math = key.equals("comer");
-            encoder = environment.createSession(model(key + (math ? "/encoder_int8.onnx" : "/onnx/encoder_model_quantized.onnx")).getPath(), options);
-            decoder = environment.createSession(model(key + (math ? "/decoder_int8.onnx" : "/onnx/decoder_model_merged_quantized.onnx")).getPath(), options);
-            if (math) vocab = json("comer/vocab.json");
-            else tokenizer = new MarianTokenizer(json(key + "/tokenizer.json"));
+            encoder = environment.createSession(model(key + "/onnx/encoder_model_quantized.onnx").getPath(), options);
+            decoder = environment.createSession(model(key + "/onnx/decoder_model_merged_quantized.onnx").getPath(), options);
+            tokenizer = new MarianTokenizer(json(key + "/tokenizer.json"));
         } catch (Exception | LinkageError error) { close(); throw error; }
         loaded = key;
     }
@@ -220,73 +214,9 @@ final class NativePenModels implements AutoCloseable {
         for (int i = 1; i + 2 < n; i++) if (tokens[i] == tokens[n - 2] && tokens[i + 1] == tokens[n - 1] && tokens[i + 2] == next) return true;
         return false;
     }
-    private static final class Beam {
-        final long[] ids; final double score; final boolean finished;
-        Beam(long[] ids, double score, boolean finished) { this.ids = ids; this.score = score; this.finished = finished; }
-        double rank() { return score / ids.length; }
-    }
-    private ArrayList<String> math(LocalInferenceService.Job job) throws Exception {
-        MathInkTensor ink = new MathInkTensor(job.input.getFloatArray("points"), job.input.getIntArray("lengths"));
-        JSONObject special = vocab.getJSONObject("special_tokens"), words = vocab.getJSONObject("idx2word");
-        int size = vocab.getInt("vocab_size"), sos = special.getInt("sos"), eos = special.getInt("eos"), pad = special.getInt("pad");
-        try (OnnxTensor pixels = OnnxTensor.createTensor(environment, ink.pixels, new long[]{1, 1, ink.height, ink.width});
-             OnnxTensor mask = OnnxTensor.createTensor(environment, ink.mask, new long[]{1, ink.height, ink.width}, OnnxJavaType.BOOL)) {
-            Map<String, OnnxTensor> feed = new HashMap<>(); feed.put("pixel_values", pixels); feed.put("pixel_mask", mask);
-            try (OrtSession.Result encoded = run(encoder, feed, job)) {
-                List<Beam> beams = new ArrayList<>(); beams.add(new Beam(new long[]{sos}, 0, false));
-                for (int step = 0; step < 96; step++) {
-                    List<Beam> candidates = new ArrayList<>();
-                    for (Beam beam : beams) {
-                        if (beam.finished) { candidates.add(beam); continue; }
-                        feed = new HashMap<>(); feed.put("encoder_features", tensor(encoded, "encoder_features")); feed.put("encoder_mask", tensor(encoded, "encoder_mask"));
-                        try (OnnxTensor tokens = ids(beam.ids)) {
-                            feed.put("input_ids", tokens);
-                            try (OrtSession.Result decoded = run(decoder, feed, job)) {
-                                FloatBuffer logits = tensor(decoded, "logits").getFloatBuffer(); int offset = (beam.ids.length - 1) * size;
-                                double max = -Double.MAX_VALUE, sum = 0;
-                                for (int i = 0; i < size; i++) max = Math.max(max, logits.get(offset + i));
-                                for (int i = 0; i < size; i++) sum += Math.exp(logits.get(offset + i) - max);
-                                final double norm = max + Math.log(sum);
-                                Integer[] order = new Integer[size]; for (int i = 0; i < size; i++) order[i] = i;
-                                Arrays.sort(order, (a, b) -> Float.compare(logits.get(offset + b), logits.get(offset + a)));
-                                int used = 0;
-                                for (int id : order) {
-                                    if (id == pad || id == sos) continue;
-                                    long[] extended = id == eos ? beam.ids : Arrays.copyOf(beam.ids, beam.ids.length + 1);
-                                    if (id != eos) extended[extended.length - 1] = id;
-                                    candidates.add(new Beam(extended, beam.score + logits.get(offset + id) - norm, id == eos));
-                                    if (++used == 6) break;
-                                }
-                            }
-                        }
-                    }
-                    candidates.sort(Comparator.comparingDouble(Beam::rank).reversed());
-                    beams = new ArrayList<>(candidates.subList(0, Math.min(3, candidates.size())));
-                    if (beams.stream().allMatch(beam -> beam.finished)) break;
-                    job.check();
-                }
-                ArrayList<String> transcriptions = new ArrayList<>();
-                for (Beam beam : beams) {
-                    if (!beam.finished) continue;
-                    StringBuilder latex = new StringBuilder(); int depth = 0; boolean valid = true;
-                    for (int i = 1; i < beam.ids.length; i++) {
-                        String word = words.getString(String.valueOf(beam.ids[i]));
-                        if (word.equals("{")) depth++; else if (word.equals("}")) depth--;
-                        if (depth < 0) valid = false;
-                        if (latex.length() > 0) latex.append(' '); latex.append(word);
-                    }
-                    if (valid && depth == 0 && latex.length() > 0 && !transcriptions.contains(latex.toString())) {
-                        transcriptions.add(latex.toString());
-                    }
-                }
-                if (!transcriptions.isEmpty()) return transcriptions;
-                throw new IllegalStateException("No complete mathematical expression recognized");
-            }
-        }
-    }
     @Override public void close() {
         if (decoder != null) try { decoder.close(); } catch (Exception ignored) { }
         if (encoder != null) try { encoder.close(); } catch (Exception ignored) { }
-        encoder = null; decoder = null; tokenizer = null; vocab = null; loaded = null;
+        encoder = null; decoder = null; tokenizer = null; loaded = null;
     }
 }

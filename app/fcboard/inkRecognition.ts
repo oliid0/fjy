@@ -1,15 +1,22 @@
 import { getLanguage, t } from "@fcboard/fcboard/i18n";
 
-import { chat, parseJSON, visualMessage } from "./ai";
-import { recognizeHandwriting } from "./ocr";
-import { recognizeMath, validatedPlot } from "./mathRecognition";
-import { prepareCalculation } from "./math";
+import { recognizeHandwriting, recognizeMathImage } from "./ocr";
+import { recognizeMath } from "./mathRecognition";
 import { currentSettings } from "./settings";
 import { explainLanguage, translateLanguageImage } from "./languageStudy";
 import { columnCalculation } from "./columnCalculation";
-import { calculationInk, numericSumCandidate } from "./calculationInk";
+import {
+  calculationInk,
+  numericSumCandidate,
+  preservesMathInkStructure,
+} from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
-import { hasDigitalInk, recognizeNativeInk } from "./digitalInk";
+import {
+  currentTextInkLanguage,
+  hasDigitalInk,
+  prepareDigitalInk,
+  recognizeNativeInk,
+} from "./digitalInk";
 
 import type { RecognizedShape } from "./shapeRecognition";
 
@@ -46,6 +53,22 @@ export type InkRecognitionResult =
       expression?: string;
       text?: string;
     });
+
+export const prepareInkAssist = (mode?: InkAssistMode) => {
+  const settings = currentSettings();
+  if (
+    (mode === "calculation" || mode === "function") &&
+    settings.mathRecognition === "local"
+  ) {
+    prepareDigitalInk("en-US");
+  } else if (mode === "language" && settings.translationProvider === "local") {
+    prepareDigitalInk(
+      settings.inkLanguage === "auto"
+        ? currentTextInkLanguage()
+        : settings.inkLanguage,
+    );
+  }
+};
 
 /** The source owns its equals sign; never synthesize another one. */
 export const calculationAnswerText = (
@@ -141,56 +164,10 @@ export async function recognizeInkContent(
         targetLanguage,
       };
     }
-    if (
-      (mode === "function" || mode === "calculation") &&
-      settings.mathRecognition === "cloud"
-    ) {
-      const image = await capture();
-      signal.throwIfAborted();
-      const instruction =
-        mode === "function"
-          ? `Interpret all handwritten functions as LaTeX internally. Return one Vega JSON object for the current graph runtime. Put the one to three right-hand side expressions in usermeta.expressions (plain math syntax, e.g. x^2, x-1). The runtime samples the expressions with discontinuity checks and provides curves rows with x, y, color, series, branch and scales x,y. Use exactly this data binding for all curves: {"usermeta":{"expressions":["x^2","x-1"]},"data":[{"name":"curves"}],"marks":[{"type":"group","from":{"facet":{"name":"curve","data":"curves","groupby":["series","branch"]}},"marks":[{"type":"line","clip":true,"from":{"data":"curve"},"encode":{"update":{"x":{"scale":"x","field":"x"},"y":{"scale":"y","field":"y"},"stroke":{"field":"color"},"strokeWidth":{"value":2}}}}]}]}. Replace the example expressions with only those actually written. The application supplies the axes, labels, scale domains and gestures. No external data or Markdown.`
-          : "Read the handwritten expression spatially as LaTeX and calculate it. Return only the final result without an equals sign, restatement, explanation or Markdown. For log base 2 of 4 return 2. If unreadable return an empty string.";
-      const output = (
-        await chat(
-          [
-            { role: "system", content: instruction },
-            visualMessage(
-              mode === "function"
-                ? "Plot these functions."
-                : "Calculate this result.",
-              image,
-            ),
-          ],
-          signal,
-          settings,
-          { quickVision: true, maxTokens: mode === "function" ? 3200 : 128 },
-        )
-      ).trim();
-      signal.throwIfAborted();
-      if (!output) {
-        throw new Error(
-          t("fcboard.no_content_recognized_select_the_area_again"),
-        );
-      }
-      if (mode === "calculation") {
-        return { kind: "calculation", answer: output };
-      }
-      const spec = parseJSON(output) as {
-        usermeta?: { expressions?: unknown };
-        marks?: unknown;
-      };
-      const expressions = spec?.usermeta?.expressions;
-      if (!Array.isArray(expressions) || !expressions.length || !spec.marks) {
-        throw new Error(t("fcboard.functionGraph.invalid"));
-      }
-      const plot = validatedPlot({
-        expression: expressions[0],
-        ...(expressions.length > 1 && { compare: expressions.slice(1) }),
-        vegaMarks: spec.marks,
-      });
-      return { kind: "function", text: expressions.join("\n"), plot };
-    }
+    const mathMode =
+      mode === "function" || mode === "calculation" ? mode : undefined;
+    const cloudMath =
+      mathMode !== undefined && settings.mathRecognition === "cloud";
     const results = new Map<string, MathResult>();
     const sourceLanguage =
       languageHint ||
@@ -223,48 +200,69 @@ export async function recognizeInkContent(
         : languageHint
         ? [languageHint]
         : [];
-    const transcription = await recognizeHandwriting(
-      capture,
-      signal,
-      () => {},
-      mode === "text" || mode === "language" ? "text" : "math",
-      mode === "text" || mode === "language"
-        ? undefined
-        : async (candidate) => {
-            try {
-              if (mode === "calculation") {
-                candidate = numericSumCandidate(strokes, candidate);
-                const latex = /\\[A-Za-z]+/.test(candidate);
-                const parsed = latex
-                  ? undefined
-                  : prepareCalculation(candidate);
-                // A partial or truncated numeral is not a complete automatic
-                // calculation. Let OCR try its configured fallback instead of
-                // confidently writing that same numeral as the answer.
-                if (
-                  parsed?.node?.type === "ConstantNode" &&
-                  !/[=＝]/.test(candidate)
-                ) {
-                  return false;
-                }
-              }
-              results.set(
-                candidate,
-                await recognizeMath(candidate, mode, signal),
-              );
-              return true;
-            } catch {
+    const acceptMath = mathMode
+      ? async (candidate: string) => {
+          try {
+            const normalized = normalizedMath(candidate);
+            if (
+              (cloudMath && !preservesMathInkStructure(strokes, normalized)) ||
+              (mathMode === "calculation" && /^\d+(?:\.\d+)?$/.test(normalized))
+            ) {
               return false;
             }
-          },
-      strokes,
-      ...recognitionOptions,
-    );
+            results.set(
+              normalized,
+              await recognizeMath(normalized, mathMode, signal),
+            );
+            return true;
+          } catch {
+            signal.throwIfAborted();
+            return false;
+          }
+        }
+      : undefined;
+    const normalizedMath = (candidate: string) => {
+      if (mathMode === "calculation") {
+        return numericSumCandidate(strokes, candidate);
+      }
+      if (mathMode === "function") {
+        const aligned = candidate.match(
+          /^\\begin\{aligned\}([\s\S]+)\\end\{aligned\}$/,
+        );
+        if (aligned) {
+          return aligned[1]
+            .split(/\\\\/)
+            .map((line) => line.replace(/&/g, "").trim())
+            .join("\n");
+        }
+      }
+      return candidate;
+    };
+    let transcription: string;
+    if (cloudMath) {
+      transcription = await recognizeMathImage(
+        await capture(),
+        signal,
+        mathMode,
+      );
+      if (!(await acceptMath!(transcription))) {
+        throw new Error(
+          t("fcboard.no_content_recognized_select_the_area_again"),
+        );
+      }
+    } else {
+      transcription = await recognizeHandwriting(
+        capture,
+        signal,
+        () => {},
+        mathMode ? "math" : "text",
+        acceptMath,
+        strokes,
+        ...recognitionOptions,
+      );
+    }
     signal.throwIfAborted();
-    const text =
-      mode === "calculation"
-        ? numericSumCandidate(strokes, transcription)
-        : transcription;
+    const text = normalizedMath(transcription);
     if (!text.trim() || text.length > 4000) {
       throw new Error("Invalid handwriting result");
     }
@@ -273,24 +271,10 @@ export async function recognizeInkContent(
     }
     if (mode === "language") {
       assertLanguageCurrent();
-      const source =
-        sourceLanguage?.split("-")[0] ||
-        (/[\u3400-\u9fff]/.test(text)
-          ? "zh"
-          : /^\p{ASCII}+$/u.test(text)
-          ? "en"
-          : undefined);
-      const translationTarget =
-        source === targetLanguage.split("-")[0] &&
-        (source === "zh" || source === "en")
-          ? source === "zh"
-            ? "en"
-            : "zh"
-          : targetLanguage;
       const study = await explainLanguage(
         text,
         signal,
-        translationTarget,
+        targetLanguage,
         undefined,
         false,
         sourceLanguage,
@@ -301,7 +285,7 @@ export async function recognizeInkContent(
         text,
         study,
         translation: study.translation,
-        targetLanguage: translationTarget,
+        targetLanguage,
       };
     }
     return {
@@ -342,44 +326,5 @@ export async function recognizeInkContent(
       }
     }
   }
-  if (
-    mode === "shape" &&
-    (currentSettings().ocr === "local" || !currentSettings().apiKey.trim())
-  ) {
-    throw new Error("No local shape match; keep the original ink");
-  }
-  const image = await capture();
-  signal.throwIfAborted();
-  if (!image.startsWith("data:image/")) {
-    throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
-  }
-  const instruction =
-    'Recognize the hand-drawn geometry and return only {"shape":"rectangle|ellipse|line|arrow|triangle|star|diamond|pentagon|hexagon"} for the closest match. Return {"none":true} when uncertain.';
-  const result = parseJSON(
-    await chat([visualMessage(instruction, image)], signal),
-  ) as Record<string, unknown>;
-  signal.throwIfAborted();
-  if (
-    mode === "shape" &&
-    [
-      "rectangle",
-      "ellipse",
-      "line",
-      "arrow",
-      "triangle",
-      "star",
-      "diamond",
-      "pentagon",
-      "hexagon",
-    ].includes(String(result?.shape))
-  ) {
-    return {
-      kind: "shape",
-      shape: result.shape as Extract<
-        InkRecognitionResult,
-        { kind: "shape" }
-      >["shape"],
-    };
-  }
-  throw new Error("No recognized ink object");
+  throw new Error("No local shape match; keep the original ink");
 }

@@ -84,6 +84,9 @@ export const PageNavigation = () => {
       }
       event.preventDefault();
       event.stopImmediatePropagation();
+      turn(event.key === "PageDown" ? 1 : -1);
+    };
+    const turn = (direction: -1 | 1) => {
       const pen = classroomCommands.read("skizze") as
         | { connected: boolean; visible: boolean }
         | undefined;
@@ -95,7 +98,7 @@ export const PageNavigation = () => {
         void classroomCommands
           .execute({
             name: "skizze.resize",
-            args: { key: event.key },
+            args: { key: direction > 0 ? "PageDown" : "PageUp" },
           })
           .catch((failure) =>
             setNotice({
@@ -109,7 +112,6 @@ export const PageNavigation = () => {
       if (pending.current) {
         return;
       }
-      const direction = event.key === "PageDown" ? 1 : -1;
       const documentOpen = !!classroomCommands.read("document");
       let command;
       if (documentOpen) {
@@ -162,10 +164,20 @@ export const PageNavigation = () => {
           }
         });
     };
+    const panelTurn = classroomCommands.register(
+      "board.keyPage",
+      "@internal",
+      (args) => {
+        if (args.direction === "next" || args.direction === "previous") {
+          turn(args.direction === "next" ? 1 : -1);
+        }
+      },
+    );
     window.addEventListener("keydown", keydown, true);
     return () => {
       window.removeEventListener("keydown", keydown, true);
       step();
+      panelTurn();
       pending.current?.abort();
     };
   }, []);

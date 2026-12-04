@@ -102,7 +102,7 @@ public class SkizzePenService extends Service implements SkizzeUsb.Listener {
         if (button == 0) { if (twice) input("mode"); return; }
         if (button == 32 && !twice) {
             try {
-                Intent target = MainActivity.isForeground()
+                Intent target = BoardInputService.isHostForeground()
                     ? new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
                     : new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -110,7 +110,7 @@ public class SkizzePenService extends Service implements SkizzeUsb.Listener {
             return;
         }
         int code = button == 4 ? KeyEvent.KEYCODE_PAGE_DOWN : button == 8 ? KeyEvent.KEYCODE_PAGE_UP : KeyEvent.KEYCODE_SYSRQ;
-        if (code != KeyEvent.KEYCODE_SYSRQ && MainActivity.isForeground()) {
+        if (code != KeyEvent.KEYCODE_SYSRQ && BoardInputService.isHostForeground()) {
             input(code == KeyEvent.KEYCODE_PAGE_DOWN ? "next" : "previous");
         } else {
             keys.execute(() -> {

@@ -1,7 +1,10 @@
 import { defaultLang, setLanguage, t } from "@fcboard/fcboard/i18n";
 
-import votePage from "../../android/app/src/main/assets/vote.html?raw";
+import votePage from "../vote.html?raw";
+
 import transferPage from "../../android/app/src/main/assets/transfer.html?raw";
+
+import { mountBallot } from "./voteBallot";
 
 import { pageLocalization } from "./pageLocalization";
 import { nativeErrorMessage } from "./nativeErrorMessage";
@@ -29,12 +32,10 @@ const openPage = (html: string) => {
   return { frame, window, doc, script };
 };
 
-it("renders the actual voting page in Spanish, submits real choices, and follows a later UI locale without losing the ballot", async () => {
+it("renders the TypeScript ballot in Spanish and submits selected options", async () => {
   await setLanguage({ code: "es-ES", label: "Spanish" });
-  let locale = pageLocalization();
-  let selection: number[] = [];
   const view = openPage(votePage);
-  const polls: (() => void)[] = [];
+  let selection: number[] = [];
   const fetcher = vi.fn(async (_url: string, options?: { body?: string }) => {
     if (options?.body) {
       selection = JSON.parse(options.body).choices;
@@ -42,49 +43,41 @@ it("renders the actual voting page in Spanish, submits real choices, and follows
     return {
       ok: true,
       json: async () => ({
-        localization: locale,
         topic: "English classroom topic",
         options: ["A", "B"],
-        multiple: false,
+        multiple: true,
         accepting: true,
-        participants: selection.length ? 1 : 0,
-        counts: [selection.includes(0) ? 1 : 0, 0],
         selection,
       }),
     };
   });
-  view.window.fetch = fetcher as unknown as typeof fetch;
-  view.window.setInterval = ((callback: () => void) => {
-    polls.push(callback);
-    return 1;
-  }) as unknown as typeof setInterval;
   try {
-    view.window.eval(view.script);
+    mountBallot(
+      view.doc,
+      pageLocalization(),
+      fetcher as unknown as typeof fetch,
+      "/session/",
+    );
     await vi.waitFor(() =>
       expect(view.doc.querySelectorAll("input[name=choice]")).toHaveLength(2),
     );
     expect(view.doc.documentElement.lang).toBe("es-ES");
-    expect(view.doc.getElementById("submit")!.textContent).toBe(
+    expect(view.doc.querySelector("button")?.textContent).toBe(
       t("fcboard.remotePages.submit"),
     );
-    (view.doc.querySelector("input") as HTMLInputElement).click();
+    for (const input of view.doc.querySelectorAll("input")) {
+      input.click();
+    }
     view.doc
-      .getElementById("form")!
+      .querySelector("form")!
       .dispatchEvent(new view.window.Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect(selection).toEqual([0]));
-    await setLanguage({ code: "zh-CN", label: "Chinese" });
-    locale = pageLocalization();
-    polls[0]();
-    await vi.waitFor(() => expect(view.doc.documentElement.lang).toBe("zh-CN"));
-    expect(view.doc.getElementById("submit")!.textContent).toBe(
-      t("fcboard.remotePages.submit"),
+    await vi.waitFor(() => expect(selection).toEqual([0, 1]));
+    await vi.waitFor(() =>
+      expect(view.doc.querySelector('[role="status"]')?.textContent).toBe(
+        t("fcboard.remotePages.submitted"),
+      ),
     );
-    expect((view.doc.querySelector("input") as HTMLInputElement).checked).toBe(
-      true,
-    );
-    expect(view.doc.getElementById("topic")!.textContent).toBe(
-      "English classroom topic",
-    );
+    expect(fetcher.mock.calls[1][0]).toBe("/session/vote");
   } finally {
     view.frame.remove();
   }

@@ -10,6 +10,7 @@ export const pageLocalization = (): PageLocalization => ({
     voteTitle: t("fcboard.remotePages.voteTitle"),
     connecting: t("fcboard.remotePages.connecting"),
     submit: t("fcboard.remotePages.submit"),
+    retry: t("fcboard.vote_retry"),
     requestFailed: t("fcboard.remotePages.requestFailed"),
     participants: t("fcboard.remotePages.participants"),
     ended: t("fcboard.remotePages.ended"),

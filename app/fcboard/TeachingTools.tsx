@@ -937,7 +937,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       <NativeToolbarItems api={api} />
       <FactoryGizmos api={api} />
       <FactoryShapes api={api} />
-      <ToolWindows />
+      <ToolWindows api={api} />
       <Calculator />
       <ToolTimer />
       <Curtain />

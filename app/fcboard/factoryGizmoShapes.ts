@@ -87,6 +87,7 @@ export const compassGeometry = (widget: Widget) => {
  * The reference screenshot's transparent body and two protractor scales are retained. */
 export const factoryGizmoShapes = (
   widget: Widget,
+  local = false,
 ): FcboardElementSkeleton[] => {
   const shapes: FcboardElementSkeleton[] = [];
   const color = widget.params.solid.stroke || "#ffffff";
@@ -393,6 +394,9 @@ export const factoryGizmoShapes = (
       ],
       "#0f6a62",
     );
+  }
+  if (local) {
+    return shapes;
   }
   const radians = (widget.params.rotation * Math.PI) / 180;
   const size = widget.params.size;

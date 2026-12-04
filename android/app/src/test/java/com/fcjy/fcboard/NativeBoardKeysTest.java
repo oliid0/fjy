@@ -20,12 +20,20 @@ public class NativeBoardKeysTest {
         assertTrue(NativeBoardKeys.hidPanel("TouchPlanet ETDV3", 0x0483, 0xba50));
         assertFalse(NativeBoardKeys.hidPanel("TouchPlanet ETDV3", 0x0483, 0x1234));
     }
-    @Test public void capturedButtonsUseTheSameActionsAcrossPanelModels() {
+    @Test public void capturedButtonsFollowEachPanelLayout() {
         assertTrue(NativeBoardKeys.hidPanel("InfraredMultiTouch-61 Touch Device,99-20P Keyboard", 0x0483, 0xba50));
         int[] keys = {7, 29, 30, 31, 14, 15, 16};
         String[] actions = {"split", "tip", "red", "new", "toggleLock", "save", "share"};
         for (int i = 0; i < keys.length; i++) assertEquals(actions[i], NativeBoardKeys.chordAction(keys[i]));
-        assertNull(NativeBoardKeys.chordAction(32)); // D belongs to the OS.
+        assertEquals("signal", NativeBoardKeys.chordAction(32));
+        assertTrue(NativeBoardKeys.compact("InfraredMultiTouch-61 Touch Device,99-60P Keyboard"));
+        assertFalse(NativeBoardKeys.compact("InfraredMultiTouch-61 Touch Device,99-20P Keyboard"));
+        assertFalse(NativeBoardKeys.compact("InfraredMultiTouch-61 Touch Device,94-50P Keyboard"));
+        assertEquals("red", NativeBoardKeys.compactChordAction(14));
+        assertEquals("new", NativeBoardKeys.compactChordAction(10));
+        assertEquals("toggleLock", NativeBoardKeys.compactChordAction(11));
+        assertNull(NativeBoardKeys.compactChordAction(7));
+        assertNull(NativeBoardKeys.compactChordAction(29));
         assertNull(NativeBoardKeys.chordAction(10)); // The old unobserved 3 mapping is gone.
     }
     @Test public void locksOnlyThePointerInterfaceOfTheSamePanel() {
@@ -54,7 +62,7 @@ public class NativeBoardKeysTest {
         assertEquals("save", NativeBoardKeys.vendorAction(412));
         assertEquals("share", NativeBoardKeys.vendorAction(413));
         assertNull(NativeBoardKeys.vendorAction(7));
-        assertNull(NativeBoardKeys.vendorAction(414));
+        assertEquals("signal", NativeBoardKeys.vendorAction(414));
         NativeBoardKeys keys = new NativeBoardKeys();
         assertTrue(keys.accept("lock", true, 1000));
         assertTrue(keys.accept("unlock", true, 1001));

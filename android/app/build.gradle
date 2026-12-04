@@ -71,8 +71,6 @@ dependencies {
     implementation files('libs/onnxruntime-android-1.23.2.aar')
     implementation 'net.objecthunter:exp4j:0.4.8'
     implementation 'com.google.mlkit:language-id:17.0.6'
-    // Keep Moonshine's published transitive dependencies with its verified local AAR.
-    implementation files('libs/moonshine-voice-0.1.5.aar')
     implementation 'com.google.android.material:material:1.10.0'
     implementation 'androidx.work:work-runtime:2.9.1'
     implementation files('libs/sherpa-onnx-1.13.8.aar')

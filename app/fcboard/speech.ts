@@ -38,7 +38,7 @@ export const startSystemSpeech = async (
 ): Promise<() => void> => {
   const language = getLanguage().code;
   if (Capacitor.isNativePlatform()) {
-    return startAndroidSpeech(onText, onError, continuous, language, false);
+    return startAndroidSpeech(onText, onError, continuous);
   }
   const constructors = window as Window & {
     SpeechRecognition?: new () => WebSpeech;
@@ -110,7 +110,6 @@ export const transcribe = async (blob: Blob): Promise<TranscriptLine[]> => {
   );
   form.append("model", settings.speechModel);
   form.append("response_format", "verbose_json");
-  form.append("language", getLanguage().code.split("-")[0]);
   const response = await fetch(validateEndpoint(settings.speechEndpoint), {
     method: "POST",
     headers: settings.speechKey

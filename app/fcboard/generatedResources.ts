@@ -120,7 +120,7 @@ export const generateTeachingResource = async (
     const response = await chat(
       messages,
       signal,
-      { ...settings, model: settings.textModel || settings.model },
+      { ...settings, model: settings.model },
       { maxTokens: 12000, stream: true },
     );
     signal.throwIfAborted();

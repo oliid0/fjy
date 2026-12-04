@@ -2,7 +2,7 @@ import {
   calculationInk,
   columnInkRows,
   hasStructuredMathInk,
-  standaloneRadicand,
+  mathInkLayout,
   preservesMathInkStructure,
   numericSumCandidate,
 } from "./calculationInk";
@@ -225,7 +225,7 @@ it("recognizes a slanted final rule below a handwritten single-digit sum", () =>
   expect(preservesMathInkStructure(strokes, "1\n+1")).toBe(true);
 });
 
-it("keeps a radical index or an external factor out of standalone square root recovery", () => {
+it("preserves an external factor and does not drop a possible radical index", () => {
   const radical: InkInput = [
     [
       [5, 28],
@@ -240,9 +240,9 @@ it("keeps a radical index or an external factor out of standalone square root re
       [35, 42],
     ],
   ];
-  expect(standaloneRadicand(radical)).toEqual([radical[1]]);
+  expect(mathInkLayout(radical)).toEqual(["\\sqrt{", [radical[1]], "}"]);
   expect(
-    standaloneRadicand([
+    mathInkLayout([
       [
         [1, 3],
         [5, 12],
@@ -250,15 +250,55 @@ it("keeps a radical index or an external factor out of standalone square root re
       ...radical,
     ]),
   ).toBeUndefined();
-  expect(
-    standaloneRadicand([
-      ...radical,
-      [
-        [60, 20],
-        [70, 40],
-      ],
-    ]),
-  ).toBeUndefined();
+  const factor: InkInput[number] = [
+    [60, 20],
+    [70, 40],
+  ];
+  expect(mathInkLayout([...radical, factor])).toEqual([
+    "\\sqrt{",
+    [radical[1]],
+    "}",
+    [factor],
+  ]);
+});
+
+it("keeps a return to the baseline outside a raised term inside a fraction", () => {
+  const x: InkInput[number] = [
+    [20, 20],
+    [31, 38],
+  ];
+  const power: InkInput[number] = [
+    [37, 12],
+    [42, 20],
+  ];
+  const plus: InkInput[number] = [
+    [48, 30],
+    [59, 30],
+  ];
+  const one: InkInput[number] = [
+    [62, 19],
+    [62, 39],
+  ];
+  const bar: InkInput[number] = [
+    [10, 47],
+    [72, 47],
+  ];
+  const two: InkInput[number] = [
+    [30, 56],
+    [38, 66],
+    [28, 76],
+  ];
+  expect(mathInkLayout([x, power, plus, one, bar, two])).toEqual([
+    "\\frac{",
+    [x],
+    "^{",
+    [power],
+    "}",
+    [plus, one],
+    "}{",
+    [two],
+    "}",
+  ]);
 });
 
 it.each([3, 5, 12])(

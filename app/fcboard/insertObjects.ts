@@ -55,6 +55,7 @@ export type InsertObject = {
   /** HAlphabetObject's fixed 80/50/4 physical-pixel metrics in scene units. */
   alphabetScale?: number;
   alphabetBaseWidth?: number;
+  alphabetInkWidth?: number;
   /** Raw handwriting belongs to a cell; it is never OCR-replaced. */
   inkCell?: number;
   nodePositions?: ({ x: number; y: number } | null)[];
@@ -74,7 +75,11 @@ export const configureInsertion = (
   args: Record<string, unknown>,
 ): InsertObject => {
   const next = { ...object };
-  for (const metric of ["alphabetScale", "alphabetBaseWidth"] as const) {
+  for (const metric of [
+    "alphabetScale",
+    "alphabetBaseWidth",
+    "alphabetInkWidth",
+  ] as const) {
     if (args[metric] !== undefined) {
       if (
         typeof args[metric] !== "number" ||
@@ -530,17 +535,19 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
       height,
       object.textColors?.[0] || "#333333",
     );
-    const paperWidth =
+    const paperWidth = Math.max(
       labels[0]?.customData?.fcInsertion?.width ??
-      object.alphabetBaseWidth ??
-      width;
+        object.alphabetBaseWidth ??
+        width,
+      object.alphabetInkWidth ?? 0,
+    );
     const paperData = {
       fcInsertion: {
         width: paperWidth,
         alphabetBaseWidth: object.alphabetBaseWidth ?? width,
       },
     };
-    const inset = Math.min(80 * unit, paperWidth / 2);
+    const inset = Math.min(80 * unit, paperWidth / 8);
     // HAlphabetObject draws four lines at fifths inside its green rounded panel.
     return [
       {
@@ -724,21 +731,26 @@ export const readDocumentInsertions = (ink: readonly InkStroke[]) =>
         y: stroke.anchor?.y ?? stroke.points[0][1],
         type: stroke.text
           ? "text"
-          : ["mindmap", "table"].includes(stroke.insertion?.kind || "") &&
-            stroke.points.length === 5
+          : ["mindmap", "table", "fourline"].includes(
+              stroke.insertion?.kind || "",
+            ) && stroke.points.length === 5
           ? "rectangle"
           : "line",
         text: stroke.text || "",
         originalText: stroke.originalText,
         strokeColor: stroke.color,
         width:
-          ["mindmap", "table"].includes(stroke.insertion?.kind || "") &&
+          ["mindmap", "table", "fourline"].includes(
+            stroke.insertion?.kind || "",
+          ) &&
           !stroke.text &&
           stroke.points.length === 5
             ? Math.abs(stroke.points[1][0] - stroke.points[0][0])
             : undefined,
         height:
-          ["mindmap", "table"].includes(stroke.insertion?.kind || "") &&
+          ["mindmap", "table", "fourline"].includes(
+            stroke.insertion?.kind || "",
+          ) &&
           !stroke.text &&
           stroke.points.length === 5
             ? Math.abs(stroke.points[2][1] - stroke.points[0][1])
@@ -941,6 +953,63 @@ export const readSceneInsertions = (
     });
 };
 
+export const growWritingInsertion = (
+  object: InsertObject,
+  cell: number,
+  width: number,
+  height: number,
+): InsertObject => {
+  if (object.kind === "fourline") {
+    return { ...object, width, height, alphabetInkWidth: width };
+  }
+  const nodes = mindMapNodes(object);
+  return {
+    ...object,
+    nodePositions: nodes.map(({ x, y }) => ({ x, y })),
+    nodeStyles: nodes.map((node, index) => ({
+      width: index === cell ? width : node.width,
+      height: index === cell ? height : node.height,
+      color: node.color,
+      opacity: node.opacity,
+      direction: node.direction,
+      columns: object.nodeStyles?.[index]?.columns ?? node.depth + 1,
+    })),
+  };
+};
+
+export const insertionSkeletons = (
+  object: InsertObject,
+  existing: readonly FcboardElement[] = [],
+) => {
+  const existingById = new Map(
+    existing.map((element) => [element.id, element]),
+  );
+  return insertionShapes(object).map(({ insertionText, ...shape }, index) => ({
+    ...shape,
+    id: insertionShapeId(object, { ...shape, insertionText }, index),
+    x: object.position.x + (shape.x || 0),
+    y: object.position.y + (shape.y || 0),
+    groupIds: [object.id],
+    version:
+      (existingById.get(
+        insertionShapeId(object, { ...shape, insertionText }, index),
+      )?.version || 0) + 1,
+    customData: {
+      ...shape.customData,
+      fcGenerated: true,
+      fcInsertion: {
+        ...object,
+        ...shape.customData?.fcInsertion,
+        origin: {
+          x: object.position.x + (shape.x || 0),
+          y: object.position.y + (shape.y || 0),
+        },
+        textIndex: insertionText,
+      },
+    },
+  }));
+};
+
 export const renderInsertion = async (
   api: FcboardImperativeAPI,
   object: InsertObject,
@@ -952,12 +1021,13 @@ export const renderInsertion = async (
     exact?: boolean;
     preserveSelection?: boolean;
     removeIds?: readonly string[];
+    sourceScene?: readonly FcboardElement[];
   } = {},
 ) => {
   object = configureInsertion(object, object);
   const existing = classroomCommands.has("document.insertion")
     ? []
-    : api.getSceneElements();
+    : transaction.sourceScene ?? api.getSceneElements();
   if (
     !transaction.exact &&
     !classroomCommands.has("document.insertion") &&
@@ -975,35 +1045,7 @@ export const renderInsertion = async (
     );
     object = { ...object, position: { x: point.x - left, y: point.y - top } };
   }
-  const existingById = new Map(
-    existing.map((element) => [element.id, element]),
-  );
-  const shapes = insertionShapes(object).map(
-    ({ insertionText, ...shape }, index) => ({
-      ...shape,
-      id: insertionShapeId(object, { ...shape, insertionText }, index),
-      x: object.position.x + (shape.x || 0),
-      y: object.position.y + (shape.y || 0),
-      groupIds: [object.id],
-      version:
-        (existingById.get(
-          insertionShapeId(object, { ...shape, insertionText }, index),
-        )?.version || 0) + 1,
-      customData: {
-        ...shape.customData,
-        fcGenerated: true,
-        fcInsertion: {
-          ...object,
-          ...shape.customData?.fcInsertion,
-          origin: {
-            x: object.position.x + (shape.x || 0),
-            y: object.position.y + (shape.y || 0),
-          },
-          textIndex: insertionText,
-        },
-      },
-    }),
-  );
+  const shapes = insertionSkeletons(object, existing);
   if (classroomCommands.has("document.insertion")) {
     await classroomCommands.execute({
       name: "document.insertion",

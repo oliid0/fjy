@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
@@ -6,11 +6,13 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import { classroomCommands } from "./commands";
 import {
   factoryGizmoKinds,
+  factoryGizmoShapes,
   gizmoLayout,
   gizmoPoint,
   GIZMO_UNIT,
   compassGeometry,
 } from "./factoryGizmoShapes";
+import { factoryProtractorFiles } from "./factoryGizmoAssets";
 import { readWidgets, renderWidget } from "./widgets";
 import {
   adaptGizmo,
@@ -44,6 +46,7 @@ type Action =
   | "resize"
   | "line"
   | "verticalLine"
+  | "lowerLine"
   | "needle"
   | "drawArc";
 type Gesture = {
@@ -59,8 +62,107 @@ type Gesture = {
   lastAngle?: number;
   sweep: number;
   pinch?: { span: number };
+  viewport: { x: number; y: number; scale: number };
+  controls: Element | null;
 };
 const degrees = (value: number) => ((value + 540) % 360) - 180;
+
+const GizmoArtwork = memo(({ widget }: { widget: Widget }) => {
+  const images =
+    widget.kind === "protractor"
+      ? factoryProtractorFiles(widget.params.solid.stroke)
+      : [];
+  return (
+    <g pointerEvents="none" aria-hidden="true">
+      {factoryGizmoShapes(widget, true).map((shape, index) => {
+        const x = shape.x ?? 0;
+        const y = shape.y ?? 0;
+        const width = "width" in shape ? shape.width ?? 0 : 0;
+        const height = "height" in shape ? shape.height ?? 0 : 0;
+        if (shape.type === "image") {
+          return (
+            <image
+              key={index}
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              href={images.find(({ id }) => id === shape.fileId)?.dataURL}
+            />
+          );
+        }
+        if (shape.type === "text") {
+          return (
+            <text
+              key={index}
+              x={x}
+              y={y}
+              dominantBaseline="hanging"
+              fill={shape.strokeColor}
+              fontSize={shape.fontSize}
+              fontFamily="sans-serif"
+              transform={
+                widget.kind === "protractor"
+                  ? `rotate(${-widget.params.rotation} ${x} ${y})`
+                  : undefined
+              }
+            >
+              {shape.text}
+            </text>
+          );
+        }
+        const style = {
+          fill: shape.backgroundColor ?? "none",
+          stroke: shape.strokeColor,
+          strokeWidth: shape.strokeWidth,
+          strokeLinejoin: "round" as const,
+        };
+        if (shape.type === "rectangle") {
+          return (
+            <rect
+              key={index}
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              rx={shape.roundness?.value}
+              {...style}
+            />
+          );
+        }
+        if (shape.type === "ellipse") {
+          return (
+            <ellipse
+              key={index}
+              cx={x + width / 2}
+              cy={y + height / 2}
+              rx={width / 2}
+              ry={height / 2}
+              {...style}
+            />
+          );
+        }
+        if (shape.type === "line") {
+          return (
+            <polyline
+              key={index}
+              points={shape.points
+                ?.map(([px, py]) => `${x + px},${y + py}`)
+                .join(" ")}
+              {...style}
+            />
+          );
+        }
+        return null;
+      })}
+    </g>
+  );
+});
+
+const transform = (widget: Widget) =>
+  `translate(${widget.position.x} ${widget.position.y}) rotate(${widget.params.rotation}) scale(${widget.params.size})`;
+const isLine = (action: Action) =>
+  action === "line" || action === "lowerLine" || action === "verticalLine";
 
 /** Native GizmoLayer actions share the existing widget transaction and ink commands.
  * The transparent body moves the tool; its outside edge draws constrained ink. */
@@ -76,6 +178,25 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     document: false,
   });
   const [preview, setPreview] = useState<[number, number][]>([]);
+  const [previewWidget, setPreviewWidget] = useState<Widget>();
+  const artwork = useRef<SVGGElement>(null);
+  const documentPreview = (id?: string) => {
+    const element = window.document.querySelector(".fc-document-ink");
+    if (id) {
+      element?.setAttribute("data-gizmo-preview", id);
+      element
+        ?.querySelectorAll(`[data-widget="${CSS.escape(id)}"]`)
+        .forEach((node) => node.setAttribute("visibility", "hidden"));
+    } else {
+      const previous = element?.getAttribute("data-gizmo-preview");
+      element?.removeAttribute("data-gizmo-preview");
+      if (previous) {
+        element
+          ?.querySelectorAll(`[data-widget="${CSS.escape(previous)}"]`)
+          .forEach((node) => node.removeAttribute("visibility"));
+      }
+    }
+  };
   const [error, setError] = useState("");
   const [pressed, setPressed] = useState("");
   const contacts = useRef(new Map<number, [number, number]>());
@@ -117,25 +238,24 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     setPressed("");
     const active = gesture.current;
     gesture.current = undefined;
+    clearPreview(active);
+  };
+  const clearPreview = (active?: Gesture, committed = false) => {
+    active?.controls?.setAttribute(
+      "transform",
+      transform(committed ? active.next : active.original),
+    );
+    active?.controls?.removeAttribute("data-gizmo-active");
     setPreview([]);
-    if (
-      active &&
-      active.target === identity() &&
-      active.revision === classroomCommands.revision &&
-      readWidgets(api).some((item) => item.id === active.original.id)
-    ) {
-      try {
-        renderWidget(api, active.original, false, { preview: true });
-      } catch (failure) {
-        setError(String(failure));
-      }
-    }
+    setPreviewWidget(undefined);
+    api.setGizmoPreview?.();
+    documentPreview();
   };
   useEffect(() => {
     const refresh = () => {
       const state = api.getAppState();
       const document = classroomCommands.read("document") as
-        | { zoom?: number; tool?: string }
+        | { zoom?: number; tool?: string; viewport?: { scroll?: number } }
         | undefined;
       const stage = document
         ? window.document
@@ -147,7 +267,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           ? stage.left - state.offsetLeft
           : state.scrollX * state.zoom.value,
         y: stage
-          ? stage.top - state.offsetTop
+          ? stage.top -
+            state.offsetTop -
+            (document?.viewport?.scroll ?? 0) * (stage.width / 1000)
           : state.scrollY * state.zoom.value,
         scale: stage ? stage.width / 1000 : state.zoom.value,
         hidden: !!state.viewModeEnabled,
@@ -177,6 +299,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       );
     };
     const stop = api.onChange(refresh);
+    const invalidate = classroomCommands.onInvalidate(restore);
     const document = classroomCommands.watch("document", refresh);
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const resize = () => {
@@ -226,6 +349,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     return () => {
       restore();
       stop();
+      invalidate();
       document();
       window.removeEventListener("resize", resize);
       clearTimeout(resizeTimer);
@@ -237,13 +361,21 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     // Restore uses the live command target and gesture ref, never a captured pose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
-  const point = (event: ReactPointerEvent): [number, number] => {
+  const pointerViewport = () => {
     const bounds = layer.current!.getBoundingClientRect();
-    return [
-      (event.clientX - bounds.left - view.x) / view.scale,
-      (event.clientY - bounds.top - view.y) / view.scale,
-    ];
+    return {
+      x: bounds.left + view.x,
+      y: bounds.top + view.y,
+      scale: view.scale,
+    };
   };
+  const point = (
+    event: ReactPointerEvent,
+    origin: Gesture["viewport"],
+  ): [number, number] => [
+    (event.clientX - origin.x) / origin.scale,
+    (event.clientY - origin.y) / origin.scale,
+  ];
   const local = (widget: Widget, point: [number, number]): [number, number] => {
     const angle = (-widget.params.rotation * Math.PI) / 180;
     const x = (point[0] - widget.position.x) / widget.params.size;
@@ -289,7 +421,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       ) {
         return;
       }
-      const next = point(event);
+      const next = point(event, active.viewport);
       contacts.current.set(event.pointerId, next);
       const [first, second] = [...contacts.current.values()];
       active.action = "pinch";
@@ -311,7 +443,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       }
       return;
     }
-    contacts.current.set(event.pointerId, point(event));
+    const viewport = pointerViewport();
+    const start = point(event, viewport);
+    contacts.current.set(event.pointerId, start);
     event.preventDefault();
     event.stopPropagation();
     setError("");
@@ -323,7 +457,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       action,
       original: widget,
       next: widget,
-      start: point(event),
+      start,
+      viewport,
+      controls: event.currentTarget.closest("[data-gizmo]"),
       points: [],
       before: document?.ink.filter((stroke) => stroke.widget?.id === widget.id),
       target: identity(),
@@ -360,7 +496,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     event.preventDefault();
     event.stopPropagation();
-    const current = point(event);
+    const current = point(event, active.viewport);
     contacts.current.set(event.pointerId, current);
     const original = active.original;
     const layout = gizmoLayout(original.kind, original.params.stretchX);
@@ -402,11 +538,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         ),
       );
       active.pinch.span = Math.max(1, span);
-      // ProtractorLayer applies only changes >= 0.8%, but rebases every sample,
-      // including clamped samples, so reversing at a limit responds immediately.
-      if (Math.abs(size - base.params.size) < base.params.size * 0.008) {
-        return;
-      }
       const center = gizmoPoint(base, 180, 180);
       const radians = (base.params.rotation * Math.PI) / 180;
       active.next = {
@@ -421,19 +552,19 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
             size * (180 * Math.sin(radians) + 180 * Math.cos(radians)),
         },
       };
-    } else if (active.action === "line" || active.action === "verticalLine") {
+    } else if (isLine(active.action)) {
       const start = local(original, active.start);
       const end = local(original, current);
       const zero = original.kind === "ruler" && start[0] < 90 * GIZMO_UNIT;
+      const edge =
+        active.action === "lowerLine"
+          ? layout.height + 10 * GIZMO_UNIT
+          : -10 * GIZMO_UNIT;
       active.points =
-        active.action === "line"
+        active.action !== "verticalLine"
           ? [
-              gizmoPoint(
-                original,
-                zero ? 25 * GIZMO_UNIT : start[0],
-                -10 * GIZMO_UNIT,
-              ),
-              gizmoPoint(original, end[0], -10 * GIZMO_UNIT),
+              gizmoPoint(original, zero ? 25 * GIZMO_UNIT : start[0], edge),
+              gizmoPoint(original, end[0], edge),
             ]
           : [
               gizmoPoint(original, -10 * GIZMO_UNIT, start[1]),
@@ -585,14 +716,27 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         if (gesture.current !== active) {
           return;
         }
-        try {
-          if (["line", "verticalLine", "drawArc"].includes(active.action)) {
-            setPreview([...active.points]);
+        if (isLine(active.action) || active.action === "drawArc") {
+          setPreview([...active.points]);
+        }
+        if (!artwork.current) {
+          active.controls?.setAttribute("data-gizmo-active", "");
+          setPreviewWidget(active.next);
+          if (view.document) {
+            documentPreview(active.original.id);
+          } else {
+            api.setGizmoPreview?.(active.original.id);
           }
-          renderWidget(api, active.next, false, { preview: true });
-        } catch (failure) {
-          restore();
-          setError(String(failure));
+        } else if (
+          active.action === "move" ||
+          active.action === "pinch" ||
+          (active.action === "rotate" && active.original.kind !== "protractor")
+        ) {
+          const pose = transform(active.next);
+          artwork.current.setAttribute("transform", pose);
+          active.controls?.setAttribute("transform", pose);
+        } else {
+          setPreviewWidget(active.next);
         }
       });
     }
@@ -614,21 +758,33 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     gesture.current = undefined;
     contacts.current.clear();
-    setPreview([]);
-    if (active.action === "delete") {
-      void classroomCommands
-        .execute({ name: "tools.delete", args: { id: active.original.id } })
-        .catch((failure) => setError(String(failure)));
-    } else if (active.action === "line" || active.action === "verticalLine") {
-      renderWidget(api, active.next, false, { preview: true });
-      ink(active.points);
-    } else if (active.action === "drawArc") {
-      renderWidget(api, active.next, false, { preview: true });
-      ink(active.points);
-    } else if (
-      JSON.stringify(active.next) !== JSON.stringify(active.original)
-    ) {
-      renderWidget(api, active.next, true, { before: active.before });
+    try {
+      if (active.action === "delete") {
+        void classroomCommands
+          .execute({ name: "tools.delete", args: { id: active.original.id } })
+          .catch((failure) => setError(String(failure)));
+      } else {
+        if (JSON.stringify(active.next) !== JSON.stringify(active.original)) {
+          renderWidget(
+            api,
+            active.next,
+            !isLine(active.action) && active.action !== "drawArc",
+            {
+              before:
+                isLine(active.action) || active.action === "drawArc"
+                  ? undefined
+                  : active.before,
+            },
+          );
+        }
+        if (isLine(active.action) || active.action === "drawArc") {
+          ink(active.points);
+        }
+      }
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      clearPreview(active, true);
     }
   };
   handlers.current = { move, finish };
@@ -697,7 +853,18 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
               strokeWidth={api.getAppState().currentItemStrokeWidth || 2}
             />
           )}
-          {widgets.map((widget) => {
+          {previewWidget && (
+            <g
+              ref={artwork}
+              transform={transform(previewWidget)}
+              pointerEvents="none"
+            >
+              <GizmoArtwork widget={previewWidget} />
+            </g>
+          )}
+          {widgets.map((saved) => {
+            const widget =
+              previewWidget?.id === saved.id ? previewWidget : saved;
             const { width, height } = gizmoLayout(
               widget.kind,
               widget.params.stretchX,
@@ -927,7 +1094,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                 key={widget.id}
                 data-gizmo={widget.id}
                 style={{ pointerEvents: "auto" }}
-                transform={`translate(${widget.position.x} ${widget.position.y}) rotate(${widget.params.rotation}) scale(${widget.params.size})`}
+                transform={transform(widget)}
               >
                 {widget.kind === "protractor" ? (
                   <rect
@@ -999,6 +1166,22 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                       touchAction: "none",
                     }}
                     onPointerDown={(event) => begin(event, widget, "line")}
+                  />
+                )}
+                {widget.kind === "ruler" && (
+                  <rect
+                    data-gizmo-edge="lower"
+                    x={0}
+                    y={height}
+                    width={width}
+                    height={24}
+                    fill="transparent"
+                    style={{
+                      pointerEvents: "auto",
+                      cursor: "crosshair",
+                      touchAction: "none",
+                    }}
+                    onPointerDown={(event) => begin(event, widget, "lowerLine")}
                   />
                 )}
                 {widget.kind === "setSquare" && (

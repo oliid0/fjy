@@ -54,7 +54,7 @@ const command = async (name: string, args: Record<string, unknown> = {}) => {
 const TimerScene = () => (
   <TimerRendererContext.Provider value={TimerObject}>
     <ToolTimer />
-    <ToolWindows />
+    <ToolWindows api={sceneAPI()} />
   </TimerRendererContext.Provider>
 );
 it("counts actual elapsed time across suspension, pauses without drift and resets", async () => {
@@ -134,7 +134,7 @@ it("matches the vendor timer's idle controls and restores them without pausing t
   });
   document.exitFullscreen = previousExit;
 });
-it("edits the original three wheels without committing until play, wraps values and disables zero time", async () => {
+it("edits the three wheels, cancels draft changes with Back and confirms valid time", async () => {
   render(<TimerScene />);
   await command("tools.timer", {
     action: "configure",
@@ -163,15 +163,20 @@ it("edits the original three wheels without committing until play, wraps values 
     duration: 60000,
     running: false,
   });
+  fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
+  expect(screen.getByRole("timer")).toHaveTextContent("00:01:00");
+  fireEvent.click(screen.getByRole("button", { name: t("fcboard.settings") }));
   fireEvent.click(screen.getByRole("button", { name: t("fcboard.reset") }));
   expect(
-    screen.getByRole("button", { name: t("fcboard.play_tool") }),
+    screen.getByRole("button", { name: t("buttons.confirm") }),
   ).toBeDisabled();
-  fireEvent.keyDown(seconds, { key: "ArrowUp" });
-  fireEvent.click(screen.getByRole("button", { name: t("fcboard.play_tool") }));
+  fireEvent.keyDown(screen.getByRole("spinbutton", { name: "SS" }), {
+    key: "ArrowUp",
+  });
+  fireEvent.click(screen.getByRole("button", { name: t("buttons.confirm") }));
   expect(await command("tools.timer", { action: "read" })).toMatchObject({
     duration: 1000,
-    running: true,
+    running: false,
   });
 });
 it("repeats the completed timer alarm every minute and cancels it when muted, reset or closed", async () => {

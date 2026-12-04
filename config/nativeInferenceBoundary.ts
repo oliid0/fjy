@@ -8,7 +8,7 @@ type NativeBundle = Record<
 /** Android has no executable web inference code, including lazy chunks. */
 export const assertNativeInferenceBoundary = (bundle: NativeBundle) => {
   const forbidden =
-    /(?:[/\\](?:@paddleocr|@techstark|onnxruntime-web|@huggingface|ink-on)[/\\]|localInference\.worker|offlineInference\.ts|localOcr\.ts|localDictionary\.ts|mathInkPreprocessing\.ts)/;
+    /(?:[/\\](?:@paddleocr|@techstark|onnxruntime-web|@huggingface)[/\\]|localInference\.worker|offlineInference\.ts|localOcr\.ts|localDictionary\.ts)/;
   for (const [name, entry] of Object.entries(bundle)) {
     if (entry.type !== "chunk") {
       if (

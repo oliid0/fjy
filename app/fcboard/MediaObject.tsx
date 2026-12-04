@@ -24,6 +24,7 @@ const nativeLabels = () => ({
   enhance: t("fcboard.media_enhance"),
   fullscreen: t("fcboard.fullscreen"),
   exitFullscreen: t("fcboard.media_exit_fullscreen"),
+  size: t("fcboard.size"),
   volume: t("fcboard.media_volume"),
   off: t("fcboard.media_enhance_off"),
   low: t("fcboard.media_enhance_low"),

@@ -401,11 +401,21 @@ export const NativeInkInteraction = ({
       contacts.clear();
       scene?.dispose();
       void ink.remove({ owner: api.id }).catch(() => {});
-      api.updateScene({
-        appState: {
-          errorMessage: error instanceof Error ? error.message : String(error),
-        },
-      });
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "NATIVE_SCENE_FIRST_FRAME_TIMEOUT"
+      ) {
+        console.warn("[native-whiteboard]", error);
+      } else {
+        api.updateScene({
+          appState: {
+            errorMessage:
+              error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
       requestAnimationFrame(() => reportStartup(true));
     };
     const scene = createNativeSceneRenderer(api, fail);
@@ -928,15 +938,15 @@ export const NativeInkInteraction = ({
             });
             api.setActiveTool({ type: "freedraw" });
           } else if (event.action === "next" || event.action === "previous") {
-            // Reuse the existing page navigation, including document pages,
-            // first/last-page notices and the smart pointer's resize behavior.
-            window.dispatchEvent(
-              new KeyboardEvent("keydown", {
-                key: event.action === "next" ? "PageDown" : "PageUp",
-                bubbles: true,
-                cancelable: true,
-              }),
-            );
+            await classroomCommands.execute({
+              name: "board.keyPage",
+              args: { direction: event.action },
+            });
+          } else if (event.action === "signal") {
+            await executeBoardCommand({
+              name: "insert.open",
+              args: { kind: "signal" },
+            });
           } else {
             const name = (
               {
@@ -987,7 +997,10 @@ export const NativeInkInteraction = ({
             return false;
           }
           if (target instanceof SVGElement) {
-            geometryChanged ||= !!target.closest(".fc-factory-gizmos");
+            geometryChanged ||=
+              !!target.closest(".fc-factory-gizmos [data-gizmo]") &&
+              (!target.closest("[data-gizmo-active]") ||
+                record.attributeName === "data-gizmo-active");
             return false;
           }
           if (target instanceof HTMLCanvasElement) {
@@ -1026,6 +1039,7 @@ export const NativeInkInteraction = ({
         "aria-hidden",
         "aria-modal",
         "transform",
+        "data-gizmo-active",
       ],
       childList: true,
       subtree: true,

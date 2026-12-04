@@ -32,7 +32,7 @@ final class DigitalInkPacks {
     private volatile boolean initialized, closed;
     private volatile long refreshed;
     private boolean refreshing;
-    private long revision;
+    private long revision = SystemClock.elapsedRealtime() << 12;
 
     DigitalInkPacks(Context context, Runnable changed, Consumer<String> deleted) {
         this.context = context.getApplicationContext(); this.changed = changed; this.deleted = deleted;

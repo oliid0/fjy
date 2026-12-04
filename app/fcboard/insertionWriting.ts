@@ -12,6 +12,7 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 import { layoutBoardText } from "./textLayout";
 
 import type { InkStroke } from "./documents";
+import type { ContentRect } from "./placement";
 
 type Insertion = NonNullable<InkStroke["insertion"]>;
 type WritingPart = {
@@ -31,6 +32,7 @@ export type InsertionWritingTarget = WritingPart & {
   key: string;
   stamp: string;
   index: number;
+  maxWidth?: number;
 };
 
 export const boardWritingParts = (
@@ -155,26 +157,71 @@ export const insertionWritingTargets = (
     ];
   });
 
-/** HTool attaches ink by its initial contact, rather than by a loose stroke bounding box. */
+const localPoint = (
+  target: InsertionWritingTarget,
+  point: readonly number[],
+) => {
+  const cx = target.x + target.width / 2;
+  const cy = target.y + target.height / 2;
+  const dx = point[0] - cx;
+  const dy = point[1] - cy;
+  return {
+    x:
+      cx + dx * Math.cos(target.angle) + dy * Math.sin(target.angle) - target.x,
+    y:
+      cy - dx * Math.sin(target.angle) + dy * Math.cos(target.angle) - target.y,
+  };
+};
+
 export const insertionWritingAt = (
   targets: readonly InsertionWritingTarget[],
-  point?: readonly number[],
+  point: readonly number[],
 ) =>
-  point &&
-  [...targets].reverse().find((target) => {
-    const cx = target.x + target.width / 2;
-    const cy = target.y + target.height / 2;
-    const dx = point[0] - cx;
-    const dy = point[1] - cy;
-    const x = cx + dx * Math.cos(target.angle) + dy * Math.sin(target.angle);
-    const y = cy - dx * Math.sin(target.angle) + dy * Math.cos(target.angle);
-    return (
-      x >= target.x &&
-      x <= target.x + target.width &&
-      y >= target.y &&
-      y <= target.y + target.height
-    );
+  [...targets].reverse().find((candidate) => {
+    const { x, y } = localPoint(candidate, point);
+    return x >= 0 && y >= 0 && x <= candidate.width && y <= candidate.height;
   });
+
+/** Ownership starts inside a writing area and is decided once the stroke ends. */
+export const insertionWritingForStroke = (
+  targets: readonly InsertionWritingTarget[],
+  points: readonly (readonly number[])[],
+  viewport: ContentRect,
+  strokeWidth: number,
+) => {
+  if (!points.length) {
+    return;
+  }
+  const target = insertionWritingAt(targets, points[0]);
+  if (!target) {
+    return;
+  }
+  const maxWidth = Math.max(target.width, (viewport.right - viewport.left) / 5);
+  const maxHeight = Math.max(
+    target.height,
+    (viewport.bottom - viewport.top) / 5,
+  );
+  let width = target.width;
+  let height = target.height;
+  const margin = Math.max(2, strokeWidth);
+  for (const point of points) {
+    const { x, y } = localPoint(target, point);
+    if (x < -margin || y < -margin || x > maxWidth || y > maxHeight) {
+      return;
+    }
+    if (!target.angle) {
+      if (x > width) {
+        width = Math.min(maxWidth, x + margin);
+      }
+      if (y > height) {
+        height = Math.min(maxHeight, y + margin);
+      }
+    } else if (x > width || y > height) {
+      return;
+    }
+  }
+  return { target: { ...target, maxWidth }, width, height };
+};
 
 export const insertionWritingTextIds = (
   target: InsertionWritingTarget,
@@ -201,7 +248,7 @@ export const insertionWritingText = (
     ? FONT_FAMILY.FactoryHandwriting
     : FONT_FAMILY.Helvetica;
   const inset = alphabet
-    ? 80 * (target.insertion.alphabetScale ?? 1)
+    ? Math.min(80 * (target.insertion.alphabetScale ?? 1), target.width / 8)
     : Math.min(nativeNode ? 30 : 8, target.width * 0.1);
   const top = target.y + target.height * (alphabet ? 0.13 : 0.1);
   const left = target.x + inset;
@@ -211,14 +258,18 @@ export const insertionWritingText = (
   // HAlphabetObject.calcTextRect grows horizontally and keeps one line at
   // 3.3 fifths of the paper height. It never shrinks a word into the old box.
   const width = alphabet
-    ? Math.max(
-        target.insertion.alphabetBaseWidth ?? target.width,
-        4 * inset +
-          measureText(
-            text,
-            getFontString({ fontSize, fontFamily }),
-            getLineHeight(fontFamily),
-          ).width,
+    ? Math.min(
+        target.maxWidth ?? Infinity,
+        Math.max(
+          target.insertion.alphabetBaseWidth ?? target.width,
+          target.insertion.alphabetInkWidth ?? 0,
+          4 * inset +
+            measureText(
+              text,
+              getFontString({ fontSize, fontFamily }),
+              getLineHeight(fontFamily),
+            ).width,
+        ),
       )
     : target.width;
   const layout = layoutBoardText(

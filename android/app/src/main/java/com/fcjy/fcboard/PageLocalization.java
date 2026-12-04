@@ -29,9 +29,10 @@ final class PageLocalization {
     }
     static String escape(String text) { return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;"); }
     static String html(String key, Object... values) { return escape(text(key, values)); }
-    static String render(String template) {
+    static String render(String template) { return render(template, snapshot()); }
+    static String render(String template, JSONObject localization) {
         // JSON is data in a non-executable script element, including literal user-safe '<'.
-        String json = snapshot().toString().replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026");
+        String json = localization.toString().replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026");
         return template.replace("__FCBOARD_PAGE_LOCALIZATION__", json);
     }
 }

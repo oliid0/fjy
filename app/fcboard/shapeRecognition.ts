@@ -21,6 +21,7 @@ export type RecognizedShape = {
     | "pentagon"
     | "hexagon";
   points?: InkPoint[];
+  edges?: InkInput;
 };
 const bounds = (points: InkPoint[]) => {
   let left = Infinity;
@@ -131,11 +132,24 @@ export const isShapeClosed = (strokes: InkInput) => {
  */
 export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
   const points = strokes.flat().filter((p) => p.every(Number.isFinite));
-  if (points.length < 4) {
+  if (points.length < 2) {
     return;
   }
   const box = bounds(points);
   const diagonal = Math.hypot(box.width, box.height);
+  if (strokes.length === 1 && diagonal >= 8) {
+    const first = points[0];
+    const last = points[points.length - 1];
+    const length = Math.hypot(last[0] - first[0], last[1] - first[1]);
+    if (
+      length >= diagonal * 0.9 &&
+      points.every(
+        (p) => distance(p, [[first, last]]) <= Math.max(1.5, length * 0.035),
+      )
+    ) {
+      return { kind: "shape", shape: "line", points: [first, last] };
+    }
+  }
   if (Math.min(box.width, box.height) < 8 || !Number.isFinite(diagonal)) {
     return;
   }
@@ -281,6 +295,44 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
       }
     }
   }
+  if (
+    !best.match &&
+    contour &&
+    contour.length >= 4 &&
+    contour.length <= 13 &&
+    isShapeClosed(strokes)
+  ) {
+    const vertices = contour.slice(0, -1);
+    if (
+      vertices.every((p, i) => {
+        const next = vertices[(i + 1) % vertices.length];
+        return Math.hypot(next[0] - p[0], next[1] - p[1]) >= diagonal * 0.07;
+      })
+    ) {
+      return {
+        kind: "shape",
+        shape: "line",
+        points: [...vertices, vertices[0]],
+      };
+    }
+  }
+  if (
+    !best.match &&
+    strokes.length >= 3 &&
+    strokes.length <= 64 &&
+    isShapeClosed(strokes)
+  ) {
+    const edges = strokes.map((stroke) => fitInkShape([stroke]));
+    if (
+      edges.every((edge) => edge?.shape === "line" && edge.points?.length === 2)
+    ) {
+      return {
+        kind: "shape",
+        shape: "line",
+        edges: edges.map((edge) => edge!.points!),
+      };
+    }
+  }
   return best.match?.result;
 };
 
@@ -290,6 +342,19 @@ export const recognizedShapeSkeleton = (
   strokes: InkInput,
 ): FcboardElementSkeleton => {
   const box = bounds(strokes.flat());
+  if (
+    result.shape === "ellipse" &&
+    Math.min(box.width, box.height) >= Math.max(box.width, box.height) * 0.9
+  ) {
+    const size = (box.width + box.height) / 2;
+    return {
+      type: "ellipse",
+      x: box.left + (box.width - size) / 2,
+      y: box.top + (box.height - size) / 2,
+      width: size,
+      height: size,
+    };
+  }
   if (result.points?.length) {
     const first = result.points[0];
     return {
@@ -342,6 +407,18 @@ export const recognizedShapeSkeleton = (
   );
   return shape;
 };
+
+export const recognizedShapeParts = (
+  result: RecognizedShape,
+  strokes: InkInput,
+) =>
+  result.edges
+    ? result.edges.map((points) =>
+        recognizedShapeSkeleton({ kind: "shape", shape: "line", points }, [
+          points,
+        ]),
+      )
+    : [recognizedShapeSkeleton(result, strokes)];
 
 /** A small arc drawn at a polygon vertex requests its measured interior angle. */
 export const recognizeAngleMark = (

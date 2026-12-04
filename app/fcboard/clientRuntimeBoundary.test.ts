@@ -80,7 +80,6 @@ it.each([
   "@paddleocr/paddleocr-js",
   "@huggingface/transformers",
   "onnxruntime-web",
-  "ink-on/core",
 ])("Android rejects %s even in an unrelated lazy chunk", (name) => {
   expect(() =>
     assertNativeInferenceBoundary({

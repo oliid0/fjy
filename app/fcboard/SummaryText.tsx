@@ -1,19 +1,17 @@
 import { useEffect, useState } from "react";
-import { t } from "@fcboard/fcboard/i18n";
-
-import { MaterialPanel } from "./MaterialPanel";
 
 export const SummaryText = ({
   value,
   placeholder,
+  streaming = false,
 }: {
   value: string;
   placeholder: string;
+  streaming?: boolean;
 }) => {
-  const [expanded, setExpanded] = useState(false);
   const [rendered, setRendered] = useState<{ source: string; html: string }>();
   useEffect(() => {
-    if (!value) {
+    if (!value || streaming) {
       return;
     }
     let active = true;
@@ -42,53 +40,13 @@ export const SummaryText = ({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [value]);
-  const content =
-    rendered?.source === value ? (
-      <article
-        className="fc-summary-markdown"
-        dangerouslySetInnerHTML={{ __html: rendered.html }}
-      />
-    ) : (
-      <article className="fc-summary-plain">{value || placeholder}</article>
-    );
-  return (
-    <>
-      {content}
-      <button
-        type="button"
-        className="fc-summary-text"
-        aria-label={t("fcboard.view_summary_full_screen")}
-        disabled={!value}
-        onClick={() => setExpanded(true)}
-      >
-        {t("fcboard.view_summary_full_screen")}
-      </button>
-      {expanded && (
-        <MaterialPanel
-          centered
-          className="fc-summary-fullscreen"
-          role="dialog"
-          aria-label={t("fcboard.ai_summary")}
-          onDismiss={() => setExpanded(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              setExpanded(false);
-            }
-          }}
-        >
-          {content}
-          <button
-            type="button"
-            className="fc-summary-text"
-            aria-label={t("fcboard.exit_full_screen_summary")}
-            onClick={() => setExpanded(false)}
-          >
-            {t("fcboard.exit_full_screen_summary")}
-          </button>
-        </MaterialPanel>
-      )}
-    </>
+  }, [value, streaming]);
+  return rendered?.source === value ? (
+    <article
+      className="fc-summary-markdown"
+      dangerouslySetInnerHTML={{ __html: rendered.html }}
+    />
+  ) : (
+    <article className="fc-summary-plain">{value || placeholder}</article>
   );
 };

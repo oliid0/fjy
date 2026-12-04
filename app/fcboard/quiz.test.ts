@@ -57,10 +57,7 @@ afterEach(() => {
 });
 
 it("starts questions immediately with the chosen model and reports an invalid type without another model request", async () => {
-  saveSettings(
-    { ...defaults, apiKey: "test", textModel: "chosen-model" },
-    false,
-  );
+  saveSettings({ ...defaults, apiKey: "test", model: "chosen-model" }, false);
   const chat = vi
     .spyOn(ai, "chat")
     .mockResolvedValue(
@@ -131,7 +128,7 @@ it.each(["出零道题", "出0道题", "出五十一道题", "出一百道题"])
   },
 );
 
-it("starts all twelve independent questions simultaneously and publishes completion order before a stalled first task", async () => {
+it("limits twelve independent questions to three concurrent requests and publishes completion order before a stalled first task", async () => {
   const pending = new Map<number, (value: string) => void>();
   const request = new AbortController();
   let running = 0;
@@ -161,24 +158,22 @@ it("starts all twelve independent questions simultaneously and publishes complet
     progress,
   );
   try {
-    await waitFor(() => expect(pending.size).toBe(12));
+    await waitFor(() => expect(pending.size).toBe(3));
     pending.get(1)!(JSON.stringify(candidate(1)));
     await waitFor(() =>
       expect(progress.mock.calls.at(-1)?.[0].questions[0].question).toBe(
         "独立题目 2",
       ),
     );
-    expect(running).toBeLessThanOrEqual(12);
-    await waitFor(() => expect(pending.has(10)).toBe(true));
-    for (const [index, finish] of pending) {
-      finish(JSON.stringify(candidate(index)));
+    for (let index = 2; index < 12; index++) {
+      await waitFor(() => expect(pending.has(index)).toBe(true));
+      pending.get(index)!(JSON.stringify(candidate(index)));
     }
-    await waitFor(() => expect(pending.has(11)).toBe(true));
-    pending.get(11)!(JSON.stringify(candidate(11)));
+    pending.get(0)!(JSON.stringify(candidate(0)));
     const result = await job;
     expect(result.questions).toHaveLength(12);
     expect(result.questions[0].question).toBe("独立题目 2");
-    expect(maximum).toBe(12);
+    expect(maximum).toBe(3);
   } finally {
     request.abort();
     await job.catch(() => {});
@@ -569,4 +564,25 @@ it("supports touch double-tap without reversing on a following browser double-cl
   } finally {
     view.close();
   }
+});
+
+it("repairs an unescaped math command and maps a choice's text to its template key", async () => {
+  vi.spyOn(ai, "chat").mockResolvedValue(
+    String.raw`{"question":"Evaluate \sqrt{9}","options":["A. 2","B. 3"],"answer":"3"}`,
+  );
+  const result = await generateQuiz(
+    "出1道题",
+    new AbortController().signal,
+    "",
+    undefined,
+    "single",
+  );
+  expect(result.questions).toMatchObject([
+    {
+      type: "single",
+      question: String.raw`Evaluate \sqrt{9}`,
+      options: ["2", "3"],
+      answer: ["B"],
+    },
+  ]);
 });

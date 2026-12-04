@@ -1,7 +1,6 @@
 {
   "license": "Apache-2.0",
   "runtimes": {
-    "math": "1.30.0",
     "translation": "1.22.0-dev.20250409-89f8206ba4"
   },
   "files": [
@@ -88,24 +87,6 @@
       "url": "https://huggingface.co/Xenova/opus-mt-zh-en/resolve/39d480d52a9ea3065a1f117adfe4dbc55de10e6f/onnx/encoder_model_quantized.onnx",
       "size": 52899742,
       "sha256": "84d5e171b626bc8b6b220d022ac58696e9528c25deeacca62b5cbf4364547a99"
-    },
-    {
-      "name": "comer/encoder_int8.onnx",
-      "url": "https://raw.githubusercontent.com/kimseungdae/ink-on/2585994ee11fe2ed98065c555c4aae8ee9096209/public/models/comer/encoder_int8.onnx",
-      "size": 3460779,
-      "gitBlobSha1": "0ee634792a2868fd21b37f31e53794d94519fafd"
-    },
-    {
-      "name": "comer/decoder_int8.onnx",
-      "url": "https://raw.githubusercontent.com/kimseungdae/ink-on/2585994ee11fe2ed98065c555c4aae8ee9096209/public/models/comer/decoder_int8.onnx",
-      "size": 4118047,
-      "gitBlobSha1": "4d127385327d3aa88ff246456bca9b3a36475fa1"
-    },
-    {
-      "name": "comer/vocab.json",
-      "url": "https://raw.githubusercontent.com/kimseungdae/ink-on/2585994ee11fe2ed98065c555c4aae8ee9096209/public/models/comer/vocab.json",
-      "size": 3697,
-      "gitBlobSha1": "be4cfd621af48ee2e5eeba7d253021d479e8cdf6"
     }
   ]
 }

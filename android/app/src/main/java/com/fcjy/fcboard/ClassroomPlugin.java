@@ -106,11 +106,9 @@ public class ClassroomPlugin extends Plugin {
         getActivity().runOnUiThread(() -> VoiceWakeService.captureOwner(call.getBoolean("claimed", false), call::resolve));
     }
     @PluginMethod public void voiceOrbState(PluginCall call) {
-        getActivity().runOnUiThread(() -> { VoiceWakeService.update(call.getString("state", "paused")); call.resolve(); });
+        getActivity().runOnUiThread(() -> { VoiceWakeService.update(call.getString("state", "hidden")); call.resolve(); });
     }
 
-    static volatile boolean foreground;
-    @Override protected void handleOnResume() { foreground = true; }
     @Override public void load() {
         VoiceWakeService.stopped = () -> notifyListeners("voiceWakeStopped", new JSObject());
         deliverVoiceCommand(getActivity().getIntent());
@@ -281,9 +279,9 @@ public class ClassroomPlugin extends Plugin {
                     JSObject result = new JSObject(); result.put("status", status); result.put("data", data); result.put("stream", stream);
                     call.resolve(result);
                 }
-                public void failed(Exception error) { call.reject("AI connection failed", error); }
+                public void failed(Exception error) { call.reject("AI connection failed: " + error.toString(), error); }
             });
-        } catch (Exception error) { call.reject("AI request failed", error); }
+        } catch (Exception error) { call.reject("AI request failed: " + error.toString(), error); }
     }
 
     @PluginMethod
@@ -735,7 +733,6 @@ public class ClassroomPlugin extends Plugin {
 
     @Override
     protected void handleOnPause() {
-        foreground = false;
         closeSignalResource();
     }
 

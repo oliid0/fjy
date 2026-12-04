@@ -2,14 +2,12 @@ package com.fcjy.fcboard;
 
 import android.content.Context;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.tasks.Tasks;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.TaskCompletionSource;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
-import com.getcapacitor.PluginCall;
 import com.google.mlkit.common.model.RemoteModelManager;
 import com.google.mlkit.vision.digitalink.*;
 import org.junit.Test;
@@ -147,31 +145,36 @@ public class OfflineInkTest {
         assertTopRecognition("en-US", ink, "Hi");
     }
 
-    private static final class InkCall extends PluginCall {
+    private static final class InkCall extends DigitalInkEngine.Call {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<JSObject> result = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
         final AtomicReference<String> code = new AtomicReference<>();
         final AtomicReference<JSObject> errorData = new AtomicReference<>();
         final AtomicInteger completions = new AtomicInteger();
-        InkCall(String method, JSObject options) { super(null, "FcboardDigitalInk", "ink-test", method, options); }
+        final JSObject options;
+        InkCall(JSObject options) {
+            super(java.util.UUID.randomUUID().toString(), options.getString("language", "zh-Hani-CN"));
+            this.options = options;
+        }
+        @Override JSObject read() { return options; }
         @Override public void resolve(JSObject value) { result.set(value); completions.incrementAndGet(); done.countDown(); }
-        @Override public void resolve() { resolve(new JSObject()); }
-        @Override public void reject(String message, String code, Exception exception, JSObject data) {
+        @Override public void reject(String message, String code, JSObject data) {
             error.set(message); this.code.set(code); errorData.set(data); completions.incrementAndGet(); done.countDown();
         }
     }
 
     /** Real SDK clients and native inference remain in use; only one Task is held
      * to reproduce a slow model check or recognition without blocking a thread. */
-    private static final class ControlledInkPlugin extends DigitalInkPlugin {
+    private static final class ControlledInkEngine extends DigitalInkEngine {
         final boolean holdModel, holdRecognition;
         final TaskCompletionSource<Boolean> firstModel = new TaskCompletionSource<>();
         final TaskCompletionSource<RecognitionResult> firstRecognition = new TaskCompletionSource<>();
         final AtomicInteger checks = new AtomicInteger(), clients = new AtomicInteger(), closes = new AtomicInteger();
         final CountDownLatch recognitionStarted = new CountDownLatch(1);
         final CountDownLatch firstClosed = new CountDownLatch(1);
-        ControlledInkPlugin(boolean holdModel, boolean holdRecognition) {
+        ControlledInkEngine(boolean holdModel, boolean holdRecognition) {
+            super(InstrumentationRegistry.getInstrumentation().getTargetContext(), 2, value -> {}, () -> {});
             this.holdModel = holdModel; this.holdRecognition = holdRecognition;
         }
         @Override Task<Boolean> modelDownloaded(DigitalInkRecognitionModel model) {
@@ -215,191 +218,166 @@ public class OfflineInkTest {
         assertEquals("十", call.result.get().getJSONArray("candidates").getString(0).trim());
         assertEquals(1, call.completions.get());
     }
-    @Test public void writingAreaRecognizesChineseThroughThePluginContext() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(false, false);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            try {
-                InkCall call = new InkCall("recognize", chineseSelection()
-                    .put("writingArea", new JSObject().put("width", 120).put("height", 120)));
-                plugin.recognize(call);
-                assertChineseResult(call);
-            } finally { plugin.handleOnDestroy(); }
-        }
+    @Test public void writingAreaRecognizesChineseThroughTheInkEngine() throws Exception {
+        ControlledInkEngine plugin = new ControlledInkEngine(false, false);
+        try {
+            InkCall call = new InkCall(chineseSelection()
+                .put("writingArea", new JSObject().put("width", 120).put("height", 120)));
+            plugin.recognize(call);
+            assertChineseResult(call);
+        } finally { plugin.close(); }
     }
-    private void awaitCloses(ControlledInkPlugin plugin, int expected) throws Exception {
+    private void awaitCloses(ControlledInkEngine plugin, int expected) throws Exception {
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
         synchronized(plugin.closes){
-            while(plugin.closes.get()<expected){
-                long remaining=deadline-System.nanoTime();
-                assertTrue("Idle SDK clients were not released",remaining>0);
-                TimeUnit.NANOSECONDS.timedWait(plugin.closes,remaining);
-            }
+        while(plugin.closes.get()<expected){
+            long remaining=deadline-System.nanoTime();
+            assertTrue("Idle SDK clients were not released",remaining>0);
+            TimeUnit.NANOSECONDS.timedWait(plugin.closes,remaining);
+        }
         }
         assertEquals(expected,plugin.closes.get());
     }
 
     @Test public void pendingModelCheckDoesNotBlockLaterRecognitionAndRetainsTheMissingPackCode() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(true, false);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            InkCall first = new InkCall("recognize", chineseSelection());
-            InkCall second = new InkCall("recognize", chineseSelection());
-            try {
-                plugin.recognize(first);
-                plugin.recognize(second);
-                assertChineseResult(second);
-                assertEquals(1, first.done.getCount());
-                plugin.firstModel.setResult(false);
-                assertTrue(first.done.await(5, TimeUnit.SECONDS));
-                assertEquals("HANDWRITING_MODEL_REQUIRED", first.code.get());
-                assertEquals("zh-Hani-CN", first.errorData.get().getString("tag"));
-                assertEquals(1, first.completions.get());
-            } finally {
-                plugin.firstModel.trySetResult(false);
-                plugin.handleOnDestroy();
-            }
+        ControlledInkEngine plugin = new ControlledInkEngine(true, false);
+        InkCall first = new InkCall(chineseSelection());
+        InkCall second = new InkCall(chineseSelection().put("language", "en-US"));
+        try {
+            plugin.recognize(first);
+            plugin.recognize(second);
+            assertTrue(second.done.await(30, TimeUnit.SECONDS));
+            assertNull(second.error.get(), second.error.get());
+            assertEquals(1, first.done.getCount());
+            plugin.firstModel.setResult(false);
+            assertTrue(first.done.await(5, TimeUnit.SECONDS));
+            assertEquals("HANDWRITING_MODEL_REQUIRED", first.code.get());
+            assertEquals("zh-Hani-CN", first.errorData.get().getString("tag"));
+            assertEquals(1, first.completions.get());
+        } finally {
+            plugin.firstModel.trySetResult(false);
+            plugin.close();
         }
     }
 
     @Test public void aRecognitionTimeoutAffectsOnlyItsOwnCallAndClosesItsClientAfterActualCompletion() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(false, true);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            InkCall first = new InkCall("recognize", chineseSelection());
-            InkCall second = new InkCall("recognize", chineseSelection());
-            try {
-                plugin.recognize(first);
-                assertTrue(plugin.recognitionStarted.await(15, TimeUnit.SECONDS));
-                plugin.recognize(second);
-                assertChineseResult(second);
-                assertEquals(1, first.done.getCount());
-                assertTrue("The first call must retain its own bounded timeout", first.done.await(30, TimeUnit.SECONDS));
-                assertNotNull(first.error.get());
-                assertEquals(1, first.completions.get());
-                assertEquals("Do not close a client whose underlying Task is still running", 1, plugin.firstClosed.getCount());
-                plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
-                assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
-                assertEquals(2, plugin.closes.get());
-                assertEquals(1, first.completions.get());
-                assertEquals(1, second.completions.get());
-            } finally {
-                plugin.firstRecognition.trySetException(new IllegalStateException("test cleanup"));
-                plugin.handleOnDestroy();
-                // CI121 completed the timeout/client-lifetime assertions before
-                // Scenario.close blocked on the live board's idle barrier.
-                InstrumentationRegistry.getInstrumentation().runOnMainSync(
-                    () -> scenario.onActivity(MainActivity::finish));
-            }
+        ControlledInkEngine plugin = new ControlledInkEngine(false, true);
+        InkCall first = new InkCall(chineseSelection());
+        InkCall second = new InkCall(chineseSelection());
+        try {
+            plugin.recognize(first);
+            assertTrue(plugin.recognitionStarted.await(15, TimeUnit.SECONDS));
+            plugin.recognize(second);
+            assertChineseResult(second);
+            assertEquals(1, first.done.getCount());
+            assertTrue("The first call must retain its own bounded timeout", first.done.await(30, TimeUnit.SECONDS));
+            assertNotNull(first.error.get());
+            assertEquals(1, first.completions.get());
+            assertEquals("Do not close a client whose underlying Task is still running", 1, plugin.firstClosed.getCount());
+            plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
+            assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
+            assertEquals(2, plugin.closes.get());
+            assertEquals(1, first.completions.get());
+            assertEquals(1, second.completions.get());
+        } finally {
+            plugin.firstRecognition.trySetException(new IllegalStateException("test cleanup"));
+            plugin.close();
         }
     }
 
     @Test public void deletedPackInvalidatesOnlyItsPendingResultAndLateCompletionCannotDeliverIt() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(false, true);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            InkCall first = new InkCall("recognize", chineseSelection());
-            try {
-                plugin.recognize(first);
-                assertTrue(plugin.recognitionStarted.await(15, TimeUnit.SECONDS));
-                // Exercise the actual successful-pack-deletion callback without
-                // deleting the bundled language assets that other tests require.
-                plugin.retireLanguage("zh-Hani-CN");
-                assertTrue(first.done.await(5, TimeUnit.SECONDS));
-                assertEquals("HANDWRITING_MODEL_REQUIRED", first.code.get());
-                assertEquals(1, plugin.firstClosed.getCount());
-                InkCall later = new InkCall("recognize", chineseSelection());
-                plugin.recognize(later);
-                assertChineseResult(later);
-                plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
-                assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
-                assertEquals(1, first.completions.get());
-                assertNull(first.result.get());
-            } finally {
-                plugin.firstRecognition.trySetException(new IllegalStateException("test cleanup"));
-                plugin.handleOnDestroy();
-            }
+        ControlledInkEngine plugin = new ControlledInkEngine(false, true);
+        InkCall first = new InkCall(chineseSelection());
+        try {
+            plugin.recognize(first);
+            assertTrue(plugin.recognitionStarted.await(15, TimeUnit.SECONDS));
+            // Exercise the actual successful-pack-deletion callback without
+            // deleting the bundled language assets that other tests require.
+            plugin.retireLanguage("zh-Hani-CN");
+            assertTrue(first.done.await(5, TimeUnit.SECONDS));
+            assertEquals("HANDWRITING_MODEL_REQUIRED", first.code.get());
+            assertEquals(1, plugin.firstClosed.getCount());
+            InkCall later = new InkCall(chineseSelection());
+            plugin.recognize(later);
+            assertChineseResult(later);
+            plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
+            assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
+            assertEquals(1, first.completions.get());
+            assertNull(first.result.get());
+        } finally {
+            plugin.firstRecognition.trySetException(new IllegalStateException("test cleanup"));
+            plugin.close();
         }
     }
 
     @Test public void unloadingRejectsPendingCallsButStillReleasesTheirClientsOnActualCompletion() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(false, true);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            InkCall first = new InkCall("recognize", chineseSelection());
-            try {
-                plugin.recognize(first);
-                assertTrue(plugin.recognitionStarted.await(15, TimeUnit.SECONDS));
-                plugin.handleOnDestroy();
-                assertTrue(first.done.await(5, TimeUnit.SECONDS));
-                assertTrue(first.error.get().contains("closed"));
-                plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
-                assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
-                assertEquals(1, first.completions.get());
-                assertEquals(1, plugin.closes.get());
-                InkCall late = new InkCall("recognize", chineseSelection());
-                plugin.recognize(late);
-                assertTrue(late.done.await(5, TimeUnit.SECONDS));
-                assertTrue(late.error.get().contains("closed"));
-                assertEquals(1, plugin.clients.get());
-            } finally {
-                plugin.firstRecognition.trySetException(new IllegalStateException("test cleanup"));
-                plugin.handleOnDestroy();
-            }
+        ControlledInkEngine plugin = new ControlledInkEngine(false, true);
+        InkCall first = new InkCall(chineseSelection());
+        try {
+            plugin.recognize(first);
+            assertTrue(plugin.recognitionStarted.await(15, TimeUnit.SECONDS));
+            plugin.close();
+            assertTrue(first.done.await(5, TimeUnit.SECONDS));
+            assertTrue(first.error.get().contains("closed"));
+            plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
+            assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
+            assertEquals(1, first.completions.get());
+            assertEquals(1, plugin.closes.get());
+            InkCall late = new InkCall(chineseSelection());
+            plugin.recognize(late);
+            assertTrue(late.done.await(5, TimeUnit.SECONDS));
+            assertTrue(late.error.get().contains("closed"));
+            assertEquals(1, plugin.clients.get());
+        } finally {
+            plugin.firstRecognition.trySetException(new IllegalStateException("test cleanup"));
+            plugin.close();
         }
     }
 
     @Test public void alternatingLanguagesReuseOnlyTwoClientsAndRetireDeletedPacks() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(false, false);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            try {
-                for (String language : new String[]{"zh-Hani-CN", "en-US", "zh-Hani-CN", "en-US"}) {
-                    InkCall call = new InkCall("recognize", chineseSelection().put("language", language));
-                    plugin.recognize(call);
-                    assertTrue(call.done.await(30, TimeUnit.SECONDS));
-                    assertNull(call.error.get(), call.error.get());
-                    assertTrue(call.result.get().getJSONArray("candidates").length() > 0);
-                }
-                assertEquals(2, plugin.clients.get());
-                assertEquals(0, plugin.closes.get());
-                plugin.retireLanguage("zh-Hani-CN");
-                awaitCloses(plugin,1);
-                InkCall english = new InkCall("recognize", chineseSelection().put("language", "en-US"));
-                plugin.recognize(english);
-                assertTrue(english.done.await(30, TimeUnit.SECONDS));
-                assertNull(english.error.get(), english.error.get());
-                assertEquals(2, plugin.clients.get());
-            } finally {
-                plugin.handleOnDestroy();
-                InstrumentationRegistry.getInstrumentation().runOnMainSync(
-                    () -> scenario.onActivity(MainActivity::finish));
+        ControlledInkEngine plugin = new ControlledInkEngine(false, false);
+        try {
+            for (String language : new String[]{"zh-Hani-CN", "en-US", "zh-Hani-CN", "en-US"}) {
+                InkCall call = new InkCall(chineseSelection().put("language", language));
+                plugin.recognize(call);
+                assertTrue(call.done.await(30, TimeUnit.SECONDS));
+                assertNull(call.error.get(), call.error.get());
+                assertTrue(call.result.get().getJSONArray("candidates").length() > 0);
             }
-            awaitCloses(plugin,2);
+            assertEquals(2, plugin.clients.get());
+            assertEquals(0, plugin.closes.get());
+            plugin.retireLanguage("zh-Hani-CN");
+            awaitCloses(plugin,1);
+            InkCall english = new InkCall(chineseSelection().put("language", "en-US"));
+            plugin.recognize(english);
+            assertTrue(english.done.await(30, TimeUnit.SECONDS));
+            assertNull(english.error.get(), english.error.get());
+            assertEquals(2, plugin.clients.get());
+        } finally {
+            plugin.close();
+
         }
+        awaitCloses(plugin,2);
     }
 
     @Test public void completedInkClientsReuseWithinTheIdleWindow() throws Exception {
-        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            ControlledInkPlugin plugin = new ControlledInkPlugin(false, false);
-            scenario.onActivity(activity -> plugin.setBridge(activity.getBridge()));
-            try {
-                for (int index = 0; index < 2; index++) {
-                    InkCall call = new InkCall("recognize", chineseSelection());
-                    plugin.recognize(call);
-                    assertChineseResult(call);
-                }
-                assertEquals(1, plugin.clients.get());
-                assertEquals(0, plugin.closes.get());
-                plugin.retireLanguage("zh-Hani-CN");
-                awaitCloses(plugin,1);
-                InkCall later = new InkCall("recognize", chineseSelection());
-                plugin.recognize(later);
-                assertChineseResult(later);
-                assertEquals(2, plugin.clients.get());
-            } finally { plugin.handleOnDestroy(); }
-            awaitCloses(plugin,2);
-        }
+        ControlledInkEngine plugin = new ControlledInkEngine(false, false);
+        try {
+            for (int index = 0; index < 2; index++) {
+                InkCall call = new InkCall(chineseSelection());
+                plugin.recognize(call);
+                assertChineseResult(call);
+            }
+            assertEquals(1, plugin.clients.get());
+            assertEquals(0, plugin.closes.get());
+            plugin.retireLanguage("zh-Hani-CN");
+            awaitCloses(plugin,1);
+            InkCall later = new InkCall(chineseSelection());
+            plugin.recognize(later);
+            assertChineseResult(later);
+            assertEquals(2, plugin.clients.get());
+        } finally { plugin.close(); }
+        awaitCloses(plugin,2);
     }
 
     private Ink.Stroke line(float x1, float y1, float x2, float y2) {

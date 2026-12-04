@@ -11,7 +11,6 @@ import {
 
 import {
   calculatorResourceId,
-  stickyNoteResourceId,
   timerResourceId,
   mediaResourceId,
   documentResourceId,
@@ -56,63 +55,6 @@ export const MediaRendererContext =
 export const DocumentRendererContext =
   createContext<ComponentType<InteractiveResourceFrameProps> | null>(null);
 
-const NoteInk = () => {
-  const [paths, setPaths] = useState<string[]>([]);
-  const active = useRef(new Map<number, number>());
-  const point = (event: React.PointerEvent<SVGSVGElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    return [
-      ((event.clientX - box.left) * 1000) / box.width,
-      ((event.clientY - box.top) * 1000) / box.height,
-    ].join(",");
-  };
-  const next = useRef(0);
-  return (
-    <svg
-      aria-label={t("fcboard.sticky_notes")}
-      viewBox="0 0 1000 1000"
-      preserveAspectRatio="none"
-      style={{ flex: 1, minHeight: 0, width: "100%", touchAction: "none" }}
-      onPointerDown={(event) => {
-        if (event.button > 0) {
-          return;
-        }
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        active.current.set(event.pointerId, next.current++);
-        const xy = point(event);
-        setPaths((paths) => [...paths, `M${xy}l0.01,0`]);
-      }}
-      onPointerMove={(event) => {
-        const index = active.current.get(event.pointerId);
-        if (index === undefined) {
-          return;
-        }
-        const xy = point(event);
-        setPaths((paths) =>
-          paths.map((path, i) => (i === index ? `${path} L${xy}` : path)),
-        );
-      }}
-      onPointerUp={(event) => active.current.delete(event.pointerId)}
-      onPointerCancel={(event) => active.current.delete(event.pointerId)}
-      onLostPointerCapture={(event) => active.current.delete(event.pointerId)}
-    >
-      {paths.map((path, index) => (
-        <path
-          key={index}
-          d={path}
-          fill="none"
-          stroke="#171717"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-        />
-      ))}
-    </svg>
-  );
-};
-
 export const InteractiveResourceFrame = (
   props: InteractiveResourceFrameProps,
 ) => {
@@ -134,36 +76,6 @@ export const InteractiveResourceFrame = (
       <MediaRenderer {...props} />
     ) : (
       <span>{props.resource.title}</span>
-    );
-  }
-  if (props.resource.id === stickyNoteResourceId) {
-    const content = <NoteInk />;
-    return props.window ? (
-      <div className="fc-sticky-note">
-        <ResourceWindow
-          {...props.window}
-          title={props.resource.title}
-          dragIcon={<span />}
-          minimumSize={{ width: 150, height: 134 }}
-        >
-          {(drag) => (
-            <>
-              {drag}
-              {content}
-              <button
-                type="button"
-                className="fc-note-close"
-                aria-label={t("buttons.close")}
-                onClick={props.window?.onClose}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </ResourceWindow>
-      </div>
-    ) : (
-      content
     );
   }
   return props.resource.id === calculatorResourceId ? (

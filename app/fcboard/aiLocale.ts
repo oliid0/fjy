@@ -2,7 +2,7 @@ import { getLanguage } from "@fcboard/fcboard/i18n";
 
 import type { Message } from "./ai";
 
-export type AIResponseLanguage = "interface" | "input";
+export type AIResponseLanguage = "interface" | "input" | "explicit";
 
 /** Content features follow UI language; live dialogue follows received speech. */
 export const aiLanguagePolicy = (mode: AIResponseLanguage = "interface") => {
@@ -19,6 +19,9 @@ export const withAILanguagePolicy = (
   messages: Message[],
   mode?: AIResponseLanguage,
 ): Message[] => {
+  if (mode === "explicit") {
+    return messages;
+  }
   const policy = aiLanguagePolicy(mode);
   const first = messages[0];
   return first?.role === "system" && typeof first.content === "string"

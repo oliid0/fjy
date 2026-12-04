@@ -1,0 +1,106 @@
+.fc-floating-tool.fc-media-panel {
+  background: rgba(250, 249, 245, 0.96);
+  color: #252822;
+  backdrop-filter: blur(14px);
+  border: 1px solid #fff;
+  box-shadow: 0 12px 48px #24251f32;
+  padding: 12px;
+  box-sizing: border-box;
+  > header {
+    position: relative;
+    gap: 6px;
+  }
+  > header strong {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 174px);
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+  .fc-media-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 4px;
+  }
+  .fc-media-content {
+    overflow: auto;
+    flex: 1;
+    min-height: 0;
+  }
+  > input[type="range"] {
+    align-self: flex-end;
+    width: 84px;
+    margin: 10px 8px 2px;
+  }
+  .fc-generated-summary {
+    padding: 10px clamp(12px, 4vw, 40px);
+    line-height: 1.75;
+    font-size: 17px;
+    user-select: text;
+  }
+  .fc-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 14px;
+  }
+  .fc-mode-grid button {
+    padding: 16px 8px;
+    border-radius: 16px;
+    background: #f6f5f0;
+    box-shadow: 3px 3px 7px #cbc9c1, -3px -3px 7px white;
+  }
+  .fc-record-media {
+    position: relative;
+  }
+  video {
+    width: 100%;
+    max-height: 58vh;
+    display: block;
+  }
+  .fc-record-caption {
+    position: absolute;
+    bottom: 36px;
+    left: 5%;
+    right: 5%;
+    text-align: center;
+    pointer-events: none;
+    color: white;
+    text-shadow: 0 1px 3px black;
+    background: #0008;
+  }
+  .fc-record-document {
+    padding: 12px;
+    margin: auto;
+    max-width: 65ch;
+    user-select: text;
+  }
+  .fc-record-document button {
+    display: block;
+    text-align: left;
+  }
+  .fc-record-library {
+    list-style: none;
+    padding: 0;
+  }
+  .fc-record-library li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    flex-wrap: wrap;
+  }
+  .fc-record-library video {
+    width: 72px;
+    height: 48px;
+    object-fit: cover;
+  }
+}
+
+.fc-media-panel [role="log"] {
+  text-align: center;
+}

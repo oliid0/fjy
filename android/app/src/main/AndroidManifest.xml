@@ -53,10 +53,11 @@
         <service android:name=".SpeechSynthesisService" android:process=":ai_compute" android:exported="false" />
         <service android:name=".EnhancementService" android:process=":media_vision" android:exported="false" />
         <service android:name=".LocalSpeechService" android:process=":voice_assistant" android:exported="false" />
-        <service android:name=".LocalInferenceService" android:process=":ml_engine" android:exported="false" />
+        <service android:name=".LocalInferenceService" android:process=":ai_compute" android:exported="false" />
 
         <service android:name=".NetworkSessionService" android:foregroundServiceType="connectedDevice" android:exported="false" />
-        <service android:name=".SkizzePenService" android:foregroundServiceType="connectedDevice" android:exported="false" />
+        <service android:name=".BoardInputService" android:process=":board_input" android:exported="false" />
+        <service android:name=".SkizzePenService" android:process=":board_input" android:foregroundServiceType="connectedDevice" android:exported="false" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"

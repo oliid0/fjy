@@ -8,7 +8,11 @@ export const calculateAsync = async (
   signal?: AbortSignal,
 ): Promise<string> => {
   signal?.throwIfAborted();
-  const normalized = input.replace(/[÷∕／]|\\div(?![A-Za-z])/g, "/");
+  const normalized = input
+    .replace(/[÷∕／]|\\div(?![A-Za-z])/g, "/")
+    .replace(/\\(?:times|cdot)(?![A-Za-z])/g, "*")
+    .replace(/\\%/g, "%")
+    .replace(/\\bmod(?![A-Za-z])/g, "%");
   const latex =
     /\\[A-Za-z]+/.test(normalized) &&
     !/^\s*\\begin\{(?:array|aligned)\}/.test(normalized)

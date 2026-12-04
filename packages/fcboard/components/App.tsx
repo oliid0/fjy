@@ -874,6 +874,7 @@ class App extends React.Component<AppProps, AppState> {
       onSceneMutation: (callback) => this.scene.onMutation(callback),
       registerNativeSceneRenderer: this.registerNativeSceneRenderer,
       setSceneProjection: this.setSceneProjection,
+      setGizmoPreview: this.setGizmoPreview,
       getSceneProjection: () => this.sceneProjection,
       updateScene: this.updateScene,
       applyDeltas: this.applyDeltas,
@@ -2455,14 +2456,23 @@ class App extends React.Component<AppProps, AppState> {
                           <StaticCanvas
                             nativeRenderer={this.nativeSceneRenderer}
                             synchronous={
-                              !!this.props.UIOptions.unifiedToolbar &&
-                              this.state.shouldCacheIgnoreZoom
+                              !!this.gizmoPreviewId ||
+                              (!!this.props.UIOptions.unifiedToolbar &&
+                                this.state.shouldCacheIgnoreZoom)
                             }
                             canvas={this.canvas}
                             rc={this.rc}
                             elementsMap={elementsMap}
                             allElementsMap={allElementsMap}
-                            visibleElements={visibleElements}
+                            visibleElements={
+                              this.gizmoPreviewId
+                                ? visibleElements.filter(
+                                    (element) =>
+                                      element.customData?.fcWidget?.id !==
+                                      this.gizmoPreviewId,
+                                  )
+                                : visibleElements
+                            }
                             sceneNonce={sceneNonce}
                             selectionNonce={
                               this.state.selectionElement?.versionNonce
@@ -2475,6 +2485,7 @@ class App extends React.Component<AppProps, AppState> {
                             renderConfig={{
                               imageCache: this.imageCache,
                               projection: this.sceneProjection,
+                              gizmoPreviewId: this.gizmoPreviewId,
                               isExporting: false,
                               renderGrid: isGridModeEnabled(this),
                               canvasBackgroundColor:
@@ -9903,6 +9914,14 @@ class App extends React.Component<AppProps, AppState> {
 
   private nativeEraserBackend: NativeEraserBackend | null = null;
   private sceneProjection?: import("../scene/types").SceneProjection;
+  private gizmoPreviewId?: string;
+
+  public setGizmoPreview = (id?: string) => {
+    if (this.gizmoPreviewId !== id) {
+      this.gizmoPreviewId = id;
+      this.triggerRender(true);
+    }
+  };
 
   public setSceneProjection = (
     projection?: import("../scene/types").SceneProjection,

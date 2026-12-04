@@ -8,7 +8,7 @@ declare global {
     VoiceWindow: {
       currentState(): State;
       toggle(): void;
-      move(dx: number, dy: number, dock: boolean): void;
+      move(dx: number, dy: number, finished: boolean): void;
     };
     renderVoiceState?: (state: State) => void;
   }

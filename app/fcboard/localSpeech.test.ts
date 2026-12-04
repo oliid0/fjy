@@ -123,6 +123,7 @@ describe("built-in speech audio lifecycle", () => {
 
   it("reports a microphone that never delivers samples and releases its audio context", async () => {
     vi.useFakeTimers();
+    engine.push.mockClear();
     const error = vi.fn();
     const handle = await startLocalSpeech(vi.fn(), error, stream);
     await vi.advanceTimersByTimeAsync(12000);
@@ -134,6 +135,7 @@ describe("built-in speech audio lifecycle", () => {
 
   it("keeps watching an established audio stream and detects a later stalled microphone", async () => {
     vi.useFakeTimers();
+    engine.push.mockClear();
     const error = vi.fn();
     const handle = await startLocalSpeech(vi.fn(), error, stream);
     emit({ pcm: new Float32Array([0.5]), sampleRate: 16000 });
@@ -230,6 +232,23 @@ describe("built-in speech audio lifecycle", () => {
     ]);
     expect(trackStop).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves queued microphone frames when recognition is slower than capture", async () => {
+    engine.push.mockClear();
+    const error = vi.fn();
+    const handle = await startLocalSpeech(vi.fn(), error, stream);
+    for (let i = 0; i < 25; i++) {
+      emit({ pcm: new Float32Array([i / 25]), sampleRate: 16000 });
+    }
+    await handle.stop();
+    const received = engine.push.mock.calls
+      .map(([frame]) => atob(frame.pcm))
+      .join("");
+    expect(received).toBe(
+      atob(encodePCM(Float32Array.from({ length: 25 }, (_, i) => i / 25))),
+    );
+    expect(error).not.toHaveBeenCalled();
   });
 
   it("cancels late engine results without executing a voice command", async () => {

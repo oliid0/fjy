@@ -28,8 +28,8 @@ final class AIStreamTransport {
 
     AIStreamTransport() {
         Dispatcher dispatcher = new Dispatcher();
-        dispatcher.setMaxRequests(64);
-        dispatcher.setMaxRequestsPerHost(64);
+        dispatcher.setMaxRequests(8);
+        dispatcher.setMaxRequestsPerHost(8);
         client = new OkHttpClient.Builder().dispatcher(dispatcher)
             .followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false)
@@ -72,7 +72,7 @@ final class AIStreamTransport {
         request.enqueue(new okhttp3.Callback() {
             @Override public void onFailure(Call call, IOException error) {
                 active.remove(id, call);
-                callback.failed(error);
+                callback.failed(new IOException(url.getHost() + ": " + error.getClass().getSimpleName() + " (" + error.getLocalizedMessage() + ")", error));
             }
             @Override public void onResponse(Call call, Response response) {
                 try (Response received = response) {

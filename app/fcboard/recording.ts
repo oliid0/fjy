@@ -16,6 +16,8 @@ export type Recording = {
   blob: Blob;
   transcript: TranscriptLine[];
   cloudTranscript?: boolean;
+  embeddedCaptions?: boolean;
+  thumbnail?: string;
   summary: string;
 };
 const store = createStore("fcboard-recordings", "sessions");
@@ -64,6 +66,16 @@ export class BoardRecorder {
   private chunks: Blob[] = [];
   private stopPromise?: Promise<Blob>;
   private captureGeneration = 0;
+
+  previewStream?: MediaStream;
+  private cameraPrimary = false;
+  caption = "";
+  private embeddedCaptions = false;
+  private frame?: HTMLCanvasElement;
+
+  swapVideo() {
+    this.cameraPrimary = !this.cameraPrimary;
+  }
 
   get audioStream() {
     return this.streams[0];
@@ -146,7 +158,11 @@ export class BoardRecorder {
         );
       }
       let output = media;
-      if (mode === "screen" || mode === "combined") {
+      if (
+        mode !== "audio" &&
+        (mode !== "camera" ||
+          typeof HTMLCanvasElement.prototype.captureStream === "function")
+      ) {
         const canvas = document.createElement("canvas");
         const viewport = document
           .querySelector(".fcboard")
@@ -174,6 +190,7 @@ export class BoardRecorder {
         let camera: HTMLVideoElement | undefined;
         let screen: HTMLVideoElement | undefined;
         if (
+          mode !== "camera" &&
           !Capacitor.isNativePlatform() &&
           navigator.mediaDevices.getDisplayMedia
         ) {
@@ -198,13 +215,21 @@ export class BoardRecorder {
         let capturing = false;
         let capturedAt = 0;
         const generation = ++this.captureGeneration;
-        if (mode === "combined") {
+        if (mode === "combined" || mode === "camera") {
           camera = document.createElement("video");
           camera.muted = true;
           camera.playsInline = true;
           camera.srcObject = media;
           this.videos.push(camera);
           await camera.play();
+          if (mode === "camera" && camera.videoWidth && camera.videoHeight) {
+            const factor = Math.min(
+              1,
+              1280 / Math.max(camera.videoWidth, camera.videoHeight),
+            );
+            canvas.width = Math.round(camera.videoWidth * factor);
+            canvas.height = Math.round(camera.videoHeight * factor);
+          }
         }
         // Capture the live whiteboard canvas on Android too (getDisplayMedia is not exposed by Android WebView).
         const paint = () => {
@@ -213,14 +238,18 @@ export class BoardRecorder {
           }
           context.fillStyle = "#fff";
           context.fillRect(0, 0, canvas.width, canvas.height);
-          const canvases = document.querySelectorAll<HTMLCanvasElement>(
-            ".fcboard .fcboard__canvas",
-          );
+          const canvases =
+            mode === "camera"
+              ? []
+              : document.querySelectorAll<HTMLCanvasElement>(
+                  ".fcboard .fcboard__canvas",
+                );
           const documentOpen = !!document.querySelector(
             ".fc-document-window-view",
           );
           const needsFrame =
-            documentOpen || !!document.querySelector(".fcboard iframe");
+            mode !== "camera" &&
+            (documentOpen || !!document.querySelector(".fcboard iframe"));
           if (
             Capacitor.isNativePlatform() &&
             needsFrame &&
@@ -249,49 +278,82 @@ export class BoardRecorder {
               : needsFrame && appFrame
               ? [appFrame]
               : Array.from(canvases);
-          sources.forEach((source) => {
-            const sourceWidth =
+          const draw = (
+            source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement,
+            inset: boolean,
+          ) => {
+            const w =
               source instanceof HTMLVideoElement
                 ? source.videoWidth
                 : source.width;
-            const sourceHeight =
+            const h =
               source instanceof HTMLVideoElement
                 ? source.videoHeight
                 : source.height;
-            if (sourceWidth && sourceHeight) {
-              const ratio = Math.min(
-                canvas.width / sourceWidth,
-                canvas.height / sourceHeight,
-              );
-              const width = sourceWidth * ratio;
-              const height = sourceHeight * ratio;
-              context.drawImage(
-                source,
-                (canvas.width - width) / 2,
-                (canvas.height - height) / 2,
-                width,
-                height,
-              );
+            if (!w || !h) {
+              return;
             }
-          });
-          if (camera && camera.readyState >= 2) {
+            const ratio =
+              Math.min(canvas.width / w, canvas.height / h) *
+              (inset ? 0.32 : 1);
+            const width = w * ratio;
+            const height = h * ratio;
             context.drawImage(
-              camera,
-              canvas.width - Math.min(320, canvas.width * 0.35) - 16,
-              canvas.height -
-                (Math.min(320, canvas.width * 0.35) * 9) / 16 -
-                16,
-              Math.min(320, canvas.width * 0.35),
-              (Math.min(320, canvas.width * 0.35) * 9) / 16,
+              source,
+              inset ? canvas.width - width - 12 : (canvas.width - width) / 2,
+              inset
+                ? canvas.height - height - 12
+                : (canvas.height - height) / 2,
+              width,
+              height,
             );
+          };
+          const swap =
+            (mode === "camera" || this.cameraPrimary) &&
+            camera &&
+            camera.readyState >= 2;
+          if (swap && camera) {
+            draw(camera, false);
+          }
+          sources.forEach((source) => draw(source, !!swap));
+          if (!swap && camera && camera.readyState >= 2) {
+            draw(camera, true);
+          }
+          if (this.caption) {
+            const font = Math.max(16, Math.round(canvas.height / 24));
+            context.font = `500 ${font}px sans-serif`;
+            context.textAlign = "center";
+            const y = canvas.height - font;
+            const width = Math.min(
+              canvas.width * 0.92,
+              context.measureText(this.caption).width + font,
+            );
+            context.fillStyle = "rgba(0,0,0,0.65)";
+            context.fillRect(
+              (canvas.width - width) / 2,
+              y - font,
+              width,
+              font * 1.4,
+            );
+            context.fillStyle = "#fff";
+            context.fillText(
+              this.caption,
+              canvas.width / 2,
+              y,
+              Math.max(1, width - font / 2),
+            );
+            this.embeddedCaptions = true;
           }
         };
+        this.frame = canvas;
         paint();
         this.timer = setInterval(paint, 66);
         output = canvas.captureStream(15);
         media.getAudioTracks().forEach((track) => output.addTrack(track));
         this.streams.push(output);
       }
+      this.previewStream =
+        mode === "camera" ? media : mode === "combined" ? output : undefined;
       const supported = (
         mode === "audio"
           ? ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"]
@@ -344,6 +406,24 @@ export class BoardRecorder {
     if (!this.recorder || !this.stopPromise) {
       throw new Error(t("fcboard.no_active_recording"));
     }
+    let thumbnail: string | undefined;
+    if (this.frame?.width && this.frame.height) {
+      const poster = document.createElement("canvas");
+      poster.width = 144;
+      poster.height = Math.max(
+        1,
+        Math.round((144 * this.frame.height) / this.frame.width),
+      );
+      const context = poster.getContext("2d");
+      if (context) {
+        try {
+          context.drawImage(this.frame, 0, 0, poster.width, poster.height);
+          thumbnail = poster.toDataURL("image/jpeg", 0.7);
+        } catch {
+          // Browser display capture may contain a cross-origin frame.
+        }
+      }
+    }
     const duration =
       ((this.pausedAt ?? Date.now()) - this.started - this.pausedMs) / 1000;
     if (this.recorder.state !== "inactive") {
@@ -364,7 +444,12 @@ export class BoardRecorder {
           }, 8000);
         }),
       ]);
-      return { blob, duration };
+      return {
+        blob,
+        duration,
+        ...(this.embeddedCaptions && { embeddedCaptions: true }),
+        ...(thumbnail && { thumbnail }),
+      };
     } finally {
       clearTimeout(timer);
     }
@@ -392,6 +477,9 @@ export class BoardRecorder {
     this.pausedAt = undefined;
   }
   private release() {
+    this.previewStream = undefined;
+    this.frame = undefined;
+    this.cameraPrimary = false;
     this.captureGeneration++;
     clearInterval(this.timer);
     this.streams.forEach((stream) =>

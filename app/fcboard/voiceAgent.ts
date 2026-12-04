@@ -115,7 +115,7 @@ export const runVoiceAgent = async (
   const observeAfterTools = useVision
     ? boardObservationAfterTools(visible, signal, current)
     : undefined;
-  const textModel = configured.textModel || configured.model;
+  const textModel = configured.model;
   const visionModel =
     configured.ocrModel ||
     (endpoint &&

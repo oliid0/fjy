@@ -66,7 +66,6 @@ it.each(["zh-CN", "ja-JP"])(
         apiKey: "configured",
         translationProvider: "local",
         model: "vision-main",
-        textModel: "text-only",
       },
       false,
     );

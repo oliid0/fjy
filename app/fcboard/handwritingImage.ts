@@ -1,7 +1,7 @@
 import type { InkInput } from "./digitalInk";
 
 /** Export only the submitted ink, independent of viewport, theme and other writers. */
-export const handwritingImage = (ink: InkInput) => {
+export const handwritingImage = (ink: InkInput, compact = false) => {
   let left = Infinity;
   let top = Infinity;
   let right = -Infinity;
@@ -17,8 +17,17 @@ export const handwritingImage = (ink: InkInput) => {
   if (![left, top, right, bottom].every(Number.isFinite)) {
     throw new Error("Invalid handwriting bounds");
   }
-  const padding = 16;
-  const scale = Math.min(3, 1024 / Math.max(1, right - left, bottom - top));
+  const width = Math.max(1, right - left);
+  const height = Math.max(1, bottom - top);
+  const scale = compact
+    ? Math.min(6, 960 / Math.max(width, height), 300 / Math.min(width, height))
+    : Math.min(3, 1024 / Math.max(width, height));
+  const padding = compact
+    ? Math.max(
+        12,
+        Math.min(64, Math.round(Math.min(width, height) * scale * 0.15)),
+      )
+    : 16;
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil((right - left) * scale) + padding * 2;
   canvas.height = Math.ceil((bottom - top) * scale) + padding * 2;
@@ -29,7 +38,11 @@ export const handwritingImage = (ink: InkInput) => {
   context.fillStyle = "#fff";
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.fillStyle = context.strokeStyle = "#000";
-  context.lineWidth = 3;
+  context.lineWidth = compact
+    ? Math.min(width, height) * scale >= 120
+      ? 5
+      : 3
+    : 3;
   context.lineCap = context.lineJoin = "round";
   for (const stroke of ink) {
     const first = stroke[0];

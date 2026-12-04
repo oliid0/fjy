@@ -41,7 +41,7 @@ export const resourcePlacement = (
   );
   const height = Math.min(
     (kind === "timer"
-      ? 250
+      ? 174
       : kind === "note"
       ? 134
       : calculator

@@ -3,7 +3,8 @@ package com.fcjy.fcboard;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Verified BSD/TouchPlanet key meanings, independent of arbitrary keyboards. */
+/** Protocol decoding runs outside the application process. Keys become semantic
+ * actions here; no keyboard event or hardware mapping reaches the WebView. */
 final class NativeBoardKeys {
     private static final class Press {
         final boolean bsd;
@@ -20,8 +21,6 @@ final class NativeBoardKeys {
             && name != null && (name.startsWith("TouchPlanet ETDV3")
                 || name.startsWith("InfraredMultiTouch-61 Touch Device,") && name.endsWith(" Keyboard"));
     }
-    /** Captured Ctrl+Alt+Meta HID buttons, mapped only to application actions.
-     * D remains unconsumed so the operating system owns source switching. */
     static String chordAction(int key) {
         switch (key) {
             case android.view.KeyEvent.KEYCODE_0: return "split";
@@ -31,32 +30,56 @@ final class NativeBoardKeys {
             case android.view.KeyEvent.KEYCODE_7: return "toggleLock";
             case android.view.KeyEvent.KEYCODE_8: return "save";
             case android.view.KeyEvent.KEYCODE_9: return "share";
+            case android.view.KeyEvent.KEYCODE_D: return "signal";
             default: return null;
         }
+    }
+    static String compactChordAction(int key) {
+        if (key == android.view.KeyEvent.KEYCODE_7) return "red";
+        if (key == android.view.KeyEvent.KEYCODE_3) return "new";
+        if (key == android.view.KeyEvent.KEYCODE_4) return "toggleLock";
+        if (key == android.view.KeyEvent.KEYCODE_8) return "save";
+        if (key == android.view.KeyEvent.KEYCODE_9) return "share";
+        if (key == android.view.KeyEvent.KEYCODE_D) return "signal";
+        return null;
+    }
+    static boolean compact(String name) {
+        // Physical layouts with no split/tip button report the red button as 7,
+        // new as 3 and lock as 4. TouchPlanet ETDV3 uses the complete layout.
+        return "InfraredMultiTouch-61 Touch Device,99-60P Keyboard".equals(name);
+    }
+    static String pointerFamily(String name) {
+        if (name == null) return "";
+        int suffix = name.lastIndexOf(' ');
+        if (suffix > 0) {
+            String last = name.substring(suffix + 1);
+            if (last.equals("Keyboard") || last.equals("Mouse") || last.equals("Stylus")) return name.substring(0, suffix);
+        }
+        return name;
     }
     static boolean pointerPeer(String keyboard, int vendor, int product,
             String pointer, int pointerVendor, int pointerProduct) {
         if (vendor == 0 || vendor != pointerVendor || product != pointerProduct
                 || keyboard == null || pointer == null) return false;
-        return keyboard.replaceFirst(" (Keyboard|Stylus|Mouse)$", "")
-            .equals(pointer.replaceFirst(" (Keyboard|Stylus|Mouse)$", ""));
+        return pointerFamily(keyboard).equals(pointerFamily(pointer));
     }
-    // InputReader can merge the UART into another touchscreen (named "qwerty"
-    // in the capture). Match the reported scan/key pair from its key layout.
     static boolean mergedPanelKey(int key, int scan) {
+        return mergedPanelScan(key) != 0 && mergedPanelScan(key) == scan;
+    }
+    static int mergedPanelScan(int key) {
         switch (key) {
-            case 400: return scan == 198;
-            case 403: return scan == 203;
-            case 405: return scan == 205;
-            case 406: return scan == 206;
-            case 407: return scan == 209;
-            case 408: return scan == 210;
-            case 409: return scan == 214;
-            case 410: return scan == 211;
-            case 411: return scan == 216;
-            case 412: return scan == 218;
-            case 413: return scan == 219;
-            default: return false;
+            case 400: return 198;
+            case 403: return 203;
+            case 405: return 205;
+            case 406: return 206;
+            case 407: return 209;
+            case 408: return 210;
+            case 409: return 214;
+            case 410: return 211;
+            case 411: return 216;
+            case 412: return 218;
+            case 413: return 219;
+            default: return 0;
         }
     }
     static String vendorAction(int key) {
@@ -75,6 +98,7 @@ final class NativeBoardKeys {
             case 411: return "split";
             case 412: return "save";
             case 413: return "share";
+            case 414: return "signal";
             default: return null;
         }
     }

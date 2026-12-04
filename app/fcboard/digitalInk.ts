@@ -25,6 +25,7 @@ export const digitalInkEngine = registerPlugin<{
     writingArea?: { width: number; height: number };
   }): Promise<{ candidates: string[]; engine: string }>;
   cancel(options: { id: string }): Promise<void>;
+  prepare(options: { language: string }): Promise<void>;
   listPacks(): Promise<HandwritingPacks>;
   downloadPack(options: { tag: string }): Promise<HandwritingPacks>;
   deletePack(options: { tag: string }): Promise<HandwritingPacks>;
@@ -33,6 +34,20 @@ export const digitalInkEngine = registerPlugin<{
     listener: (state: HandwritingPacks) => void,
   ): Promise<PluginListenerHandle>;
 }>("FcboardDigitalInk");
+
+const preparedLanguages = new Map<string, number>();
+export const prepareDigitalInk = (language: string) => {
+  if (
+    !hasDigitalInk() ||
+    (preparedLanguages.get(language) ?? -Infinity) > Date.now() - 45000
+  ) {
+    return;
+  }
+  preparedLanguages.set(language, Date.now());
+  void digitalInkEngine.prepare({ language }).catch(() => {
+    preparedLanguages.delete(language);
+  });
+};
 
 export const recognizeNativeInk = (
   options: {
@@ -58,6 +73,7 @@ export const recognizeNativeInk = (
         .recognize({ ...options, id })
         .then((result) => {
           signal.throwIfAborted();
+          preparedLanguages.set(options.language, Date.now());
           resolve(result);
         })
         .catch(reject)

@@ -125,7 +125,7 @@ jobs:
         with:
           path: android/app/src/main/assets/speech
           key: fcboard-speech-${{ hashFiles('scripts/speech-models.json') }}
-      - name: Bundle offline Chinese speech model
+      - name: Bundle bilingual offline speech model
         run: node scripts/fetch-speech-models.mjs
       - uses: actions/cache@v4
         with:

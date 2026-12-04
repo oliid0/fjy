@@ -11,3 +11,6 @@ target_compile_features(voice_enhancement PRIVATE cxx_std_17)
 target_include_directories(voice_enhancement SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/headers")
 # Resolve the API from the runtime already packaged by the app for this ABI.
 target_link_libraries(voice_enhancement PRIVATE android dl log)
+
+add_library(board_evdev SHARED board_evdev.cpp)
+target_compile_features(board_evdev PRIVATE cxx_std_17)

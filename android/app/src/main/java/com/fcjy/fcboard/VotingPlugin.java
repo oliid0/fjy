@@ -6,8 +6,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -22,7 +20,7 @@ public class VotingPlugin extends Plugin {
         if (server == null) return new JSObject().put("active", false);
         JSObject result = new JSObject(server.snapshot("").toString());
         JSArray urls = new JSArray();
-        for (String ip : addresses) urls.put("http://" + ip + ":" + server.getListeningPort() + "/" + server.token);
+        for (String ip : addresses) urls.put("http://" + ip + ":" + server.getListeningPort() + "/" + server.token + "/");
         return result.put("active", true).put("urls", urls);
     }
     @PluginMethod public void start(PluginCall call) {
@@ -32,9 +30,8 @@ public class VotingPlugin extends Plugin {
                 PageLocalization.configure(call.getObject("localization"));
                 List<String> links = NetworkPlugin.lanAddresses(getContext());
                 if (links.isEmpty()) throw new IllegalStateException("Connect to a LAN using Wi-Fi or Ethernet");
-                ByteArrayOutputStream output = new ByteArrayOutputStream();
-                try (InputStream input = getContext().getAssets().open("vote.html")) { byte[] buffer = new byte[8192]; int count; while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count); }
-                next = new VoteServer(output.toString("UTF-8"), call.getString("topic"), call.getArray("options"), call.getBoolean("multiple", false));
+                next = new VoteServer(getContext().getAssets(), call.getString("topic"),
+                    call.getArray("options"), call.getBoolean("multiple", false));
                 next.start(5000, true);
                 close(); server = next; addresses = links; call.resolve(state());
             } catch (Exception error) { if (next != null && next != server) next.stop(); call.reject(error.getMessage(), error); }

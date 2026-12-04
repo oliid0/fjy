@@ -1,27 +1,18 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
-import { SpeechRecognition } from "@capacitor-community/speech-recognition";
+import { registerPlugin } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
-import type { SpeechRecognitionPlugin } from "@capacitor-community/speech-recognition";
-
-// Older installed shells retain their existing provider; new APKs own the complete lifecycle.
-const system = registerPlugin<
-  Pick<
-    SpeechRecognitionPlugin,
-    "available" | "requestPermissions" | "start" | "stop"
-  >
->("FcboardSystemSpeech");
+const provider = registerPlugin<{
+  available(): Promise<{ available: boolean }>;
+  requestPermissions(): Promise<{ speechRecognition: string }>;
+  start(): Promise<{ matches: string[] }>;
+  stop(): Promise<void>;
+}>("FcboardSystemSpeech");
 
 export const startAndroidSpeech = async (
   onText: (text: string) => void,
   onError: (message: string) => void,
   continuous: boolean,
-  language: string,
-  automatic = false,
 ): Promise<() => void> => {
-  const provider = Capacitor.isPluginAvailable("FcboardSystemSpeech")
-    ? system
-    : SpeechRecognition;
   let stopped = false;
   let received = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,14 +32,6 @@ export const startAndroidSpeech = async (
       return;
     }
     fallingBack = true;
-    // The bundled model is Chinese, not an unspecified replacement for other languages.
-    if (!language.toLowerCase().startsWith("zh")) {
-      throw new Error(
-        t(
-          "fcboard.system_speech_is_unavailable_for_this_language_configure_a_custom_speech_service",
-        ),
-      );
-    }
     const { startLocalSpeech } = await import("./localSpeech");
     if (stopped) {
       return;
@@ -106,12 +89,7 @@ export const startAndroidSpeech = async (
       return;
     }
     void provider
-      .start({
-        language: automatic && provider === system ? "auto" : language,
-        maxResults: 1,
-        partialResults: false,
-        popup: false,
-      })
+      .start()
       .then(async ({ matches }) => {
         if (stopped) {
           return;
@@ -120,12 +98,8 @@ export const startAndroidSpeech = async (
         if (text) {
           deliver(text);
         } else if (!continuous) {
-          if (language.toLowerCase().startsWith("zh")) {
-            await provider.stop();
-            await fallback();
-          } else {
-            onError(t("fcboard.no_speech_recognized_please_try_again"));
-          }
+          await provider.stop();
+          await fallback();
         }
         if (continuous && !stopped) {
           timer = setTimeout(listen, 300);
@@ -144,15 +118,13 @@ export const startAndroidSpeech = async (
         if (error?.code === "speech-6" || error?.code === "speech-7") {
           if (continuous) {
             timer = setTimeout(listen, 300);
-          } else if (language.toLowerCase().startsWith("zh")) {
+          } else {
             try {
               await provider.stop();
               await fallback();
             } catch (failure) {
               report(failure);
             }
-          } else {
-            onError(t("fcboard.no_speech_recognized_please_try_again"));
           }
           return;
         }
@@ -161,11 +133,7 @@ export const startAndroidSpeech = async (
           return;
         }
         try {
-          if (provider === system) {
-            await provider.stop();
-          } else {
-            void provider.stop().catch(() => {});
-          }
+          await provider.stop();
           await fallback();
         } catch (failure) {
           report(failure);

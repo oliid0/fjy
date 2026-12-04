@@ -188,7 +188,7 @@ export const registerBoardAgents = (
     }
     const settings = {
       ...configured,
-      model: configured.textModel || configured.model,
+      model: configured.model,
     };
     const endpoint = agentResponsesEndpoint(settings.endpoint);
     const revision = classroomCommands.revision;
@@ -355,7 +355,7 @@ export const registerBoardAgents = (
         const configured = currentSettings();
         const settings = {
           ...configured,
-          model: configured.textModel || configured.model,
+          model: configured.model,
         };
         const answer = await chat(
           [

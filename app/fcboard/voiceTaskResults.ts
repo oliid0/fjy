@@ -65,7 +65,7 @@ export const respondToVoiceTaskResults = async (
           },
         ],
         signal,
-        { ...settings, model: settings.textModel || settings.model },
+        { ...settings, model: settings.model },
         { maxTokens: 400, timeoutMs: 3500, responseLanguage: "input" },
       ),
     ) as { text?: unknown } | undefined;

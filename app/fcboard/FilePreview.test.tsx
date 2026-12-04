@@ -3254,7 +3254,7 @@ it("opens a working floating calculator without entering either scene history", 
   const calculator = render(
     <>
       <Calculator />
-      <ToolWindows />
+      <ToolWindows api={host.api} />
     </>,
   );
   try {

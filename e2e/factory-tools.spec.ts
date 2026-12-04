@@ -95,6 +95,7 @@ for (const width of [390, 800, 1920]) {
     await timer
       .getByRole("spinbutton", { name: "SS", exact: true })
       .press("ArrowUp");
+    await timer.getByRole("button", { name: "确定", exact: true }).click();
     await page.getByRole("button", { name: "播放工具", exact: true }).click();
     await expect(page.getByRole("timer")).toHaveText("00:00:00", {
       timeout: 5000,

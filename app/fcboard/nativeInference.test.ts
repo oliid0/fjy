@@ -1,5 +1,4 @@
 import { inferNatively } from "./nativeInference";
-import { recognizeLocalMath } from "./localMathOcr";
 import { offlineInference } from "./offlineInference";
 
 const native = vi.hoisted(() => ({ infer: vi.fn(), cancel: vi.fn() }));
@@ -12,28 +11,28 @@ beforeEach(() => {
   vi.resetAllMocks();
   native.cancel.mockResolvedValue(undefined);
 });
-it("recognizes native structured math using only original coordinates, with no tensor/raster/worker", async () => {
-  native.infer.mockResolvedValue({
-    candidates: [String.raw`\frac { 1 } { 2 }`],
-  });
-  const strokes: [number, number][][] = [
-    [
-      [100000, 500],
-      [100050, 540],
-    ],
-  ];
+it("sends only text to the native translator", async () => {
+  native.infer.mockResolvedValue({ language: "en", translation: "你好" });
+  const task = {
+    kind: "translation",
+    source: "en",
+    target: "zh",
+    text: "hello",
+  } as const;
   await expect(
-    recognizeLocalMath(strokes, new AbortController().signal),
-  ).resolves.toEqual([String.raw`\frac{1}{2}`]);
+    inferNatively(task, new AbortController().signal),
+  ).resolves.toEqual({
+    language: "en",
+    translation: "你好",
+  });
   expect(native.infer).toHaveBeenCalledWith({
     id: expect.any(String),
-    kind: "math",
-    strokes,
+    ...task,
   });
   expect(offlineInference).not.toHaveBeenCalled();
 });
 it("cancels its own process request immediately and discards the late result", async () => {
-  let finish!: (value: { candidates: string[] }) => void;
+  let finish!: (value: { translation: string }) => void;
   native.infer.mockImplementation(
     () =>
       new Promise((resolve) => {
@@ -42,7 +41,7 @@ it("cancels its own process request immediately and discards the late result", a
   );
   const controller = new AbortController();
   const result = inferNatively(
-    { kind: "math", strokes: [[[0, 0]]] },
+    { kind: "translation", source: "en", target: "zh", text: "hello" },
     controller.signal,
   );
   const rejected = expect(result).rejects.toMatchObject({ name: "AbortError" });
@@ -51,18 +50,17 @@ it("cancels its own process request immediately and discards the late result", a
   expect(native.cancel).toHaveBeenCalledWith({
     id: native.infer.mock.calls[0][0].id,
   });
-  finish({ candidates: ["late"] });
+  finish({ translation: "late" });
   await Promise.resolve();
   expect(offlineInference).not.toHaveBeenCalled();
 });
-it("surfaces native failure and rejects corrupt math instead of launching a web model", async () => {
+it("reports a process failure without launching a browser worker", async () => {
   native.infer.mockRejectedValueOnce(new Error("process lost"));
   await expect(
-    recognizeLocalMath([[[0, 0]]], new AbortController().signal),
+    inferNatively(
+      { kind: "translation", source: "en", target: "zh", text: "hello" },
+      new AbortController().signal,
+    ),
   ).rejects.toThrow("process lost");
-  native.infer.mockResolvedValueOnce({ candidates: [""] });
-  await expect(
-    recognizeLocalMath([[[0, 0]]], new AbortController().signal),
-  ).rejects.toThrow("Unreadable math ink");
   expect(offlineInference).not.toHaveBeenCalled();
 });

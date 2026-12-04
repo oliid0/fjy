@@ -96,7 +96,7 @@ export const startPCMSpeech = async (
   const context = new AudioContext();
   const resumed = context.resume();
   void resumed.catch(() => {});
-  let session: string;
+  let session: string | undefined;
   let media = stream;
   try {
     media ||= await navigator.mediaDevices.getUserMedia({
@@ -107,11 +107,6 @@ export const startPCMSpeech = async (
         autoGainControl: true,
       },
     });
-
-    if (!cloud) {
-      await prepareLocalSpeech();
-    }
-    session = (await transport.start()).session;
   } catch (error) {
     if (!stream) {
       media?.getTracks().forEach((track) => track.stop());
@@ -133,8 +128,17 @@ export const startPCMSpeech = async (
   void ready.catch(() => {});
   let cancelled = false;
   let ended = false;
-  let queued = 0;
-  let pending = Promise.resolve();
+  let tail:
+    | { chunks: Float32Array[]; samples: number; rate: number }
+    | undefined;
+  const opening = (async () => {
+    if (!cloud) {
+      await prepareLocalSpeech();
+    }
+    session = (await transport.start()).session;
+  })();
+  // Buffer capture while the recognizer prepares its first session.
+  let pending = opening.catch(() => {});
   let flushDone: (() => void) | undefined;
   let finishPromise: Promise<void> | undefined;
   let cleanupPromise: Promise<void> | undefined;
@@ -189,6 +193,9 @@ export const startPCMSpeech = async (
       ended = true;
       await pending;
       try {
+        if (!session) {
+          return;
+        }
         deliver(
           (
             await transport.stop({
@@ -232,23 +239,35 @@ export const startPCMSpeech = async (
       clearTimeout(fallbackTimeout);
       resolveReady();
       watchCapture();
-      if (++queued > 20) {
-        onError(
-          t(
-            "fcboard.speech_recognition_stopped_because_processing_could_not_keep_up_recording_continues",
-          ),
-        );
-        void finish(true).catch(() => {});
+      const rate = data.sampleRate;
+      if (
+        tail &&
+        tail.rate === rate &&
+        tail.samples + data.pcm.length <= rate
+      ) {
+        tail.chunks.push(data.pcm);
+        tail.samples += data.pcm.length;
         return;
       }
-      const pcm = encodePCM(data.pcm);
+      const batch = { chunks: [data.pcm], samples: data.pcm.length, rate };
+      tail = batch;
       pending = pending
         .then(async () => {
-          if (!cancelled) {
+          if (tail === batch) {
+            tail = undefined;
+          }
+          if (!cancelled && session) {
+            const samples = new Float32Array(batch.samples);
+            let offset = 0;
+            for (const chunk of batch.chunks) {
+              samples.set(chunk, offset);
+              offset += chunk.length;
+            }
+            const pcm = encodePCM(samples);
             const response = await transport.push({
               session,
               pcm,
-              sampleRate: data.sampleRate,
+              sampleRate: rate,
             });
             deliver(response.lines);
             if (!cancelled && response.interim !== undefined) {
@@ -264,9 +283,6 @@ export const startPCMSpeech = async (
             onError(error instanceof Error ? error.message : String(error));
             void finish(true).catch(() => {});
           }
-        })
-        .finally(() => {
-          queued--;
         });
     };
     const fallback = () => {
@@ -384,6 +400,7 @@ export const startPCMSpeech = async (
     } finally {
       clearTimeout(resumeTimeout);
     }
+    await opening;
     return {
       ready,
       stop: () => finish(false),
@@ -393,8 +410,12 @@ export const startPCMSpeech = async (
       },
     };
   } catch (error) {
-    await transport.stop({ session }).catch(() => {});
+    ended = cancelled = true;
     await cleanup();
+    await opening.catch(() => {});
+    if (session) {
+      await transport.stop({ session }).catch(() => {});
+    }
     throw error;
   }
 };

@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { convertToFcboardElements } from "@fcboard/fcboard";
+import { convertToFcboardElements, exportToBlob } from "@fcboard/fcboard";
 import { pointFrom } from "@fcboard/math";
 import { getCommonBounds } from "@fcboard/element";
 import { FONT_FAMILY } from "@fcboard/common";
@@ -59,6 +59,7 @@ import type { InkStroke } from "./documents";
 
 vi.mock("@fcboard/fcboard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@fcboard/fcboard")>()),
+  exportToBlob: vi.fn(async () => new Blob(["jpeg"], { type: "image/jpeg" })),
   ToolbarExtras: ({
     children,
     toolId,
@@ -66,6 +67,11 @@ vi.mock("@fcboard/fcboard", async (importOriginal) => ({
     children: React.ReactNode;
     toolId?: string;
   }) => (toolId ? null : <>{children}</>),
+}));
+vi.mock("./pagePdf", () => ({
+  rasterPagesPdf: vi.fn(
+    async () => new Blob(["%PDF-1.4"], { type: "application/pdf" }),
+  ),
 }));
 vi.mock("./BoardSwitcher", () => ({ BoardSwitcher: () => null }));
 vi.mock("./quizHistory", () => ({
@@ -357,48 +363,43 @@ describe("selection-driven classroom controls", () => {
     ).toBeNull();
   });
 
-  it("summarizes the entire current board in a centered dialog and toggles summary full screen without writing the scene", async () => {
+  it("summarizes the entire current board in a draggable dialog and toggles summary full screen without writing the scene", async () => {
     selectText("selected topic");
-    const read = vi.spyOn(ai, "boardContext").mockResolvedValue({
-      elements: scene,
-      text: "whole board",
-      image: undefined,
-    });
-    vi.spyOn(ai, "chat").mockResolvedValue("完整白板总结");
+    const chat = vi.spyOn(ai, "chat").mockResolvedValue("完整白板总结");
     render(<Classroom api={api} />);
     await act(async () => {
       await classroomCommands.execute({ name: "canvas.summary" });
     });
-    expect(read).toHaveBeenCalledWith(api, true);
+    expect(chat.mock.calls[0][3]?.pdf?.filename).toBe("whiteboard-1-1.pdf");
     expect(
       screen.getByRole("dialog", { name: t("fcboard.ai_summary") }),
-    ).toHaveAttribute("aria-modal", "true");
+    ).toBeVisible();
     expect(api.updateScene).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", {
-        name: t("fcboard.view_summary_full_screen"),
+        name: t("fcboard.fullscreen"),
       }),
     );
     expect(
       screen
         .getByRole("button", {
-          name: t("fcboard.exit_full_screen_summary"),
+          name: t("fcboard.media_exit_fullscreen"),
         })
         .closest("[role=dialog]"),
     ).toHaveTextContent("完整白板总结");
     fireEvent.click(
       screen.getByRole("button", {
-        name: t("fcboard.exit_full_screen_summary"),
+        name: t("fcboard.media_exit_fullscreen"),
       }),
     );
     expect(
       screen.queryByRole("button", {
-        name: t("fcboard.exit_full_screen_summary"),
+        name: t("fcboard.media_exit_fullscreen"),
       }),
     ).toBeNull();
     expect(
       screen.getByRole("button", {
-        name: t("fcboard.view_summary_full_screen"),
+        name: t("fcboard.fullscreen"),
       }),
     ).toBeVisible();
   });
@@ -408,16 +409,6 @@ describe("selection-driven classroom controls", () => {
     const previous = convertToFcboardElements([
       { type: "text", x: 100, y: 100, text: "prior lesson law derivation" },
     ]);
-    const read = vi
-      .spyOn(ai, "boardContext")
-      .mockImplementation(async (source) => ({
-        elements: source.getSceneElements(),
-        text: source
-          .getSceneElements()
-          .map((element) => (element.type === "text" ? element.text : ""))
-          .join("\n"),
-        image: "data:image/png;base64,board-page",
-      }));
     const chat = vi.spyOn(ai, "chat").mockResolvedValue("完整混合课堂总结");
     const navigate = vi.fn();
     const releases = [
@@ -470,11 +461,17 @@ describe("selection-driven classroom controls", () => {
       await act(async () => {
         await classroomCommands.execute({ name: "canvas.summary" });
       });
-      expect(read).toHaveBeenCalledTimes(2);
+      expect(chat.mock.calls[0][3]?.pdf?.filename).toBe("whiteboard-1-2.pdf");
+      expect(
+        vi
+          .mocked(exportToBlob)
+          .mock.calls.slice(-2)
+          .map(([input]) => input.elements),
+      ).toEqual([previous, scene]);
       const input = JSON.stringify(chat.mock.calls[0][0]);
       for (const text of [
-        "prior lesson law derivation",
-        "current lesson board conclusion",
+        "白板一",
+        "白板二",
         "current PDF equation and original source",
         "lesson.pdf",
         "data:image/png;base64,pdf-page",
@@ -511,19 +508,20 @@ describe("selection-driven classroom controls", () => {
         name: t("fcboard.quizForm.generate"),
       }),
     );
-    await waitFor(() => expect(chat).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(3));
     act(() => classroomCommands.invalidate());
     expect(chat.mock.calls.every((call) => !call[1]?.aborted)).toBe(true);
     await act(async () => {
-      finishes.forEach((finish, index) =>
-        finish(
+      for (let index = 0; index < 5; index++) {
+        await waitFor(() => expect(finishes[index]).toBeDefined());
+        finishes[index](
           JSON.stringify({
             ...generatedQuiz.questions[0],
             question: `实际题目${index}`,
             needsImage: false,
           }),
-        ),
-      );
+        );
+      }
     });
     await waitFor(() =>
       expect(classroomCommands.read("quiz")).toMatchObject({
@@ -1597,7 +1595,7 @@ describe("selection-driven classroom controls", () => {
         "listening",
       );
       await act(async () => {
-        await classroomCommands.execute({ name: "voice.toggle" });
+        await vi.advanceTimersByTimeAsync(30000);
       });
       await act(async () => {
         await vi.advanceTimersByTimeAsync(5000);
@@ -2042,9 +2040,9 @@ describe("selection-driven classroom controls", () => {
           }
         }
         if (operation === "summary") {
-          expect(capture).toHaveBeenCalled();
-          expect(JSON.stringify(chat.mock.calls[0][0])).toContain(
-            "whiteboard notes",
+          expect(capture).not.toHaveBeenCalled();
+          expect(chat.mock.calls[0][3]?.pdf?.filename).toBe(
+            "whiteboard-1-1.pdf",
           );
         } else {
           expect(capture).not.toHaveBeenCalled();
@@ -2081,7 +2079,7 @@ describe("selection-driven classroom controls", () => {
   )(
     "writes a $backend $surface vertical $operator result below its bar without an equals prefix",
     async ({ surface, backend, operator, answer }) => {
-      saveSettings({ ...currentSettings(), ocr: backend }, false);
+      saveSettings({ ...currentSettings(), mathRecognition: backend }, false);
       vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(
         backend === "local",
       );
@@ -2091,7 +2089,7 @@ describe("selection-driven classroom controls", () => {
         .mockResolvedValueOnce([`${operator}3`]);
       const chat = vi
         .spyOn(ai, "chat")
-        .mockResolvedValue(`12\n${operator}3\n----`);
+        .mockResolvedValue(JSON.stringify({ latex: `12\n${operator}3\n----` }));
       const captured = vi.spyOn(ai, "boardContext").mockResolvedValue({
         elements: [],
         text: "",
@@ -2747,7 +2745,7 @@ describe("selection-driven classroom controls", () => {
           await act(async () => {
             fireEvent.click(
               screen.getByRole("button", {
-                name: t("fcboard.start_recording"),
+                name: t("fcboard.microphone"),
               }),
             );
           });
@@ -2888,7 +2886,7 @@ describe("selection-driven classroom controls", () => {
           await act(async () => {
             fireEvent.click(
               screen.getByRole("button", {
-                name: t("fcboard.start_recording"),
+                name: t("fcboard.microphone"),
               }),
             );
           });
@@ -3325,9 +3323,12 @@ describe("selection-driven classroom controls", () => {
           args: { mode: "screen" },
         });
       });
-      expect(
-        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
-      ).toBeNull();
+      const panel = await screen.findByRole("dialog", {
+        name: t("fcboard.recording"),
+      });
+      fireEvent.click(
+        within(panel).getByRole("button", { name: t("buttons.close") }),
+      );
       fireEvent.click(
         screen.getByRole("button", { name: t("fcboard.recording_pause") }),
       );
@@ -3352,9 +3353,7 @@ describe("selection-driven classroom controls", () => {
         screen.getByRole("dialog", { name: t("fcboard.recording") }),
       ).toBeVisible();
       expect(stop).not.toHaveBeenCalled();
-      fireEvent.click(
-        screen.getByRole("button", { name: t("fcboard.minimize_recording") }),
-      );
+      fireEvent.click(screen.getByRole("button", { name: t("buttons.close") }));
       expect(
         screen.queryByRole("dialog", { name: t("fcboard.recording") }),
       ).toBeNull();
@@ -3433,12 +3432,12 @@ describe("selection-driven classroom controls", () => {
         args: { panel: "settings" },
       });
     });
-    fireEvent.change(
-      screen.getByPlaceholderText(t("fcboard.enter_a_vision_model_id")),
-      {
-        target: { value: "updated-model" },
-      },
-    );
+    const model = screen.getByDisplayValue("saved-model");
+    expect(model).toHaveAttribute("readonly");
+    fireEvent.doubleClick(model);
+    expect(model).not.toHaveAttribute("readonly");
+    fireEvent.change(model, { target: { value: "updated-model" } });
+    fireEvent.blur(model);
     expect(currentSettings().model).toBe("updated-model");
     expect(currentSettings().apiKey).toBe("test");
     expect(JSON.parse(localStorage.getItem("fcboard-settings")!).apiKey).toBe(
@@ -3670,7 +3669,7 @@ describe("selection-driven classroom controls", () => {
           });
         }
       });
-      if (outcome === "success") {
+      if (outcome !== "error") {
         await waitFor(() => expect(scene).toHaveLength(1));
         expect(scene[0].type).toBe("image");
         expect(api.addFiles).toHaveBeenCalledWith([
@@ -3679,7 +3678,7 @@ describe("selection-driven classroom controls", () => {
           }),
         ]);
       } else {
-        expect(scene).toEqual(outcome === "changed" ? [] : [source]);
+        expect(scene).toEqual([source]);
         expect(api.addFiles).not.toHaveBeenCalled();
       }
       expect(capture).toHaveBeenCalledWith(api, false, [source], undefined);
@@ -4259,7 +4258,7 @@ describe("selection-driven classroom controls", () => {
               "Background task tool receipts:",
             ),
         );
-        expect(work).toHaveLength(spoken.includes("HTML") ? 1 : 3);
+        expect(work).toHaveLength(3);
         expect(
           chat.mock.calls.some(([messages]) =>
             String(messages[0]?.content).includes(
@@ -4432,7 +4431,7 @@ describe("selection-driven classroom controls", () => {
       });
       scene = [source];
       selected = { [source.id]: true };
-      saveSettings({ ...currentSettings(), ocr: "local" }, false);
+      saveSettings({ ...currentSettings() }, false);
       vi.spyOn(ai, "boardContext").mockResolvedValue({
         elements: scene,
         text: "",
@@ -4448,7 +4447,7 @@ describe("selection-driven classroom controls", () => {
       expect(read).not.toHaveBeenCalled();
     },
   );
-  it("cancels a late screenshot answer immediately after its source is erased", async () => {
+  it("delivers a late screenshot answer after its source is erased", async () => {
     selectText("1+1？");
     vi.spyOn(ai, "boardContext").mockResolvedValue({
       elements: scene,
@@ -4470,9 +4469,11 @@ describe("selection-driven classroom controls", () => {
       selected = {};
       change.forEach((listener) => listener());
     });
-    expect(chat.mock.calls[0][1]?.aborted).toBe(true);
+    expect(chat.mock.calls[0][1]?.aborted).toBe(false);
     await act(async () => finish("2"));
-    expect(scene).toEqual([]);
+    expect(scene).toContainEqual(
+      expect.objectContaining({ type: "text", text: "2" }),
+    );
     expect(api.addFiles).not.toHaveBeenCalled();
   });
   it("keeps AI and speech settings free of descriptions and redundant screenshot/TTS controls", async () => {
@@ -4544,7 +4545,7 @@ describe("selection-driven classroom controls", () => {
           change.forEach((listener) => listener());
         });
       }
-      expect(chat.mock.calls[0][1]?.aborted).toBe(eraseFirst);
+      expect(chat.mock.calls[0][1]?.aborted).toBe(false);
       expect(chat.mock.calls[1][1]?.aborted).toBe(false);
       await act(async () => finish[1]("second answer"));
       expect(
@@ -4563,7 +4564,7 @@ describe("selection-driven classroom controls", () => {
             element.text === "first answer" &&
             element.strokeColor === first.strokeColor,
         ),
-      ).toBe(!eraseFirst);
+      ).toBe(true);
     },
   );
 });

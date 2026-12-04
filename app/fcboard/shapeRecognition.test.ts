@@ -30,7 +30,7 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
 });
-it("keeps an unsupported closed contour instead of collapsing the native ARROW guess into a tiny shaft", async () => {
+it("preserves the four hand-drawn corners of an irregular closed polygon", async () => {
   saveSettings({ ...defaults, apiKey: "" }, false);
   vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(true);
   const classify = vi
@@ -43,7 +43,14 @@ it("keeps an unsupported closed contour instead of collapsing the native ARROW g
     [30, 30],
     [0, 0],
   ]);
-  expect(fitInkShape(strokes)).toBeUndefined();
+  const polygon = fitInkShape(strokes);
+  expect(polygon?.points).toEqual([
+    [0, 0],
+    [100, 20],
+    [40, 100],
+    [30, 30],
+    [0, 0],
+  ]);
   const capture = vi.fn();
   await expect(
     recognizeInkContent(
@@ -52,8 +59,8 @@ it("keeps an unsupported closed contour instead of collapsing the native ARROW g
       strokes,
       new AbortController().signal,
     ),
-  ).rejects.toThrow("No local shape match");
-  expect(classify).toHaveBeenCalledTimes(1);
+  ).resolves.toMatchObject(polygon!);
+  expect(classify).not.toHaveBeenCalled();
   expect(capture).not.toHaveBeenCalled();
   expect(() =>
     recognizedShapeSkeleton({ kind: "shape", shape: "arrow" }, strokes),
@@ -217,4 +224,20 @@ it("keeps a concave vertex's reflex interior angle instead of reporting its exte
   expect(
     recognizeAngleMark(arc, [{ id: "concave", points }])?.shapes[1],
   ).toMatchObject({ type: "text", text: "270°" });
+});
+
+it("preserves every drawn edge of a wireframe cube", () => {
+  const front: InkPoint[] = [
+    [0, 0],
+    [80, 0],
+    [80, 80],
+    [0, 80],
+  ];
+  const back: InkPoint[] = front.map(([x, y]) => [x + 32, y + 24]);
+  const edges: InkInput = [
+    ...front.map((p, i) => [p, front[(i + 1) % 4]]),
+    ...back.map((p, i) => [p, back[(i + 1) % 4]]),
+    ...front.map((p, i) => [p, back[i]]),
+  ];
+  expect(fitInkShape(edges)?.edges).toEqual(edges);
 });

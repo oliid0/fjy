@@ -38,7 +38,10 @@ const owner = (element: FcboardElement) =>
 export class LiveTableWriting {
   private contacts = new Map<string, Contact>();
   private tables = new Map<string, Table>();
-  constructor(private api: FcboardImperativeAPI) {}
+  constructor(
+    private api: FcboardImperativeAPI,
+    private writingParts = () => boardWritingParts(api.getSceneElements()),
+  ) {}
 
   private members(scene: readonly FcboardElement[], id: string) {
     return scene.filter(
@@ -202,6 +205,9 @@ export class LiveTableWriting {
       return;
     }
     if (phase === "cancel") {
+      if (!this.contacts.has(element.id)) {
+        return;
+      }
       const scene = this.restore(this.api.getSceneElements());
       this.contacts.delete(element.id);
       // Restore before dropping the last table baseline, then reapply other contacts.
@@ -213,17 +219,17 @@ export class LiveTableWriting {
       if (element.customData?.fcGenerated || element.customData?.fcInsertion) {
         return;
       }
-      const scene = this.restore(this.api.getSceneElements());
       const start = element.points[0];
       const target =
         start &&
-        tableWritingContact(boardWritingParts(this.api.getSceneElements()), [
+        tableWritingContact(this.writingParts(), [
           element.x + start[0],
           element.y + start[1],
         ]);
       if (!target) {
         return;
       }
+      const scene = this.restore(this.api.getSceneElements());
       if (!this.tables.has(target.tableId)) {
         const elements = this.members(scene, target.tableId);
         const table: Table = { elements, last: new Map(), parts: [] };
@@ -266,6 +272,12 @@ export class LiveTableWriting {
     }
   };
   commit = (element: FcboardFreeDrawElement) => {
+    if (
+      !this.contacts.size &&
+      !this.writingParts().some((part) => part.insertion.kind === "table")
+    ) {
+      return;
+    }
     const restored = this.restore(this.api.getSceneElements());
     const contact = this.contacts.get(element.id);
     if (contact) {

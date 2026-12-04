@@ -53,7 +53,7 @@ final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
     ModelPool(int limit) { this(limit, IDLE_MS, key -> true); }
     ModelPool(int limit, long idleMs) { this(limit, idleMs, key -> true); }
     ModelPool(int limit, java.util.function.Predicate<String> inkDriven) { this(limit, IDLE_MS, inkDriven); }
-    private ModelPool(int limit, long idleMs, java.util.function.Predicate<String> inkDriven) { this.limit = limit; this.idleMs = idleMs; this.inkDriven = inkDriven; }
+    ModelPool(int limit, long idleMs, java.util.function.Predicate<String> inkDriven) { this.limit = limit; this.idleMs = idleMs; this.inkDriven = inkDriven; }
     private long used(Slot<T> slot) { return Math.max(slot.used, inkDriven.test(slot.key) ? lastInk : 0); }
     synchronized void observe(android.content.Context context) {
         if (observing == null && !closed) { observing = context; observing.registerComponentCallbacks(memory); }

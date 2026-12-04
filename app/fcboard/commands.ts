@@ -223,6 +223,7 @@ const cancellable = new Set([
   "agent.wait",
   "quiz.generate",
   "canvas.snapshot",
+  "canvas.summary",
   "collaboration.start",
   "canvas.text",
   "canvas.configure",

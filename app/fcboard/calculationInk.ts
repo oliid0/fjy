@@ -361,28 +361,39 @@ const raised = (base: StrokeBox, small: StrokeBox) =>
   small.bottom <= base.top + height(base) * 0.55 &&
   small.bottom >= base.top - height(base) * 0.65;
 
-/** Split only an isolated, raised suffix. Every other stroke stays in the base. */
-export const trailingPowerInk = (input: InkInput) => {
-  const bounds = boxes(input);
+/** Isolate a raised group and keep any return to the baseline as a separate row segment. */
+const powerInk = (input: InkInput) => {
+  const bounds = boxes(input).sort((a, b) => a.left - b.left);
   for (const base of bounds) {
     const first = bounds.find(
       (box) => besideBase(base, box) && raised(base, box),
     );
-    if (!first) {
-      continue;
-    }
-    const left = first.left;
-    const suffix = bounds.filter((box) => box.left >= left);
     if (
-      !suffix.every((box) => raised(base, box)) ||
-      bounds.some((box) => box.left < left && box.right > left)
+      !first ||
+      bounds.some((box) => box.left < first.left && box.right > first.left)
     ) {
       continue;
     }
-    const indices = new Set(suffix.map((box) => box.index));
+    const suffix = bounds.filter((box) => box.left >= first.left);
+    const returnToBaseline = suffix.findIndex((box) => !raised(base, box));
+    const raisedGroup =
+      returnToBaseline < 0 ? suffix : suffix.slice(0, returnToBaseline);
+    if (!raisedGroup.length) {
+      continue;
+    }
+    const right = Math.max(...raisedGroup.map((box) => box.right));
+    const tail = returnToBaseline < 0 ? [] : suffix.slice(returnToBaseline);
+    if (tail.some((box) => box.left < right - 2)) {
+      continue;
+    }
+    const exponent = new Set(raisedGroup.map((box) => box.index));
+    const remainder = new Set(tail.map((box) => box.index));
     return {
-      base: input.filter((_, index) => !indices.has(index)),
-      exponent: input.filter((_, index) => indices.has(index)),
+      base: input.filter(
+        (_, index) => !exponent.has(index) && !remainder.has(index),
+      ),
+      exponent: input.filter((_, index) => exponent.has(index)),
+      tail: input.filter((_, index) => remainder.has(index)),
     };
   }
 };
@@ -390,7 +401,7 @@ export const trailingPowerInk = (input: InkInput) => {
 // A check mark alone has no roof. For a standalone radical, every other
 // stroke must lie under the roof; an index, prefix or suffix stays separate.
 const radicalOperands = (input: InkInput, bounds: StrokeBox[]) => {
-  for (const box of bounds) {
+  for (const box of [...bounds].sort((a, b) => width(b) - width(a))) {
     const stroke = input[box.index];
     const h = height(box);
     if (h < 10 || width(box) < h * 0.6 || stroke.length < 4) {
@@ -424,16 +435,139 @@ const radicalOperands = (input: InkInput, bounds: StrokeBox[]) => {
         operand.bottom <= box.bottom + h * 0.3,
     );
     if (operands.some((operand) => height(operand) > 4)) {
-      return operands;
+      return { shell: box, operands };
     }
   }
 };
 
-export const standaloneRadicand = (input: InkInput) => {
-  const operands = radicalOperands(input, boxes(input));
-  if (operands && operands.length === input.length - 1) {
-    return operands.map((operand) => input[operand.index]);
+const fractionSides = (bar: StrokeBox, bounds: StrokeBox[]) => {
+  if (width(bar) < 12 || height(bar) > Math.max(3, width(bar) * 0.05)) {
+    return;
   }
+  const overlapping = bounds.filter(
+    (box) =>
+      box !== bar &&
+      Math.min(box.right, bar.right) - Math.max(box.left, bar.left) >=
+        width(box) * 0.5 &&
+      (width(box) > 0 || (box.left >= bar.left && box.right <= bar.right)),
+  );
+  const above = overlapping.filter((box) => box.bottom < bar.top);
+  const below = overlapping.filter((box) => box.top > bar.bottom);
+  if (
+    above.some((box) => height(box) > 4) &&
+    below.some((box) => height(box) > 4)
+  ) {
+    return { above, below };
+  }
+};
+
+type MathInkPart = InkInput | string;
+
+/** An ordered LaTeX template with untouched stroke groups for each ordinary row. */
+export const mathInkLayout = (input: InkInput): MathInkPart[] | undefined => {
+  if (input.length > 96) {
+    return;
+  }
+  const visit = (ink: InkInput, depth: number): MathInkPart[] => {
+    if (!ink.length || depth >= 5) {
+      return ink.length ? [ink] : [];
+    }
+    const bounds = boxes(ink);
+    if (bounds.length !== ink.length) {
+      return [ink];
+    }
+    const compose = (owned: StrokeBox[], center: MathInkPart[]) => {
+      const indices = new Set(owned.map((box) => box.index));
+      const left = Math.min(...owned.map((box) => box.left));
+      const right = Math.max(...owned.map((box) => box.right));
+      const before: InkInput = [];
+      const after: InkInput = [];
+      for (const box of bounds) {
+        if (!indices.has(box.index)) {
+          if (box.right <= left + 2) {
+            before.push(ink[box.index]);
+          } else if (box.left >= right - 2) {
+            after.push(ink[box.index]);
+          } else {
+            return;
+          }
+        }
+      }
+      return [
+        ...visit(before, depth + 1),
+        ...center,
+        ...visit(after, depth + 1),
+      ];
+    };
+    for (const bar of [...bounds].sort((a, b) => width(b) - width(a))) {
+      const sides = fractionSides(bar, bounds);
+      if (sides) {
+        const result = compose(
+          [bar, ...sides.above, ...sides.below],
+          [
+            "\\frac{",
+            ...visit(
+              sides.above.map((box) => ink[box.index]),
+              depth + 1,
+            ),
+            "}{",
+            ...visit(
+              sides.below.map((box) => ink[box.index]),
+              depth + 1,
+            ),
+            "}",
+          ],
+        );
+        if (result) {
+          return result;
+        }
+      }
+    }
+    const radical = radicalOperands(ink, bounds);
+    if (radical) {
+      const shell = radical.shell;
+      const hasIndex = bounds.some(
+        (box) =>
+          box !== shell &&
+          box.right <= shell.left + width(shell) * 0.35 &&
+          box.right >= shell.left - height(shell) * 0.35 &&
+          height(box) <= height(shell) * 0.65 &&
+          box.bottom <= shell.top + height(shell) * 0.25,
+      );
+      const result =
+        !hasIndex &&
+        compose(
+          [radical.shell, ...radical.operands],
+          [
+            "\\sqrt{",
+            ...visit(
+              radical.operands.map((box) => ink[box.index]),
+              depth + 1,
+            ),
+            "}",
+          ],
+        );
+      if (result) {
+        return result;
+      }
+    }
+    const power = powerInk(ink);
+    if (power) {
+      return [
+        ...visit(power.base, depth + 1),
+        "^{",
+        ...visit(power.exponent, depth + 1),
+        "}",
+        ...visit(power.tail, depth + 1),
+      ];
+    }
+    return [ink];
+  };
+  const parts = visit(input, 0);
+  return parts.length > 1 &&
+    parts.filter((part) => typeof part !== "string").length <= 8
+    ? parts
+    : undefined;
 };
 
 /** Ordinary text recognizers must not flatten a fraction or a raised/lowered
@@ -454,22 +588,7 @@ const mathStructure = (input: InkInput) => {
   const typical = sizes[Math.floor(sizes.length / 2)] || 0;
   const division = divisionSigns(bounds, typical).length > 0;
   const radical = radicalOperands(ending.strokes, bounds) !== undefined;
-  const fraction = bounds.some((bar) => {
-    if (width(bar) < 12 || height(bar) > Math.max(3, width(bar) * 0.05)) {
-      return false;
-    }
-    const overlapping = bounds.filter(
-      (box) =>
-        box !== bar &&
-        height(box) > 4 &&
-        Math.min(box.right, bar.right) - Math.max(box.left, bar.left) >=
-          Math.min(width(box), width(bar)) * 0.3,
-    );
-    return (
-      overlapping.some((box) => box.bottom < bar.top) &&
-      overlapping.some((box) => box.top > bar.bottom)
-    );
-  });
+  const fraction = bounds.some((bar) => fractionSides(bar, bounds));
   const script = bounds.some(
     (small) =>
       height(small) > 4 &&

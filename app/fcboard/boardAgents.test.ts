@@ -240,7 +240,7 @@ it("bounds concurrent requests without queueing excess work", async () => {
 
 it("uses the default provider Responses endpoint and keeps executing native tools until a final result", async () => {
   saveSettings(
-    { ...defaults, apiKey: "configured", textModel: "strong-model" },
+    { ...defaults, apiKey: "configured", model: "strong-model" },
     false,
   );
   const host = setup();
@@ -303,7 +303,7 @@ it("uses the default provider Responses endpoint and keeps executing native tool
 it("uses the configured stronger model and real provider search for research while preserving the result", async () => {
   const host = setup();
   saveSettings(
-    { ...defaults, apiKey: "configured", textModel: "strong-reasoning-model" },
+    { ...defaults, apiKey: "configured", model: "strong-reasoning-model" },
     false,
   );
   const model = vi

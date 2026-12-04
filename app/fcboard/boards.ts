@@ -1,5 +1,5 @@
 import { createStore, get, set } from "idb-keyval";
-import { canvasStrokeColor } from "@fcboard/common";
+import { canvasStrokeColor, DEFAULT_ELEMENT_PROPS } from "@fcboard/common";
 import { t } from "@fcboard/fcboard/i18n";
 import { validBackgroundImage } from "@fcboard/fcboard/whiteboardBackground";
 import { HistoryDelta } from "@fcboard/fcboard/history";
@@ -118,6 +118,7 @@ export class BoardBook {
   value: Workspace = { active: "", boards: [] };
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsubscribe?: () => void;
+  private unobserveScene?: () => void;
   private listeners = new Set<() => void>();
   private writing: Promise<void> = Promise.resolve();
   private switching = false;
@@ -263,6 +264,10 @@ export class BoardBook {
     if (this.disposed) {
       return;
     }
+    let sceneChanged = true;
+    this.unobserveScene = this.api.onSceneMutation?.(() => {
+      sceneChanged = true;
+    });
     this.unsubscribe = this.api.onChange(() => {
       if (this.switching) {
         return;
@@ -274,6 +279,23 @@ export class BoardBook {
         return;
       }
       const current = this.capture(previous.name, previous.id);
+      const oldView = previous.view;
+      if (
+        this.unobserveScene &&
+        !sceneChanged &&
+        current.elements === previous.elements &&
+        current.files === previous.files &&
+        current.view.scrollX === oldView.scrollX &&
+        current.view.scrollY === oldView.scrollY &&
+        current.view.zoom.value === oldView.zoom.value &&
+        current.view.viewBackgroundColor === oldView.viewBackgroundColor &&
+        current.view.whiteboardBackground === oldView.whiteboardBackground &&
+        current.view.whiteboardCustomBackground ===
+          (oldView.whiteboardCustomBackground ?? this.value.customBackground)
+      ) {
+        return;
+      }
+      sceneChanged = false;
       current.updated = Math.max(current.updated, previous.updated + 1);
       const custom = current.view.whiteboardCustomBackground;
       const choseCustom =
@@ -320,7 +342,11 @@ export class BoardBook {
       }, 1200);
     });
     this.releaseResultHistory = this.api.onIncrement?.((increment) => {
-      if (this.switching || !StoreIncrement.isDurable(increment)) {
+      if (
+        this.switching ||
+        !this.resultMoves.size ||
+        !StoreIncrement.isDurable(increment)
+      ) {
         return;
       }
       if (!(increment.delta instanceof HistoryDelta)) {
@@ -594,7 +620,29 @@ export class BoardBook {
     this.api.updateScene({
       elements: board.elements,
       appState: {
-        ...board.view,
+        scrollX: board.view.scrollX,
+        scrollY: board.view.scrollY,
+        zoom: board.view.zoom,
+        viewBackgroundColor: board.view.viewBackgroundColor,
+        currentItemStrokeWidth: previousState.currentItemStrokeWidth,
+        currentItemOpacity: previousState.currentItemOpacity,
+        currentItemPenMode: previousState.currentItemPenMode,
+        currentItemInkGradient: previousState.currentItemInkGradient,
+        currentItemInkAssist: previousState.currentItemInkAssist,
+        whiteboardPenWidths: previousState.whiteboardPenWidths,
+        whiteboardBrushVariation: previousState.whiteboardBrushVariation,
+        whiteboardHardNib: previousState.whiteboardHardNib,
+        whiteboardPenTip: previousState.whiteboardPenTip,
+        whiteboardPenTips: previousState.whiteboardPenTips,
+        whiteboardPenTipsVersion: previousState.whiteboardPenTipsVersion,
+        whiteboardDualPen: previousState.whiteboardDualPen,
+        whiteboardThickThreshold: previousState.whiteboardThickThreshold,
+        whiteboardFineThreshold: previousState.whiteboardFineThreshold,
+        multiStroke: previousState.multiStroke,
+        eraserMode: previousState.eraserMode,
+        eraserSize: previousState.eraserSize,
+        palmEraser: previousState.palmEraser,
+        palmEraserThreshold: previousState.palmEraserThreshold,
         whiteboardBackground: board.view.whiteboardBackground,
         whiteboardCustomBackground: validBackgroundImage(
           board.view.whiteboardCustomBackground,
@@ -604,11 +652,17 @@ export class BoardBook {
           ? this.value.customBackground
           : undefined,
         selectedElementIds: {},
-        currentItemStrokeColor: canvasStrokeColor(
-          board.view.viewBackgroundColor,
-          previousState.currentItemStrokeColor,
-          previousState.viewBackgroundColor,
-        ),
+        currentItemStrokeColor: [
+          DEFAULT_ELEMENT_PROPS.strokeColor,
+          "#ffffff",
+          "#1e1e1e",
+        ].includes(previousState.currentItemStrokeColor)
+          ? canvasStrokeColor(
+              board.view.viewBackgroundColor,
+              previousState.currentItemStrokeColor,
+              previousState.viewBackgroundColor,
+            )
+          : previousState.currentItemStrokeColor,
       },
     });
     this.api.history.clear();
@@ -841,6 +895,7 @@ export class BoardBook {
     this.disposed = true;
     clearTimeout(this.timer);
     this.unsubscribe?.();
+    this.unobserveScene?.();
     this.releaseResultPages?.();
     this.releaseResultHistory?.();
   }

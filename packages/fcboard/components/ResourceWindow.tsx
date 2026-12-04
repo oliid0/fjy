@@ -33,6 +33,7 @@ export const ResourceWindow = ({
   embeddedHeader = false,
   headerActions,
   dragIcon,
+  dragToClose = false,
   minimumSize,
 }: {
   title: string;
@@ -46,6 +47,7 @@ export const ResourceWindow = ({
   embeddedHeader?: boolean;
   headerActions?: ReactNode;
   dragIcon?: ReactNode;
+  dragToClose?: boolean;
   minimumSize?: { width: number; height: number };
 }) => {
   const section = useRef<HTMLElement>(null);
@@ -70,6 +72,7 @@ export const ResourceWindow = ({
         x: number;
         y: number;
         mode: "move" | "resize";
+        moveAfter: number;
         before: ResourceWindowBounds;
         next: ResourceWindowBounds;
       }
@@ -124,6 +127,7 @@ export const ResourceWindow = ({
       x: event.clientX,
       y: event.clientY,
       mode,
+      moveAfter: mode === "move" && dragToClose ? performance.now() + 350 : 0,
       before: bounds,
       next: bounds,
     };
@@ -131,7 +135,7 @@ export const ResourceWindow = ({
   };
   const move = (event: PointerEvent) => {
     const drag = gesture.current;
-    if (drag?.id !== event.pointerId) {
+    if (drag?.id !== event.pointerId || performance.now() < drag.moveAfter) {
       return;
     }
     const x = (event.clientX - drag.x) / scale;
@@ -154,6 +158,12 @@ export const ResourceWindow = ({
     }
     gesture.current = undefined;
     setPreview(undefined);
+    if (drag.moveAfter && performance.now() < drag.moveAfter) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) {
+        onClose();
+      }
+      return;
+    }
     if (
       Object.keys(drag.before).some(
         (key) =>
@@ -261,22 +271,43 @@ export const ResourceWindow = ({
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
   }, [embeddedHeader, bounds, scale, bounded, onClose, onCommit]);
-  const dragHandle = !embeddedHeader && (
-    <div
-      className="fc-resource-window-drag"
-      role="button"
-      tabIndex={0}
-      aria-label={title}
-      onPointerDown={(event) => start(event, "move")}
-      onPointerMove={move}
-      onPointerUp={finish}
-      onPointerCancel={cancel}
-      onLostPointerCapture={cancel}
-      onKeyDown={(event) => key(event, "move")}
-    >
-      {dragIcon ?? title}
-    </div>
-  );
+  const dragHandle =
+    !embeddedHeader &&
+    (dragToClose ? (
+      <button
+        type="button"
+        className="fc-resource-window-drag"
+        aria-label={t("buttons.close")}
+        onClick={(event) => {
+          if (event.detail === 0) {
+            onClose();
+          }
+        }}
+        onPointerDown={(event) => start(event, "move")}
+        onPointerMove={move}
+        onPointerUp={finish}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
+        onKeyDown={(event) => key(event, "move")}
+      >
+        {dragIcon}
+      </button>
+    ) : (
+      <div
+        className="fc-resource-window-drag"
+        role="button"
+        tabIndex={0}
+        aria-label={title}
+        onPointerDown={(event) => start(event, "move")}
+        onPointerMove={move}
+        onPointerUp={finish}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
+        onKeyDown={(event) => key(event, "move")}
+      >
+        {dragIcon ?? title}
+      </div>
+    ));
   return (
     <section
       ref={section}

@@ -89,13 +89,18 @@ import {
 
 import { DocumentTextEditor } from "./DocumentTextEditor";
 import { validImageCrop } from "./imageCropGeometry";
-import { renderInsertion } from "./insertObjects";
+import {
+  growWritingInsertion,
+  insertionSkeletons,
+  readDocumentInsertions,
+  renderInsertion,
+} from "./insertObjects";
 import { captureRegion, Classroom as NativeClassroom } from "./native";
 import { useDeviceInkProfile } from "./ink";
 import {
   latestShapeInk,
   recognizeAngleMark,
-  recognizedShapeSkeleton,
+  recognizedShapeParts,
 } from "./shapeRecognition";
 
 import {
@@ -127,7 +132,7 @@ import {
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
 import { chat, visualMessage } from "./ai";
 
-import { ARK_VISION_MODEL, currentSettings } from "./settings";
+import { currentSettings } from "./settings";
 import { selectionPathBounds } from "./selection";
 import { answerFontSize, layoutBoardText } from "./textLayout";
 import {
@@ -145,12 +150,13 @@ import {
   calculationAnswerText,
   inkAssistMode,
   inkRecognitionDelay,
+  prepareInkAssist,
   recognizeInkContent,
 } from "./inkRecognition";
 import {
   documentWritingParts,
   insertionWritingTargets,
-  insertionWritingAt,
+  insertionWritingForStroke,
   insertionWritingText,
   insertionWritingTextIds,
 } from "./insertionWriting";
@@ -354,6 +360,9 @@ export const FilePreview = ({
   );
   const penStateRef = useRef(penState);
   const updateDocumentPen = (patch: Partial<AppState>) => {
+    if (patch.currentItemInkAssist) {
+      prepareInkAssist(inkAssistMode(patch.currentItemInkAssist));
+    }
     penStateRef.current = { ...penStateRef.current, ...patch };
     setPenState(penStateRef.current);
   };
@@ -804,6 +813,45 @@ export const FilePreview = ({
     [],
   );
 
+  const indexDisplayedPage = useCallback(
+    (
+      source: DocumentReader,
+      fingerprint: string,
+      index: number,
+      id: number,
+      text: string,
+    ) => {
+      if (text) {
+        void rememberPage(fingerprint, file.name, index, text).catch(() => {});
+        return;
+      }
+      if (!source.text) {
+        return;
+      }
+      const generation = navigationId.current;
+      const matches = () =>
+        reader.current === source &&
+        pageRef.current === index &&
+        navigationId.current === generation;
+      // Give scrolling and the visible page image a turn before PDF text work.
+      setTimeout(() => {
+        if (!matches()) {
+          return;
+        }
+        void source.text!(id)
+          .then((value) => {
+            if (matches() && value) {
+              currentTextRef.current = value;
+              setCurrentText(value);
+              return rememberPage(fingerprint, file.name, index, value);
+            }
+          })
+          .catch(() => {});
+      }, 120);
+    },
+    [file.name],
+  );
+
   useEffect(() => {
     if (!pageImage) {
       setPageUrl("");
@@ -817,6 +865,7 @@ export const FilePreview = ({
   useEffect(() => {
     let cancelled = false;
     let opened: DocumentReader | undefined;
+    const request = new AbortController();
     const native = isNativeDocumentInput(file);
     void (async () => {
       try {
@@ -860,7 +909,8 @@ export const FilePreview = ({
           ? opened.pages.findIndex(({ index }) => index === resume.chapter)
           : -1;
         const start = Math.max(0, resumeIndex);
-        const first = await opened.render(opened.pages[start].index);
+        const pageId = opened.pages[start].index;
+        const first = await opened.render(pageId, undefined, request.signal);
         if (cancelled) {
           return;
         }
@@ -877,13 +927,9 @@ export const FilePreview = ({
         commitInk(clean, false);
         setPages(opened.pages);
         epubRestore.current = resumeIndex >= 0 ? resume : undefined;
-        showFrame(first, start, opened.pages[start].index);
+        showFrame(first, start, pageId);
         setReady(true);
-        if (first.text) {
-          void rememberPage(fingerprint, file.name, start, first.text).catch(
-            () => {},
-          );
-        }
+        indexDisplayedPage(opened, fingerprint, start, pageId, first.text);
       } catch (failure) {
         if (!cancelled) {
           setError(
@@ -900,12 +946,13 @@ export const FilePreview = ({
     })();
     return () => {
       cancelled = true;
+      request.abort();
       opened?.close();
       if (reader.current === opened) {
         reader.current = undefined;
       }
     };
-  }, [file, commitInk, showFrame]);
+  }, [file, commitInk, showFrame, indexDisplayedPage]);
 
   useEffect(() => {
     if (!key || !ready) {
@@ -1078,12 +1125,9 @@ export const FilePreview = ({
             zoomRef.current = 1;
             setZoom(1);
           }
-          showFrame(value, index, pages[index].index);
-          if (value.text) {
-            void rememberPage(key, file.name, index, value.text).catch(
-              () => {},
-            );
-          }
+          const pageId = pages[index].index;
+          showFrame(value, index, pageId);
+          indexDisplayedPage(sourceReader, key, index, pageId, value.text);
         } catch (failure) {
           if (!request.signal.aborted || source?.aborted) {
             throw failure;
@@ -1104,7 +1148,16 @@ export const FilePreview = ({
       navigation.current = task;
       return task;
     },
-    [pages, key, file.name, showFrame, isPdf, isDeck, jumpViewport, flushWord],
+    [
+      pages,
+      key,
+      showFrame,
+      isPdf,
+      isDeck,
+      jumpViewport,
+      flushWord,
+      indexDisplayedPage,
+    ],
   );
   useEffect(() => {
     const receive = (event: MessageEvent) => {
@@ -2235,6 +2288,7 @@ export const FilePreview = ({
               : args.placement === "center"
               ? "center"
               : "below",
+            fitInk: args.fitInk === true,
             bounds: existing ? documentStrokeBounds(existing) : bounds,
           },
         );
@@ -2528,6 +2582,13 @@ export const FilePreview = ({
             ".docx-editor__scroll-container",
           );
           const text = word?.innerText || currentTextRef.current;
+          const currentPage = pageRef.current;
+          const currentReader = reader.current;
+          const pageId = currentReader?.pages[currentPage]?.index;
+          const readerText =
+            !text && pageId !== undefined
+              ? currentReader?.text?.(pageId).catch(() => "")
+              : undefined;
           const liveDraft =
             gesturePage.current === pageRef.current &&
             !selectionGesture.current &&
@@ -2537,9 +2598,9 @@ export const FilePreview = ({
           const snapshotInk = liveDraft ? [...current, liveDraft] : current;
           if (args.capture === false) {
             return {
-              text,
+              text: text || (await readerText) || "",
               name: file.name,
-              page: pageRef.current + 1,
+              page: currentPage + 1,
               ink: snapshotInk,
             };
           }
@@ -2571,9 +2632,9 @@ export const FilePreview = ({
             if (region) {
               const capture = await NativeClassroom.captureFrame({ region });
               return {
-                text,
+                text: text || (await readerText) || "",
                 name: file.name,
-                page: pageRef.current + 1,
+                page: currentPage + 1,
                 image: capture.image,
                 ink: snapshotInk,
                 ...(area ? { imageViewport: viewport } : {}),
@@ -2597,9 +2658,9 @@ export const FilePreview = ({
             { uncropped: true },
           );
           return {
-            text,
+            text: text || (await readerText) || "",
             name: file.name,
-            page: pageRef.current + 1,
+            page: currentPage + 1,
             image,
             imageViewport: {
               left: 0,
@@ -2645,12 +2706,7 @@ export const FilePreview = ({
             signal,
             {
               ...settings,
-              ocrModel:
-                settings.ocrModel ||
-                (new URL(settings.endpoint).hostname ===
-                "ark.cn-beijing.volces.com"
-                  ? ARK_VISION_MODEL
-                  : settings.model),
+              ocrModel: settings.ocrModel || settings.model,
             },
           );
           return { page: snapshot.page, answer };
@@ -3276,7 +3332,13 @@ export const FilePreview = ({
       if (mode && mode !== "text") {
         return undefined;
       }
-      const target = insertionWritingAt(targets, stroke.points[0]);
+      const target = insertionWritingForStroke(
+        targets,
+        stroke.points,
+        visibleDocumentArea(stage.current, size, zoomRef.current, scroll)
+          .viewport,
+        stroke.width,
+      )?.target;
       return mode || target?.insertion.kind === "fourline" ? target : undefined;
     };
     const contact = draftRef.current;
@@ -3484,7 +3546,13 @@ export const FilePreview = ({
           const strokes = source.map((stroke) => stroke.points);
           const result = await recognizeInkContent(
             assistMode,
-            async () => handwritingImage(strokes),
+            async () =>
+              handwritingImage(
+                strokes,
+                assistMode === "calculation" ||
+                  assistMode === "function" ||
+                  assistMode === "language",
+              ),
             strokes,
             request.signal,
             target?.insertion.kind === "fourline" &&
@@ -3570,6 +3638,7 @@ export const FilePreview = ({
               name: "document.text",
               args: {
                 text,
+                fitInk: result.kind === "text",
                 penResult: result.kind === "calculation",
                 presentation:
                   result.kind === "text"
@@ -3612,19 +3681,22 @@ export const FilePreview = ({
               answers,
             });
           } else {
-            const shape = recognizedShapeSkeleton(
+            const shapes = recognizedShapeParts(
               result,
               source.map((stroke) => stroke.points),
             );
-            const stroke = shapeInk(
-              {
-                ...shape,
-                id: crypto.randomUUID(),
-                strokeWidth: source[0].width,
-                strokeColor: source[0].color,
-                opacity: source[0].opacity ?? 100,
-              },
-              `recognized:${crypto.randomUUID()}`,
+            const group = `recognized:${crypto.randomUUID()}`;
+            const parts = shapes.map((shape) =>
+              shapeInk(
+                {
+                  ...shape,
+                  id: crypto.randomUUID(),
+                  strokeWidth: source[0].width,
+                  strokeColor: source[0].color,
+                  opacity: source[0].opacity ?? 100,
+                },
+                group,
+              ),
             );
             commitInk({
               ...inkRef.current,
@@ -3632,7 +3704,7 @@ export const FilePreview = ({
                 ...(inkRef.current[page] || []).filter(
                   (stroke) => !sourceIds.includes(stroke.id),
                 ),
-                stroke,
+                ...parts,
               ],
             });
           }
@@ -3692,6 +3764,7 @@ export const FilePreview = ({
     erase,
     selecting,
     scroll,
+    size,
     zoom,
     api,
     commitInk,
@@ -5559,22 +5632,49 @@ export const FilePreview = ({
                         ...draftRef.current,
                         fcInk: finishFactoryInk(draftRef.current.fcInk),
                       };
+                      let currentInk = inkRef.current[page] || [];
                       if (
                         !stroke.insertion &&
                         (!stroke.fcInk?.assist ||
                           stroke.fcInk.assist === "text")
                       ) {
-                        const target = insertionWritingAt(
+                        const hit = insertionWritingForStroke(
                           insertionWritingTargets(
-                            documentWritingParts(inkRef.current[page] || []),
+                            documentWritingParts(currentInk),
                           ),
-                          stroke.points[0],
+                          stroke.points,
+                          visibleDocumentArea(
+                            stage.current,
+                            size,
+                            zoomRef.current,
+                            scroll,
+                          ).viewport,
+                          stroke.width,
                         );
-                        if (target && target.insertion.kind !== "table") {
+                        if (hit) {
+                          const { target, width, height } = hit;
+                          const object =
+                            width > target.width || height > target.height
+                              ? readDocumentInsertions(
+                                  currentInk.filter(
+                                    (item) =>
+                                      item.insertion?.id ===
+                                      target.insertion.id,
+                                  ),
+                                )[0]
+                              : undefined;
+                          const insertion = object
+                            ? growWritingInsertion(
+                                object,
+                                target.index,
+                                width,
+                                height,
+                              )
+                            : target.insertion;
                           stroke = {
                             ...stroke,
                             insertion: {
-                              ...target.insertion,
+                              ...insertion,
                               inkCell: target.index,
                               origin: {
                                 x: stroke.points[0][0],
@@ -5582,15 +5682,27 @@ export const FilePreview = ({
                               },
                             },
                           };
+                          if (object) {
+                            currentInk = [
+                              ...currentInk.filter(
+                                (item) => item.insertion?.id !== object.id,
+                              ),
+                              ...insertionSkeletons(insertion).map((shape) =>
+                                shapeInk(shape, "insertion"),
+                              ),
+                              ...carryDocumentInsertionContents(
+                                currentInk,
+                                insertion,
+                              ),
+                            ];
+                          }
                         }
                       }
                       const table = tableWriting.current;
                       const ids = new Set([stroke.id]);
                       const next = growDocumentTableWriting(
                         [
-                          ...(table
-                            ? gestureBefore.current
-                            : inkRef.current[page] || []),
+                          ...(table ? gestureBefore.current : currentInk),
                           stroke,
                         ],
                         ids,
@@ -6011,6 +6123,7 @@ export const FilePreview = ({
                     ) : stroke.image ? (
                       <image
                         key={stroke.id}
+                        data-widget={stroke.widget?.id}
                         x={stroke.points[0][0]}
                         y={stroke.points[0][1]}
                         width={stroke.imageWidth}
@@ -6059,6 +6172,7 @@ export const FilePreview = ({
                     ) : stroke.text ? (
                       <text
                         data-language={stroke.language ? stroke.id : undefined}
+                        data-widget={stroke.widget?.id}
                         key={stroke.id}
                         x={stroke.points[0][0]}
                         y={stroke.points[0][1]}

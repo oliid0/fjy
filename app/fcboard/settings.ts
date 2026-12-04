@@ -10,14 +10,11 @@ export type Settings = {
   endpoint: string;
   model: string;
   ocrModel: string;
-  textModel: string;
   imageModel: string;
-  ocr: "local" | "cloud";
   mathRecognition: "local" | "cloud";
   inkLanguage: "auto" | import("./languagePacks").HandwritingPack["tag"];
   translationProvider: "local" | "cloud";
   apiKey: string;
-  speechRoutingVersion?: number;
   imageGenerationVersion?: number;
   speech: "cloud" | "local" | "system" | "custom";
   speechResource: string;
@@ -38,9 +35,7 @@ export const defaults: Settings = {
   endpoint: "https://ark.cn-beijing.volces.com/api/v3/responses",
   model: "doubao-seed-2-1-lite-260915",
   ocrModel: "",
-  textModel: "",
   imageModel: "doubao-seedream-5-5-261028",
-  ocr: "local",
   mathRecognition: "local",
   inkLanguage: "auto",
   translationProvider: "local",
@@ -80,14 +75,12 @@ export const loadSettings = (): Settings => {
       ...defaults,
       speech: Capacitor.isNativePlatform() ? "cloud" : defaults.speech,
       ...preferences,
-      ocr: saved.ocr === "cloud" ? "cloud" : "local",
       mathRecognition: saved.mathRecognition === "cloud" ? "cloud" : "local",
       endpoint: migrateResponseEndpoint(
         typeof preferences.endpoint === "string"
           ? preferences.endpoint
           : defaults.endpoint,
       ),
-      speechRoutingVersion: saved.speechRoutingVersion,
       model: saved.model?.trim() || defaults.model,
       imageModel:
         saved.imageGenerationVersion !== 1 &&
@@ -118,7 +111,6 @@ export const saveSettings = (settings: Settings, rememberKey: boolean) => {
     JSON.stringify({
       ...settings,
       endpoint: migrateResponseEndpoint(settings.endpoint),
-      speechRoutingVersion: 1,
       imageGenerationVersion: 1,
       apiKey: rememberKey ? settings.apiKey : "",
       speechKey: rememberKey ? settings.speechKey : "",
@@ -134,15 +126,12 @@ export const currentSettings = (): Settings => {
       ...settings,
       ...JSON.parse(sessionStorage.getItem("fcboard-keys") || "{}"),
     };
-    // Earlier installations saved the old system default even after a cloud key
-    // was entered. Migrate that default once; new explicit choices are retained.
-    if (
-      Capacitor.isNativePlatform() &&
-      merged.speechRoutingVersion !== 1 &&
-      merged.speech === "system" &&
-      merged.speechKey?.trim()
-    ) {
-      merged.speech = "cloud";
+    if (Capacitor.isNativePlatform() && merged.speech !== "custom") {
+      if (merged.speechKey?.trim()) {
+        merged.speech = "cloud";
+      } else if (merged.speech === "cloud") {
+        merged.speech = "local";
+      }
     }
     return merged;
   } catch {

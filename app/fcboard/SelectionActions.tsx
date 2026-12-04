@@ -1,4 +1,4 @@
-import { t, useI18n } from "@fcboard/fcboard/i18n";
+import { t, useI18n, getLanguage } from "@fcboard/fcboard/i18n";
 
 import { useEffect, useRef, useState } from "react";
 import Paper from "@mui/material/Paper";
@@ -159,7 +159,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     let previous = "";
     const refresh = () => {
       for (const [request, job] of activeRequests) {
-        if (!job.current()) {
+        if (job.action === "search" && !job.current()) {
           request.abort();
         }
       }
@@ -587,6 +587,15 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     try {
       const documentSourceNow = () =>
         classroomCommands.read("document") as DocumentContext | undefined;
+      const requireSourcePage = () => {
+        const doc = documentSourceNow();
+        if (
+          doc?.name !== initialDocument?.name ||
+          doc?.page !== initialDocument?.page
+        ) {
+          throw new DOMException("Document changed", "AbortError");
+        }
+      };
       const documentSource = snapshot.document
         ? documentSourceNow()
         : undefined;
@@ -624,10 +633,10 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             t("fcboard.the_selection_has_no_recognizable_content"),
           );
         }
-        return context.image;
+        return { image: context.image, text: context.text };
       };
       if (action !== "search") {
-        const image = await capture();
+        const { image, text: capturedText } = await capture();
         if (action === "quiz") {
           const quiz = await classroomCommands.execute({
             name: "quiz.generate",
@@ -647,8 +656,9 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             [
               {
                 role: "system",
-                content:
-                  "Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. Interpret handwriting, diagrams and objects together. Explain the relevant concepts and reasoning, including the answer when a question is present. If no explicit question is written, explain what the selection shows. Return ∅ only for wholly unreadable content. The app presents the answer using the selected handwriting style.",
+                content: `Respond in ${
+                  getLanguage().code
+                }. Give the solution or explanation, with its conclusion first. Do not return a handwriting transcription. Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. Interpret handwriting, diagrams and objects together. Explain the relevant concepts and reasoning, including the answer when a question is present. If no explicit question is written, explain what the selection shows. Return ∅ only for wholly unreadable content. The app presents the answer using the selected handwriting style.`,
               },
               visualMessage(
                 "Answer the question inside this exact selected region.",
@@ -657,7 +667,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             ],
             signal,
             settings,
-            { quickVision: true, maxTokens: 1536 },
+            { stream: true, responseLanguage: "explicit", maxTokens: 1536 },
           );
           signal.throwIfAborted();
           if (answer.trim() === "∅") {
@@ -665,6 +675,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               t("fcboard.no_content_recognized_select_the_area_again"),
             );
           }
+          requireSourcePage();
           const written = snapshot.document
             ? await classroomCommands.execute({
                 name: "canvas.text",
@@ -672,8 +683,10 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
                   text: answer,
                   presentation: settings.answerStyle,
                   placement: "below",
-                  sourceIds: snapshot.document.ids,
-                  sourceSignature: snapshot.document.signature,
+                  sourceIds: current() ? snapshot.document.ids : [],
+                  sourceSignature: current()
+                    ? snapshot.document.signature
+                    : undefined,
                   signal,
                 },
               })
@@ -701,6 +714,9 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         }
         const generated = await generateImage(creativeImagePrompt(), signal, {
           referenceImage: image,
+          ...(/无背景|透明背景|去掉背景|transparent background|no background/i.test(
+            capturedText,
+          ) && { transparent: true }),
         });
         signal.throwIfAborted();
         const [left, top, right, bottom] = snapshot.source.length
@@ -708,9 +724,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           : [0, 0, 0, 0];
         const sourceBounds = snapshot.document?.bounds ||
           snapshot.region || { left, top, right, bottom };
-        if (!current()) {
-          throw new DOMException("Selection changed", "AbortError");
-        }
+
         // A concurrent question/quiz may still need the same source to finish.
         const preserve = [...aiRequests.current].some(
           ([other, job]) =>
@@ -718,14 +732,16 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             !other.signal.aborted &&
             [...job.sourceIds].some((id) => sourceIds.has(id)),
         );
+        requireSourcePage();
         const ids = await insertImageResult(api, generated, signal, {
           bounds: sourceBounds,
-          ...(!preserve && {
-            replaceIds: [...sourceIds],
-            sourceSignature:
-              snapshot.document?.signature ||
-              selectionSignature(snapshot.source),
-          }),
+          ...(!preserve &&
+            current() && {
+              replaceIds: [...sourceIds],
+              sourceSignature:
+                snapshot.document?.signature ||
+                selectionSignature(snapshot.source),
+            }),
           sourcePage: snapshot.document?.page,
         });
         report("");
@@ -826,7 +842,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
           text = await recognizeHandwriting(
             () => {
               rasterRead = true;
-              return capture();
+              return capture().then((value) => value.image);
             },
             signal,
             setMessage,
@@ -857,10 +873,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
       report("");
       return { action };
     } catch (failure) {
-      if (
-        !signal.aborted &&
-        displayedSelection.current === snapshot.signature
-      ) {
+      if (!signal.aborted) {
         report("");
         setError(failure instanceof Error ? failure.message : String(failure));
       }
@@ -912,7 +925,9 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     [],
   );
   if (!target) {
-    return null;
+    return error ? (
+      <TransientMessage message={error} role="alert" className="fc-error" />
+    ) : null;
   }
   const openCrop = () => {
     const context = classroomCommands.read("document") as

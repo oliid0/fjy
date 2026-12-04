@@ -1,6 +1,6 @@
 // Asset preparation only: verify pinned bytes, then place models outside WebView.
 import { createHash } from "node:crypto";
-import { readFile, mkdir, copyFile, writeFile } from "node:fs/promises";
+import { readFile, mkdir, copyFile, writeFile, rm } from "node:fs/promises";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,9 +31,10 @@ for (const file of manifest.files) {
   await mkdir(dirname(fileURLToPath(output)), { recursive: true });
   await copyFile(input, output);
 }
-await copyFile(
-  new URL("LICENSES.txt", source),
+await writeFile(
   new URL("LICENSES.txt", target),
+  "OPUS-MT ONNX models: Apache-2.0.\nSources and immutable revisions are recorded in scripts/local-models.json.\n",
 );
 await writeFile(new URL("manifest.json", target), JSON.stringify(manifest));
-console.info("Verified native OPUS/CoMER assets; no PaddleOCR or WASM copied");
+await rm(new URL("comer/", target), { recursive: true, force: true });
+console.info("Verified native OPUS translation assets");

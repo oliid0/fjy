@@ -295,19 +295,10 @@ export const SkizzePen = ({ api }: { api: FcboardImperativeAPI }) => {
         } else if (event.kind === "mode") {
           setMode(modes[modeIndex]);
           modeIndex = (modeIndex + 1) % modes.length;
-        } else {
-          const key = event.kind === "next" ? "PageDown" : "PageUp";
-          const target =
-            document.activeElement instanceof HTMLElement
-              ? document.activeElement
-              : window;
-          target.dispatchEvent(
-            new KeyboardEvent("keydown", {
-              key,
-              bubbles: true,
-              cancelable: true,
-            }),
-          );
+        } else if (event.kind === "next" || event.kind === "previous") {
+          void classroomCommands
+            .execute({ name: "board.keyPage", args: { direction: event.kind } })
+            .catch((failure) => setError(String(failure)));
         }
       }
     };

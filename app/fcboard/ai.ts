@@ -32,6 +32,8 @@ type Content =
       | { type: "text"; text: string }
       | { type: "image_url"; image_url: { url: string } }
     )[];
+export type SummaryPdf = { filename: string; data: string };
+
 export type Message = {
   role: "system" | "user" | "assistant";
   content: Content;
@@ -43,6 +45,7 @@ export const chat = async (
   settings: Settings = currentSettings(),
   options: {
     maxTokens?: number;
+    pdf?: SummaryPdf;
     responseLanguage?: AIResponseLanguage;
     onDelta?: (text: string) => void;
     onReset?: () => void;
@@ -52,11 +55,13 @@ export const chat = async (
     stream?: boolean;
   } = {},
 ): Promise<string> => {
-  const visual = messages.some(
-    (message) =>
-      Array.isArray(message.content) &&
-      message.content.some((part) => part.type === "image_url"),
-  );
+  const visual =
+    !!options.pdf ||
+    messages.some(
+      (message) =>
+        Array.isArray(message.content) &&
+        message.content.some((part) => part.type === "image_url"),
+    );
   const hasConfiguredModel =
     settings.model.trim() || (visual && settings.ocrModel.trim());
   if (!settings.apiKey || !hasConfiguredModel) {
@@ -67,7 +72,10 @@ export const chat = async (
     );
   }
   const streaming =
-    !!options.stream || !!options.onDelta || !!options.webSearch;
+    !!options.pdf ||
+    !!options.stream ||
+    !!options.onDelta ||
+    !!options.webSearch;
   const endpoint = new URL(responsesEndpoint(settings.endpoint));
   if (!streaming) {
     endpoint.pathname = endpoint.pathname.replace(
@@ -96,17 +104,36 @@ export const chat = async (
     model,
     ...(streaming
       ? {
-          input: localizedMessages.map((message) => ({
-            role: message.role,
-            content:
-              typeof message.content === "string"
-                ? message.content
-                : message.content.map((part) =>
-                    part.type === "text"
-                      ? { type: "input_text", text: part.text }
-                      : { type: "input_image", image_url: part.image_url.url },
-                  ),
-          })),
+          input: [
+            ...localizedMessages.map((message) => ({
+              role: message.role,
+              content:
+                typeof message.content === "string"
+                  ? message.content
+                  : message.content.map((part) =>
+                      part.type === "text"
+                        ? { type: "input_text", text: part.text }
+                        : {
+                            type: "input_image",
+                            image_url: part.image_url.url,
+                          },
+                    ),
+            })),
+            ...(options.pdf
+              ? [
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "input_file",
+                        filename: options.pdf.filename,
+                        file_data: options.pdf.data,
+                      },
+                    ],
+                  },
+                ]
+              : []),
+          ],
         }
       : { messages: localizedMessages }),
     stream: streaming,

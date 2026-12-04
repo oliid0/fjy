@@ -28,12 +28,22 @@ final class SystemVoiceActions {
                 return ILocalSpeech.Stub.asInterface(binding.await()).accessibilityAction(text);
             }
         }
+        // A generic launcher followed by a search targets the search activity directly.
+        text = text.replaceFirst("(?i)^(?:open(?: (?:an? |the )?app)?|打开应用)[，,、 ]*(?=(?:百度|谷歌|必应|搜索|search|bing|google|baidu))", "");
+        // With a mixed utterance the recognizer can split the launcher's English app name.
+        // An explicit Chinese search clause still owns its query.
+        text = text.replaceFirst("(?i)^open(?: +[a-z]+){0,3}[，,、 ]*(?=(?:(?:百度|谷歌|必应|必應) *)?搜索)", "");
         Matcher search = SEARCH.matcher(text);
         if (!search.matches()) search = ENGLISH_SEARCH.matcher(text);
         Matcher open = OPEN_APP.matcher(text);
         Intent intent;
         if (search.matches()) {
             String engine = search.group(1), query = search.group(2).trim();
+            if (query.matches("[零〇一二三四五六七八九]+")) {
+                StringBuilder digits = new StringBuilder();
+                for (char digit : query.toCharArray()) digits.append("零一二三四五六七八九".indexOf(digit == '〇' ? '零' : digit));
+                query = digits.toString();
+            }
             String url = "https://www.baidu.com/s?wd=";
             if ("谷歌".equals(engine) || "google".equalsIgnoreCase(engine)) url = "https://www.google.com/search?q=";
             if ("必应".equals(engine) || "必應".equals(engine) || "bing".equalsIgnoreCase(engine)) url = "https://www.bing.com/search?q=";

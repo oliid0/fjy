@@ -10,7 +10,7 @@ import java.util.concurrent.Executors;
 
 final class AiRequestClient {
     private final Map<String, Job> jobs = new ConcurrentHashMap<>();
-    private final ExecutorService io = Executors.newCachedThreadPool();
+    private final ExecutorService io = Executors.newFixedThreadPool(4);
     private boolean closed;
     private static final class Job {
         private boolean cancelled;
@@ -33,6 +33,9 @@ final class AiRequestClient {
         if (closed || id == null || body == null || body.length() > 24_000_000 ||
             jobs.size() >= 64 || jobs.putIfAbsent(id, job) != null) throw new IOException("AI transport unavailable");
         io.execute(() -> {
+            synchronized (job) {
+                if (job.cancelled) { jobs.remove(id, job); callback.failed(new IOException("AI request cancelled")); return; }
+            }
             try (WorkerBinding binding = new WorkerBinding(context, AiRequestService.class)) {
                 IAiRequest remote = IAiRequest.Stub.asInterface(binding.await());
                 ParcelFileDescriptor[] pair = ParcelFileDescriptor.createSocketPair();

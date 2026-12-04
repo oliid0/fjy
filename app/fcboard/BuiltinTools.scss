@@ -219,7 +219,7 @@
   }
 }
 
-// Timer timer_pager_layout:420×250, setting320, compact190; buttonSet width200.
+// Timer expanded and time settings layout.
 .fc-timer-object {
   height: 100%;
   width: 100%;
@@ -237,7 +237,7 @@
   > header {
     display: flex;
     align-items: center;
-    flex: 0 0 50px;
+    flex: 0 0 36px;
     justify-content: center !important;
     padding: 0 !important;
   }
@@ -250,14 +250,13 @@
     min-width: 0;
     min-height: 0;
   }
-  > header .fc-timer-mute {
-    width: 30px !important;
-    height: 30px !important;
-    margin-left: 15px;
-    color: #1296db !important;
-  }
-  > header .fc-timer-mute[aria-pressed="true"] {
-    color: #282828 !important;
+  > header .fc-timer-back {
+    position: absolute;
+    left: 8px;
+    top: 4px;
+    border: 0;
+    background: transparent;
+    color: inherit;
   }
   > header button:last-child {
     position: absolute;
@@ -292,13 +291,13 @@
     cursor: default;
   }
   .fc-timer-actions {
-    flex: 0 0 50px;
+    flex: 0 0 36px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     width: 240px;
     max-width: 90%;
-    margin-bottom: 10px;
+    margin-bottom: 6px;
   }
   .fc-timer-actions button {
     width: 44px;
@@ -425,14 +424,22 @@
     flex: 0 1 96px;
     width: 96px;
   }
-  &[data-hide-controls] {
-    .fc-resource-window-header,
-    .fc-resource-window-resize {
-      display: none;
-    }
+  &[data-hide-controls] .fc-resource-window-header,
+  &:fullscreen .fc-resource-window-resize {
+    display: none;
+  }
+  &[data-video] .fc-resource-window-resize {
+    z-index: 2;
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    padding: 4px;
+    border-radius: 4px 0 0 0;
+    background: #202124bf;
+    color: #fff;
   }
   .fc-media-controls {
-    padding: 6px 20px 12px 8px;
+    padding: 6px 28px 12px 8px;
     background: var(--fc-surface, white);
     .fc-builtin-row {
       flex-wrap: wrap;
@@ -455,5 +462,41 @@
     color: white;
     background: #242424dc;
     pointer-events: none;
+  }
+}
+
+.fc-voting {
+  .fc-vote-chart svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin-inline: auto;
+  }
+
+  .fc-vote-results > p {
+    margin-block: 4px;
+  }
+
+  .fc-vote-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 5px 12px;
+    padding: 0;
+    list-style: none;
+  }
+
+  .fc-vote-legend li {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    overflow-wrap: anywhere;
+  }
+
+  .fc-vote-legend li > span:first-child {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    flex: 0 0 10px;
+    border-radius: 2px;
   }
 }

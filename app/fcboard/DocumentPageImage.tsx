@@ -20,7 +20,7 @@ export const DocumentPageImage = ({
     let url: string | undefined;
     const timer = setTimeout(() => {
       void reader
-        .render(index, 480, request.signal)
+        .render(index, 320, request.signal)
         .then((frame) => {
           if (frame.image && !request.signal.aborted) {
             url = URL.createObjectURL(frame.image);

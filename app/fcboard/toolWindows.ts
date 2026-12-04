@@ -66,9 +66,4 @@ export const openToolWindow = (resource: InteractiveResource) => {
   return { ids: [id] };
 };
 export const closePageTools = () =>
-  publish(
-    windows.filter(
-      ({ resource }) =>
-        resource.id !== stickyNoteResourceId && !resource.media?.video,
-    ),
-  );
+  publish(windows.filter(({ resource }) => !resource.media?.video));

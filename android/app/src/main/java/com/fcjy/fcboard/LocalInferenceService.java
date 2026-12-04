@@ -90,6 +90,8 @@ public class LocalInferenceService extends Service {
     }));
     private synchronized void initializeSdk() {
         if (!sdkInitialized) {
+            // AndroidX Startup only runs in the app's default process.
+            androidx.work.WorkManager.getInstance(getApplicationContext());
             com.google.mlkit.common.MlKit.initialize(getApplicationContext());
             sdkInitialized = true;
         }

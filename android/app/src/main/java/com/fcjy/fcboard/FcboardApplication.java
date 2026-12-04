@@ -1,9 +1,14 @@
 package com.fcjy.fcboard;
 
 import android.app.Application;
+import androidx.annotation.NonNull;
+import androidx.work.Configuration;
 import com.airplay.castplus.CastPlusSupport;
 
-public final class FcboardApplication extends Application {
+public final class FcboardApplication extends Application implements Configuration.Provider {
+    @NonNull @Override public Configuration getWorkManagerConfiguration() {
+        return new Configuration.Builder().build();
+    }
     private BilingualSpeech.Model speechModel;
     synchronized BilingualSpeech.Model speechModel() {
         if (speechModel == null) speechModel = new BilingualSpeech.Model(this);

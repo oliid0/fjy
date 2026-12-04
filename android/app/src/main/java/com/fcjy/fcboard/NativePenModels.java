@@ -76,7 +76,7 @@ final class NativePenModels implements AutoCloseable {
             if (!parent.isDirectory() && !parent.mkdirs()) throw new IllegalStateException("Cannot prepare local model directory");
             File pending = new File(file.getPath() + ".pending");
             try {
-                try (InputStream compressed = context.getAssets().open("inference/" + name + ".gz");
+                try (InputStream compressed = context.getAssets().open("inference/" + name + ".gzip");
                      InputStream input = new GZIPInputStream(compressed, 131072);
                      FileOutputStream output = new FileOutputStream(pending)) {
                     byte[] buffer = new byte[131072]; int count;

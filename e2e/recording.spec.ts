@@ -67,12 +67,9 @@ for (const viewport of [
       expect(bounds.width).toBeGreaterThan(bounds.height);
     }
     await dialog.getByRole("button", { name: "仅麦克风", exact: true }).click();
-    await dialog.getByRole("button", { name: "开始录制", exact: true }).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("log")).toContainText("Recording sample");
-    await dialog
-      .getByRole("button", { name: "收起录制窗口", exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
     await expect(dialog).toBeHidden();
     const widget = page.getByRole("toolbar", { name: "录制", exact: true });
     await expect(widget).toBeVisible();
@@ -115,9 +112,7 @@ for (const viewport of [
       dialog.getByText("Recording sample", { exact: true }),
     ).toBeVisible();
     await dialog.getByRole("button", { name: "继续录制", exact: true }).click();
-    await dialog
-      .getByRole("button", { name: "收起录制窗口", exact: true })
-      .click();
+    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
     const restored = (await widget.boundingBox())!;
     expect(Math.abs(restored.x - moved.x)).toBeLessThan(2);
     expect(Math.abs(restored.y - moved.y)).toBeLessThan(2);
@@ -128,7 +123,7 @@ for (const viewport of [
     await expect(dialog).toBeVisible();
     await expect(dialog.locator("video")).toHaveAttribute("src", /^blob:/);
     await expect(
-      dialog.getByText("Recording sample", { exact: true }),
+      dialog.getByRole("button", { name: /Recording sample/ }),
     ).toHaveCount(2);
     const downloading = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "下载录制", exact: true }).click();

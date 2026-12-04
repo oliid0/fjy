@@ -441,25 +441,32 @@ test("selected handwriting sends its PNG only after asking AI", async ({
   });
   let requests = 0;
   await page.route(
-    "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
+    "https://ark.cn-beijing.volces.com/api/v3/responses",
     async (route) => {
-      const messages = route.request().postDataJSON().messages;
+      const messages = route.request().postDataJSON().input;
       expect(
         messages.some(
           (message: { role: string; content: unknown }) =>
             message.role === "user" &&
             Array.isArray(message.content) &&
             message.content.some(
-              (part: { type: string; image_url?: { url: string } }) =>
-                part.type === "image_url" &&
-                part.image_url?.url.startsWith("data:image/png;base64,"),
+              (part: { type: string; image_url?: string }) =>
+                part.type === "input_image" &&
+                part.image_url?.startsWith("data:image/png;base64,"),
             ),
         ),
       ).toBe(true);
       requests++;
       await route.fulfill({
         json: {
-          choices: [{ finish_reason: "stop", message: { content: "64" } }],
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "64" }],
+            },
+          ],
         },
       });
     },
@@ -497,7 +504,7 @@ test("selected handwriting sends its PNG only after asking AI", async ({
   ).toHaveCount(0);
 });
 
-test("whole board summary sends a real board image and returns to an editable canvas", async ({
+test("whole board summary sends a real board PDF and returns to an editable canvas", async ({
   page,
 }, testInfo) => {
   await page.addInitScript(() => {
@@ -510,18 +517,19 @@ test("whole board summary sends a real board image and returns to an editable ca
       }),
     );
   });
-  let imageSent = false;
+  let pdfSent = false;
   await page.route(
     "https://ark.cn-beijing.volces.com/api/v3/responses",
     async (route) => {
       const body = route.request().postDataJSON();
-      imageSent = body.input.some(
+      pdfSent = body.input.some(
         (message: { content: unknown }) =>
           Array.isArray(message.content) &&
           message.content.some(
-            (part: { type: string; image_url?: string }) =>
-              part.type === "input_image" &&
-              part.image_url?.startsWith("data:image/png;base64,"),
+            (part: { type: string; filename?: string; file_data?: string }) =>
+              part.type === "input_file" &&
+              part.filename === "whiteboard-1-1.pdf" &&
+              part.file_data?.startsWith("data:application/pdf;base64,JVBERi0"),
           ),
       );
       await route.fulfill({
@@ -568,13 +576,16 @@ test("whole board summary sends a real board image and returns to an editable ca
       ),
     )
     .toBe(1);
-  expect(imageSent).toBe(true);
-  await page.getByRole("button", { name: "全屏查看总结", exact: true }).click();
-  await expect(page.locator(".fc-summary-fullscreen")).toContainText(
-    "斜率决定变化趋势",
-  );
-  await page.getByRole("button", { name: "退出总结全屏", exact: true }).click();
-  await page.getByRole("button", { name: "关闭工具浮层" }).click();
+  expect(pdfSent).toBe(true);
+  await summary.getByRole("button", { name: "全屏", exact: true }).click();
+  const exitFullscreen = summary.getByRole("button", {
+    name: "退出全屏",
+    exact: true,
+  });
+  await expect(exitFullscreen).toBeVisible();
+  await expect(summary).toContainText("斜率决定变化趋势");
+  await exitFullscreen.click();
+  await summary.getByRole("button", { name: "关闭", exact: true }).click();
   await page.mouse.click(100, 500);
   await page.keyboard.press("p");
   await page.mouse.move(100, 500);

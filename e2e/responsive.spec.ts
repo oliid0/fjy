@@ -137,11 +137,14 @@ for (const language of ["zh-CN", "de-DE", "ar-SA"]) {
     await page
       .getByRole("button", { name: labels.recording, exact: true })
       .click();
-    const recording = page.locator(".fc-recording-dialog");
+    const recording = page.getByRole("dialog", {
+      name: labels.recording,
+      exact: true,
+    });
     for (const viewport of rotations) {
       await page.setViewportSize(viewport);
       await contained(page, recording);
-      await contained(page, recording.locator(".fc-recording-main"));
+      await contained(page, recording.locator(".fc-media-content"));
     }
     await page.screenshot({
       path: info.outputPath(`recording-rotation-${language}.png`),

@@ -1,6 +1,8 @@
 package com.fcjy.fcboard;
 
 import static org.junit.Assert.*;
+import java.io.ByteArrayInputStream;
+import java.io.FileNotFoundException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -18,12 +20,20 @@ public class VoteServerTest {
         return connection;
     }
     private JSONObject json(HttpURLConnection connection) throws Exception { return new JSONObject(new String(connection.getInputStream().readAllBytes(), StandardCharsets.UTF_8)); }
+    private VoteServer vote(String topic, JSONArray options, boolean multiple) throws Exception {
+        String html = TestPageLocalization.repositoryText("app/vote.html")
+            .replace("./fcboard/voteBallot.ts", "./assets/vote-test.js");
+        return new VoteServer(path -> {
+            if (!path.equals("public/vote.html")) throw new FileNotFoundException(path);
+            return new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8));
+        }, topic, options, multiple);
+    }
     @Test public void phoneSubmissionsReplaceBallotsAndEndingRetainsActualResults() throws Exception {
-        VoteServer server = new VoteServer("<h1>课堂投票</h1>", "惯性与质量", new JSONArray().put("有关").put("无关"), false);
+        VoteServer server = vote("惯性与质量", new JSONArray().put("有关").put("无关"), false);
         server.start(3000, true);
         try {
             String root = "/" + server.token;
-            HttpURLConnection page = request(server, root, null, null);
+            HttpURLConnection page = request(server, root + "/", null, null);
             assertEquals(200, page.getResponseCode());
             String voter = page.getHeaderField("Set-Cookie").split(";")[0];
             assertTrue(page.getHeaderField("Set-Cookie").contains("HttpOnly"));
@@ -42,7 +52,7 @@ public class VoteServerTest {
         } finally { server.stop(); }
     }
     @Test public void validatesMultiChoiceAndCountsDistinctParticipants() throws Exception {
-        VoteServer server = new VoteServer("", "请选择", new JSONArray().put("A").put("B").put("C"), true);
+        VoteServer server = vote("请选择", new JSONArray().put("A").put("B").put("C"), true);
         String one = "0123456789abcdef0123456789abcdef", two = "abcdef0123456789abcdef0123456789";
         server.submit(one, new JSONArray().put(0).put(2)); server.submit(two, new JSONArray().put(2));
         assertEquals(2, server.snapshot("").getInt("participants"));

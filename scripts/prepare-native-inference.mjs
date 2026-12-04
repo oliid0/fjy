@@ -34,7 +34,8 @@ for (const file of nativeFiles) {
     throw new Error(`Native inference asset checksum mismatch: ${file.name}`);
   }
   const isModel = file.name.endsWith(".onnx");
-  const output = new URL(isModel ? `${file.name}.gz` : file.name, target);
+  // AAPT2 expands a .gz asset and strips its suffix before adding it to the APK.
+  const output = new URL(isModel ? `${file.name}.gzip` : file.name, target);
   await mkdir(dirname(fileURLToPath(output)), { recursive: true });
   await writeFile(output, isModel ? gzipSync(bytes) : bytes);
   if (isModel) {

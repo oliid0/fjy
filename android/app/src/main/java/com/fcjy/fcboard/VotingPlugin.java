@@ -30,7 +30,7 @@ public class VotingPlugin extends Plugin {
                 PageLocalization.configure(call.getObject("localization"));
                 List<String> links = NetworkPlugin.lanAddresses(getContext());
                 if (links.isEmpty()) throw new IllegalStateException("Connect to a LAN using Wi-Fi or Ethernet");
-                next = new VoteServer(getContext().getAssets(), call.getString("topic"),
+                next = new VoteServer(getContext().getAssets()::open, call.getString("topic"),
                     call.getArray("options"), call.getBoolean("multiple", false));
                 next.start(5000, true);
                 close(); server = next; addresses = links; call.resolve(state());

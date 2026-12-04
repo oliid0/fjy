@@ -30,7 +30,7 @@ public class NativeInferenceTest {
         assertEquals(0, context.getAssets().list("public/dictionary").length);
         try (java.io.InputStream dictionary = context.getAssets().open("dictionary/en-zh.json")) { assertTrue(dictionary.read() >= 0); }
         for (String path : new String[]{ "Xenova/opus-mt-en-zh/onnx/encoder_model_quantized.onnx", "Xenova/opus-mt-zh-en/onnx/decoder_model_merged_quantized.onnx"}) {
-            try (java.io.InputStream asset = context.getAssets().open("inference/" + path + ".gz");
+            try (java.io.InputStream asset = context.getAssets().open("inference/" + path + ".gzip");
                  java.io.InputStream weights = new java.util.zip.GZIPInputStream(asset)) {
                 assertTrue(weights.read() >= 0);
             }

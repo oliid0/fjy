@@ -276,7 +276,9 @@ public class OfflineInkTest {
             assertEquals("Do not close a client whose underlying Task is still running", 1, plugin.firstClosed.getCount());
             plugin.firstRecognition.setException(new IllegalStateException("late SDK completion"));
             assertTrue(plugin.firstClosed.await(5, TimeUnit.SECONDS));
-            assertEquals(2, plugin.closes.get());
+            assertEquals("Keep the successful second client pooled", 1, plugin.closes.get());
+            plugin.close();
+            awaitCloses(plugin, 2);
             assertEquals(1, first.completions.get());
             assertEquals(1, second.completions.get());
         } finally {

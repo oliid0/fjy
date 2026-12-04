@@ -1,6 +1,5 @@
 package com.fcjy.fcboard;
 
-import android.content.res.AssetManager;
 import fi.iki.elonen.NanoHTTPD;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -19,7 +18,7 @@ import java.util.UUID;
 final class VoteServer extends NanoHTTPD {
     final String token = UUID.randomUUID().toString().replace("-", "");
     private static final Pattern ASSET = Pattern.compile("(?:src|href)=\"(?:\\./|/)?assets/([A-Za-z0-9_.-]+\\.(?:js|css))\"");
-    private final AssetManager assets;
+    private final LanServer.Assets assets;
     private final Set<String> pageAssets = new HashSet<>();
     private final String page;
     private final String topic;
@@ -27,7 +26,7 @@ final class VoteServer extends NanoHTTPD {
     private final boolean multiple;
     private boolean accepting = true;
     private final Map<String, Set<Integer>> ballots = new HashMap<>();
-    VoteServer(AssetManager assets, String topic, JSONArray options, boolean multiple) throws Exception {
+    VoteServer(LanServer.Assets assets, String topic, JSONArray options, boolean multiple) throws Exception {
         super("0.0.0.0", 0);
         if (topic == null || topic.trim().isEmpty() || topic.length() > 200 || options == null || options.length() < 2 || options.length() > 8) throw new IllegalArgumentException("Enter a topic and 2-8 options");
         for (int i = 0; i < options.length(); i++) {

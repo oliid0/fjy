@@ -24,13 +24,22 @@ export const Network = registerPlugin<{
   connectPeer(options: { id: string; url: string }): Promise<void>;
   sendPeer(options: { id: string; text: string }): Promise<void>;
   closePeer(options: { id: string }): Promise<void>;
+  cloudRequest(options: {
+    id: string;
+    url: string;
+    key: string;
+    method: string;
+    body?: string;
+  }): Promise<{ status: number; body: string }>;
+  cancelCloudRequest(options: { id: string }): Promise<void>;
   addListener(
     event: "peer",
     listener: (message: {
       id: string;
       type: "open" | "message" | "close";
-      text: string;
-      code: number;
+      text?: string;
+      code?: number;
+      packet?: object;
     }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(

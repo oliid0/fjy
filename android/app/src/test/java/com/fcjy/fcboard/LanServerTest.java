@@ -43,13 +43,22 @@ public class LanServerTest {
         LanServer server = new LanServer(path -> null, ignored -> {}); server.start(5000, true);
         try {
             JSONObject first = new JSONObject().put("id", "first").put("epoch", 0);
-            String token = server.startRoom(scene(element("old", 1, 1, false)).put("page", first));
+            JSONObject viewport = new JSONObject().put("x", -12).put("y", 5).put("width", 1920).put("height", 1080);
+            String token = server.startRoom(scene(element("old", 1, 1, false)).put("page", first).put("viewport", viewport));
             try (Client guest = new Client(server.getListeningPort(), "/board/" + token)) {
-                guest.read();
+                assertEquals(-12, new JSONObject(guest.read()).getJSONObject("viewport").getInt("x"));
+                guest.send(scene(element("guest", 1, 1, false)).put("page", first).put("viewport", new JSONObject()).toString());
+                assertFalse(new JSONObject(guest.read()).has("viewport"));
+                viewport.put("x", 50);
+                server.publish(new JSONObject().put("kind", "scene").put("page", first).put("viewport", viewport).toString(), null);
+                guest.send("snapshot");
+                assertEquals(50, new JSONObject(guest.read()).getJSONObject("viewport").getInt("x"));
+                assertEquals(50, new JSONObject(guest.read()).getJSONObject("viewport").getInt("x"));
                 JSONObject second = new JSONObject().put("id", "second").put("epoch", 1);
                 server.publish(new JSONObject().put("kind", "scene").put("page", second).put("elements", new JSONArray()).put("files", new JSONObject()).toString(), null);
                 JSONObject switched = new JSONObject(guest.read());
                 assertEquals("initial", switched.getString("kind")); assertEquals(0, switched.getJSONArray("elements").length());
+                assertFalse(switched.has("viewport"));
                 guest.send(scene(element("late", 9, 1, false)).put("page", first).toString());
                 assertEquals(0, new JSONObject(guest.read()).getJSONArray("elements").length());
                 guest.send(scene(element("forged", 9, 1, false)).put("page", new JSONObject().put("id", "forged").put("epoch", 99)).toString());
@@ -129,7 +138,7 @@ public class LanServerTest {
     }
     @Test public void drawingDeletionBinaryAndLateJoinReachBothDevices() throws Exception {
         List<String> nativeMessages = new CopyOnWriteArrayList<>();
-        LanServer server = new LanServer(path -> new ByteArrayInputStream("Fcboard".getBytes(StandardCharsets.UTF_8)), nativeMessages::add);
+        LanServer server = new LanServer(path -> new ByteArrayInputStream("Fcboard".getBytes(StandardCharsets.UTF_8)), packet -> nativeMessages.add(packet.toString()));
         server.start(5000, true);
         try {
             String room = server.startRoom(new JSONObject());

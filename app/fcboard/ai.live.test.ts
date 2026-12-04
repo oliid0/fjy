@@ -1,3 +1,4 @@
+import { strictEqual } from "node:assert";
 import { readFileSync, writeFileSync } from "node:fs";
 import { transferableAbortController } from "node:util";
 
@@ -466,7 +467,7 @@ it.runIf(live)(
       "出10道高一数学单项选择题，涵盖集合与函数，每题4个选项。必须联网检索教材与教育机构资料，原创出题并逐题核算。",
       new AbortController().signal,
     );
-    expect(quiz.questions, quiz.errors?.join("\n")).toHaveLength(10);
+    strictEqual(quiz.questions.length, 10, quiz.errors?.join("\n"));
     expect(
       quiz.questions.every(
         (question) =>

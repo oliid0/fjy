@@ -169,16 +169,23 @@ it("synchronizes real host and guest sockets with the native version/nonce rule,
   const owner = await host();
   const guest = new Peer(`board/${room}`);
   expect((await guest.next("initial")).elements).toEqual([element()]);
-  owner.send(scene([element(2, 30)]));
-  expect((await guest.next("scene")).elements).toEqual([element(2, 30)]);
+  const viewport = { x: -20, y: 40, width: 1920, height: 1080 };
+  owner.send({ ...scene([element(2, 30)]), viewport });
+  expect(await guest.next("scene")).toMatchObject({
+    elements: [element(2, 30)],
+    viewport,
+  });
   await owner.next("scene");
-  guest.send(scene([element(2, 10, true)]));
+  guest.send({
+    ...scene([element(2, 10, true)]),
+    viewport: { ...viewport, x: 500 },
+  });
   expect((await owner.next("scene")).elements[0]).toMatchObject({
     version: 2,
     versionNonce: 10,
     isDeleted: true,
   });
-  await guest.next("scene");
+  expect((await guest.next("scene")).viewport).toBeUndefined();
   owner.send({
     ...scene([element(1, 1)]),
     files: {
@@ -208,6 +215,7 @@ it("synchronizes real host and guest sockets with the native version/nonce rule,
   expect(snapshot.elements).toEqual(received.elements);
   expect(snapshot.files).toEqual(received.files);
   expect(snapshot.background).toEqual(received.background);
+  expect(snapshot.viewport).toEqual(viewport);
 });
 
 it("retains original courseware across pages and reconnects, scopes annotation edits, and rejects guest file replacement", async () => {

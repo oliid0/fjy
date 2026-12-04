@@ -61,7 +61,7 @@ public class LanPeerClientTest {
         while(System.nanoTime()<deadline) {
             JSONObject event=queue.poll(4,TimeUnit.SECONDS); assertNotNull("Native socket did not receive a packet",event);
             assertNotEquals("Native socket closed before synchronization", "close",event.optString("type"));
-            if(event.optString("type").equals("message")) return new JSONObject(event.getString("text"));
+            if(event.optString("type").equals("message")) return event.getJSONObject("packet");
         }
         throw new AssertionError("Native packet timeout");
     }

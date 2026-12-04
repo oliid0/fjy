@@ -91,7 +91,7 @@ it("keeps the original file and lossless annotations in the same room, sends the
     document.ink = [{ ...document.ink[0], text: "电流与电阻" }];
     documentSharing.changed();
     await vi.waitFor(() => expect(packets).toHaveLength(2));
-    expect(packets[1].document?.dataURL).toBeUndefined();
+    expect(packets[1].document).toBeUndefined();
     expect(packets[1].elements[0].customData?.fcSharedDocumentInk.text).toBe(
       "电流与电阻",
     );

@@ -145,7 +145,6 @@ public class NativeInkPlugin extends Plugin {
                 boolean shortcuts = call.getBoolean("shortcutsEnabled", false);
                 Boolean previousShortcuts = shortcutSurfaces.put(owner, shortcuts);
                 if (previousShortcuts == null || previousShortcuts != shortcuts) refreshShortcuts();
-                notifyPanelLock();
                 view.configure(token, call.getBoolean("enabled", false), (float)x, (float)y, scale, (float)penWidth, call.getFloat("unit", 1f), (float)opacity, call.getString("color", "#000000"), call.getBoolean("dashed", false), call.getFloat("palm", 36f), blocked, call.getObject("thick"), call.getFloat("thickThreshold", 0f), call.getString("mode", "pen"), call.getBoolean("palmEnabled", true), call.getFloat("eraserSize", 60f), call.getObject("appearance"));
                 int[] web = new int[2], origin = new int[2]; getBridge().getWebView().getLocationInWindow(web); inputLayer.getLocationInWindow(origin);
                 FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(Math.max(1, Math.round((float)width * scale)), Math.max(1, Math.round((float)height * scale)));

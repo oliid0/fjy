@@ -39,6 +39,7 @@ class Room {
   size = 0;
   background = undefined;
   page = undefined;
+  viewport = undefined;
   document = undefined;
   peers = new Set();
   waiting = new Set();
@@ -84,6 +85,22 @@ class Room {
       return this.snapshot();
     }
     const next = new Map(switched ? [] : this.elements);
+    const incomingViewport = owner ? packet.viewport : undefined;
+    let viewport = switched ? undefined : this.viewport;
+    if (incomingViewport !== undefined) {
+      if (!record(incomingViewport)) {
+        throw fail(400, "Invalid whiteboard viewport");
+      }
+      const { x, y, width, height } = incomingViewport;
+      if (
+        ![x, y, width, height, x + width, y + height].every(Number.isFinite) ||
+        width <= 0 ||
+        height <= 0
+      ) {
+        throw fail(400, "Invalid whiteboard viewport");
+      }
+      viewport = { x, y, width, height };
+    }
     let document = switched ? undefined : this.document;
     if (owner && packet.document !== undefined) {
       const incoming = packet.document;
@@ -107,7 +124,8 @@ class Room {
         (this.document?.id === incoming.id ? this.document.dataURL : undefined);
       if (
         typeof dataURL !== "string" ||
-        !/^data:[^;,]*;base64,[A-Za-z0-9+/]*={0,2}$/.test(dataURL)
+        (dataURL !== this.document?.dataURL &&
+          !/^data:[^;,]*;base64,[A-Za-z0-9+/]*={0,2}$/.test(dataURL))
       ) {
         throw fail(400, "Invalid shared document content");
       }
@@ -223,6 +241,7 @@ class Room {
     this.size = size;
     this.background = background;
     this.page = page ? { id: page.id, epoch: page.epoch } : undefined;
+    this.viewport = viewport;
     this.document = document;
     this.touched = Date.now();
     if (switched) {
@@ -231,6 +250,7 @@ class Room {
     return {
       kind: "scene",
       ...(this.page ? { page: this.page } : {}),
+      ...(incomingViewport !== undefined ? { viewport } : {}),
       ...(document ? { document: { ...document, dataURL: undefined } } : {}),
       elements: packet.elements.map((element) => next.get(element.id)),
       files: Object.fromEntries(
@@ -243,6 +263,7 @@ class Room {
     return {
       kind: "initial",
       ...(this.page ? { page: this.page } : {}),
+      ...(this.viewport ? { viewport: this.viewport } : {}),
       ...(this.document ? { document: this.document } : {}),
       elements: [...this.elements.values()],
       files: Object.fromEntries(this.files),
@@ -653,7 +674,9 @@ export function createShareServer(options) {
             }
             return;
           }
-          const resolved = room.merge(packet, availableBytes(room), owner);
+          const resolved = JSON.stringify(
+            room.merge(packet, availableBytes(room), owner),
+          );
           for (const peer of room.peers) {
             room.send(peer, resolved);
           }
@@ -666,6 +689,11 @@ export function createShareServer(options) {
               ? error.message
               : "Invalid collaboration message",
           });
+        }
+      });
+      transport.on("ping", () => {
+        if (owner || room.peers.has(transport)) {
+          room.touched = Date.now();
         }
       });
       transport.on("close", () => {

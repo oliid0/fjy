@@ -10,7 +10,7 @@ import { SharedDocumentScene } from "./sharedDocumentScene";
 
 import type { SharedDocumentSource } from "./documentSharing";
 import type { DocumentInput } from "./documentInput";
-import type { ScenePacket, SharedDocument } from "./sceneSync";
+import type { BoardMargins, ScenePacket, SharedDocument } from "./sceneSync";
 
 /** The same room follows the host's board or original, editable courseware. */
 export class LiveSceneSync {
@@ -38,6 +38,7 @@ export class LiveSceneSync {
     private api: FcboardImperativeAPI,
     private send: (packet: ScenePacket) => Promise<void>,
     private onError: (error: unknown) => void,
+    private onMargins?: (margins?: BoardMargins) => void,
   ) {
     this.scene = this.createScene();
   }
@@ -56,6 +57,8 @@ export class LiveSceneSync {
             : undefined;
         }).api
       : this.api;
+    let sentView: SharedDocument["view"];
+    let sentHeader = false;
     return new SceneSync(
       target,
       (packet) => {
@@ -68,23 +71,32 @@ export class LiveSceneSync {
             ) {
               return;
             }
-            const document = descriptor
-              ? {
-                  ...descriptor,
-                  ...(!this.owner || this.sentDocument === descriptor.id
-                    ? { dataURL: undefined }
-                    : {}),
-                }
-              : undefined;
+            const document =
+              this.owner &&
+              descriptor &&
+              (!sentHeader || sentView !== descriptor.view)
+                ? {
+                    ...descriptor,
+                    ...(this.sentDocument === descriptor.id
+                      ? { dataURL: undefined }
+                      : {}),
+                  }
+                : undefined;
             await this.send({ ...packet, ...(document ? { document } : {}) });
-            if (this.owner && document?.dataURL) {
-              this.sentDocument = document.id;
+            if (document) {
+              sentHeader = true;
+              sentView = document.view;
+              if (document.dataURL) {
+                this.sentDocument = document.id;
+              }
             }
           });
         this.outgoing = operation;
         return operation;
       },
       this.onError,
+      !source,
+      source ? undefined : this.onMargins,
     );
   }
 
@@ -240,7 +252,11 @@ export class LiveSceneSync {
     }
     this.receivedEpoch = Math.max(this.receivedEpoch, epoch);
     if (!packet.document && !this.file && !this.receiving) {
-      this.scene.receive(packet, replace);
+      if (this.started && packet.kind === "scene" && !replace) {
+        this.scene.queueDelta(packet);
+      } else {
+        this.scene.receive(packet, replace);
+      }
       return;
     }
     this.receiving++;

@@ -591,9 +591,7 @@ it("opens the browser keyword in one results viewport and switches between real 
     expect(address().searchParams.get("pd")).toBe("video");
     const search = content.getByRole("textbox", { name: t("fcboard.search") });
     fireEvent.change(search, { target: { value: "刘海粟" } });
-    fireEvent.click(
-      content.getByRole("button", { name: t("fcboard.search"), exact: true }),
-    );
+    fireEvent.click(content.getByRole("button", { name: t("fcboard.search") }));
     expect(address().searchParams.get("pd")).toBe("video");
     expect(address().searchParams.get("word")).toBe("刘海粟");
     expect(panel.querySelectorAll("iframe")).toHaveLength(1);
@@ -640,9 +638,7 @@ it("uses Google for other languages and keeps the keyword across tabs", async ()
         target: { value: "waterfall & river" },
       },
     );
-    fireEvent.click(
-      content.getByRole("button", { name: t("fcboard.search"), exact: true }),
-    );
+    fireEvent.click(content.getByRole("button", { name: t("fcboard.search") }));
     expect(link).toHaveAttribute(
       "href",
       "https://www.google.com/search?q=waterfall+%26+river&udm=7",

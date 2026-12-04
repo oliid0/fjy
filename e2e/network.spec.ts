@@ -12,6 +12,7 @@ test("two separate devices receive live drawing, undo and reconnect without copy
   type Element = {
     id: string;
     type: string;
+    points?: number[][];
     version: number;
     versionNonce: number;
     isDeleted: boolean;
@@ -19,12 +20,14 @@ test("two separate devices receive live drawing, undo and reconnect without copy
   };
   const elements = new Map<string, Element>();
   let background: { color: string; clock: number; client: string } | undefined;
+  const viewport = { x: 0, y: 0, width: 1920, height: 1080 };
   const fixture = await networkProxy(4188, (socket) => {
     socket.send(
       JSON.stringify({
         kind: "initial",
         elements: Array.from(elements.values()),
         files: {},
+        viewport,
         background,
       }),
     );
@@ -39,6 +42,7 @@ test("two separate devices receive live drawing, undo and reconnect without copy
             kind: "initial",
             elements: Array.from(elements.values()),
             files: {},
+            viewport,
             background,
           }),
         );
@@ -79,7 +83,7 @@ test("two separate devices receive live drawing, undo and reconnect without copy
   });
   const second = await browser.newContext({
     locale: "zh-CN",
-    viewport: { width: 1280, height: 720 },
+    viewport: { width: 768, height: 1024 },
   });
   const scene = (page: Page) =>
     page.evaluate(
@@ -98,6 +102,16 @@ test("two separate devices receive live drawing, undo and reconnect without copy
       ).toBeVisible();
       await page.mouse.click(80, 80);
     }
+    await expect(b.locator(".fc-shared-board-margin")).toHaveCount(2);
+    await expect
+      .poll(() =>
+        b.evaluate(
+          () =>
+            JSON.parse(localStorage.getItem("fcboard-state") || "{}").zoom
+              ?.value,
+        ),
+      )
+      .toBeCloseTo(0.4);
     await a.keyboard.press("r");
     await a.mouse.move(200, 160);
     await a.mouse.down();
@@ -134,6 +148,23 @@ test("two separate devices receive live drawing, undo and reconnect without copy
     await expect
       .poll(async () => (await scene(b)).filter((el) => !el.isDeleted).length)
       .toBe(1);
+    await a.keyboard.press("p");
+    await a.mouse.move(420, 330);
+    await a.mouse.down();
+    await a.mouse.move(540, 410, { steps: 8 });
+    await expect
+      .poll(async () =>
+        (
+          await scene(b)
+        ).some(
+          (el) =>
+            el.type === "freedraw" &&
+            !el.isDeleted &&
+            (el.points?.length ?? 0) > 1,
+        ),
+      )
+      .toBe(true);
+    await a.mouse.up();
     await b.screenshot({
       path: info.outputPath("second-device-live-board.png"),
     });

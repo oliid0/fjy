@@ -164,3 +164,8 @@
     min-height: 44px;
   }
 }
+.fc-shared-board-margin {
+  position: fixed;
+  z-index: 4;
+  background: var(--island-bg-color, #f1f3f5);
+}

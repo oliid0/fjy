@@ -6,6 +6,8 @@ import fi.iki.elonen.NanoWSD.WebSocketFrame.OpCode;
 import org.json.JSONObject;
 import java.io.InputStream;
 import java.io.IOException;
+import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
@@ -17,7 +19,7 @@ import java.util.function.Consumer;
 final class LanServer extends NanoWSD {
     interface Assets { InputStream open(String path) throws IOException; }
     private final Assets assets;
-    private final Consumer<String> host;
+    private final Consumer<JSONObject> host;
     private final Set<WebSocket> peers = ConcurrentHashMap.newKeySet();
     private final Map<WebSocket, java.util.concurrent.ThreadPoolExecutor> writers = new ConcurrentHashMap<>();
     private final Map<WebSocket, Runnable> waiting = new ConcurrentHashMap<>();
@@ -25,9 +27,14 @@ final class LanServer extends NanoWSD {
     private volatile String roomToken;
     private byte[] passwordSalt;
     private byte[] passwordHash;
-    LanServer(Assets assets, Consumer<String> host) {
+    LanServer(Assets assets, Consumer<JSONObject> host) {
         super("0.0.0.0", 0);
         this.assets = assets; this.host = host;
+    }
+
+    @Override protected ClientHandler createClientHandler(Socket socket, InputStream input) {
+        try { socket.setTcpNoDelay(true); } catch (SocketException disconnected) { }
+        return super.createClientHandler(socket, input);
     }
 
     synchronized String startRoom(JSONObject initial) throws Exception {
@@ -87,7 +94,8 @@ final class LanServer extends NanoWSD {
     }
 
     private void notifyPeers() {
-        host.accept("{\"kind\":\"peers\",\"count\":" + peers.size() + "}");
+        try { host.accept(new JSONObject().put("kind", "peers").put("count", peers.size())); }
+        catch (org.json.JSONException error) { throw new IllegalStateException(error); }
     }
 
     synchronized void publish(String text, WebSocket sender) throws Exception {
@@ -96,11 +104,12 @@ final class LanServer extends NanoWSD {
         if (current == null) throw new IllegalStateException("Collaboration is not active");
         JSONObject value = new JSONObject(text);
         if (!"scene".equals(value.optString("kind"))) throw new IllegalArgumentException("Invalid synchronization message");
-        String resolved = current.resolve(value, sender == null).toString();
-        for (WebSocket peer : peers) {
-            enqueue(peer, resolved);
+        JSONObject accepted = current.resolve(value, sender == null);
+        if (!peers.isEmpty()) {
+            String resolved = accepted.toString();
+            for (WebSocket peer : peers) enqueue(peer, resolved);
         }
-        host.accept(resolved);
+        host.accept(accepted);
     }
 
     private boolean sameOrigin(IHTTPSession request) {
@@ -162,7 +171,10 @@ final class LanServer extends NanoWSD {
                         }
                         return;
                     }
-                    if ("snapshot".equals(message.getTextPayload())) { send(snapshotRoom().toString()); return; }
+                    if ("snapshot".equals(message.getTextPayload())) {
+                        synchronized (LanServer.this) { enqueue(this, snapshotRoom().toString()); }
+                        return;
+                    }
                     if (board && path.equals("/board/" + roomToken)) publish(message.getTextPayload(), this);
                 } catch (Exception error) {
                     try { send(new JSONObject().put("error", error.getMessage()).toString()); } catch (Exception ignored) { }

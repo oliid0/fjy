@@ -1,12 +1,18 @@
 import { convertToFcboardElements } from "@fcboard/fcboard";
 import { getDefaultAppState } from "@fcboard/fcboard/appState";
+import { pointFrom } from "@fcboard/math";
+import { newFreeDrawElement } from "@fcboard/element";
+import { syncInvalidIndices } from "@fcboard/element/fractionalIndex";
 
 import type {
   FcboardImperativeAPI,
   AppState,
   BinaryFiles,
 } from "@fcboard/fcboard/types";
-import type { OrderedFcboardElement } from "@fcboard/element/types";
+import type {
+  FcboardFreeDrawElement,
+  OrderedFcboardElement,
+} from "@fcboard/element/types";
 
 import { SceneSync } from "./sceneSync";
 
@@ -21,15 +27,17 @@ const shape = () => {
   }
   return { ...element, isDeleted: false as const };
 };
-const peer = () => {
+const peer = (width = 1920, height = 1080) => {
   let elements: readonly OrderedFcboardElement[] = [];
   let state = {
     ...getDefaultAppState(),
-    width: 1920,
-    height: 1080,
+    width,
+    height,
   } as AppState;
   let files: BinaryFiles = {};
   const changes = new Set<() => void>();
+  type InkProgress = Parameters<FcboardImperativeAPI["onInkProgress"]>[0];
+  const progress = new Set<InkProgress>();
   const notify = () => changes.forEach((fn) => fn());
   const api = {
     getAppState: () => state,
@@ -40,8 +48,8 @@ const peer = () => {
       files = {};
       state = {
         ...getDefaultAppState(),
-        width: 1920,
-        height: 1080,
+        width,
+        height,
       } as AppState;
     }),
     history: { clear: vi.fn() },
@@ -51,20 +59,26 @@ const peer = () => {
         ...Object.fromEntries(next.map((file) => [file.id, file])),
       };
     },
-    updateScene: (next: {
-      elements?: readonly OrderedFcboardElement[];
-      appState?: Partial<AppState>;
-    }) => {
-      elements = next.elements || elements;
-      state = { ...state, ...next.appState };
-      notify();
-    },
+    updateScene: vi.fn(
+      (next: {
+        elements?: readonly OrderedFcboardElement[];
+        appState?: Partial<AppState>;
+      }) => {
+        elements = next.elements || elements;
+        state = { ...state, ...next.appState };
+        notify();
+      },
+    ),
     onChange: (fn: Parameters<FcboardImperativeAPI["onChange"]>[0]) => {
       const listener = () => fn(elements, state, files);
       changes.add(listener);
       return () => changes.delete(listener);
     },
     onPointerUp: () => () => {},
+    onInkProgress: (fn: InkProgress) => {
+      progress.add(fn);
+      return () => progress.delete(fn);
+    },
   } as unknown as FcboardImperativeAPI;
   return {
     api,
@@ -74,10 +88,169 @@ const peer = () => {
     ) =>
       api.updateScene({ elements: next, appState: { ...state, ...appState } }),
     elements: () => elements,
+    ink: (
+      element: OrderedFcboardElement & FcboardFreeDrawElement,
+      phase: Parameters<InkProgress>[1],
+    ) => {
+      elements = [element];
+      progress.forEach((fn) => fn(element, phase));
+      if (phase === "cancel") {
+        elements = [];
+      }
+    },
   };
 };
 
 describe("local whiteboard synchronization", () => {
+  it("maps the same board area on a portrait guest, after resizing and after host pan", async () => {
+    vi.useFakeTimers();
+    const host = peer();
+    const guest = peer(720, 1280);
+    const edits: ScenePacket[] = [];
+    const writer = new SceneSync(
+      host.api,
+      async (packet) => reader.receive(packet),
+      vi.fn(),
+    );
+    const reader = new SceneSync(
+      guest.api,
+      async (packet) => {
+        edits.push(packet);
+      },
+      vi.fn(),
+    );
+    const mark = { ...shape(), x: 480, y: 270 };
+    host.edit([mark]);
+    writer.hostPage("wide");
+    reader.receive(writer.snapshot());
+    writer.start();
+    reader.start();
+    const screenPosition = () => {
+      const { scrollX, scrollY, zoom } = guest.api.getAppState();
+      const [element] = guest.elements();
+      return [
+        (element.x + scrollX) * zoom.value,
+        (element.y + scrollY) * zoom.value,
+      ];
+    };
+    expect(screenPosition()).toEqual([180, 538.75]);
+    const initialViewport = writer.snapshot().viewport;
+    guest.edit(guest.elements(), { width: 960, height: 540 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(screenPosition()).toEqual([240, 135]);
+    expect(edits.every(({ viewport }) => viewport === undefined)).toBe(true);
+    host.edit([mark], { scrollX: -120, scrollY: -30 });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(screenPosition()).toEqual([180, 120]);
+    expect(writer.snapshot().viewport).toEqual({
+      ...initialViewport,
+      x: 120,
+      y: 30,
+    });
+    writer.dispose();
+    reader.dispose();
+  });
+
+  it("coalesces queued edits, sends only changed elements on release, and skips identical echoes", async () => {
+    vi.useFakeTimers();
+    const board = peer();
+    const packets: ScenePacket[] = [];
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sync = new SceneSync(
+      board.api,
+      async (packet) => {
+        packets.push(packet);
+        if (packets.length === 2) {
+          await blocked;
+        }
+      },
+      vi.fn(),
+    );
+    const stationary = shape();
+    const moving = shape();
+    board.api.addFiles([
+      {
+        id: "file",
+        dataURL: "data:image/png;base64,YQ==",
+        mimeType: "image/png",
+        created: 1,
+      } as BinaryFiles[string],
+    ]);
+    board.edit([stationary, moving]);
+    sync.start();
+    sync.flush(true);
+    await vi.advanceTimersByTimeAsync(20);
+    for (let version = 2; version <= 6; version++) {
+      const draft = { ...moving, version, x: 100 + version };
+      board.edit([stationary, draft], {
+        newElement: version === 6 ? null : draft,
+      });
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    expect(packets).toHaveLength(2);
+    release();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(packets).toHaveLength(3);
+    expect(packets[2]).toMatchObject({
+      elements: [{ id: moving.id, version: 6, x: 106 }],
+      files: {},
+    });
+    const before = vi.mocked(board.api.updateScene).mock.calls.length;
+    sync.receive(packets[2]);
+    expect(board.api.updateScene).toHaveBeenCalledTimes(before);
+    const remote = shape();
+    sync.queueDelta({ kind: "scene", elements: [remote], files: {} });
+    sync.queueDelta({
+      kind: "scene",
+      elements: [{ ...remote, version: remote.version + 1, x: 321 }],
+      files: {},
+    });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(board.api.updateScene).toHaveBeenCalledTimes(before + 1);
+    expect(board.elements().find(({ id }) => id === remote.id)?.x).toBe(321);
+    sync.dispose();
+  });
+
+  it("streams live ink even without a scene change event and clears a cancelled draft", async () => {
+    vi.useFakeTimers();
+    const board = peer();
+    const guest = peer();
+    const receiver = new SceneSync(guest.api, async () => {}, vi.fn());
+    const sync = new SceneSync(
+      board.api,
+      async (packet) => receiver.receive(packet),
+      vi.fn(),
+    );
+    const [element] = syncInvalidIndices([
+      newFreeDrawElement({
+        type: "freedraw",
+        x: 20,
+        y: 20,
+        points: [pointFrom(0, 0), pointFrom(15, 15)],
+        simulatePressure: true,
+      }),
+    ]);
+    if (element.type !== "freedraw") {
+      throw new Error("Expected a freehand stroke");
+    }
+    sync.start();
+    board.ink(element, "update");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(guest.elements()).toMatchObject([
+      { id: element.id, isDeleted: false },
+    ]);
+    board.ink(element, "cancel");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(guest.elements()).toMatchObject([
+      { id: element.id, isDeleted: true },
+    ]);
+    sync.dispose();
+    receiver.dispose();
+  });
+
   it("replaces pages without mixing elements, files, backgrounds or history, and ignores late packets from earlier visits to the same board", async () => {
     const host = peer();
     const guest = peer();

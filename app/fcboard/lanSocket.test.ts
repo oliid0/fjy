@@ -45,8 +45,8 @@ it("connects and exchanges native packets without constructing an insecure brows
   receive({ id, type: "open" });
   socket.send("snapshot");
   expect(transport.send).toHaveBeenCalledWith({ id, text: "snapshot" });
-  receive({ id, type: "message", text: '{"kind":"initial"}' });
-  expect(message.mock.calls[0][0].data).toBe('{"kind":"initial"}');
+  receive({ id, type: "message", packet: { kind: "initial" } });
+  expect(message.mock.calls[0][0].data).toEqual({ kind: "initial" });
   socket.close();
   receive({ id, type: "close", code: 1000, text: "" });
   expect(closed).toHaveBeenCalledTimes(1);
@@ -70,6 +70,24 @@ it("cancels before listener registration without starting a late native connecti
   await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
   expect(transport.connect).not.toHaveBeenCalled();
   expect(socket.readyState).toBe(3);
+});
+
+it("opens a cloud host through the native service and waits for its send result", async () => {
+  transport.listen.mockResolvedValue({
+    remove: vi.fn().mockResolvedValue(undefined),
+  });
+  const url = "wss://board.example/host/0123456789abcdef0123456789abcdef";
+  const socket = createLanSocket(url);
+  const open = vi.fn();
+  socket.onopen = open;
+  await vi.waitFor(() => expect(transport.connect).toHaveBeenCalledTimes(1));
+  const { id } = transport.connect.mock.calls[0][0];
+  expect(transport.connect).toHaveBeenCalledWith({ id, url });
+  transport.listen.mock.calls[0][1]({ id, type: "open" });
+  expect(open).toHaveBeenCalledTimes(1);
+  await socket.send("snapshot");
+  expect(transport.send).toHaveBeenCalledWith({ id, text: "snapshot" });
+  socket.close();
 });
 
 it("reports a failed native handshake as a reconnectable close and removes the listener", async () => {

@@ -1,7 +1,11 @@
 import { t } from "@fcboard/fcboard/i18n";
+import { Capacitor } from "@capacitor/core";
 
 import { validateEndpoint } from "./settings";
+import { createLanSocket, sendSceneFrame } from "./lanSocket";
+import { Network } from "./network";
 
+import type { LanSocket } from "./lanSocket";
 import type { ScenePacket } from "./sceneSync";
 
 export type CloudShareConfig = { endpoint: string; key: string };
@@ -52,6 +56,15 @@ export class CloudShareHttpError extends Error {
     super(message);
   }
 }
+const cloudResponse = (status: number, result: Record<string, unknown>) => {
+  if (status < 200 || status >= 300) {
+    throw new CloudShareHttpError(
+      typeof result?.error === "string" ? result.error : `HTTP ${status}`,
+      status,
+    );
+  }
+  return result;
+};
 export const cloudShareRequest = async (
   url: string,
   key: string,
@@ -80,16 +93,8 @@ export const cloudShareRequest = async (
     const result = await response.json().catch(() => {
       throw new Error(text("invalid_server"));
     });
-    if (!response.ok) {
-      throw new CloudShareHttpError(
-        typeof result?.error === "string"
-          ? result.error
-          : `HTTP ${response.status}`,
-        response.status,
-      );
-    }
     source?.throwIfAborted();
-    return result as Record<string, unknown>;
+    return cloudResponse(response.status, result);
   } catch (error) {
     if (controller.signal.aborted) {
       throw controller.signal.reason;
@@ -101,18 +106,57 @@ export const cloudShareRequest = async (
   }
 };
 
+const cloudRoomRequest: typeof cloudShareRequest = async (
+  url,
+  key,
+  method,
+  value,
+  signal,
+) => {
+  if (Capacitor.getPlatform() !== "android") {
+    return cloudShareRequest(url, key, method, value, signal);
+  }
+  signal?.throwIfAborted();
+  const id = crypto.randomUUID();
+  const cancel = () => void Network.cancelCloudRequest({ id }).catch(() => {});
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const { status, body } = await Network.cloudRequest({
+      id,
+      url,
+      key,
+      method,
+      ...(value === undefined ? {} : { body: JSON.stringify(value) }),
+    });
+    signal?.throwIfAborted();
+    let result: Record<string, unknown>;
+    try {
+      result = JSON.parse(body);
+    } catch {
+      throw new Error(text("invalid_server"));
+    }
+    return cloudResponse(status, result);
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+};
+
 type Events = {
   packet: (packet: ScenePacket, transport: CloudShare) => void;
   peers: (count: number) => void;
   status: (status: string) => void;
   error: (error: unknown) => void;
   ended: () => void;
+  reconnected?: () => void;
 };
 
 /** Cloud uses the same scene packets and host password operations as LanServer. */
 export class CloudShare {
   readonly url: string;
-  private socket?: WebSocket;
+  private socket?: LanSocket;
   private retry?: ReturnType<typeof setTimeout>;
   private heartbeat?: ReturnType<typeof setInterval>;
   private disposed = false;
@@ -143,7 +187,7 @@ export class CloudShare {
     const key = crypto.randomUUID().replace(/-/g, "");
     const share = new CloudShare(endpoint, room, key, events);
     try {
-      const result = await cloudShareRequest(
+      const result = await cloudRoomRequest(
         `${endpoint}rooms`,
         config.key.trim(),
         "POST",
@@ -159,7 +203,7 @@ export class CloudShare {
     } catch (error) {
       share.dispose();
       // Known client-generated credentials allow best-effort cleanup even after a lost create response.
-      void cloudShareRequest(`${endpoint}rooms/${room}`, key, "DELETE").catch(
+      void cloudRoomRequest(`${endpoint}rooms/${room}`, key, "DELETE").catch(
         () => {},
       );
       throw error;
@@ -207,8 +251,13 @@ export class CloudShare {
     }
     const url = new URL(`host/${this.room}`, this.endpoint);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(url.href);
+    const socket =
+      Capacitor.getPlatform() === "android"
+        ? createLanSocket(url.href)
+        : new WebSocket(url.href);
     this.socket = socket;
+    this.ready = false;
+    const reconnecting = this.attempts > 0;
     socket.onopen = () => {
       if (this.disposed || this.socket !== socket) {
         return;
@@ -225,7 +274,8 @@ export class CloudShare {
         return;
       }
       try {
-        const packet = JSON.parse(String(event.data));
+        const packet =
+          typeof event.data === "string" ? JSON.parse(event.data) : event.data;
         if (typeof packet?.error === "string") {
           throw new Error(packet.error);
         }
@@ -236,12 +286,16 @@ export class CloudShare {
         ) {
           this.events.peers(packet.count);
         } else if (packet?.kind === "initial" || packet?.kind === "scene") {
+          const authenticated = packet.kind === "initial" && !this.ready;
           this.events.packet(packet, this);
-          if (packet.kind === "initial") {
+          if (authenticated) {
             this.ready = true;
             this.attempts = 0;
             this.accept?.();
             this.events.status("syncing_live");
+            if (reconnecting) {
+              this.events.reconnected?.();
+            }
           }
         } else {
           throw new Error(text("invalid_server"));
@@ -252,7 +306,7 @@ export class CloudShare {
       }
     };
     socket.onerror = () => {
-      if (!this.disposed) {
+      if (!this.disposed && this.socket === socket) {
         this.events.status("connection_interrupted_reconnecting");
       }
     };
@@ -275,10 +329,14 @@ export class CloudShare {
     };
   }
   async send(packet: ScenePacket) {
-    if (this.disposed || this.socket?.readyState !== WebSocket.OPEN) {
+    if (
+      this.disposed ||
+      !this.ready ||
+      this.socket?.readyState !== WebSocket.OPEN
+    ) {
       throw new Error(text("disconnected"));
     }
-    this.socket.send(JSON.stringify(packet));
+    await sendSceneFrame(this.socket, JSON.stringify(packet));
   }
   snapshot() {
     if (
@@ -293,7 +351,7 @@ export class CloudShare {
     if (this.disposed) {
       throw new Error(text("disconnected"));
     }
-    const result = await cloudShareRequest(
+    const result = await cloudRoomRequest(
       `${this.endpoint}rooms/${this.room}/password`,
       this.ownerKey,
       "PUT",
@@ -306,7 +364,7 @@ export class CloudShare {
   async end() {
     this.ending = true;
     try {
-      const result = await cloudShareRequest(
+      const result = await cloudRoomRequest(
         `${this.endpoint}rooms/${this.room}`,
         this.ownerKey,
         "DELETE",

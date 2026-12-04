@@ -11,7 +11,7 @@ import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
 import org.json.JSONObject;
 
-/** Native LAN transport keeps the bundled HTTPS WebView on its own origin. */
+/** Native collaboration transport for LAN guests and cloud hosts or guests. */
 final class LanPeerClient implements AutoCloseable {
     private final Consumer<JSONObject> events;
     private OkHttpClient client;
@@ -29,10 +29,11 @@ final class LanPeerClient implements AutoCloseable {
         if (id == null || id.isEmpty() || id.length() > 200 || address.getHost() == null
             || !("ws".equals(address.getScheme()) || "wss".equals(address.getScheme()))
             || address.getUserInfo() != null || address.getRawQuery() != null || address.getRawFragment() != null
-            || !address.getPath().matches("/board/[a-f0-9]{32}")) throw new IllegalArgumentException("Invalid collaboration connection");
+            || !address.getPath().matches("/(board|host)/[a-f0-9]{32}")) throw new IllegalArgumentException("Invalid collaboration connection");
         if (closed) throw new IllegalStateException("Collaboration client closed");
         if (client == null) client = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build();
+            .connectTimeout(10, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS)
+            .pingInterval(10, TimeUnit.SECONDS).build();
         Peer peer = new Peer();
         if (peers.size() >= 4 || peers.putIfAbsent(id, peer) != null) throw new IllegalStateException("Collaboration connection already exists");
         try {
@@ -47,7 +48,13 @@ final class LanPeerClient implements AutoCloseable {
                 }
                 @Override public void onMessage(WebSocket socket, String text) {
                     if (text.length() > 20 * 1024 * 1024) { socket.cancel(); finish(1009, "Collaboration message is too large"); return; }
-                    if (peers.get(id) == peer) emit(id, "message", text, 0);
+                    if (peers.get(id) != peer || "pong".equals(text)) return;
+                    try {
+                        events.accept(new JSONObject().put("id", id).put("type", "message").put("packet", new JSONObject(text)));
+                    } catch (org.json.JSONException error) {
+                        socket.cancel();
+                        finish(1002, "Invalid collaboration message");
+                    }
                 }
                 @Override public void onClosing(WebSocket socket, int code, String reason) { socket.close(code, reason); }
                 @Override public void onClosed(WebSocket socket, int code, String reason) { finish(code, reason); }
@@ -58,9 +65,13 @@ final class LanPeerClient implements AutoCloseable {
         } catch (Exception error) { peers.remove(id, peer); throw error; }
     }
     void send(String id, String text) {
+        if (text == null || text.length() > 20 * 1024 * 1024 || !socket(id).send(text)) throw new IllegalStateException("Collaboration send failed");
+    }
+    long bufferedBytes(String id) { return socket(id).queueSize(); }
+    private WebSocket socket(String id) {
         Peer peer = peers.get(id);
         if (peer == null || !peer.open || peer.socket == null) throw new IllegalStateException("Collaboration connection is not open");
-        if (text == null || text.length() > 20 * 1024 * 1024 || !peer.socket.send(text)) throw new IllegalStateException("Collaboration send failed");
+        return peer.socket;
     }
     void disconnect(String id) {
         Peer peer = peers.remove(id);

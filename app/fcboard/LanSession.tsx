@@ -29,11 +29,11 @@ import {
   collaborationAddress,
   isLocalCollaborationCode,
 } from "./collaborationAddress";
-import { createLanSocket } from "./lanSocket";
+import { createLanSocket, sendSceneFrame } from "./lanSocket";
 
 import type { LanSocket } from "./lanSocket";
 
-import type { ScenePacket } from "./sceneSync";
+import type { BoardMargins, ScenePacket } from "./sceneSync";
 
 const failureMessage = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -82,6 +82,7 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
   const [connection, setConnection] = useState("");
   const [authentication, setAuthentication] = useState(false);
   const [guestPassword, setGuestPassword] = useState("");
+  const [margins, setMargins] = useState<BoardMargins>();
   const guestCode = useRef("");
   const guestRoomCode = useRef("");
   const awaitingPassword = useRef(false);
@@ -187,6 +188,7 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
                 controller?.receive(packet);
               }
             },
+            reconnected: () => controller?.flush(true),
             status: (status) => {
               if (alive.current && !request.signal.aborted) {
                 setConnection(status);
@@ -429,9 +431,10 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
                 ),
               );
             }
-            socket.current.send(JSON.stringify(packet));
+            await sendSceneFrame(socket.current, JSON.stringify(packet));
           },
           (error) => setConnection(failureMessage(error)),
+          setMargins,
         );
         sync.current = controller;
         const connect = () => {
@@ -443,17 +446,22 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
           address.hash = "";
           const transport = createLanSocket(address.href);
           socket.current = transport;
+          let synchronized = false;
           const heartbeat = setInterval(() => {
             if (transport.readyState === WebSocket.OPEN) {
               transport.send("ping");
             }
           }, 10000);
           transport.onmessage = (event) => {
-            if (event.data === "pong") {
+            if (transport !== socket.current || event.data === "pong") {
               return;
             }
             try {
-              const packet = JSON.parse(String(event.data)) as
+              const packet = (
+                typeof event.data === "string"
+                  ? JSON.parse(event.data)
+                  : event.data
+              ) as
                 | ScenePacket
                 | { kind: "auth"; required: boolean; incorrect: boolean }
                 | { error: string };
@@ -481,12 +489,21 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
               if (packet.kind !== "initial" && packet.kind !== "scene") {
                 return;
               }
-              controller.receive(packet, first);
-              if (first) {
+              const joining = first;
+              const received = controller.receive(packet, joining);
+              if (joining) {
                 first = false;
                 controller.start();
               }
               if (packet.kind === "initial") {
+                if (!synchronized) {
+                  synchronized = true;
+                  if (!joining) {
+                    void Promise.resolve(received).then(() =>
+                      controller.flush(true),
+                    );
+                  }
+                }
                 setAuthentication(false);
                 setPanel(null);
                 if (awaitingPassword.current) {
@@ -494,7 +511,6 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
                   setPanel(null);
                   setError("");
                 }
-                controller.flush(true);
                 attempts = 0;
                 setConnection("syncing_live");
               }
@@ -704,8 +720,52 @@ export const LanSession = ({ api }: { api: FcboardImperativeAPI }) => {
   } catch {
     /* Keep Join disabled until valid. */
   }
+  const fittedMargins =
+    margins &&
+    (margins.insetX >= 0.5
+      ? {
+          size: margins.insetX,
+          length: margins.height,
+          start: margins.left,
+          end: margins.left + margins.width - margins.insetX,
+          offset: margins.top,
+          vertical: true,
+        }
+      : margins.insetY >= 0.5
+      ? {
+          size: margins.insetY,
+          length: margins.width,
+          start: margins.top,
+          end: margins.top + margins.height - margins.insetY,
+          offset: margins.left,
+          vertical: false,
+        }
+      : undefined);
   return (
     <>
+      {fittedMargins &&
+        [fittedMargins.start, fittedMargins.end].map((position) => (
+          <div
+            key={position}
+            className="fc-shared-board-margin"
+            aria-hidden="true"
+            style={
+              fittedMargins.vertical
+                ? {
+                    left: position,
+                    top: fittedMargins.offset,
+                    width: fittedMargins.size,
+                    height: fittedMargins.length,
+                  }
+                : {
+                    top: position,
+                    left: fittedMargins.offset,
+                    height: fittedMargins.size,
+                    width: fittedMargins.length,
+                  }
+            }
+          />
+        ))}
       {(panel || error) && (
         <MaterialPanel
           centered

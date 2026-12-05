@@ -220,6 +220,15 @@ export const recognizeHandwriting = async (
   const unreadable = () =>
     new Error(t("fcboard.no_content_recognized_select_the_area_again"));
   progress(t("fcboard.recognizing_handwriting_locally"));
+  const join = (parts: string[], operators: string[]) =>
+    parts.map((part, index) => `${operators[index - 1] || ""}${part}`).join("");
+  const stems = inline?.groups.map(inkOnes);
+  if (!columnRows && inline && stems?.every((stem): stem is string => !!stem)) {
+    const result = await selectCandidate([join(stems, inline.operators)]);
+    if (result) {
+      return result;
+    }
+  }
   if (hasDigitalInk()) {
     if (!strokes?.length) {
       throw new Error("Native handwriting could not recognize this ink");
@@ -265,18 +274,6 @@ export const recognizeHandwriting = async (
       throw unreadable();
     }
 
-    const join = (parts: string[], operators: string[]) =>
-      parts
-        .map((part, index) => `${operators[index - 1] || ""}${part}`)
-        .join("");
-    const stems = inline?.groups.map(inkOnes);
-    if (inline && stems?.every((stem): stem is string => !!stem)) {
-      const result = await selectCandidate([join(stems, inline.operators)]);
-      if (result) {
-        return result;
-      }
-    }
-
     const full = await selectCandidate(await read(strokes, writingArea), true);
     if (full) {
       return full;
@@ -288,8 +285,8 @@ export const recognizeHandwriting = async (
     ) {
       const parts = await Promise.all(
         inline.groups.map(
-          async (group) =>
-            inkOnes(group) ||
+          async (group, index) =>
+            stems?.[index] ||
             (await read(group))
               .map((part) => repairMathInk(part, "calculation", false))
               .find((part) => /^[0-9().+*/^%\s-]+$/.test(part)),

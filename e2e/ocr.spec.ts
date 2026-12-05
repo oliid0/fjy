@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import letters from "../app/fcboard/handwriting/glyphs.json";
 
-test("the calculation pen evaluates real handwritten strokes with bundled OCR and no cloud request", async ({
+test("the calculation pen evaluates handwritten strokes offline and preloads bundled OCR", async ({
   page,
 }, testInfo) => {
   const glyphs = letters.glyphs as Record<
@@ -39,9 +39,16 @@ test("the calculation pen evaluates real handwritten strokes with bundled OCR an
   });
   let cloudRequests = 0;
   const modelRequests: string[] = [];
+  const loadedOcrAssets = new Set<string>();
   page.on("request", (request) => {
     if (/\/(ocr|local-models)\//.test(request.url())) {
       modelRequests.push(request.url());
+    }
+  });
+  page.context().on("response", (response) => {
+    const path = new URL(response.url()).pathname;
+    if (response.ok() && path.includes("/ocr/")) {
+      loadedOcrAssets.add(path.split("/").at(-1)!);
     }
   });
   await page.route("https://ark.cn-beijing.volces.com/**", async (route) => {
@@ -86,4 +93,13 @@ test("the calculation pen evaluates real handwritten strokes with bundled OCR an
     body: JSON.stringify({ elapsedMs: Date.now() - started, cloudRequests }),
     contentType: "application/json",
   });
+  await expect
+    .poll(() => [...loadedOcrAssets], { timeout: 15000 })
+    .toEqual(
+      expect.arrayContaining([
+        "worker.js",
+        "PP-OCRv5_mobile_det.tar",
+        "PP-OCRv5_mobile_rec.tar",
+      ]),
+    );
 });

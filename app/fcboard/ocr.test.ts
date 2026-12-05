@@ -33,6 +33,70 @@ describe("explicit handwriting actions", () => {
     saveSettings({ ...defaults, apiKey: "test-key" }, false);
   });
   afterEach(() => vi.useRealTimers());
+  it.each([false, true])(
+    "recognizes hooked ones with native model availability set to %s",
+    async (nativeAvailable) => {
+      backend.nativeAvailable = nativeAvailable;
+      const strokes: import("./digitalInk").InkInput = [
+        [
+          [18, 15],
+          [24, 12],
+          [33, 3],
+          [33, 66],
+        ],
+        [
+          [56, 33],
+          [92, 33],
+        ],
+        [
+          [74, 16],
+          [74, 50],
+        ],
+        [
+          [117, 66],
+          [117, 3],
+          [108, 12],
+          [102, 15],
+        ],
+        [
+          [138, 24],
+          [174, 24],
+        ],
+        [
+          [138, 39],
+          [174, 39],
+        ],
+      ];
+      const capture = vi.fn();
+      const read = () =>
+        recognizeHandwriting(
+          capture,
+          new AbortController().signal,
+          vi.fn(),
+          "math",
+          undefined,
+          strokes,
+        );
+      await expect(read()).resolves.toBe("1+1=");
+      expect(capture).not.toHaveBeenCalled();
+      expect(backend.native).not.toHaveBeenCalled();
+      expect(backend.local).not.toHaveBeenCalled();
+
+      strokes[3] = [
+        [102, 3],
+        [117, 3],
+        [106, 66],
+      ];
+      capture.mockResolvedValue("seven");
+      backend.native.mockResolvedValue(["1+7="]);
+      backend.local.mockResolvedValue("1+7=");
+      await expect(read()).resolves.toBe("1+7=");
+      expect(
+        nativeAvailable ? backend.native : backend.local,
+      ).toHaveBeenCalledTimes(1);
+      expect(backend.cloud).not.toHaveBeenCalled();
+    },
+  );
   it.each([
     ["20", "6", "14"],
     ["11", "2", "9"],

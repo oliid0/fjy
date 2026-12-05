@@ -300,18 +300,51 @@ const operatorInk = (ink: InkInput, bounds: StrokeBox[]) => {
   return signs;
 };
 
+const hookedOne = (stroke: InkInput[number], box: StrokeBox) => {
+  if (!vertical(box) || stroke.length < 3) {
+    return false;
+  }
+  const size = height(box);
+  const points =
+    stroke[0][1] <= stroke.at(-1)![1] ? stroke : stroke.slice().reverse();
+  const tip = points.findIndex(([, y]) => y === box.top);
+  const [tipX] = points[tip];
+  const [startX] = points[0];
+  const [, endY] = points.at(-1)!;
+  return (
+    tip > 0 &&
+    tipX - startX >= size * 0.1 &&
+    box.bottom - endY <= size * 0.08 &&
+    points.slice(0, tip).every(([x, y], index) => {
+      const [nextX, nextY] = points[index + 1];
+      return (
+        y - box.top <= size * 0.28 &&
+        nextX >= x - size * 0.04 &&
+        nextY <= y + size * 0.04
+      );
+    }) &&
+    points.slice(tip + 1).every(([x, y], index) => {
+      const previousY = points[tip + index][1];
+      return Math.abs(x - tipX) <= size * 0.08 && y >= previousY - size * 0.04;
+    })
+  );
+};
+
 /** Check isolated number strokes only when the ink also defines their arithmetic context. */
 export const inkOnes = (ink: InkInput) => {
   const bounds = boxes(ink);
   if (
     !bounds.length ||
     bounds.length !== ink.length ||
-    !bounds.every(
-      (box) =>
-        vertical(box) &&
-        width(box) <= Math.max(2, height(box) * 0.135) &&
-        Math.abs(lineSlope(ink[box.index]) || 0) >= 6,
-    )
+    !bounds.every((box) => {
+      const stroke = ink[box.index];
+      return (
+        (vertical(box) &&
+          width(box) <= Math.max(2, height(box) * 0.135) &&
+          Math.abs(lineSlope(stroke) || 0) >= 6) ||
+        hookedOne(stroke, box)
+      );
+    })
   ) {
     return;
   }

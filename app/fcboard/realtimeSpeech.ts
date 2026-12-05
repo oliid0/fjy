@@ -7,14 +7,14 @@ import { startLocalSpeech } from "./localSpeech";
 import { currentSettings } from "./settings";
 import { startSystemSpeech } from "./speech";
 
-import type { LocalSpeechHandle } from "./localSpeech";
+import type { LocalSpeechHandle, SpeechInput } from "./localSpeech";
 import type { TranscriptLine } from "./speech";
 
 /** A failed cloud session is released before the offline engine takes the microphone. */
 export const startRealtimeSpeech = async (
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
-  stream?: MediaStream,
+  stream?: SpeechInput,
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
   onNotice?: (message: string) => void,

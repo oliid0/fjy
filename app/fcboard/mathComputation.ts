@@ -31,15 +31,34 @@ export const calculateAsync = async (
     signal?.throwIfAborted();
     return evaluateNumericCalculation(prepareCalculation(normalized).node!);
   }
+  return requestMathWorker(
+    latex === undefined ? { expression: normalized } : { latex },
+    "answer",
+    signal,
+  );
+};
+
+export type MathWorkerInput =
+  | { expression: string }
+  | { latex: string }
+  | { functionLatex: string };
+type MathWorkerResult = { answer: string; plot: import("./math").Plot };
+
+export const requestMathWorker = <K extends keyof MathWorkerResult>(
+  input: MathWorkerInput,
+  result: K,
+  signal?: AbortSignal,
+): Promise<MathWorkerResult[K]> => {
+  signal?.throwIfAborted();
   if (typeof Worker === "undefined") {
     throw new Error(t("fcboard.this_expression_has_no_available_result"));
   }
-  return new Promise((resolve, reject) => {
+  return new Promise<MathWorkerResult[K]>((resolve, reject) => {
     const worker = new Worker(new URL("./math.worker.ts", import.meta.url), {
       type: "module",
     });
     let finished = false;
-    const finish = (answer?: string, failure?: unknown) => {
+    const finish = (answer?: MathWorkerResult[K], failure?: unknown) => {
       if (finished) {
         return;
       }
@@ -63,17 +82,19 @@ export const calculateAsync = async (
     const timer = setTimeout(() => finish(), 6000);
     signal?.addEventListener("abort", abort, { once: true });
     worker.onmessage = (
-      event: MessageEvent<{ answer?: unknown; error?: unknown }>,
+      event: MessageEvent<Partial<MathWorkerResult> & { error?: unknown }>,
     ) => {
       if (signal?.aborted) {
         abort();
         return;
       }
-      finish(
-        typeof event.data.answer === "string" && !event.data.error
-          ? event.data.answer
-          : undefined,
-      );
+      const payload: Partial<MathWorkerResult> = event.data;
+      const value = payload[result];
+      const valid =
+        result === "answer"
+          ? typeof value === "string" && !!value
+          : typeof value === "object" && !!value;
+      finish(valid && !event.data.error ? value : undefined);
     };
     worker.onerror = (event) => {
       event.preventDefault();
@@ -81,9 +102,7 @@ export const calculateAsync = async (
     };
     worker.onmessageerror = () => finish();
     try {
-      worker.postMessage(
-        latex === undefined ? { expression: normalized } : { latex },
-      );
+      worker.postMessage(input);
     } catch (failure) {
       finish(undefined, failure);
     }

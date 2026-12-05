@@ -241,9 +241,17 @@
     justify-content: center !important;
     padding: 0 !important;
   }
-  > header strong {
-    font: 20px system-ui;
-    font-weight: 400;
+  > header .fc-resource-window-drag {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0 34px;
+    padding: 0;
+    text-align: center;
+    white-space: normal;
+    overflow: visible;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    font: 400 16px / 1.12 system-ui;
   }
   > header button {
     padding: 5px;
@@ -265,9 +273,10 @@
     width: 20px !important;
     height: 20px !important;
     padding: 2px;
-    background: #f5223d !important;
-    color: #fff !important;
-    border-radius: 3px;
+    border: 0;
+    background: transparent !important;
+    color: inherit !important;
+    border-radius: 0;
   }
   svg {
     display: block;
@@ -351,16 +360,20 @@
     border-block: 1px solid #1296db;
   }
 }
-.fc-timer-object .fc-timer-full {
+.fc-timer-fullscreen :is(.fc-unified-toolbar, .fc-document-toolbar, .fc-dock) {
+  visibility: hidden;
+}
+
+.fc-timer-full {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 1500;
   display: grid;
   place-items: center;
   background: #000;
   touch-action: none;
 }
-.fc-timer-object .fc-timer-full output {
+.fc-timer-full output {
   font: 400 clamp(40px, 12vw, 180px) / 1 monospace;
 }
 

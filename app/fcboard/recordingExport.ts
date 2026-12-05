@@ -1,29 +1,27 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
 import { getDataURL } from "@fcboard/fcboard/data/blob";
+import { t } from "@fcboard/fcboard/i18n";
 
+import {
+  isStoredRecordingTrack,
+  recordingBridge as engine,
+  recordingTrackArgs,
+} from "./recordingBridge";
 import { timestamp } from "./recording";
 import { transcriptText } from "./speech";
 
 import type { Recording } from "./recording";
-
-const engine = registerPlugin<{
-  begin(options: {
-    size: number;
-    mime: string;
-    transcript: string;
-    summary: string;
-  }): Promise<{ id: string }>;
-  append(options: { id: string; offset: number; data: string }): Promise<void>;
-  complete(options: { id: string }): Promise<void>;
-  saveDownloads(options: {
-    id: string;
-  }): Promise<{ saved: boolean; uri: string }>;
-  save(options: { id: string; media?: boolean }): Promise<{ saved: boolean }>;
-  share(options: { id: string }): Promise<{ urls: string[] }>;
-  close(options: { id: string }): Promise<void>;
-}>("FcboardRecordingExport");
+import type { RecordingTrack } from "./recordingBridge";
 
 export const recordingFiles = (recording: Recording) => {
+  if (
+    isStoredRecordingTrack(recording.blob) ||
+    (recording.cameraBlob && isStoredRecordingTrack(recording.cameraBlob))
+  ) {
+    throw new Error(
+      t("fcboard.recording_failed_check_storage_and_permissions"),
+    );
+  }
   const name = `Fcboard-${recording.id}`;
   const transcript = recording.transcript
     .map((line) => `[${timestamp(line.time)}] ${transcriptText(line)}`)
@@ -34,6 +32,17 @@ export const recordingFiles = (recording: Recording) => {
       `${name}.${recording.blob.type.includes("mp4") ? "mp4" : "webm"}`,
       { type: recording.blob.type },
     ),
+    ...(recording.cameraBlob
+      ? [
+          new File(
+            [recording.cameraBlob],
+            `${name}-camera.${
+              recording.cameraBlob.type.includes("mp4") ? "mp4" : "webm"
+            }`,
+            { type: recording.cameraBlob.type },
+          ),
+        ]
+      : []),
     new File([transcript], `${name}-transcript.txt`, {
       type: "text/plain;charset=utf-8",
     }),
@@ -43,36 +52,50 @@ export const recordingFiles = (recording: Recording) => {
   ];
 };
 
-export const prepareRecordingPackage = async (
+const uploadRecording = async (
   recording: Recording,
   signal: AbortSignal,
+  playback = false,
 ) => {
   signal.throwIfAborted();
   const { id } = await engine.begin({
-    size: recording.blob.size,
-    mime: recording.blob.type,
-    transcript: recording.transcript
-      .map((line) => `[${timestamp(line.time)}] ${transcriptText(line)}`)
-      .join("\n"),
-    summary: recording.summary,
+    ...recordingTrackArgs(recording.blob),
+    transcript: playback
+      ? ""
+      : recording.transcript
+          .map((line) => `[${timestamp(line.time)}] ${transcriptText(line)}`)
+          .join("\n"),
+    summary: playback ? "" : recording.summary,
+    ...(recording.cameraBlob && {
+      camera: recordingTrackArgs(recording.cameraBlob),
+    }),
   });
   try {
-    for (let offset = 0; offset < recording.blob.size; offset += 262144) {
-      signal.throwIfAborted();
-      const data = await getDataURL(
-        recording.blob.slice(offset, offset + 262144),
-      );
-      signal.throwIfAborted();
-      await engine.append({
-        id,
-        offset,
-        data: data.slice(data.indexOf(",") + 1),
-      });
+    const append = async (blob: RecordingTrack, camera?: true) => {
+      if (isStoredRecordingTrack(blob)) {
+        return;
+      }
+      for (let offset = 0; offset < blob.size; offset += 262144) {
+        signal.throwIfAborted();
+        const data = await getDataURL(blob.slice(offset, offset + 262144));
+        signal.throwIfAborted();
+        await engine.append({
+          id,
+          offset,
+          ...(camera && { camera }),
+          data: data.slice(data.indexOf(",") + 1),
+        });
+      }
+    };
+    await append(recording.blob);
+    if (recording.cameraBlob) {
+      await append(recording.cameraBlob, true);
     }
     signal.throwIfAborted();
-    await engine.complete({ id });
+    await engine.complete({ id, ...(playback && { playback: true }) });
     signal.throwIfAborted();
     return {
+      id,
       save: (media = false) =>
         engine.save({ id, ...(media ? { media: true } : {}) }),
       saveDownloads: () => engine.saveDownloads({ id }),
@@ -84,6 +107,22 @@ export const prepareRecordingPackage = async (
     throw error;
   }
 };
+
+export const prepareRecordingPackage = async (
+  recording: Recording,
+  signal: AbortSignal,
+) => {
+  const { save, saveDownloads, share, close } = await uploadRecording(
+    recording,
+    signal,
+  );
+  return { save, saveDownloads, share, close };
+};
+
+export const prepareRecordingPlayback = (
+  recording: Recording,
+  signal: AbortSignal,
+) => uploadRecording(recording, signal, true);
 
 /** A single directory choice writes all three files; other browsers retain real download links. */
 export const saveRecordingFiles = async (recording: Recording) => {
@@ -152,6 +191,9 @@ export const autoSaveRecording = async (recording: Recording) => {
 
 /** A media download opens an actual file destination chooser when supported. */
 export const saveRecordingMedia = async (recording: Recording) => {
+  if (recording.cameraBlob) {
+    return saveRecordingFiles(recording);
+  }
   const file = recordingFiles(recording)[0];
   const picker = (
     window as Window & {

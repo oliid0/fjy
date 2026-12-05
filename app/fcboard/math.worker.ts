@@ -1,6 +1,8 @@
 import { calculateLocal, prepareCalculation } from "./mathCalculation";
 import { evaluateNumericCalculation } from "./calculationSyntax";
 
+import type { MathWorkerInput } from "./mathComputation";
+
 const scientific = async (expression: string) => {
   const prepared = prepareCalculation(expression);
   if (prepared.node && /^[\d\s.eE+\-*/%()]+$/.test(prepared.expression)) {
@@ -56,25 +58,24 @@ const evaluateLatex = async (latex: string) => {
   const { calculateLatex } = await import("./latexCalculation");
   try {
     return calculateLatex(latex);
-  } catch (error) {
-    // The finite-value engine cannot represent e.g. an indefinite integral.
-    // Use the same bounded symbolic syntax as a handwritten plain-text request.
-    const prepared = prepareCalculation(latex);
-    if (prepared.node && !prepared.symbolic) {
-      throw error;
-    }
+  } catch {
+    // Use the same validated solver for LaTeX outside the native engine's domain.
     return calculateLocal(latex);
   }
 };
 
-self.onmessage = async (
-  event: MessageEvent<{ expression?: string; latex?: string }>,
-) => {
+self.onmessage = async (event: MessageEvent<MathWorkerInput>) => {
   try {
+    const input = event.data;
+    if ("functionLatex" in input) {
+      const { functionInkPlot } = await import("./mathPlotNotation");
+      self.postMessage({ plot: await functionInkPlot(input.functionLatex) });
+      return;
+    }
     const answer =
-      typeof event.data.latex === "string"
-        ? await evaluateLatex(event.data.latex)
-        : await scientific(event.data.expression || "");
+      "latex" in input
+        ? await evaluateLatex(input.latex)
+        : await scientific(input.expression);
     self.postMessage({ answer });
   } catch (failure) {
     self.postMessage({

@@ -1,61 +1,30 @@
 .MuiPaper-root.fc-quiz-composer {
-  --quiz-panel: #f6f6f8;
   --quiz-accent: #0368ff;
-  --quiz-neutral: #ebebeb;
-  --quiz-selected: #e7efff;
-  width: min(570px, calc(100vw - 24px));
-  max-height: calc(var(--fc-viewport-height, 100vh) - 24px);
-  margin: 12px;
-  overflow: auto;
-  padding: clamp(16px, 4vw, 30px);
-  box-sizing: border-box;
-  border: 1px solid var(--fc-border);
-  border-radius: 24px;
-  background: var(--quiz-panel);
-  color: var(--fc-ink);
 
-  header,
-  h2 {
+  form {
     display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  header {
-    justify-content: space-between;
-    margin-bottom: 20px;
-  }
-  h2 {
-    margin: 0;
-    font-size: 22px;
-    font-weight: 650;
-
-    img {
-      width: 32px;
-      height: 32px;
-    }
-  }
-  header button {
-    min-width: 44px;
-    min-height: 44px;
-    color: inherit;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    overflow: auto;
+    padding: 12px clamp(12px, 3vw, 24px) 20px;
   }
   .fc-quiz-fields {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 16px;
+    gap: 14px 16px;
   }
-  label,
-  legend {
+  label {
     font-size: 14px;
     font-weight: 600;
   }
   .fc-quiz-fields > label {
     display: grid;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
   }
   select,
-  input,
+  input:not([type="file"]),
   textarea {
     width: 100%;
     min-width: 0;
@@ -67,101 +36,69 @@
     background: var(--fc-surface);
     border: 1px solid var(--fc-border);
     border-radius: 10px;
-    padding: 10px 12px;
+    padding: 8px 12px;
   }
-  select {
-    min-height: 46px;
+  select,
+  input:not([type="file"]) {
+    min-height: 42px;
   }
   textarea {
-    min-height: 104px;
+    min-height: 90px;
     resize: vertical;
   }
-  fieldset,
   .fc-quiz-supplement {
     grid-column: 1 / -1;
   }
-  fieldset {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+  .fc-quiz-supplement-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .fc-quiz-imported {
+    display: flex;
+    flex-wrap: wrap;
     gap: 6px;
-    min-inline-size: 0;
-    margin: 0;
-    padding: 4px;
-    border: 1px solid var(--fc-border);
-    border-radius: 12px;
-    background: var(--fc-surface);
-  }
-  legend {
-    margin: 0 0 6px -5px;
-    padding: 0 5px;
-  }
-  .fc-quiz-level {
-    position: relative;
-    display: grid;
-    cursor: pointer;
+    padding: 0;
+    margin: 0 0 6px;
+    list-style: none;
 
-    input {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      margin: 0;
-      opacity: 0;
-      cursor: inherit;
+    li {
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      font-size: 14px;
     }
-    span {
-      display: grid;
-      min-height: 40px;
-      padding: 4px;
-      box-sizing: border-box;
-      place-items: center;
-      border: 1px solid transparent;
-      border-radius: 8px;
-      text-align: center;
+    button {
+      padding: 4px 8px;
     }
-    input:checked + span {
-      color: var(--fc-ink);
-      background: var(--quiz-selected);
-      border-color: var(--quiz-accent);
-    }
+  }
+  .fc-quiz-supplement p {
+    white-space: pre-line;
+    margin: 0 0 6px;
   }
   footer {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    margin-top: 24px;
+    margin-top: auto;
+    padding-top: 14px;
 
     button {
-      min-height: 46px;
+      min-height: 44px;
+      width: 100%;
       padding: 8px 14px;
       border: 0;
-      border-radius: 24px;
-      background: var(--quiz-neutral);
-      color: inherit;
+      border-radius: 22px;
+      background: var(--quiz-accent);
+      color: white;
       font: inherit;
       font-weight: 600;
       cursor: pointer;
     }
-    .fc-primary {
-      background: var(--quiz-accent);
-      color: white;
+    button:disabled {
+      opacity: 0.6;
     }
   }
-  :is(button, select, textarea):focus-visible,
-  .fc-quiz-level input:focus-visible + span {
+  :is(button, select, textarea):focus-visible {
     outline: 2px solid var(--quiz-accent);
     outline-offset: 2px;
   }
-
-  @media (max-width: 400px) {
-    .fc-quiz-fields {
-      grid-template-columns: 1fr;
-    }
-  }
-}
-
-.fc-theme-dark .MuiPaper-root.fc-quiz-composer {
-  --quiz-panel: #252a35;
-  --quiz-neutral: #393f4d;
-  --quiz-selected: #203c67;
 }

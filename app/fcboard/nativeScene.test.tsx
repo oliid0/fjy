@@ -101,6 +101,47 @@ it("keeps web display until native installation then sends only the changed obje
   await waitFor(() => expect(canvas.width).toBe(1000 * devicePixelRatio));
 });
 
+it("hides and restores only the moving gizmo while the native canvas keeps rendering", async () => {
+  const api = await setup();
+  const ruler = newElementWith(API.createElement({ type: "rectangle" }), {
+    customData: { fcWidget: { id: "ruler" } },
+  });
+  const other = ink(100);
+  act(() => api.updateScene({ elements: [ruler, other] }));
+  let controller!: NonNullable<ReturnType<typeof createNativeSceneRenderer>>;
+  act(() => {
+    controller = createNativeSceneRenderer(api, vi.fn())!;
+  });
+  try {
+    await waitFor(() =>
+      expect(document.documentElement).toHaveClass("fc-native-scene"),
+    );
+    native.synchronize.mockClear();
+    act(() => api.setGizmoPreview!("ruler"));
+    await waitFor(() => expect(native.synchronize).toHaveBeenCalledTimes(1));
+    expect(native.synchronize.mock.calls[0][0]).toMatchObject({
+      removals: [ruler.id],
+      nodes: [],
+    });
+    expect(document.documentElement).toHaveClass("fc-native-scene");
+    const moved = newElementWith(ruler, { x: ruler.x + 40 });
+    await act(async () => {
+      api.updateScene({ elements: [moved, other] });
+      api.setGizmoPreview!();
+    });
+    await waitFor(() =>
+      expect(
+        native.synchronize.mock.calls
+          .at(-1)?.[0]
+          .nodes.map((node: { id: string }) => node.id),
+      ).toEqual([ruler.id]),
+    );
+    expect(document.documentElement).toHaveClass("fc-native-scene");
+  } finally {
+    act(() => controller.dispose());
+  }
+});
+
 it("sends the actual styled brush stamps without SVG semicircle parsing", async () => {
   const api = await setup();
   const brush = newElementWith(ink(100), {

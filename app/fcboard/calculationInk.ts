@@ -122,131 +122,6 @@ export const columnInkRows = (input: InkInput): InkInput[] | undefined => {
   );
 };
 
-/** Resolve ambiguous numeric stems only when every written plus and operand
- * is present. A long sum uses the same geometry checks as a two-term sum. */
-export const numericSumCandidate = (input: InkInput, candidate: string) => {
-  const match = candidate
-    .trim()
-    .match(/^((?:[0-9]+|[|Il])(?:\s*\+\s*(?:[0-9]+|[|Il]))+)\s*([=＝]?)$/);
-  if (!match || !/[|Il]/.test(candidate)) {
-    return candidate;
-  }
-  const tokens = match[1].split(/\s*\+\s*/);
-  const ending = calculationInk(input);
-  const bounds = boxes(
-    ending.complete && ending.strokes === input ? input.slice(0, -2) : input,
-  );
-  const pluses: { bar: typeof bounds[number]; stem: typeof bounds[number] }[] =
-    [];
-  for (const bar of bounds) {
-    if (width(bar) < 4 || height(bar) > width(bar) * 0.2) {
-      continue;
-    }
-    const cross = bounds.filter(
-      (box) => box.left <= bar.right && box.right >= bar.left,
-    );
-    if (cross.length !== 2) {
-      continue;
-    }
-    const stem = cross.find((box) => box !== bar)!;
-    const cx = (stem.left + stem.right) / 2;
-    const cy = (bar.top + bar.bottom) / 2;
-    if (
-      width(stem) <= height(stem) * 0.25 &&
-      cx >= bar.left + width(bar) * 0.2 &&
-      cx <= bar.right - width(bar) * 0.2 &&
-      cy >= stem.top + height(stem) * 0.2 &&
-      cy <= stem.bottom - height(stem) * 0.2 &&
-      height(stem) >= width(bar) * 0.35
-    ) {
-      pluses.push({ bar, stem });
-    }
-  }
-  pluses.sort((a, b) => a.bar.left - b.bar.left);
-  if (pluses.length !== tokens.length - 1) {
-    return candidate;
-  }
-  const values = tokens.map((token, index) => {
-    const before = pluses[index - 1];
-    const after = pluses[index];
-    const side = bounds.filter(
-      (box) =>
-        (!before || box.left > before.bar.right) &&
-        (!after || box.right < after.bar.left),
-    );
-    if (!side.length) {
-      return undefined;
-    }
-    if (/^\d+$/.test(token)) {
-      return token;
-    }
-    const [one] = side;
-    const { bar, stem } = after || before;
-    const cy = (bar.top + bar.bottom) / 2;
-    if (
-      side.length === 1 &&
-      height(one) >= height(stem) * 0.8 &&
-      width(one) <= height(one) * 0.2 &&
-      one.top < cy &&
-      one.bottom > cy
-    ) {
-      return "1";
-    }
-    return undefined;
-  });
-  return values.every(Boolean) ? `${values.join("+")}${match[2]}` : candidate;
-};
-
-/** Only split a detached horizontal stroke between two operands spanning its
- * midline. Crossed plus signs, equals signs and fraction bars fail this test. */
-export const subtractionOperands = (
-  input: InkInput,
-): InkInput[] | undefined => {
-  const bounds = boxes(input);
-  const signs = bounds
-    .filter((bar) => {
-      if (width(bar) < 4 || height(bar) > Math.max(2, width(bar) * 0.22)) {
-        return false;
-      }
-      const y = (bar.top + bar.bottom) / 2;
-      const others = bounds.filter((box) => box !== bar);
-      if (
-        others.some((box) => box.left <= bar.right && box.right >= bar.left)
-      ) {
-        return false;
-      }
-      const left = others
-        .filter((box) => box.right < bar.left)
-        .sort((a, b) => b.right - a.right)[0];
-      const right = others
-        .filter((box) => box.left > bar.right)
-        .sort((a, b) => a.left - b.left)[0];
-      return [left, right].every(
-        (box) =>
-          box &&
-          height(box) >= width(bar) * 0.55 &&
-          y > box.top &&
-          y < box.bottom,
-      );
-    })
-    .sort((a, b) => a.left - b.left);
-  if (!signs.length || signs.length > 7) {
-    return;
-  }
-  const operands: InkInput[] = Array.from(
-    { length: signs.length + 1 },
-    () => [],
-  );
-  for (const box of bounds) {
-    if (!signs.includes(box)) {
-      operands[signs.filter((bar) => bar.right < box.left).length].push(
-        input[box.index],
-      );
-    }
-  }
-  return operands;
-};
-
 const divisionSigns = (bounds: ReturnType<typeof boxes>, typical: number) => {
   if (!typical) {
     return [];
@@ -289,66 +164,206 @@ const divisionSigns = (bounds: ReturnType<typeof boxes>, typical: number) => {
   });
 };
 
-/** Give OCR the equivalent slash only where both detached dots identify ÷. */
-export const divisionSlashInk = (input: InkInput): InkInput | undefined => {
-  const bounds = boxes(input);
+type StrokeBox = ReturnType<typeof boxes>[number];
+
+const centerX = (box: StrokeBox) => (box.left + box.right) / 2;
+const centerY = (box: StrokeBox) => (box.top + box.bottom) / 2;
+const strokeSize = (bounds: StrokeBox[]) => {
   const heights = bounds
     .map(height)
     .filter((size) => size > 4)
     .sort((a, b) => a - b);
-  const signs = divisionSigns(bounds, heights[Math.floor(heights.length / 2)]);
-  if (!signs.length) {
-    return;
-  }
-  const slashes = new Map<number, InkInput[number]>();
-  const dots = new Set<number>();
-  for (const { bar, top, bottom } of signs) {
-    slashes.set(bar.index, [
-      [bar.left, bottom.bottom],
-      [bar.right, top.top],
-    ]);
-    dots.add(top.index);
-    dots.add(bottom.index);
-  }
-  return input.flatMap((stroke, index) =>
-    dots.has(index) ? [] : [slashes.get(index) || stroke],
-  );
+  return heights[Math.floor(heights.length * 0.6)] || 0;
 };
 
-/** A clear inline operator permits reading each operand independently. */
-export const divisionOperands = (
-  input: InkInput,
-): [InkInput, InkInput] | undefined => {
-  const bounds = boxes(input);
-  const sizes = bounds
-    .map(height)
-    .filter((size) => size > 4)
-    .sort((a, b) => a - b);
-  const signs = divisionSigns(bounds, sizes[Math.floor(sizes.length / 2)]);
-  if (signs.length !== 1) {
+type Operator = "+" | "-" | "*" | "/";
+type WrittenOperator = { symbol: Operator; parts: StrokeBox[] };
+
+const lineSlope = (stroke: InkInput[number]) => {
+  const [x, y] = stroke[0];
+  const [endX, endY] = stroke.at(-1)!;
+  const dx = endX - x;
+  const dy = endY - y;
+  const length = Math.hypot(dx, dy);
+  if (
+    length < 4 ||
+    stroke.some(
+      ([px, py]) =>
+        Math.abs(dx * (py - y) - dy * (px - x)) > length * length * 0.15,
+    )
+  ) {
     return;
   }
-  const { bar, top, bottom } = signs[0];
-  const sign = new Set([bar.index, top.index, bottom.index]);
-  const left: InkInput = [];
-  const right: InkInput = [];
-  const center = (bar.left + bar.right) / 2;
-  for (const box of bounds) {
-    if (sign.has(box.index)) {
+  return dx ? dy / dx : Infinity;
+};
+
+const flat = (box: StrokeBox) =>
+  width(box) >= 4 && height(box) <= Math.max(2, width(box) * 0.24);
+
+const vertical = (box: StrokeBox) =>
+  height(box) > 4 && width(box) <= height(box) * 0.28;
+
+const sameCenter = (a: StrokeBox, b: StrokeBox, limit: number) =>
+  Math.abs(centerX(a) - centerX(b)) <= limit &&
+  Math.abs(centerY(a) - centerY(b)) <= limit;
+
+const operatorInk = (ink: InkInput, bounds: StrokeBox[]) => {
+  const typical = strokeSize(bounds);
+  const signs: WrittenOperator[] = divisionSigns(bounds, typical).map(
+    ({ bar, top, bottom }) => ({ symbol: "/", parts: [bar, top, bottom] }),
+  );
+  const used = new Set(signs.flatMap(({ parts }) => parts));
+  const add = (symbol: Operator, ...parts: StrokeBox[]) => {
+    signs.push({ symbol, parts });
+    parts.forEach((part) => used.add(part));
+  };
+  const slopes = bounds.map((box) => lineSlope(ink[box.index]));
+  for (const [index, box] of bounds.entries()) {
+    if (used.has(box) || slopes[index] === undefined) {
       continue;
     }
-    if (box.right < center) {
-      left.push(input[box.index]);
-    } else if (box.left > center) {
-      right.push(input[box.index]);
-    } else {
-      return;
+    const cross = bounds.find((other, j) => {
+      if (
+        box === other ||
+        used.has(other) ||
+        slopes[j] === undefined ||
+        !sameCenter(
+          box,
+          other,
+          Math.min(
+            Math.max(width(box), height(box)),
+            Math.max(width(other), height(other)),
+          ) * 0.26,
+        )
+      ) {
+        return false;
+      }
+      if (flat(box)) {
+        return (
+          vertical(other) &&
+          height(other) >= width(box) * 0.4 &&
+          height(other) <= width(box) * 2
+        );
+      }
+      return (
+        Math.abs(slopes[index]!) >= 0.45 &&
+        Math.abs(slopes[index]!) <= 2.8 &&
+        Math.abs(slopes[j]!) >= 0.45 &&
+        Math.abs(slopes[j]!) <= 2.8 &&
+        Math.sign(slopes[index]!) !== Math.sign(slopes[j]!) &&
+        Math.min(width(box), width(other)) >=
+          Math.max(width(box), width(other)) * 0.55
+      );
+    });
+    if (cross) {
+      add(flat(box) ? "+" : "*", box, cross);
     }
   }
-  return left.length && right.length ? [left, right] : undefined;
+  for (const [index, box] of bounds.entries()) {
+    if (
+      used.has(box) ||
+      slopes[index] === undefined ||
+      bounds.some(
+        (other) =>
+          other !== box && other.left <= box.right && other.right >= box.left,
+      )
+    ) {
+      continue;
+    }
+    if (flat(box) && width(box) <= typical * 1.25) {
+      add("-", box);
+    }
+  }
+  return signs;
 };
 
-type StrokeBox = ReturnType<typeof boxes>[number];
+/** Check isolated number strokes only when the ink also defines their arithmetic context. */
+export const inkOnes = (ink: InkInput) => {
+  const bounds = boxes(ink);
+  if (
+    !bounds.length ||
+    bounds.length !== ink.length ||
+    !bounds.every(
+      (box) =>
+        vertical(box) &&
+        width(box) <= Math.max(2, height(box) * 0.135) &&
+        Math.abs(lineSlope(ink[box.index]) || 0) >= 6,
+    )
+  ) {
+    return;
+  }
+  const tallest = Math.max(...bounds.map(height));
+  const sorted = bounds.sort((a, b) => a.left - b.left);
+  return sorted.every(
+    (box, index) =>
+      height(box) >= tallest * 0.68 &&
+      Math.abs(centerY(box) - centerY(sorted[0])) <= tallest * 0.25 &&
+      (index === 0 ||
+        (box.left > sorted[index - 1].right &&
+          box.left - sorted[index - 1].right < tallest * 0.62)),
+  )
+    ? "1".repeat(bounds.length)
+    : undefined;
+};
+
+/** Recover only detached, geometrically verified signs. Ink between signs stays with OCR. */
+export const arithmeticInk = (input: InkInput, prefix = false) => {
+  if (!input.length || input.length > 115) {
+    return;
+  }
+  const bounds = boxes(input);
+  const typical = strokeSize(bounds);
+  const signs = operatorInk(input, bounds)
+    .map(({ symbol, parts }) => ({
+      symbol,
+      parts,
+      left: Math.min(...parts.map((part) => part.left)),
+      right: Math.max(...parts.map((part) => part.right)),
+      y: centerY(parts[0]),
+    }))
+    .sort((a, b) => a.left - b.left);
+  const used = new Set(signs.flatMap(({ parts }) => parts));
+  const operands = bounds
+    .filter((box) => !used.has(box))
+    .sort((a, b) => a.left - b.left);
+  const spans = (box: StrokeBox | undefined, y: number) =>
+    box &&
+    height(box) >= typical * 0.5 &&
+    box.top - 2 <= y &&
+    box.bottom + 2 >= y;
+  const backwards = [...operands].reverse();
+  const operators = signs.filter((sign) => {
+    const left = backwards.find((box) => box.right < sign.left);
+    const right = operands.find((box) => box.left > sign.right);
+    return (
+      spans(right, sign.y) &&
+      (spans(left, sign.y) || (prefix && !left)) &&
+      !operands.some((box) => box.left <= sign.right && box.right >= sign.left)
+    );
+  });
+  if (!operators.length || (prefix && operators.length !== 1)) {
+    return;
+  }
+  const operatorParts = new Set(operators.flatMap(({ parts }) => parts));
+  const groups: InkInput[] = Array.from(
+    { length: operators.length + 1 },
+    () => [],
+  );
+  for (const box of bounds) {
+    if (!operatorParts.has(box)) {
+      groups[
+        operators.filter((operator) => operator.right < box.left).length
+      ].push(input[box.index]);
+    }
+  }
+  if (
+    groups.slice(1).some((group) => !group.length) ||
+    prefix === !!groups[0].length
+  ) {
+    return;
+  }
+  return { groups, operators: operators.map(({ symbol }) => symbol) };
+};
 
 const besideBase = (base: StrokeBox, small: StrokeBox) =>
   base !== small &&

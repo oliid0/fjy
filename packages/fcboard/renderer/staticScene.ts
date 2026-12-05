@@ -371,6 +371,15 @@ const _renderStaticScene = ({
     );
   }
 
+  if (projection && !projection.fullscreen) {
+    const { x, y, width, height } = projection.bounds;
+    context.save();
+    context.scale(1 / appState.zoom.value, 1 / appState.zoom.value);
+    context.translate(x - appState.offsetLeft, y - appState.offsetTop);
+    paintProjection(context, projection.video, width, height);
+    context.restore();
+  }
+
   const groupsToBeAddedToFrame = new Set<string>();
 
   visibleElements.forEach((element) => {
@@ -438,29 +447,6 @@ const _renderStaticScene = ({
           ) {
             frameClip(frame, context, renderConfig, appState);
           }
-        }
-        if (element.id === projection?.elementId) {
-          if (
-            !projection.fullscreen &&
-            element.width > 0 &&
-            element.height > 0
-          ) {
-            context.translate(
-              element.x + appState.scrollX + element.width / 2,
-              element.y + appState.scrollY + element.height / 2,
-            );
-            context.rotate(element.angle);
-            context.translate(-element.width / 2, -element.height / 2);
-            context.globalAlpha = element.opacity / 100;
-            paintProjection(
-              context,
-              projection.video,
-              element.width,
-              element.height,
-            );
-          }
-          context.restore();
-          return;
         }
         renderElement(
           element,

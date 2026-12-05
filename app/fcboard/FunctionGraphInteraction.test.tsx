@@ -15,7 +15,7 @@ import { selectedRegion } from "@fcboard/fcboard/lasso/region";
 
 import { drawPlot, objectSelection, selectedPlot } from "./board";
 import { defaultPlot } from "./math";
-import { localFunctionResult } from "./mathRecognition";
+import { localFunctionResult } from "./mathPlotNotation";
 import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
 import * as ocr from "./ocr";
 import { functionSelection, mergeFunctions } from "./functionMerge";

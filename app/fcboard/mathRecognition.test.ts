@@ -1,11 +1,8 @@
 import { calculateLocal as calculate } from "./mathCalculation";
 
 import { compileExpression, samplePlot, sampleInequality } from "./math";
-import {
-  localFunctionResult,
-  recognizeMath,
-  validatedPlot,
-} from "./mathRecognition";
+import { recognizeMath } from "./mathRecognition";
+import { localFunctionResult, validatedPlot } from "./mathPlotNotation";
 import { saveSettings, defaults } from "./settings";
 import * as ai from "./ai";
 

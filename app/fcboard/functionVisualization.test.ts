@@ -1,5 +1,5 @@
 import { defaultPlot, functionView } from "./math";
-import { validatedPlot } from "./mathRecognition";
+import { validatedPlot } from "./mathPlotNotation";
 import { vegaFunctionSpec } from "./vegaFunctionGraph";
 import {
   drawFunctionGraph,

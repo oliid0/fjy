@@ -125,7 +125,7 @@ const nativeColor = (value: string) => {
 };
 
 const boardControls =
-  'button,input,textarea,select,[aria-modal="true"],[role="dialog"],[role="menu"],[role="listbox"],[contenteditable="true"],.MuiPaper-root,.MuiModal-root,.fc-editor-properties,.fc-properties-popover,.fc-factory-color-wheel,.fc-combined-toolbox,.fc-resource-window,.fc-document-window-view:fullscreen,.fc-spotlight,.fc-curtain,.fc-split-board,.fc-shared-board-margin,.fc-factory-gizmos [data-gizmo],iframe,[data-native-resource-object-id]';
+  'button,input,textarea,select,[aria-modal="true"],[role="dialog"],[role="menu"],[role="listbox"],[contenteditable="true"],.MuiPaper-root,.MuiModal-root,.fc-editor-properties,.fc-properties-popover,.fc-factory-color-wheel,.fc-combined-toolbox,.fc-resource-window,.fc-projection-window .fc-resource-window-drag,.fc-document-window-view:fullscreen,.fc-spotlight,.fc-curtain,.fc-split-board,.fc-shared-board-margin,.fc-factory-gizmos [data-gizmo],iframe,[data-native-resource-object-id]';
 
 const surfaceStamp = (api: FcboardImperativeAPI) => {
   const state = api.getAppState();

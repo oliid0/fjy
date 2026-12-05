@@ -40,6 +40,9 @@ vi.mock("./quizPdf", () => ({
 }));
 
 beforeEach(() => {
+  vi.spyOn(quizRequests, "verifyQuizAnswer").mockImplementation(
+    async (question) => question,
+  );
   persistence.records.clear();
   persistence.load
     .mockReset()
@@ -187,8 +190,9 @@ it("submits the optional settings and opens the result directly", async () => {
     screen.getByRole("textbox", { name: t("fcboard.quizLibrary.subject") }),
     { target: { value: "数学" } },
   );
-  fireEvent.click(
-    screen.getByRole("radio", { name: t("fcboard.quizForm.easy") }),
+  fireEvent.change(
+    screen.getByRole("combobox", { name: t("fcboard.quizForm.difficulty") }),
+    { target: { value: "easy" } },
   );
   fireEvent.change(
     screen.getByRole("textbox", { name: t("fcboard.quizForm.supplement") }),
@@ -205,6 +209,7 @@ it("submits the optional settings and opens the result directly", async () => {
     undefined,
     "calculation",
     expect.any(Function),
+    undefined,
   );
   expect(generate.mock.calls[0][0]).toContain("Difficulty: easy");
   expect(generate.mock.calls[0][0]).toContain("Subject: 数学");
@@ -217,8 +222,8 @@ it("allows a new quiz with all optional controls unset", async () => {
   const generate = vi.spyOn(quizzes, "generateQuiz").mockResolvedValue(quiz());
   await openBuilder();
   expect(
-    screen.getByRole("radio", { name: t("fcboard.quizLibrary.any") }),
-  ).toBeChecked();
+    screen.getByRole("combobox", { name: t("fcboard.quizForm.difficulty") }),
+  ).toHaveValue("any");
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.quizForm.generate") }),
   );
@@ -227,6 +232,65 @@ it("allows a new quiz with all optional controls unset", async () => {
     /Grade:|Difficulty:|Subject:|only single/,
   );
   expect(generate.mock.calls[0][4]).toBeUndefined();
+});
+
+it("uses an imported document for selection and clears it when reopening the composer", async () => {
+  const { chat } = setup();
+  chat.mockResolvedValue(
+    JSON.stringify({
+      questions: [{ ...quiz().questions[0], excerpt: "2+3=?" }],
+    }),
+  );
+  await openBuilder();
+  const composer = screen.getByRole("dialog", {
+    name: t("fcboard.quizForm.title"),
+  });
+  const header = composer.querySelector("header")!;
+  expect(
+    within(header)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual([
+    t("fcboard.quizLibrary.history"),
+    t("fcboard.fullscreen"),
+    t("buttons.close"),
+  ]);
+  const file = new File([], "题库.txt");
+  file.arrayBuffer = async () =>
+    new TextEncoder().encode("题库\n1. 2+3=?\n答案：5").buffer as ArrayBuffer;
+  fireEvent.change(composer.querySelector('input[type="file"]')!, {
+    target: { files: [file] },
+  });
+  await screen.findByText(file.name);
+  fireEvent.change(
+    within(composer).getByRole("textbox", {
+      name: t("fcboard.quizForm.supplement"),
+    }),
+    {
+      target: { value: "出1道题" },
+    },
+  );
+  fireEvent.click(
+    within(composer).getByRole("button", {
+      name: t("fcboard.quizForm.generate"),
+    }),
+  );
+  await screen.findByRole("dialog", { name: t("fcboard.quizForm.results") });
+  await waitFor(() =>
+    expect([...persistence.records.values()][0]).toMatchObject({
+      status: "completed",
+    }),
+  );
+  expect(ai.boardContext).not.toHaveBeenCalled();
+  expect(chat).toHaveBeenCalledTimes(1);
+  expect(chat.mock.calls[0][3]?.chatSearch).toBeUndefined();
+  expect(JSON.stringify(chat.mock.calls[0][0])).toContain("答案：5");
+  expect(JSON.stringify([...persistence.records.values()])).not.toContain(
+    "答案：5",
+  );
+  closeResult();
+  await openBuilder();
+  expect(screen.queryByText(file.name)).toBeNull();
 });
 
 it("keeps simultaneous out-of-order jobs separate and shows Open only after each completes", async () => {
@@ -448,9 +512,16 @@ it("shows real generation and storage errors while preserving input and usable r
     screen.getByRole("button", { name: t("fcboard.quizLibrary.new") }),
   );
   expect(
-    screen.getByRole("textbox", { name: t("fcboard.quizForm.supplement") }),
+    await screen.findByRole("textbox", {
+      name: t("fcboard.quizForm.supplement"),
+    }),
   ).toHaveValue("Retry these requirements");
-  fireEvent.click(screen.getByRole("button", { name: t("buttons.cancel") }));
+  const composer = screen.getByRole("dialog", {
+    name: t("fcboard.quizForm.title"),
+  });
+  fireEvent.click(
+    within(composer).getByRole("button", { name: t("buttons.close") }),
+  );
   persistence.save.mockRejectedValue(new Error("storage full"));
   vi.mocked(quizzes.generateQuiz).mockResolvedValue(quiz("仍可打开"));
   await act(async () => {
@@ -504,14 +575,17 @@ it("keeps captured generation through page changes, but cancels a snapshot still
 
 it("uses the exact supplied screenshot without OCR or recapturing and allows the agent to inspect/reopen it", async () => {
   const { chat } = setup();
-  chat.mockResolvedValue(
-    JSON.stringify({
+  chat.mockImplementation(async (_messages, _signal, _settings, options) => {
+    options?.chatSearch?.([
+      { title: "Addition", url: "https://example.com/addition" },
+    ]);
+    return JSON.stringify({
       type: "single",
       question: "1+1？",
       options: ["1", "2"],
       answer: ["B"],
-    }),
-  );
+    });
+  });
   let receipt: unknown;
   await act(async () => {
     receipt = await launch("出1道题", {

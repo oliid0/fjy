@@ -110,7 +110,12 @@ export const nativeSceneNode = (
   config: StaticSceneRenderConfig,
   through = -1,
 ): NativeNode | undefined => {
-  if (!isNonDeletedElement(element) || !config.elementsMap.has(element.id)) {
+  if (
+    !isNonDeletedElement(element) ||
+    !config.elementsMap.has(element.id) ||
+    (config.renderConfig.gizmoPreviewId &&
+      element.customData?.fcWidget?.id === config.renderConfig.gizmoPreviewId)
+  ) {
     return;
   }
   if (
@@ -411,7 +416,6 @@ export const createNativeSceneRenderer = (
       !config.appState.width ||
       !config.appState.height ||
       !!config.renderConfig.projection ||
-      !!config.renderConfig.gizmoPreviewId ||
       classroomCommands.has("document.draw")
     ) {
       return;
@@ -503,10 +507,7 @@ export const createNativeSceneRenderer = (
         config.renderConfig.renderGrid,
       ]);
       const activate = () => {
-        if (
-          latest?.renderConfig.projection ||
-          latest?.renderConfig.gizmoPreviewId
-        ) {
+        if (latest?.renderConfig.projection) {
           return;
         }
         if (!ready) {
@@ -641,7 +642,6 @@ export const createNativeSceneRenderer = (
       busy = false;
       if (
         !latest?.renderConfig.projection &&
-        !latest?.renderConfig.gizmoPreviewId &&
         (dirty.size ||
           removals.size ||
           eraseThrough ||
@@ -653,11 +653,24 @@ export const createNativeSceneRenderer = (
     }
   };
   const stopRenderer = api.registerNativeSceneRenderer((config) => {
+    const previousGizmo = latest?.renderConfig.gizmoPreviewId;
+    const nextGizmo = config.renderConfig.gizmoPreviewId;
+    if (previousGizmo !== nextGizmo) {
+      for (const [id, element] of sources) {
+        const widget = element.customData?.fcWidget?.id;
+        if (
+          widget &&
+          (widget === previousGizmo || widget === nextGizmo) &&
+          !dirty.has(id)
+        ) {
+          dirty.set(id, -1);
+        }
+      }
+    }
     latest = config;
     awaitingRender = false;
     if (
       config.renderConfig.projection ||
-      config.renderConfig.gizmoPreviewId ||
       classroomCommands.has("document.draw")
     ) {
       selectionWaiters.forEach((resolve) => resolve());

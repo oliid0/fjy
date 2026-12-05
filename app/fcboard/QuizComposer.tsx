@@ -1,16 +1,15 @@
-import { useId, useState } from "react";
-import { IconButton } from "@mui/material";
-import { CloseIcon } from "@fcboard/fcboard/components/icons";
+import { useEffect, useId, useRef, useState } from "react";
+import { historyIcon } from "@fcboard/fcboard/components/icons";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
-import { MaterialPanel } from "./MaterialPanel";
+import { FloatingToolPanel } from "./FloatingToolPanel";
 import { quizTypes } from "./quiz";
-
-import quizIcon from "./factory-selection-icons/quiz-default.svg?url";
+import { readQuizBank } from "./quizBank";
 
 import "./QuizComposer.scss";
 
 import type { QuizQuestion } from "./quiz";
+import type { QuizBankDocument } from "./quizBank";
 
 export const QuizComposer = ({
   open,
@@ -25,38 +24,91 @@ export const QuizComposer = ({
     prompt: string,
     type?: QuizQuestion["type"],
     title?: string,
+    bank?: readonly QuizBankDocument[],
   ) => void;
 }) => {
   useI18n();
-  const difficultyGroup = useId();
+  const supplementId = useId();
   const [grade, setGrade] = useState("any");
   const [type, setType] = useState<QuizQuestion["type"] | "mixed">("mixed");
   const [difficulty, setDifficulty] = useState("any");
   const [subject, setSubject] = useState("");
   const [supplement, setSupplement] = useState("");
+  const picker = useRef<HTMLInputElement>(null);
+  const loading = useRef<AbortController | undefined>(undefined);
+  const [bank, setBank] = useState<QuizBankDocument[]>([]);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+  useEffect(() => {
+    if (!open) {
+      setBank([]);
+      setImporting(false);
+      setImportError("");
+    }
+    return () => loading.current?.abort();
+  }, [open]);
+  const importFiles = async (files: File[]) => {
+    loading.current?.abort();
+    const request = new AbortController();
+    loading.current = request;
+    setImporting(true);
+    setImportError("");
+    const failures: string[] = [];
+    for (const file of files) {
+      try {
+        const document = await readQuizBank(file, request.signal);
+        request.signal.throwIfAborted();
+        setBank((current) => [
+          ...current.filter((item) => item.name !== file.name),
+          document,
+        ]);
+      } catch (failure) {
+        if (request.signal.aborted) {
+          return;
+        }
+        failures.push(
+          `${file.name} · ${
+            failure instanceof Error ? failure.message : String(failure)
+          }`,
+        );
+      }
+    }
+    if (loading.current === request && !request.signal.aborted) {
+      loading.current = undefined;
+      setImportError(failures.join("\n"));
+      setImporting(false);
+    }
+  };
   return (
-    <MaterialPanel
-      centered
-      open={open}
-      keepMounted
-      onDismiss={onClose}
-      aria-label={t("fcboard.quizForm.title")}
+    <FloatingToolPanel
+      title={t("fcboard.quizForm.title")}
+      width={570}
+      height={490}
+      visible={open}
+      onClose={onClose}
       className="fc-quiz-composer"
+      headerActions={
+        onLibrary && (
+          <button
+            type="button"
+            className="fc-floating-chrome"
+            aria-label={t("fcboard.quizLibrary.history")}
+            title={t("fcboard.quizLibrary.history")}
+            onClick={onLibrary}
+          >
+            {historyIcon}
+          </button>
+        )
+      }
     >
-      <header>
-        <h2>
-          <img src={quizIcon} alt="" />
-          {t("fcboard.quizForm.title")}
-        </h2>
-        <IconButton aria-label={t("buttons.close")} onClick={onClose}>
-          {CloseIcon}
-        </IconButton>
-      </header>
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (importing) {
+            return;
+          }
           const prompt = [
-            "Generate a quiz using the following requirements and the supplied board/selection context.",
+            "Select existing questions matching the following requirements and the supplied context.",
             ...(grade === "any"
               ? []
               : [
@@ -88,6 +140,7 @@ export const QuizComposer = ({
               .filter(Boolean)
               .join(" · ")
               .slice(0, 160) || t("fcboard.quizForm.title"),
+            bank.length ? bank : undefined,
           );
         }}
       >
@@ -126,6 +179,20 @@ export const QuizComposer = ({
             </select>
           </label>
           <label>
+            {t("fcboard.quizForm.difficulty")}
+            <select
+              value={difficulty}
+              onChange={(event) => setDifficulty(event.target.value)}
+            >
+              <option value="any">{t("fcboard.quizLibrary.any")}</option>
+              {(["easy", "medium", "hard"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {t(`fcboard.quizForm.${value}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
             {t("fcboard.quizLibrary.subject")}
             <input
               value={subject}
@@ -133,50 +200,72 @@ export const QuizComposer = ({
               maxLength={80}
             />
           </label>
-          <fieldset>
-            <legend>{t("fcboard.quizForm.difficulty")}</legend>
-            {(["any", "easy", "medium", "hard"] as const).map((value) => (
-              <label key={value} className="fc-quiz-level">
-                <input
-                  type="radio"
-                  name={difficultyGroup}
-                  value={value}
-                  checked={difficulty === value}
-                  onChange={() => setDifficulty(value)}
-                />
-                <span>
-                  {value === "any"
-                    ? t("fcboard.quizLibrary.any")
-                    : t(`fcboard.quizForm.${value}`)}
-                </span>
+          <section className="fc-quiz-supplement">
+            <div className="fc-quiz-supplement-heading">
+              <label htmlFor={supplementId}>
+                {t("fcboard.quizForm.supplement")}
               </label>
-            ))}
-          </fieldset>
-          <label className="fc-quiz-supplement">
-            {t("fcboard.quizForm.supplement")}
+              <button
+                type="button"
+                onClick={() => picker.current?.click()}
+                disabled={importing}
+              >
+                {t("fcboard.quizForm.import")}
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                onChange={(event) => {
+                  const files = [...(event.target.files || [])];
+                  event.target.value = "";
+                  if (files.length) {
+                    void importFiles(files);
+                  }
+                }}
+              />
+            </div>
+            {!!bank.length && (
+              <ul className="fc-quiz-imported">
+                {bank.map((file) => (
+                  <li key={file.name}>
+                    {file.name}
+                    <button
+                      type="button"
+                      aria-label={t("fcboard.quizForm.removeImported", {
+                        name: file.name,
+                      })}
+                      onClick={() =>
+                        setBank((current) =>
+                          current.filter((item) => item !== file),
+                        )
+                      }
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {importing && <p role="status">{t("fcboard.processing")}</p>}
+            {importError && <p role="alert">{importError}</p>}
             <textarea
+              id={supplementId}
               value={supplement}
               onChange={(event) => setSupplement(event.target.value)}
               maxLength={4000}
               rows={5}
               placeholder={t("fcboard.quizForm.placeholder")}
             />
-          </label>
+          </section>
         </div>
         <footer>
-          {onLibrary && (
-            <button type="button" onClick={onLibrary}>
-              {t("fcboard.quizLibrary.history")}
-            </button>
-          )}
-          <button type="button" onClick={onClose}>
-            {t("buttons.cancel")}
-          </button>
-          <button type="submit" className="fc-primary">
+          <button type="submit" className="fc-primary" disabled={importing}>
             {t("fcboard.quizForm.generate")}
           </button>
         </footer>
       </form>
-    </MaterialPanel>
+    </FloatingToolPanel>
   );
 };

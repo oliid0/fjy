@@ -12,15 +12,22 @@ export const escapeQuizHTML = (text: string) =>
   );
 
 const formulas = new Map<string, string>();
+const formulaPattern =
+  /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$([^\n$]+?)\$|(\\(?:sqrt\{[^{}\n]+\}|[dt]?frac\{[^{}\n]+\}\{[^{}\n]+\}))/g;
+
+export const quizTextIsReadable = (text: string) =>
+  !Array.from(text).some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 && code !== 9 && code !== 10 && code !== 13;
+  }) && !/\\[A-Za-z]/.test(text.replace(formulaPattern, ""));
+
 /** Reuse the board's bundled MathJax renderer; no CDN or scripts in model text. */
 export const quizText = (text: string) => {
-  const pattern =
-    /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<!\\)\$([^\n$]+?)\$/g;
   let result = "";
   let offset = 0;
-  for (const match of text.matchAll(pattern)) {
+  for (const match of text.matchAll(formulaPattern)) {
     result += escapeQuizHTML(text.slice(offset, match.index));
-    const latex = match[1] || match[2] || match[3] || match[4];
+    const latex = match[1] || match[2] || match[3] || match[4] || match[5];
     let content = formulas.get(latex);
     if (!content) {
       const formula = formulaSvg(latex, "#20232d");

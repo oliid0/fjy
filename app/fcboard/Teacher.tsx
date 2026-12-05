@@ -23,6 +23,7 @@ import {
 import { saveDocumentPdf } from "./boardFile";
 
 import type { Quiz, QuizQuestion } from "./quiz";
+import type { QuizBankDocument } from "./quizBank";
 import type { QuizRecord } from "./quizHistory";
 
 const QuizComposer = lazy(() =>
@@ -175,6 +176,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     sourceContext?: { text?: string; image?: string },
     questionType?: QuizQuestion["type"],
     title?: string,
+    bank?: readonly QuizBankDocument[],
   ) => {
     const id = crypto.randomUUID();
     const quizTitle = (quiz: Quiz): string => {
@@ -250,7 +252,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     try {
       request.signal.throwIfAborted();
-      if (!sourceContext && Capacitor.isNativePlatform()) {
+      if (!sourceContext && !bank?.length && Capacitor.isNativePlatform()) {
         // PixelCopy reads the visible WebView: let closed panels paint first.
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
@@ -258,7 +260,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
         request.signal.throwIfAborted();
       }
       const visible =
-        sourceContext ||
+        (bank?.length ? {} : sourceContext) ||
         (classroomCommands.has("canvas.snapshot")
           ? ((await classroomCommands.execute({
               name: "canvas.snapshot",
@@ -295,6 +297,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
             );
           }
         },
+        bank,
       );
       request.signal.throwIfAborted();
       if (!result.questions.length) {
@@ -433,10 +436,19 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
     };
     publish({ ...question.image, status: "pending", error: undefined });
     try {
-      const dataURL = await generateQuizImage(question, request.signal);
+      let spec = question.image.spec;
+      const dataURL = await generateQuizImage(
+        question,
+        request.signal,
+        true,
+        (figure) => {
+          spec = figure;
+        },
+      );
       request.signal.throwIfAborted();
       publish({
         ...question.image,
+        spec,
         status: "ready",
         dataURL,
         error: undefined,
@@ -684,7 +696,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
             setAsking(false);
             setLibraryOpen(true);
           }}
-          onSubmit={(prompt, type, title) => {
+          onSubmit={(prompt, type, title, bank) => {
             setAsking(false);
             void createQuiz(
               prompt,
@@ -692,6 +704,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
               undefined,
               type,
               title,
+              bank,
             ).catch(() => {});
           }}
         />

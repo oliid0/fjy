@@ -57,7 +57,7 @@ export type NativeProjectionSurface = {
 };
 
 export type SceneProjection = {
-  elementId: string;
+  bounds: { x: number; y: number; width: number; height: number };
   fullscreen: boolean;
   video: HTMLVideoElement | NativeProjectionSurface;
 };

@@ -4,7 +4,7 @@ import { t } from "@fcboard/fcboard/i18n";
 import { startPCMSpeech } from "./localSpeech";
 import { currentSettings } from "./settings";
 
-import type { PCMSpeechTransport } from "./localSpeech";
+import type { PCMSpeechTransport, SpeechInput } from "./localSpeech";
 import type { TranscriptLine } from "./speech";
 
 const engine = registerPlugin<{
@@ -23,7 +23,7 @@ const engine = registerPlugin<{
 export const startCloudSpeech = (
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
-  stream?: MediaStream,
+  stream?: SpeechInput,
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
   separateSpeakers = false,

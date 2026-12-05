@@ -6,8 +6,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <application>
         <service android:name="com.airplay.ProjectionMediaService"
-            android:exported="false" android:process=":projection_media" />
-        <service android:name="com.huawei.hisight.service.PlayerSinkService" android:exported="false" android:process=":projection_media" />
+            android:exported="false" android:process=":media_engine" />
+        <service android:name="com.huawei.hisight.service.PlayerSinkService" android:exported="false" android:process=":media_engine" />
         <service android:name="com.huawei.connection.service.NearFieldManagerService" android:exported="false" android:process=":castplus_nearby" />
         <meta-data android:name="version" android:value="1" />
     </application>

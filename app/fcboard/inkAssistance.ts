@@ -75,7 +75,9 @@ export const observeInkAssistance = (
     for (const element of updated) {
       if (
         !element.isDeleted &&
-        (element.type === "rectangle" || element.type === "text") &&
+        (element.type === "rectangle" ||
+          element.type === "text" ||
+          element.customData?.fcInsertion?.inkCell !== undefined) &&
         element.customData?.fcInsertion
       ) {
         insertionParts.set(element.id, element);

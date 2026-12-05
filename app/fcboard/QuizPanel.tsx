@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
-import { IconButton } from "@mui/material";
 import { t } from "@fcboard/fcboard/i18n";
 
-import { MaterialPanel } from "./MaterialPanel";
+import { MediaPanel } from "./MediaPanel";
 import { quizDocument, quizUpdate } from "./quiz";
 
 import type { Quiz } from "./quiz";
@@ -63,50 +62,14 @@ export const QuizPanel = ({
     return () => window.removeEventListener("message", receive);
   }, [onRetryImage]);
   return (
-    <MaterialPanel
-      centered
-      open={open}
-      keepMounted
-      onDismiss={onClose}
-      aria-label={t("fcboard.quizForm.results")}
+    <MediaPanel
+      title={t("fcboard.quizForm.results")}
+      onClose={onClose}
+      visible={open}
       className="fc-quiz-panel"
-      style={{
-        width: "min(760px, calc(100vw - 32px))",
-        height: "min(680px, calc(100dvh - 40px))",
-        borderRadius: 24,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        padding: 0,
-      }}
+      width={760}
+      height={680}
     >
-      <div
-        style={{
-          flexShrink: 0,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          padding: "8px 16px",
-          gap: 12,
-        }}
-      >
-        <strong>{t("fcboard.quizForm.results")}</strong>
-        <IconButton
-          aria-label={t("buttons.close")}
-          onClick={onClose}
-          sx={{ marginLeft: "auto", flexShrink: 0, color: "inherit" }}
-        >
-          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24">
-            <path
-              d="m6 6 12 12M18 6 6 18"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            />
-          </svg>
-        </IconButton>
-      </div>
       {error && (
         <div role="alert" className="fc-quiz-panel-error">
           {error}
@@ -121,6 +84,6 @@ export const QuizPanel = ({
         referrerPolicy="no-referrer"
         style={{ flex: 1, width: "100%", border: 0, minHeight: 0 }}
       />
-    </MaterialPanel>
+    </MediaPanel>
   );
 };

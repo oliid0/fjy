@@ -10,7 +10,7 @@ import {
   drawPlot,
   selectedPlot,
 } from "./board";
-import { localFunctionResult, validatedPlot } from "./mathRecognition";
+import { localFunctionResult, validatedPlot } from "./mathPlotNotation";
 import {
   insertionDefaults,
   readInsertions,

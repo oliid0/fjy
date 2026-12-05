@@ -1,4 +1,3 @@
-import { currentSettings } from "./settings";
 import { latestFunctionInk } from "./functionInk";
 import { calculationInk } from "./calculationInk";
 import { latestShapeInk } from "./shapeRecognition";
@@ -60,7 +59,16 @@ export const extendsInkRequest = (
   return Array.from(included).some((index) => index < ink.length);
 };
 
-/** Independent ink regions keep separate requests; adding to the same region revises only it. */
+const canRevise = (entry: {
+  started: boolean;
+  failed: boolean;
+  mode: string;
+}) =>
+  !entry.started ||
+  entry.failed ||
+  !["calculation", "function", "language"].includes(entry.mode);
+
+/** Math and translation regions keep their submitted work until completion or erasure. */
 export class InkRequests {
   private entries = new Map<
     AbortController,
@@ -85,13 +93,9 @@ export class InkRequests {
     id: (item: T) => string,
     ink: (items: readonly T[]) => InkInput,
   ) {
-    let fresh = pending.filter((item) => this.available(id(item)));
-    const groupFunctions =
-      mode === "function" && currentSettings().mathRecognition === "cloud";
-    if (!groupFunctions) {
-      const included = region(ink(fresh), mode);
-      fresh = fresh.filter((_, index) => included.has(index));
-    }
+    const available = pending.filter((item) => this.available(id(item)));
+    const included = region(ink(available), mode);
+    const fresh = available.filter((_, index) => included.has(index));
     if (!fresh.length) {
       return [];
     }
@@ -100,14 +104,12 @@ export class InkRequests {
     for (const [request, entry] of this.entries) {
       if (
         entry.mode !== mode ||
+        !canRevise(entry) ||
         !entry.ids.every((value) => candidates.has(value))
       ) {
         continue;
       }
-      if (
-        (groupFunctions && !entry.started && !entry.failed) ||
-        extendsInkRequest(entry, ink(fresh))
-      ) {
+      if (extendsInkRequest(entry, ink(fresh))) {
         this.cancel(request);
         entry.ids.forEach((value) => selected.add(value));
       }
@@ -147,7 +149,7 @@ export class InkRequests {
   /** A new contact revises only nearby requests, including its own pending debounce. */
   revise(ink: InkInput, mode: string) {
     for (const [request, entry] of this.entries) {
-      if (entry.mode !== mode) {
+      if (entry.mode !== mode || !canRevise(entry)) {
         continue;
       }
       if (ink.length && extendsInkRequest(entry, ink)) {

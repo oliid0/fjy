@@ -49,7 +49,7 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
 import { isToolWindow, openToolWindow } from "./toolWindows";
 
-import { validatedPlot } from "./mathRecognition";
+import { validatedPlot } from "./mathPlotNotation";
 import { FunctionGraphObject } from "./FunctionGraphObject";
 import { functionGraphImage, plotSize } from "./functionVisualization";
 

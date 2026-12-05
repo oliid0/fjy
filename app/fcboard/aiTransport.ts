@@ -17,6 +17,26 @@ const abortable = <T>(request: Promise<T>, signal: AbortSignal): Promise<T> =>
       .finally(() => signal.removeEventListener("abort", abort));
   });
 
+export class AIResponseLimitError extends Error {
+  constructor() {
+    super(
+      t(
+        "fcboard.the_ai_reply_reached_its_length_limit_narrow_your_question_and_try_again",
+      ),
+    );
+  }
+}
+
+export class AIRequestTimeoutError extends Error {
+  constructor() {
+    super(
+      t(
+        "fcboard.ai_request_timed_out_check_your_connection_or_try_again_later",
+      ),
+    );
+  }
+}
+
 export const readAIResult = (
   data: string,
   protocol: "responses" | "chat" = "responses",
@@ -35,11 +55,7 @@ export const readAIResult = (
   }
   const choice = protocol === "chat" ? value.choices?.[0] : undefined;
   if (value.status === "incomplete" || choice?.finish_reason === "length") {
-    throw new Error(
-      t(
-        "fcboard.the_ai_reply_reached_its_length_limit_narrow_your_question_and_try_again",
-      ),
-    );
+    throw new AIResponseLimitError();
   }
   const content = choice?.message?.content;
   const messages = Array.isArray(value.output)
@@ -164,11 +180,7 @@ export class AIStream {
       );
     }
     if (packet.type === "response.incomplete") {
-      throw new Error(
-        t(
-          "fcboard.the_ai_reply_reached_its_length_limit_narrow_your_question_and_try_again",
-        ),
-      );
+      throw new AIResponseLimitError();
     }
     if (this.completed) {
       return;

@@ -14,6 +14,7 @@ type Input = {
 type ModelRequest = {
   input: Input[];
   previous_response_id?: string;
+  web_search_options?: Record<string, never>;
   tools?: { name?: string }[];
 };
 type ModelCommand = { name: string; args?: Record<string, unknown> };
@@ -79,6 +80,17 @@ export const routeModelResponses = (
               {
                 finish_reason: "stop",
                 message: {
+                  ...(body.web_search_options && {
+                    annotations: [
+                      {
+                        type: "url_citation",
+                        url_citation: {
+                          title: "教材",
+                          url: "https://www.moe.gov.cn/",
+                        },
+                      },
+                    ],
+                  }),
                   content:
                     typeof decision === "string"
                       ? decision

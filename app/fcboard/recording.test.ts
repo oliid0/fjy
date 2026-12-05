@@ -271,7 +271,7 @@ describe("recording lifecycle", () => {
     const recorder = new BoardRecorder();
     await recorder.start("audio", vi.fn());
     const stopped = expect(recorder.stop()).rejects.toThrow();
-    await vi.advanceTimersByTimeAsync(8000);
+    await vi.advanceTimersByTimeAsync(30000);
     await stopped;
     expect(stop).toHaveBeenCalledTimes(1);
   });

@@ -82,6 +82,14 @@ export const Media = registerPlugin<{
     labels: Record<string, string>;
     bounds: MediaBounds;
   }): Promise<unknown>;
+  activateRecording(args: {
+    id: string;
+    owner: string;
+    title: string;
+    video: boolean;
+    labels: Record<string, string>;
+    bounds: MediaBounds;
+  }): Promise<unknown>;
   place(args: { owner: string; bounds: MediaBounds }): Promise<void>;
   action(args: MediaAction & { owner?: string }): Promise<unknown>;
   addListener(

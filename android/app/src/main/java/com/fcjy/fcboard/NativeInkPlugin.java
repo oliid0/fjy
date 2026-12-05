@@ -26,7 +26,7 @@ public class NativeInkPlugin extends Plugin {
     private final NativeInputRouter inputRouter = new NativeInputRouter(inputBounds);
     private final Map<String, Boolean> shortcutSurfaces = new HashMap<>();
     private final int[] inputOrigin = new int[2];
-    // Locks are owned by :board_input. Only its published snapshot and the
+    // Locks are owned by the device worker. Only its published snapshot and the
     // interrupted gesture tails are used in the native motion hot path.
     private int[] lockedDevices = new int[0];
     private final android.util.SparseBooleanArray interrupted = new android.util.SparseBooleanArray();

@@ -153,14 +153,10 @@ export class BoardBook {
       whiteboardBackground,
       whiteboardCustomBackground,
     } = this.api.getAppState();
-    const elements = this.api.getSceneElements();
-    const tile = this.api.getSceneProjection?.()?.elementId;
     return {
       id,
       name,
-      elements: tile
-        ? elements.filter((element) => element.id !== tile)
-        : elements,
+      elements: this.api.getSceneElements(),
       files: this.api.getFiles(),
       view: {
         scrollX,

@@ -15,13 +15,12 @@ import com.getcapacitor.JSObject;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** The UI reads snapshots. Binding, Binder calls and all device work are outside the UI thread. */
+/** Local calls enqueue device work on BoardInputService's worker. The UI uses published snapshots. */
 final class BoardInputClient {
     private static final int MAX_PENDING = 12;
     private static final long DEADLINE_MS = 1200;
@@ -29,8 +28,8 @@ final class BoardInputClient {
 
     private final Context context;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final ThreadPoolExecutor ipc = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
-        new ArrayBlockingQueue<>(MAX_PENDING * 2), task -> new Thread(task, "board-input-ipc"));
+    private final ThreadPoolExecutor bindings = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
+        new ArrayBlockingQueue<>(MAX_PENDING * 2), task -> new Thread(task, "board-input-binding"));
     private final Set<Long> pending = new HashSet<>();
     private final Set<Long> captured = new HashSet<>();
     private IBoardInput remote;
@@ -76,7 +75,7 @@ final class BoardInputClient {
         bind(false);
     }
     private void bind(boolean replace) {
-        ipc.execute(() -> {
+        bindings.execute(() -> {
             if (replace) {
                 try { context.unbindService(connection); }
                 catch (IllegalArgumentException alreadyUnbound) { /* Binding was lost. */ }
@@ -125,18 +124,14 @@ final class BoardInputClient {
         trySend(remote, target -> target.setHostState(active, enabled));
     }
 
-    private interface RemoteCall { void send(IBoardInput target) throws RemoteException; }
-    private boolean trySend(IBoardInput target, RemoteCall call) {
+    private interface DeviceCall { void send(IBoardInput target) throws RemoteException; }
+    private boolean trySend(IBoardInput target, DeviceCall call) {
         if (target == null) return false;
         try {
-            ipc.execute(() -> {
-                try { call.send(target); }
-                catch (RemoteException failure) {
-                    ui.post(() -> { if (target == remote) disconnected(); });
-                }
-            });
+            call.send(target);
             return true;
-        } catch (RejectedExecutionException activity) {
+        } catch (RemoteException failure) {
+            if (target == remote) disconnected();
             return false;
         }
     }

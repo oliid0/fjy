@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { t } from "../i18n";
 
@@ -35,6 +41,8 @@ export const ResourceWindow = ({
   dragIcon,
   dragToClose = false,
   minimumSize,
+  resizeAspectRatio,
+  onPreviewBounds,
 }: {
   title: string;
   bounds: ResourceWindowBounds;
@@ -49,6 +57,8 @@ export const ResourceWindow = ({
   dragIcon?: ReactNode;
   dragToClose?: boolean;
   minimumSize?: { width: number; height: number };
+  resizeAspectRatio?: number;
+  onPreviewBounds?: (bounds: ResourceWindowBounds | undefined) => void;
 }) => {
   const section = useRef<HTMLElement>(null);
   const minimum =
@@ -66,6 +76,7 @@ export const ResourceWindow = ({
     | undefined
   >(undefined);
   const [preview, setPreview] = useState<ResourceWindowBounds>();
+  useLayoutEffect(() => onPreviewBounds?.(preview), [onPreviewBounds, preview]);
   const gesture = useRef<
     | {
         id: number;
@@ -133,6 +144,35 @@ export const ResourceWindow = ({
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
+  const resize = (before: ResourceWindowBounds, dx: number, dy: number) => {
+    if (!resizeAspectRatio) {
+      return {
+        ...before,
+        width: before.width + dx,
+        height: before.height + dy,
+      };
+    }
+    const ratio = resizeAspectRatio;
+    const maximum = viewport
+      ? Math.max(
+          1,
+          Math.min(
+            viewport.right - before.x,
+            (viewport.bottom - before.y) * ratio,
+          ),
+        )
+      : Infinity;
+    const minimumWidth =
+      Math.max(minimum.width, minimum.height * ratio) / scale;
+    const width = Math.min(
+      maximum,
+      Math.max(
+        minimumWidth,
+        before.width + (dx + dy / ratio) / (1 + 1 / ratio ** 2),
+      ),
+    );
+    return { ...before, width, height: width / ratio };
+  };
   const move = (event: PointerEvent) => {
     const drag = gesture.current;
     if (drag?.id !== event.pointerId || performance.now() < drag.moveAfter) {
@@ -140,15 +180,16 @@ export const ResourceWindow = ({
     }
     const x = (event.clientX - drag.x) / scale;
     const y = (event.clientY - drag.y) / scale;
-    drag.next = bounded(
+    drag.next =
       drag.mode === "move"
-        ? { ...drag.before, x: drag.before.x + x, y: drag.before.y + y }
-        : {
+        ? bounded({
             ...drag.before,
-            width: drag.before.width + x,
-            height: drag.before.height + y,
-          },
-    );
+            x: drag.before.x + x,
+            y: drag.before.y + y,
+          })
+        : resizeAspectRatio
+        ? resize(drag.before, x, y)
+        : bounded(resize(drag.before, x, y));
     setPreview(drag.next);
   };
   const finish = (event: PointerEvent) => {
@@ -187,20 +228,14 @@ export const ResourceWindow = ({
     }
     event.preventDefault();
     event.stopPropagation();
+    const dx = next[0] / scale;
+    const dy = next[1] / scale;
+    const nextBounds =
+      mode === "move"
+        ? { ...bounds, x: bounds.x + dx, y: bounds.y + dy }
+        : resize(bounds, dx, dy);
     onCommit(
-      bounded(
-        mode === "move"
-          ? {
-              ...bounds,
-              x: bounds.x + next[0] / scale,
-              y: bounds.y + next[1] / scale,
-            }
-          : {
-              ...bounds,
-              width: bounds.width + next[0] / scale,
-              height: bounds.height + next[1] / scale,
-            },
-      ),
+      mode === "resize" && resizeAspectRatio ? nextBounds : bounded(nextBounds),
     );
   };
   useEffect(() => {

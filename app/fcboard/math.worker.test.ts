@@ -49,3 +49,12 @@ it.each([
     error: expect.any(String),
   });
 });
+
+it("natively parses LaTeX operators before sampling a function", async () => {
+  await channel.onmessage!({
+    data: { functionLatex: String.raw`y=\operatorname{sin}\left(x\right)` },
+  } as MessageEvent);
+  expect(channel.postMessage).toHaveBeenCalledWith({
+    plot: expect.objectContaining({ expression: "sin(x)" }),
+  });
+});

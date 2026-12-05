@@ -202,3 +202,123 @@ export const calculationNotation = (input: string) => {
     ? expression
     : product;
 };
+
+const ocrDigits: Record<string, string> = {
+  O: "0",
+  o: "0",
+  D: "0",
+  Q: "0",
+  I: "1",
+  l: "1",
+  "|": "1",
+  Z: "2",
+  z: "2",
+  S: "5",
+  s: "5",
+  B: "8",
+  b: "8",
+  g: "9",
+  q: "9",
+};
+
+/** Repair the notation at the OCR boundary, before evaluating or plotting it. */
+export const repairMathInk = (
+  input: string,
+  mode: "calculation" | "function",
+  balance = true,
+) => {
+  let text = input
+    .trim()
+    .replace(/^(?:\$\$?|\\\(|\\\[)\s*|\s*(?:\$\$?|\\\)|\\\])$/g, "")
+    .replace(/[０-９（）＋－＝｛｝．／［］]/g, (symbol) =>
+      symbol.normalize("NFKC"),
+    )
+    .replace(/\\(?:left|right|[Bb]ig[glr]?|displaystyle|textstyle)\b/g, "")
+    .replace(/\\(?:mathrm|mathbf|mathit)\{([0-9A-Za-z]+)\}/g, "$1")
+    .replace(/([=＝])[?？]+$/, "$1")
+    .replace(/[_—–~～](?=\s+[\d(])|(?<=\d)[—–~～](?=\d)/g, "-")
+    .replace(/(?<![A-Za-z\\])(?:[s5$][i1l!][nrm])(?=\s*[\d(xπ{])/gi, "sin")
+    .replace(/(?<![A-Za-z\\])(?:[c(][o0][s5])(?=\s*[\d(xπ{])/gi, "cos")
+    .replace(/(?<![A-Za-z\\])(?:[t+][a@][nrm])(?=\s*[\d(xπ{])/gi, "tan")
+    .replace(/(?<![A-Za-z\\])(?:[lI1][o0][gq9])(?=\s*[(xπ{])/gi, "log")
+    .replace(/(?<![A-Za-z\\])(?:[lI1][nrm])(?=\s*[\d(xπ{])/gi, "ln")
+    .replace(/(?<![A-Za-z\\])(?:[s5][q9g][rv][t+])(?=\s*[\d(xπ{])/gi, "\\sqrt")
+    .replace(/(?<![a-zA-Z\\])p[1l!](?![a-zA-Z\d])/g, "\\pi")
+    .replace(/\\(?:dfrac|tfrac)(?=[^A-Za-z])/g, "\\frac")
+    .replace(/\\frac\s*([0-9a-zA-Z])\s*([0-9a-zA-Z])/g, "\\frac{$1}{$2}")
+    .replace(/(?:√|\\sqrt)\s*(\([^)]+\)|\d+(?:\.\d+)?|[xy])/g, "\\sqrt{$1}")
+    .replace(/([_^])\s*(\d{2,})(?!\d)/g, "$1{$2}");
+  if (!/\\begin\b/.test(text)) {
+    text = text
+      .split(/\r?\n/)
+      .map((line) =>
+        /^[-_=─━]{2,}$/.test(line.trim())
+          ? line
+          : line.replace(/([+\-*/^])\1+/g, (match, operator: string) =>
+              match === "**" ? "^" : operator,
+            ),
+      )
+      .join("\n");
+  }
+  if (mode === "function") {
+    text = text.replace(/(?<![A-Za-z\\])[ABCXYZ](?![A-Za-z])/g, (variable) =>
+      variable.toLowerCase(),
+    );
+  }
+  if (mode === "calculation" && !/[\n;&]/.test(text)) {
+    text = text
+      .replace(/(?<=[\d)])\s*[xX]\s*(?=[\d(\\])/g, "*")
+      .replace(/(?<=\d)\s*[，、。]\s*(?=\d)/g, ".")
+      .replace(/(?<=\d),(?=\d)/g, (comma) =>
+        /[A-Za-z\\]\s*\(/.test(text) ? comma : ".",
+      );
+    if (/^[0-9OoDQIl|ZzSsBbgq.\s+−\-*/÷×·^()=?~～_—–:]+$/.test(text)) {
+      text = text
+        .replace(
+          /(?<=\d|[OoDQIl|ZzSsBbgq)])\s*[~～_—–]\s*(?=[\dOoDQIl|ZzSsBbgq(])/g,
+          "-",
+        )
+        .replace(
+          /(?<=\d|[OoDQIl|ZzSsBbgq)])\s*:\s*(?=[\dOoDQIl|ZzSsBbgq(])/g,
+          "/",
+        );
+    }
+    // Numeric-looking tokens only. Preserve variables inside scientific and
+    // symbolic expressions and the factorial/absolute-value operators.
+    if (
+      /^[0-9OoDQIl|ZzSsBbgq.\s+−\-*/÷×·^()=?]+$/.test(text) &&
+      (/[+−\-*/÷×·^]/.test(text) || !balance) &&
+      !/^\s*\|[^|]+\|[=]?\s*$/.test(text)
+    ) {
+      text = text.replace(/[OoDQIl|ZzSsBbgq]/g, (symbol) => ocrDigits[symbol]);
+    }
+  }
+  if (
+    !balance ||
+    !/[([{\])}]/.test(text) ||
+    /\\begin\b|\\[lr]vert\b/.test(text)
+  ) {
+    return text;
+  }
+  const closing: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+  const stack: string[] = [];
+  let balanced = "";
+  for (const char of text.replace(/([=?？]+)\s*$/, "")) {
+    if (closing[char]) {
+      stack.push(closing[char]);
+    } else if (/[)\]}]/.test(char)) {
+      const matching = stack.lastIndexOf(char);
+      if (matching < 0) {
+        continue;
+      }
+      while (stack.length - 1 > matching) {
+        balanced += stack.pop();
+      }
+      stack.pop();
+    }
+    balanced += char;
+  }
+  return (
+    balanced + stack.reverse().join("") + (text.match(/[=?？]+$/)?.[0] || "")
+  );
+};

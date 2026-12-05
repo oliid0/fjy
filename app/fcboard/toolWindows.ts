@@ -8,6 +8,7 @@ import {
 } from "@fcboard/fcboard/interactiveHtml";
 
 import type { InteractiveResource } from "@fcboard/fcboard/interactiveHtml";
+import type { SceneProjection } from "@fcboard/fcboard/scene/types";
 
 import { resourcePlacement } from "./resourcePlacement";
 
@@ -18,11 +19,19 @@ const kinds = new Map<string, Parameters<typeof resourcePlacement>[2]>([
   [stickyNoteResourceId, "note"],
   [timerResourceId, "timer"],
 ]);
+export const projectionResourceId = "builtin-live-projection";
+export type ProjectionWindow = {
+  owner: string;
+  video: SceneProjection["video"];
+  onDisconnect: () => void;
+};
+
 export const isToolWindow = (id?: string) => !!id && kinds.has(id);
 type ToolWindow = {
   id: string;
   resource: InteractiveResource;
   bounds: ReturnType<typeof resourcePlacement>;
+  projection?: ProjectionWindow;
 };
 let windows: ToolWindow[] = [];
 const changed = new Emitter();
@@ -47,22 +56,32 @@ export const updateToolWindow = (
   publish(
     windows.map((item) => (item.id === id ? { ...item, ...changes } : item)),
   );
-export const openToolWindow = (resource: InteractiveResource) => {
+export const openToolWindow = (
+  resource: InteractiveResource,
+  placement?: Pick<ToolWindow, "bounds" | "projection">,
+) => {
   const existing =
     resource.id !== stickyNoteResourceId &&
     windows.find((item) => item.resource.id === resource.id);
   if (existing) {
-    updateToolWindow(existing.id, { resource });
+    updateToolWindow(existing.id, { resource, ...placement });
     focusToolWindow(existing.id);
     return { ids: [existing.id] };
   }
   const id = crypto.randomUUID();
-  const bounds = resourcePlacement(
-    { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
-    1,
-    resource.media && !resource.media.video ? "audio" : kinds.get(resource.id),
-  );
-  publish([...windows, { id, bounds, resource }]);
+  const bounds =
+    placement?.bounds ??
+    resourcePlacement(
+      { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+      1,
+      resource.media && !resource.media.video
+        ? "audio"
+        : kinds.get(resource.id),
+    );
+  publish([
+    ...windows,
+    { id, bounds, resource, projection: placement?.projection },
+  ]);
   return { ids: [id] };
 };
 export const closePageTools = () =>

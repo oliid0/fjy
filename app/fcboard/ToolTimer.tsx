@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { t } from "@fcboard/fcboard/i18n";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { t, useI18n } from "@fcboard/fcboard/i18n";
 import {
   playerPlayIcon,
   playerStopFilledIcon,
   settingsIcon,
   fullscreenIcon,
+  CloseIcon,
   resetZoom,
 } from "@fcboard/fcboard/components/icons";
 
@@ -144,20 +152,17 @@ export const TimerObject = ({
   window: frame,
   onResourceChange,
 }: InteractiveResourceFrameProps) => {
+  useI18n();
+  const title = t("fcboard.timer");
   const [full, setFull] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let wasFullscreen = false;
-    const change = () => {
-      const native = document.fullscreenElement === panel.current;
-      if (native || wasFullscreen) {
-        setFull(native);
-      }
-      wasFullscreen = native;
-    };
-    document.addEventListener("fullscreenchange", change);
-    return () => document.removeEventListener("fullscreenchange", change);
-  }, []);
+  const hasWindow = !!frame;
+  useLayoutEffect(() => {
+    if (!full || !hasWindow) {
+      return;
+    }
+    document.body.classList.add("fc-timer-fullscreen");
+    return () => document.body.classList.remove("fc-timer-fullscreen");
+  }, [full, hasWindow]);
   const [compact, setCompact] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState([0, 1, 0]);
@@ -289,49 +294,40 @@ export const TimerObject = ({
     setEditing(true);
   };
   return (
-    <div
-      className="fc-timer-object"
-      ref={panel}
-      role="dialog"
-      aria-label={resource.title}
-    >
+    <div className="fc-timer-object" role="dialog" aria-label={title}>
       {full ? (
-        <section
-          className="fc-timer-full"
-          tabIndex={0}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => {
-            setFull(false);
-            if (document.fullscreenElement === panel.current) {
-              void document.exitFullscreen().catch(() => {});
-            }
-            reveal();
-          }}
-          onKeyDown={(event) => {
-            if (["Escape", "Enter", " "].includes(event.key)) {
-              event.preventDefault();
-              event.stopPropagation();
+        createPortal(
+          <section
+            className="fc-timer-full"
+            role="button"
+            aria-label={t("fcboard.media_exit_fullscreen")}
+            tabIndex={0}
+            ref={(node) => node?.focus({ preventScroll: true })}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={() => {
               setFull(false);
-              if (document.fullscreenElement === panel.current) {
-                void document.exitFullscreen().catch(() => {});
-              }
               reveal();
-            }
-          }}
-        >
-          <output
-            role="timer"
-            style={{ color: seconds < 5 ? "#ff0000" : "#ffffff" }}
+            }}
+            onKeyDown={(event) => {
+              if (["Escape", "Enter", " "].includes(event.key)) {
+                event.preventDefault();
+                event.stopPropagation();
+                setFull(false);
+                reveal();
+              }
+            }}
           >
-            {text}
-          </output>
-        </section>
+            <output
+              role="timer"
+              style={{ color: seconds < 5 ? "#ff0000" : "#ffffff" }}
+            >
+              {text}
+            </output>
+          </section>,
+          document.body,
+        )
       ) : (
-        <ResourceWindow
-          {...frame}
-          title={resource.title}
-          dragIcon={<span>{resource.title}</span>}
-        >
+        <ResourceWindow {...frame} title={title}>
           {(drag) => (
             <div
               className={`fc-native-timer ${
@@ -359,7 +355,7 @@ export const TimerObject = ({
                     aria-label={t("buttons.close")}
                     onClick={frame.onClose}
                   >
-                    ×
+                    {CloseIcon}
                   </button>
                 </header>
               )}
@@ -449,12 +445,7 @@ export const TimerObject = ({
                       <button
                         type="button"
                         aria-label={t("fcboard.fullscreen")}
-                        onClick={() => {
-                          setFull(true);
-                          void panel.current
-                            ?.requestFullscreen?.()
-                            .catch(() => {});
-                        }}
+                        onClick={() => setFull(true)}
                       >
                         {fullscreenIcon}
                       </button>

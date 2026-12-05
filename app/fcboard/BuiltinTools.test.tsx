@@ -104,35 +104,26 @@ it("matches the vendor timer's idle controls and restores them without pausing t
   expect(await command("tools.timer", { action: "read" })).toMatchObject({
     running: true,
   });
-  const panel = screen
-    .getByRole("timer")
-    .closest<HTMLElement>(".fc-timer-object")!;
-  panel.requestFullscreen = async () => {
-    Object.defineProperty(document, "fullscreenElement", {
-      configurable: true,
-      value: panel,
-    });
-    document.dispatchEvent(new Event("fullscreenchange"));
-  };
-  const previousExit = document.exitFullscreen;
-  document.exitFullscreen = async () => {
-    Reflect.deleteProperty(document, "fullscreenElement");
-    document.dispatchEvent(new Event("fullscreenchange"));
-  };
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.fullscreen") }),
   );
   await act(async () => vi.advanceTimersByTime(8000));
   expect(screen.getByRole("timer")).toHaveTextContent("00:00:47");
-  expect(screen.queryByRole("button")).toBeNull();
+  const overlay = screen.getByRole("button", {
+    name: t("fcboard.media_exit_fullscreen"),
+  });
+  expect(overlay.parentElement).toBe(document.body);
+  expect(document.body).toHaveClass("fc-timer-fullscreen");
+  expect(screen.getAllByRole("button")).toEqual([overlay]);
   fireEvent.click(screen.getByRole("timer"));
+  expect(document.body).not.toHaveClass("fc-timer-fullscreen");
+  expect(screen.getByText(t("fcboard.timer"))).toBeVisible();
   expect(
     screen.getByRole("button", { name: t("fcboard.pause_tool") }),
   ).toBeEnabled();
   expect(await command("tools.timer", { action: "read" })).toMatchObject({
     running: true,
   });
-  document.exitFullscreen = previousExit;
 });
 it("edits the three wheels, cancels draft changes with Back and confirms valid time", async () => {
   render(<TimerScene />);

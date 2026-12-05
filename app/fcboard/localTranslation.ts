@@ -3,6 +3,27 @@ import { t } from "@fcboard/fcboard/i18n";
 import { hasNativeTranslation, translateNatively } from "./nativeTranslation";
 import { inferNatively } from "./nativeInference";
 
+/** The bilingual pen translates the script it recognized into the other language. */
+export const translationInkPair = (
+  text: string,
+  interfaceLanguage: string,
+  sourceHint?: string,
+) => {
+  const hint = sourceHint?.split("-")[0].toLowerCase();
+  const bilingual = !hint || hint === "en" || hint === "zh";
+  if (bilingual && /\p{Script=Han}/u.test(text)) {
+    return { source: "zh", target: "en" };
+  }
+  if (
+    bilingual &&
+    /[a-z]/i.test(text) &&
+    /^[\p{ASCII}\p{Punctuation}\s]+$/u.test(text)
+  ) {
+    return { source: "en", target: "zh" };
+  }
+  return { source: sourceHint, target: interfaceLanguage };
+};
+
 /** Android uses the isolated native engine; only browsers load WASM. */
 export const translateLocally = async (
   text: string,

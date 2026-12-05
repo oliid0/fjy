@@ -11,7 +11,7 @@ import { captureDocumentRegion } from "./documentCapture";
 import { documentStrokeBounds } from "./documents";
 import { latestFunctionInk } from "./functionInk";
 import { recognizeInkContent } from "./inkRecognition";
-import { localFunctionResult, validatedPlot } from "./mathRecognition";
+import { localFunctionResult, validatedPlot } from "./mathPlotNotation";
 
 import type { InkStroke } from "./documents";
 import type { Plot } from "./math";

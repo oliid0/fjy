@@ -1441,7 +1441,6 @@ export const registerCanvasCommands = (
           return classroomCommands.execute({ name: "document.erase", args });
         }
         const elements = api.getSceneElementsIncludingDeleted();
-        const protectedId = api.getSceneProjection?.()?.elementId;
         if (args.region !== undefined) {
           if (args.ids !== undefined) {
             throw new Error(t("fcboard.invalid_selection_format"));
@@ -1452,7 +1451,6 @@ export const registerCanvasCommands = (
             region.map(([x, y]) => pointFrom<GlobalPoint>(x, y)),
             [],
             0.125 / api.getAppState().zoom.value,
-            protectedId,
           );
           if (next === elements) {
             throw new Error(t("fcboard.select_an_object_first"));
@@ -1465,11 +1463,7 @@ export const registerCanvasCommands = (
             ? selectedBoardElements(api).map((el) => el.id)
             : args.ids;
         const selected = commandObjectIds(ids, elements);
-        if (
-          elements.some(
-            (el) => selected.has(el.id) && (el.locked || el.id === protectedId),
-          )
-        ) {
+        if (elements.some((el) => selected.has(el.id) && el.locked)) {
           throw new Error(t("fcboard.selection_unlock_first"));
         }
         erase(

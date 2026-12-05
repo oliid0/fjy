@@ -4,10 +4,49 @@ import static org.junit.Assert.*;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.zip.ZipFile;
 import org.junit.Test;
 
 public class RecordingPackageTest {
+    @Test public void exportsAndPlaysStoredTracksWithoutUploadingOrDeletingTheOriginals() throws Exception {
+        File cache = Files.createTempDirectory("fcboard-recording-test").toFile();
+        RecordingStorage storage = new RecordingStorage(cache);
+        String primaryId = UUID.randomUUID().toString();
+        String cameraId = UUID.randomUUID().toString();
+        byte[] boardBytes = {1, 2, 3};
+        byte[] cameraBytes = {4, 5};
+        File board = storage.finish(Files.write(storage.start(cache).toPath(), boardBytes).toFile(), primaryId, "video/mp4");
+        File camera = storage.finish(Files.write(storage.start(cache).toPath(), cameraBytes).toFile(), cameraId, "video/webm");
+        try {
+            assertThrows(java.io.IOException.class, () -> storage.open(primaryId, "video/mp4", 2));
+            assertThrows(java.io.IOException.class, () -> storage.delete("../outside", "video/mp4"));
+            try (RecordingPackage item = new RecordingPackage(cache, boardBytes.length, "video/mp4", "Words", "Summary",
+                    cameraBytes.length, "video/webm", board, camera)) {
+                item.finish();
+                try (ZipFile zip = new ZipFile(item.archive)) {
+                    assertArrayEquals(boardBytes, zip.getInputStream(zip.getEntry("recording.mp4")).readAllBytes());
+                    assertArrayEquals(cameraBytes, zip.getInputStream(zip.getEntry("camera.webm")).readAllBytes());
+                }
+            }
+            assertEquals(board, storage.open(primaryId, "video/mp4", boardBytes.length));
+            try (RecordingPackage playback = new RecordingPackage(cache, boardBytes.length, "video/mp4", "", "",
+                    cameraBytes.length, "video/webm", board, camera)) {
+                playback.finish(true);
+                storage.delete(primaryId, "video/mp4");
+                assertFalse(board.exists());
+                assertFalse(playback.archive.exists());
+                assertArrayEquals(boardBytes, Files.readAllBytes(RecordingPackage.playbackTrack(cache, playback.id, false).toPath()));
+                assertArrayEquals(cameraBytes, Files.readAllBytes(RecordingPackage.playbackTrack(cache, playback.id, true).toPath()));
+            }
+        } finally {
+            storage.delete(primaryId, "video/mp4");
+            storage.delete(cameraId, "video/webm");
+            camera.getParentFile().delete();
+            cache.delete();
+        }
+    }
+
     @Test public void preservesMediaWhenRecognitionAndSummaryAreUnavailable() throws Exception {
         File cache = Files.createTempDirectory("fcboard-recording-test").toFile();
         RecordingPackage item = new RecordingPackage(cache, 2, "video/webm", "", "");

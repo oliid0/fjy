@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
@@ -179,7 +179,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   });
   const [preview, setPreview] = useState<[number, number][]>([]);
   const [previewWidget, setPreviewWidget] = useState<Widget>();
-  const artwork = useRef<SVGGElement>(null);
   const documentPreview = (id?: string) => {
     const element = window.document.querySelector(".fc-document-ink");
     if (id) {
@@ -197,6 +196,16 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       }
     }
   };
+  const previewId = previewWidget?.id;
+  useLayoutEffect(() => {
+    if (previewId) {
+      if (view.document) {
+        documentPreview(previewId);
+      } else {
+        api.setGizmoPreview?.(previewId);
+      }
+    }
+  }, [api, previewId, view.document]);
   const [error, setError] = useState("");
   const [pressed, setPressed] = useState("");
   const contacts = useRef(new Map<number, [number, number]>());
@@ -466,6 +475,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       revision: classroomCommands.revision,
       sweep: 0,
     };
+    if (action !== "delete") {
+      setPreviewWidget(widget);
+    }
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
     } catch (failure) {
@@ -719,22 +731,15 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         if (isLine(active.action) || active.action === "drawArc") {
           setPreview([...active.points]);
         }
-        if (!artwork.current) {
-          active.controls?.setAttribute("data-gizmo-active", "");
+        const controls = active.controls;
+        if (!controls?.hasAttribute("data-gizmo-active")) {
           setPreviewWidget(active.next);
-          if (view.document) {
-            documentPreview(active.original.id);
-          } else {
-            api.setGizmoPreview?.(active.original.id);
-          }
         } else if (
           active.action === "move" ||
-          active.action === "pinch" ||
-          (active.action === "rotate" && active.original.kind !== "protractor")
+          (active.original.kind !== "protractor" &&
+            (active.action === "rotate" || active.action === "drawArc"))
         ) {
-          const pose = transform(active.next);
-          artwork.current.setAttribute("transform", pose);
-          active.controls?.setAttribute("transform", pose);
+          controls.setAttribute("transform", transform(active.next));
         } else {
           setPreviewWidget(active.next);
         }
@@ -774,6 +779,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                 isLine(active.action) || active.action === "drawArc"
                   ? undefined
                   : active.before,
+              onDocumentCommit: (pending) => {
+                void pending.catch((failure) => setError(String(failure)));
+              },
             },
           );
         }
@@ -852,15 +860,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
               stroke={api.getAppState().currentItemStrokeColor || "#000"}
               strokeWidth={api.getAppState().currentItemStrokeWidth || 2}
             />
-          )}
-          {previewWidget && (
-            <g
-              ref={artwork}
-              transform={transform(previewWidget)}
-              pointerEvents="none"
-            >
-              <GizmoArtwork widget={previewWidget} />
-            </g>
           )}
           {widgets.map((saved) => {
             const widget =
@@ -1093,9 +1092,15 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
               <g
                 key={widget.id}
                 data-gizmo={widget.id}
+                data-gizmo-active={
+                  previewWidget?.id === widget.id ? "" : undefined
+                }
                 style={{ pointerEvents: "auto" }}
                 transform={transform(widget)}
               >
+                {previewWidget?.id === widget.id && (
+                  <GizmoArtwork widget={widget} />
+                )}
                 {widget.kind === "protractor" ? (
                   <rect
                     width={360}

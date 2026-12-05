@@ -13,7 +13,7 @@ import * as ai from "./ai";
 import * as ocr from "./ocr";
 import * as localTranslation from "./localTranslation";
 import { classroomCommands } from "./commands";
-import { validatedPlot } from "./mathRecognition";
+import { validatedPlot } from "./mathPlotNotation";
 import { drawPlot } from "./board";
 import { handwritingText } from "./handwriting";
 import {
@@ -22,6 +22,8 @@ import {
   readInsertions,
 } from "./insertObjects";
 import { sceneAPI } from "./test/scene";
+import { boardWritingParts, insertionWritingTargets } from "./insertionWriting";
+import { contentViewport } from "./board";
 
 it("grows a table cell around its raw handwriting without invoking recognition", async () => {
   const base = sceneAPI();
@@ -58,6 +60,74 @@ it("grows a table cell around its raw handwriting without invoking recognition",
     release();
   }
 });
+
+it.each(["fourline", "mindmap"] as const)(
+  "grows %s around committed ink and leaves out an over-limit continuation",
+  async (kind) => {
+    const base = sceneAPI();
+    await renderInsertion(base, {
+      ...insertionDefaults(kind, { x: 100, y: 100 }),
+      width: 160,
+      height: 72,
+      ...(kind === "mindmap" && { nodeSize: { width: 160, height: 72 } }),
+    });
+    const background = base.getSceneElements();
+    const target = insertionWritingTargets(boardWritingParts(background))[0];
+    const { api, draw } = setup();
+    const viewport = contentViewport(api);
+    const stroke = (x: number, y: number, dx: number, dy: number) =>
+      newFreeDrawElement({
+        type: "freedraw",
+        x,
+        y,
+        points: [pointFrom(0, 0), pointFrom(dx, dy)],
+        strokeWidth: 3,
+        simulatePressure: true,
+      });
+    const release = observeInkAssistance(api, vi.fn(), vi.fn());
+    try {
+      const inside = stroke(
+        target.x + 20,
+        target.y + 20,
+        target.width - 18,
+        target.height - 17,
+      );
+      draw([...background, inside]);
+      const grown = insertionWritingTargets(
+        boardWritingParts(api.getSceneElements()),
+      ).find((item) => item.key === target.key)!;
+      expect(grown.width).toBeCloseTo(target.width + 5);
+      expect(grown.height).toBeCloseTo(target.height + 6);
+      expect(
+        api.getSceneElements().find(({ id }) => id === inside.id),
+      ).toMatchObject({
+        x: inside.x,
+        y: inside.y,
+        customData: { fcInsertion: { inkCell: target.index } },
+      });
+      const outside = stroke(
+        grown.x + 20,
+        grown.y + 20,
+        (viewport.right - viewport.left) / 5,
+        0,
+      );
+      draw([...api.getSceneElements(), outside]);
+      expect(
+        api.getSceneElements().find(({ id }) => id === outside.id)?.customData
+          ?.fcInsertion,
+      ).toBeUndefined();
+      const unchanged = insertionWritingTargets(
+        boardWritingParts(api.getSceneElements()),
+      ).find((item) => item.key === target.key)!;
+      expect([unchanged.width, unchanged.height]).toEqual([
+        grown.width,
+        grown.height,
+      ]);
+    } finally {
+      release();
+    }
+  },
+);
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -467,8 +537,9 @@ it.each([
         expect.any(Function),
         expect.any(Array),
         "en-US",
-        true,
+        false,
         { width: 100, height: 60 },
+        mode,
       );
       expect(vi.mocked(ocr.recognizeHandwriting).mock.calls[1][5]).toHaveLength(
         1,

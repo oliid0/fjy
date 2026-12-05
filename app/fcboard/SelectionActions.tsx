@@ -40,7 +40,7 @@ import {
   documentSelectionProperties,
 } from "./selectionCapabilities";
 
-import { creativeImagePrompt } from "./selectionImagePrompt";
+import { creativeImagePlan } from "./selectionImagePrompt";
 import { insertText } from "./board";
 import { generateImage, insertImageResult } from "./imageGeneration";
 import { readWidgets, solidWidgetKinds } from "./widgets";
@@ -636,16 +636,35 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         return { image: context.image, text: context.text };
       };
       if (action !== "search") {
-        const { image, text: capturedText } = await capture();
+        const { image } = await capture();
         if (action === "quiz") {
+          const prompt = (
+            await chat(
+              [
+                {
+                  role: "system",
+                  content:
+                    "Transcribe the handwritten quiz request as if the user typed it. Preserve the exact requested count, subjects, level, question types and constraints. Ignore printed material except where it is part of that request. Return only the request as plain text, or ∅ when unreadable.",
+                },
+                visualMessage("Read the handwritten quiz instructions.", image),
+              ],
+              signal,
+              currentSettings(),
+              {
+                quickVision: true,
+                responseLanguage: "explicit",
+                maxTokens: 768,
+              },
+            )
+          ).trim();
+          if (prompt === "∅" || !prompt) {
+            throw new Error(
+              t("fcboard.no_content_recognized_select_the_area_again"),
+            );
+          }
           const quiz = await classroomCommands.execute({
             name: "quiz.generate",
-            args: {
-              prompt:
-                "截图中的文本是本次出题要求，务必遵循；结合选区图示和文本直接出题。仅使用可编程科学图示，禁止照片、AI生图和看图数物题。",
-              context: { image },
-              signal,
-            },
+            args: { prompt, context: { image }, signal },
           });
           report("");
           return { action, quiz };
@@ -658,7 +677,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
                 role: "system",
                 content: `Respond in ${
                   getLanguage().code
-                }. Give the solution or explanation, with its conclusion first. Do not return a handwriting transcription. Read the question and all relevant evidence directly from the selected screenshot. Answer it accurately and concisely in plain text and Unicode mathematical notation, ready to write on the board. Interpret handwriting, diagrams and objects together. Explain the relevant concepts and reasoning, including the answer when a question is present. If no explicit question is written, explain what the selection shows. Return ∅ only for wholly unreadable content. The app presents the answer using the selected handwriting style.`,
+                }. Read and fully understand the handwriting in the image as the user’s chat message. Use accompanying diagrams as context. Respond directly, with the standard answer, definition, explanation or result first. For an arithmetic expression state its result in a sentence; for a function explain its meaning and salient features. Use concise plain text and Unicode mathematical notation, without Markdown or a transcription. Return ∅ only if the handwritten request is wholly unreadable.`,
               },
               visualMessage(
                 "Answer the question inside this exact selected region.",
@@ -667,7 +686,11 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             ],
             signal,
             settings,
-            { stream: true, responseLanguage: "explicit", maxTokens: 1536 },
+            {
+              quickVision: true,
+              responseLanguage: "explicit",
+              maxTokens: 2048,
+            },
           );
           signal.throwIfAborted();
           if (answer.trim() === "∅") {
@@ -698,7 +721,6 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
                 snapshot.source,
                 settings.answerStyle,
                 {
-                  textOnly: true,
                   mode: "below",
                   bounds: snapshot.studyRegion || snapshot.region,
                 },
@@ -712,11 +734,13 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               : (written as { ids?: string[] } | undefined)?.ids,
           };
         }
-        const generated = await generateImage(creativeImagePrompt(), signal, {
-          referenceImage: image,
-          ...(/无背景|透明背景|去掉背景|transparent background|no background/i.test(
-            capturedText,
-          ) && { transparent: true }),
+        const { prompt, referenceImage, transparent } = await creativeImagePlan(
+          image,
+          signal,
+        );
+        const generated = await generateImage(prompt, signal, {
+          referenceImage,
+          transparent,
         });
         signal.throwIfAborted();
         const [left, top, right, bottom] = snapshot.source.length
@@ -735,6 +759,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         requireSourcePage();
         const ids = await insertImageResult(api, generated, signal, {
           bounds: sourceBounds,
+          referenceImage,
           ...(!preserve &&
             current() && {
               replaceIds: [...sourceIds],

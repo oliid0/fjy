@@ -269,7 +269,7 @@ public class ClassroomPlugin extends Plugin {
         try {
             String id = call.getString("id");
             JSObject inputHeaders = call.getObject("headers", new JSObject());
-            aiTransport.start(getContext(), id, call.getString("url"), inputHeaders.getString("Authorization", ""), inputHeaders.getString("Idempotency-Key", ""),
+            aiTransport.start(id, call.getString("url"), inputHeaders.getString("Authorization", ""), inputHeaders.getString("Idempotency-Key", ""),
                 call.getString("body"), new AIStreamTransport.Callback() {
                 public void chunk(String chunk) {
                     JSObject event = new JSObject(); event.put("id", id); event.put("chunk", chunk);
@@ -556,7 +556,8 @@ public class ClassroomPlugin extends Plugin {
                         }
                         data.put("image", "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP));
                         call.resolve(data);
-                    } catch (RuntimeException error) { call.reject("Screen capture failed", error); }
+                    } catch (OutOfMemoryError error) { call.reject("Insufficient device memory; try a smaller capture area"); }
+                    catch (RuntimeException error) { call.reject("Screen capture failed", error); }
                     finally { bitmap.recycle(); }
                 });
             } catch (java.util.concurrent.RejectedExecutionException closed) {
@@ -647,8 +648,9 @@ public class ClassroomPlugin extends Plugin {
             }
             return;
         }
-        // JPEG drops alpha. Resolve any transparent gaps against the app window background.
-        new Canvas(image).drawColor(android.graphics.Color.WHITE, PorterDuff.Mode.DST_OVER);
+        if (!sceneOnly) {
+            new Canvas(image).drawColor(android.graphics.Color.WHITE, PorterDuff.Mode.DST_OVER);
+        }
         done.accept(PixelCopy.SUCCESS);
     }
 

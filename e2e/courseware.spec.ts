@@ -362,7 +362,7 @@ test("continuous voice answers concepts and delegates real math, board writing a
               text: "等式两边同时减去相同的数，等式仍然成立。",
             };
       } else if (
-        system.startsWith("Generate ONE original independent quiz question")
+        system.startsWith("Search for real questions in public exams")
       ) {
         result = {
           type: "single",

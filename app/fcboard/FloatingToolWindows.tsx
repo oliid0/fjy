@@ -6,6 +6,7 @@ import type { ResourceWindowBounds } from "@fcboard/fcboard/components/ResourceW
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { StickyNote } from "./StickyNote";
+import { ProjectionPlayback } from "./ProjectionPlayback";
 import { classroomCommands } from "./commands";
 import {
   closePageTools,
@@ -32,13 +33,14 @@ export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
     });
   }, []);
   const mounted = windows
+    .filter(({ projection }) => !projection || projection.owner === api.id)
     .map((item, index) => ({ ...item, rank: index + 1 }))
     .sort((left, right) => left.id.localeCompare(right.id));
   return (
     <div
       style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 10 }}
     >
-      {mounted.map(({ id, bounds, resource, rank }) => {
+      {mounted.map(({ id, bounds, resource, rank, projection }) => {
         const frame = {
           bounds,
           viewport: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
@@ -54,14 +56,21 @@ export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
             style={{
               position: "fixed",
               zIndex: rank,
-              pointerEvents: "auto",
+              pointerEvents: projection ? "none" : "auto",
               left: bounds.x,
               top: bounds.y,
               width: bounds.width,
               height: bounds.height,
             }}
           >
-            {resource.id === stickyNoteResourceId ? (
+            {projection ? (
+              <ProjectionPlayback
+                api={api}
+                title={resource.title}
+                projection={projection}
+                frame={frame}
+              />
+            ) : resource.id === stickyNoteResourceId ? (
               <StickyNote api={api} title={resource.title} frame={frame} />
             ) : (
               <InteractiveResourceFrame

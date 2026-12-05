@@ -84,7 +84,7 @@ import { mathNotation } from "./mathNotation";
 import { calculateAsync } from "./mathComputation";
 import { columnCalculation } from "./columnCalculation";
 import { ownedRequest } from "./ownedRequest";
-import { validatedPlot } from "./mathRecognition";
+import { validatedPlot } from "./mathPlotNotation";
 import { Classroom as NativeClassroom } from "./native";
 import { createNarrator, isNarrationEcho } from "./narration";
 import { startRealtimeSpeech } from "./realtimeSpeech";
@@ -96,13 +96,14 @@ import { SummaryText } from "./SummaryText";
 import { autoSaveRecording } from "./recordingExport";
 import { RecordingWidget } from "./RecordingWidget";
 import { classroomSummaryInput } from "./classroomSummary";
+import { recordingTranscript } from "./recordingQuestions";
 import { ExitDialog } from "./ExitDialog";
 
 import {
   BoardRecorder,
+  deleteRecordingTracks,
   loadRecordings,
   saveRecordings,
-  timestamp,
 } from "./recording";
 import {
   currentSettings,
@@ -119,7 +120,7 @@ import { recognizeHandwriting } from "./ocr";
 import { trimLocalInference } from "./localInferenceQueue";
 import { boardInk, clipInk } from "./digitalInk";
 import { placePanel, useAnchoredPanel } from "./floating";
-import { startSystemSpeech, transcribe, transcriptText } from "./speech";
+import { startSystemSpeech, transcribe } from "./speech";
 import { createVoiceTurns } from "./voiceTurns";
 import { prepareVoiceView, runVoiceAgent } from "./voiceAgent";
 import {
@@ -244,6 +245,8 @@ export const Classroom = ({
     }
   }, [langCode]);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const recordingPanelVisible = useRef(false);
+  recordingPanelVisible.current = panel === "record";
   useEffect(() => {
     const hide = () => {
       if (document.hidden) {
@@ -431,10 +434,16 @@ export const Classroom = ({
   const [interimTranscript, setInterimTranscript] =
     useState<TranscriptLine | null>(null);
   const [, refreshTranscript] = useState(0);
+  useEffect(() => {
+    if (panel !== "record") {
+      setInterimTranscript(null);
+    }
+  }, [panel]);
   const recordStarted = useRef(0);
   const [records, setRecords] = useState<Recording[]>([]);
   const recordsRef = useRef<Recording[]>([]);
   const recordingsReady = useRef<Promise<void> | undefined>(undefined);
+  const recordingWrites = useRef(Promise.resolve());
   const [activeId, setActiveId] = useState("");
   const [urls, setUrls] = useState<string[]>([]);
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -479,7 +488,7 @@ export const Classroom = ({
     panel === "settings"
       ? "[data-testid='main-menu-trigger']"
       : "[data-board-insert], .fc-document-toolbar",
-    !!panel && panel !== "plot" && panel !== "settings",
+    panel === "files",
   );
   const active = records.find((item) => item.id === activeId);
   const inkProfileRef = useRef(inkProfile);
@@ -766,8 +775,10 @@ export const Classroom = ({
   const persistRecords = useCallback(async (next: Recording[]) => {
     recordsRef.current = next;
     setRecords(next);
+    const write = recordingWrites.current.then(() => saveRecordings(next));
+    recordingWrites.current = write.catch(() => {});
     try {
-      await saveRecordings(next);
+      await write;
       return true;
     } catch {
       setError(
@@ -2367,12 +2378,7 @@ export const Classroom = ({
           role: "system",
           content: `Write in ${langCode}. Summarize this recording from its timed transcript. Act as the assistant who took these meeting notes. Explain the substance in enough detail for someone who was absent. When people disagree, attribute their views using the transcript and offer a grounded assessment where useful. Choose a natural structure for this recording, using Markdown where it improves readability.`,
         },
-        {
-          role: "user",
-          content: item.transcript
-            .map((line) => `[${timestamp(line.time)}] ${transcriptText(line)}`)
-            .join("\n"),
-        },
+        { role: "user", content: recordingTranscript(item) },
       ],
       undefined,
       currentSettings(),
@@ -2499,12 +2505,16 @@ export const Classroom = ({
         ),
       );
     };
-    if (cloudRecording || currentSettings().speech === "local") {
+    if (
+      instance.native ||
+      cloudRecording ||
+      currentSettings().speech === "local"
+    ) {
       let tap: MediaStream | undefined;
       const releaseTap = () =>
         tap?.getTracks().forEach((track) => track.stop());
       try {
-        if (cloudRecording) {
+        if (cloudRecording && !instance.native) {
           tap = instance.cloneAudioStream();
           if (!tap) {
             throw new Error(t("fcboard.no_active_recording"));
@@ -2515,17 +2525,20 @@ export const Classroom = ({
             if (speechGeneration !== recordSpeechGeneration.current) {
               return;
             }
-            setInterimTranscript(null);
+            if (recordingPanelVisible.current) {
+              setInterimTranscript(null);
+            }
             const timed = timelineLine(line);
             if (timed) {
-              instance.caption = transcriptText(timed);
               transcript.current.push(timed);
-              refreshTranscript((version) => version + 1);
+              if (recordingPanelVisible.current) {
+                refreshTranscript((version) => version + 1);
+              }
             }
             recordingCommand(line.text);
           },
           failed,
-          tap || instance.audioStream,
+          instance.native || tap || instance.audioStream,
           () => {
             if (
               speechGeneration === recordSpeechGeneration.current &&
@@ -2535,12 +2548,11 @@ export const Classroom = ({
             }
           },
           (line) => {
-            if (speechGeneration === recordSpeechGeneration.current) {
-              const timed = line ? timelineLine(line) : null;
-              if (timed) {
-                instance.caption = transcriptText(timed);
-              }
-              setInterimTranscript(timed);
+            if (
+              recordingPanelVisible.current &&
+              speechGeneration === recordSpeechGeneration.current
+            ) {
+              setInterimTranscript(line ? timelineLine(line) : null);
             }
           },
           cloudRecording ? (message) => setError(message) : undefined,
@@ -2554,7 +2566,7 @@ export const Classroom = ({
           : handle;
         if (
           recorder.current !== instance ||
-          (stoppingRecording.current && !cloudRecording) ||
+          (stoppingRecording.current && !cloudRecording && !instance.native) ||
           (recordPausedAt.current !== undefined &&
             !recordSpeechPausedForCommands.current) ||
           speechGeneration !== recordSpeechGeneration.current
@@ -2588,12 +2600,13 @@ export const Classroom = ({
               recordPausedAt.current === undefined ||
               !recordSpeechPausedForCommands.current
             ) {
-              instance.caption = text;
               transcript.current.push({
                 time: recordElapsed(),
                 text,
               });
-              refreshTranscript((version) => version + 1);
+              if (recordingPanelVisible.current) {
+                refreshTranscript((version) => version + 1);
+              }
             }
             recordingCommand(text);
           },
@@ -2705,11 +2718,7 @@ export const Classroom = ({
     setRecordPhase("recording");
     setPanel("record");
     setRecording(true);
-    setStatus(
-      t(
-        "fcboard.recording_close_this_panel_to_keep_writing_screen_mode_records_the_current_board",
-      ),
-    );
+    setStatus(t("fcboard.recordingContinuesOffPanel"));
     await (recordSpeechTask.current = startRecordingSpeech(instance));
   };
 
@@ -2741,6 +2750,9 @@ export const Classroom = ({
             cloudRecordingSpeech.current = null;
             await handle?.stop();
           } else {
+            if (instance.native) {
+              await recordSpeechTask.current;
+            }
             await localSpeech.current?.stop();
           }
         } catch (failure) {
@@ -2778,7 +2790,6 @@ export const Classroom = ({
       };
       const saved = await persistRecords([item, ...recordsRef.current]);
       setActiveId(item.id);
-      setPanel("record");
       setStatus(saved ? t("fcboard.recording_saved_to_this_device") : "");
       let exported = false;
       const exportRecording = async () => {
@@ -2803,17 +2814,24 @@ export const Classroom = ({
         item = { ...item, transcript: recordedLines() };
         await persistRecords(
           recordsRef.current.map((value) =>
-            value.id === item.id ? item : value,
+            value.id === item.id
+              ? { ...value, transcript: item.transcript }
+              : value,
           ),
         );
       }
       recorder.current = null;
       if (currentSettings().speech === "custom") {
         try {
-          item = { ...item, transcript: await transcribe(item.blob) };
+          item = {
+            ...item,
+            transcript: await transcribe(item.blob, item.duration),
+          };
           await persistRecords(
             recordsRef.current.map((value) =>
-              value.id === item.id ? item : value,
+              value.id === item.id
+                ? { ...value, transcript: item.transcript }
+                : value,
             ),
           );
         } catch (failure) {
@@ -2824,18 +2842,16 @@ export const Classroom = ({
           );
         }
       }
-      if (
-        currentSettings().apiKey.trim() &&
-        currentSettings().autoSummary &&
-        item.transcript.length
-      ) {
+      if (currentSettings().apiKey.trim() && item.transcript.length) {
         setRecordPhase("summarizing");
         try {
           const summary = await summaryFor(item);
           item = { ...item, summary };
           await persistRecords(
             recordsRef.current.map((value) =>
-              value.id === item.id ? item : value,
+              value.id === item.id && value.transcript === item.transcript
+                ? { ...value, summary: item.summary }
+                : value,
             ),
           );
         } catch (failure) {
@@ -2870,6 +2886,10 @@ export const Classroom = ({
       setRecordPhase("ready");
       if (resumeListening && !source?.aborted && voiceTurns.current) {
         await toggleVoice(true);
+      } else if (Capacitor.getPlatform() === "android") {
+        void NativeClassroom.voiceCaptureOwner({ claimed: false }).catch(
+          recordingFailure,
+        );
       }
     }
   };
@@ -2884,7 +2904,7 @@ export const Classroom = ({
     const operation = async () => {
       try {
         if (recordPausedAt.current === undefined) {
-          instance.pause();
+          await instance.pause();
           recordPausedAt.current = Date.now();
           setRecordingPaused(true);
           setInterimTranscript(null);
@@ -2912,7 +2932,7 @@ export const Classroom = ({
             stopSpeech.current = null;
           }
         } else {
-          instance.resume();
+          await instance.resume();
           const paused = recordCommandPauses.current.at(-1);
           if (paused && paused.end === undefined) {
             paused.end = Date.now();
@@ -2943,16 +2963,17 @@ export const Classroom = ({
     if (!active) {
       return;
     }
+    const existingSpeakers = new Set(
+      active.transcript.map((line) => line.speaker),
+    );
     const lines = value
       .split("\n")
       .filter((line) => line.trim())
       .map((line) => {
         const match = line.match(/^(\d+):(\d{2})\s+(.+)$/);
         const content = match ? match[3] : line;
-        const speaker = content.match(/^\[([A-Z]|[0-9]+)\] (.+)$/);
-        const labeled =
-          speaker &&
-          active.transcript.some((previous) => previous.speaker === speaker[1]);
+        const speaker = content.match(/^\[([^\]]+)\] (.+)$/);
+        const labeled = speaker && existingSpeakers.has(speaker[1]);
         return {
           time: match ? Number(match[1]) * 60 + Number(match[2]) : 0,
           text: labeled ? speaker[2] : content,
@@ -2975,24 +2996,24 @@ export const Classroom = ({
     if (transcription) {
       updated = {
         ...active,
-        transcript: await transcribe(active.blob),
+        transcript: await transcribe(active.blob, active.duration),
         summary: "",
       };
       await persistRecords(
         recordsRef.current.map((item) =>
-          item.id === active.id ? updated : item,
+          item.id === active.id
+            ? { ...item, transcript: updated.transcript, summary: "" }
+            : item,
         ),
       );
     }
-    if (
-      updated.transcript.length &&
-      (!transcription ||
-        (currentSettings().apiKey.trim() && currentSettings().autoSummary))
-    ) {
+    if (updated.transcript.length && currentSettings().apiKey.trim()) {
       const summary = await summaryFor(updated);
       await persistRecords(
         recordsRef.current.map((item) =>
-          item.id === updated.id ? { ...item, summary } : item,
+          item.id === updated.id && item.transcript === updated.transcript
+            ? { ...item, summary }
+            : item,
         ),
       );
     }
@@ -3523,6 +3544,7 @@ export const Classroom = ({
           }
           onClose={() => close(false)}
           width={640}
+          height={480}
         >
           <article className="fc-generated-summary" role="status">
             {summaryError && <p role="alert">{summaryError}</p>}
@@ -3550,10 +3572,18 @@ export const Classroom = ({
             paused={recordingPaused}
             elapsed={elapsed}
             onClose={() => close(false)}
+            nativeCapture={recorder.current?.native}
             preview={recorder.current?.previewStream}
-            onSwap={() => recorder.current?.swapVideo()}
+            camera={recorder.current?.cameraStream}
             mode={mode}
-            onMode={setMode}
+            hasKey={!!settings.apiKey.trim()}
+            onRename={(title) => {
+              void persistRecords(
+                recordsRef.current.map((item) =>
+                  item.id === activeId ? { ...item, title } : item,
+                ),
+              );
+            }}
             records={records}
             activeId={activeId}
             onSelect={setActiveId}
@@ -3562,7 +3592,7 @@ export const Classroom = ({
             busy={busy}
             controlBusy={recordControlPending}
             manualStart={settings.speech === "cloud"}
-            onStart={(selectedMode = mode) => {
+            onStart={(selectedMode) => {
               const source = classroomCommands.interactionSource;
               void run(() => startRecording(selectedMode, source));
             }}
@@ -3581,14 +3611,22 @@ export const Classroom = ({
               void run(() => regenerateRecording(false));
             }}
             onDelete={(id = activeId) => {
-              if (id) {
-                void persistRecords(
-                  recordsRef.current.filter((item) => item.id !== id),
-                );
-                if (id === activeId) {
-                  setActiveId("");
-                }
+              const removed = recordsRef.current.find((item) => item.id === id);
+              if (!removed) {
+                return;
               }
+              if (id === activeId) {
+                setActiveId("");
+              }
+              void run(async () => {
+                if (
+                  await persistRecords(
+                    recordsRef.current.filter((item) => item.id !== id),
+                  )
+                ) {
+                  await deleteRecordingTracks(removed);
+                }
+              });
             }}
             onNotes={updateRecordingNotes}
             onRead={() => {
@@ -3992,15 +4030,6 @@ export const Classroom = ({
                     </label>
                   </SettingsSection>
                   <SettingsSection id="voice">
-                    <label>
-                      {t("fcboard.summarize_the_transcript_after_recording")}
-                      <Switch
-                        checked={settings.autoSummary}
-                        onChange={(_, checked) =>
-                          setSettings({ ...settings, autoSummary: checked })
-                        }
-                      />
-                    </label>
                     {Capacitor.getPlatform() === "android" && (
                       <label>
                         {t("fcboard.voice_wake")} · 嘿，小方 / Hey Whiteboard

@@ -88,6 +88,7 @@ public class MediaPlugin extends Plugin {
     });}
     @PluginMethod public void storeClose(PluginCall call){filesWorker.execute(()->{MediaImport item=imports.remove(call.getString("id"));if(item!=null)item.clear();call.resolve();});}
     private ExoPlayer player;
+    private ExoPlayer cameraPlayer;
     private MediaWindow window;
     private VoiceEnhancementProcessor enhancement;
     private boolean choosing;
@@ -219,11 +220,32 @@ public class MediaPlugin extends Plugin {
                     if (entry.optString("mime").startsWith("video/")) metadata.setMediaType(MediaMetadata.MEDIA_TYPE_VIDEO);
                     items.add(new MediaItem.Builder().setUri(entry.getString("uri")).setMediaMetadata(metadata.build()).build());
                 }
-                show(items, target, call.getObject("labels", new JSObject()), call.getObject("bounds", new JSObject()));
+                show(items, target, call.getObject("labels", new JSObject()),
+                    call.getObject("bounds", new JSObject()), false, null);
                 call.resolve(state());
             } catch (Exception error) { call.reject(error.getMessage(), error); }
         });
     }
+    @PluginMethod public void activateRecording(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                String target = call.getString("owner", "");
+                if (target.isEmpty()) throw new IllegalArgumentException("Missing recording window");
+                String id = call.getString("id", "");
+                java.io.File media = RecordingPackage.playbackTrack(getContext().getCacheDir(), id, false);
+                java.io.File camera = RecordingPackage.playbackTrack(getContext().getCacheDir(), id, true);
+                if (media == null) throw new IllegalArgumentException("Recording files are unavailable");
+                MediaMetadata.Builder metadata = new MediaMetadata.Builder().setTitle(call.getString("title", ""));
+                if (call.getBoolean("video", false)) metadata.setMediaType(MediaMetadata.MEDIA_TYPE_VIDEO);
+                MediaItem item = new MediaItem.Builder().setUri(Uri.fromFile(media)).setMediaMetadata(metadata.build()).build();
+                show(java.util.Collections.singletonList(item), target,
+                    call.getObject("labels", new JSObject()), call.getObject("bounds", new JSObject()),
+                    true, camera == null ? null : MediaItem.fromUri(Uri.fromFile(camera)));
+                call.resolve(state());
+            } catch (Exception error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
     @PluginMethod public void place(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (window != null && owner.equals(call.getString("owner"))) {
@@ -232,7 +254,8 @@ public class MediaPlugin extends Plugin {
             call.resolve();
         });
     }
-    private void show(List<MediaItem> items, String target, JSObject labels, JSObject bounds) {
+    private void show(List<MediaItem> items, String target, JSObject labels, JSObject bounds,
+                      boolean embedded, MediaItem camera) {
         closePlayer();
         owner = target;
         failure = "";
@@ -262,12 +285,20 @@ public class MediaPlugin extends Plugin {
         shown.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
         shown.setMediaItems(items);
+        ExoPlayer companion = camera == null ? null : new ExoPlayer.Builder(getContext()).build();
+        cameraPlayer = companion;
+        if (companion != null) {
+            companion.setVolume(0);
+            companion.setMediaItem(camera);
+            companion.prepare();
+        }
         MediaWindow controls = new MediaWindow(getActivity(), shown, processor, labels, () -> {
             if (player == shown) {
                 notifyListeners("mediaWindow", new JSObject().put("owner", target).put("action", "close"));
                 closePlayer();
             }
-        }, movement -> notifyListeners("mediaWindow", movement.put("owner", target).put("action", "move")));
+        }, movement -> notifyListeners("mediaWindow", movement.put("owner", target).put("action", "move")),
+            embedded, companion);
         window = controls;
         shown.addListener(new Player.Listener() {
             @Override public void onPlayerError(PlaybackException error) {
@@ -298,13 +329,14 @@ public class MediaPlugin extends Plugin {
                     && current.getPlaybackSuppressionReason() == Player.PLAYBACK_SUPPRESSION_REASON_NONE
                     && (playback == Player.STATE_BUFFERING || playback == Player.STATE_READY)
                     && current.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_AUDIO));
+                controls.syncCamera(events.contains(Player.EVENT_POSITION_DISCONTINUITY));
                 controls.update();
             }
         });
         controls.place(bounds, getBridge().getWebView().getWidth());
         controls.show();
         shown.prepare();
-        shown.play();
+        if (!embedded) shown.play();
     }
     private JSObject state() {
         JSObject result = new JSObject().put("open", player != null).put("choosing", choosing);
@@ -337,8 +369,11 @@ public class MediaPlugin extends Plugin {
                     case "previous": window.moveTrack(false); break;
                     case "seek": {
                         double seconds = call.getDouble("seconds", -1.0);
-                        if (!Double.isFinite(seconds) || seconds < 0 || player.getDuration() == C.TIME_UNSET || seconds * 1000 > player.getDuration()) throw new IllegalArgumentException("Invalid playback position");
-                        player.seekTo((long) (seconds * 1000)); break;
+                        if (!Double.isFinite(seconds) || seconds < 0 || (!window.isEmbedded()
+                            && (player.getDuration() == C.TIME_UNSET || seconds * 1000 > player.getDuration()))) {
+                            throw new IllegalArgumentException("Invalid playback position");
+                        }
+                        window.seek((long) (seconds * 1000)); break;
                     }
                     case "speed": {
                         double speed = call.getDouble("speed", -1.0);
@@ -363,6 +398,8 @@ public class MediaPlugin extends Plugin {
         enhancement = null;
         if (previousWindow != null) previousWindow.close();
         if (previousPlayer != null) previousPlayer.release();
+        if (cameraPlayer != null) cameraPlayer.release();
+        cameraPlayer = null;
     }
     @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { if (player != null) player.pause(); }); }
     @Override protected void handleOnDestroy() { getActivity().runOnUiThread(this::closePlayer);filesWorker.execute(()->{for(MediaImport item:imports.values())item.clear();imports.clear();});filesWorker.shutdown(); }

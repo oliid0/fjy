@@ -859,6 +859,50 @@ it("selects and drags one courseware mind-map node, undoes once, then keeps ordi
   controls.unmount();
 });
 
+it.each(["fourline", "mindmap"] as const)(
+  "grows the courseware %s with committed pen strokes and undoes the growth with the ink",
+  async (kind) => {
+    const { api, pointer } = await setup();
+    await act(async () => {
+      await renderInsertion(api, {
+        ...insertionDefaults(kind, { x: 100, y: 100 }),
+        width: 96,
+        height: 50,
+        ...(kind === "mindmap" && { nodeSize: { width: 96, height: 50 } }),
+      });
+    });
+    const targets = () =>
+      insertionWritingTargets(documentWritingParts(currentInk()));
+    const before = targets()[0];
+    pointer("pointerdown", before.x + 20, before.y + 20);
+    pointer("pointermove", before.x + before.width - 5, before.y + 26);
+    pointer(
+      "pointermove",
+      before.x + before.width + 12,
+      before.y + before.height + 6,
+    );
+    pointer(
+      "pointerup",
+      before.x + before.width + 12,
+      before.y + before.height + 6,
+    );
+    const after = targets()[0];
+    expect(after.width).toBeGreaterThan(before.width + 10);
+    expect(after.height).toBeGreaterThan(before.height + 4);
+    expect(
+      currentInk().find((stroke) => stroke.fcInk)?.insertion?.inkCell,
+    ).toBe(before.index);
+    await act(async () => {
+      await classroomCommands.execute({ name: "document.undo" });
+    });
+    expect(targets()[0]).toMatchObject({
+      width: before.width,
+      height: before.height,
+    });
+    expect(currentInk().some((stroke) => stroke.fcInk)).toBe(false);
+  },
+);
+
 it("does not commit late handwriting into a removed courseware writing surface", async () => {
   let finish!: (text: string) => void;
   const recognize = vi.spyOn(ocr, "recognizeHandwriting").mockImplementation(
@@ -2583,7 +2627,7 @@ it("applies courseware border/fill/alpha as one undo, and performs actual hierar
   }
 });
 
-it("runs Creative from a real courseware selection and replaces the visible one-based page using the image-only route", async () => {
+it("reads a courseware sketch before replacing it in the visible one-based page", async () => {
   const { api, draw, pointer, unmount } = await setup();
   const stop = registerCanvasCommands(api);
   vi.spyOn(documentTools, "inkSnapshot").mockResolvedValue(
@@ -2593,9 +2637,13 @@ it("runs Creative from a real courseware selection and replaces the visible one-
     "data:image/png;base64,selected" as DataURL,
   );
   const recognize = vi.spyOn(ocr, "recognizeHandwriting");
-  const classify = vi
-    .spyOn(ai, "chat")
-    .mockResolvedValue(JSON.stringify({ prompt: "", drawing: true }));
+  const classify = vi.spyOn(ai, "chat").mockResolvedValue(
+    JSON.stringify({
+      prompt: "A photorealistic apple",
+      transparent: false,
+      sketch: { left: 0, top: 0, right: 1, bottom: 1 },
+    }),
+  );
   const generate = vi
     .spyOn(imageGeneration, "generateImage")
     .mockResolvedValue({
@@ -2635,12 +2683,12 @@ it("runs Creative from a real courseware selection and replaces the visible one-
         ),
       ).toBe(true),
     );
-    expect(classify).not.toHaveBeenCalled();
+    expect(classify).toHaveBeenCalledTimes(1);
     expect(generate).toHaveBeenCalledTimes(1);
     expect(generate).toHaveBeenCalledWith(
-      expect.any(String),
+      "A photorealistic apple",
       expect.any(AbortSignal),
-      { referenceImage: "data:image/png;base64,selected" },
+      { referenceImage: "data:image/png;base64,selected", transparent: false },
     );
     expect(recognize).not.toHaveBeenCalled();
   } finally {

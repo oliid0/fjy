@@ -2,13 +2,13 @@ import { Capacitor } from "@capacitor/core";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
-import { CloseIcon, settingsIcon } from "@fcboard/fcboard/components/icons";
+import { settingsIcon } from "@fcboard/fcboard/components/icons";
 
 import { LiveRollCall } from "./LiveRollCall";
 
 import { nativeErrorMessage } from "./nativeErrorMessage";
 
-import { MaterialPanel } from "./MaterialPanel";
+import { MediaPanel } from "./MediaPanel";
 import { classroomCommands } from "./commands";
 import { namelistText, parseNamelist } from "./namelist";
 import { importNamelist } from "./namelistImport";
@@ -187,15 +187,13 @@ export const RollCall = () => {
     setRolling(!rolling);
   };
   return open ? (
-    <MaterialPanel
-      centered
-      role="dialog"
+    <MediaPanel
+      title={t(editing ? "fcboard.namelist" : "fcboard.roll_call")}
       className="fc-rollcall"
-      aria-label={t("fcboard.roll_call")}
-      onDismiss={close}
-    >
-      <header>
-        <h2>{t(editing ? "fcboard.namelist" : "fcboard.roll_call")}</h2>
+      onClose={close}
+      width={Math.min(innerWidth * 0.86, 1800)}
+      height={Math.min(innerHeight * 0.76, 1100)}
+      headerActions={
         <div className="fc-rollcall-header-actions">
           <button
             type="button"
@@ -228,11 +226,9 @@ export const RollCall = () => {
               {t(live ? "fcboard.roll_call" : "fcboard.live_camera")}
             </button>
           )}
-          <button type="button" aria-label={t("buttons.close")} onClick={close}>
-            {CloseIcon}
-          </button>
         </div>
-      </header>
+      }
+    >
       {live ? (
         <LiveRollCall leave={leaveCamera} />
       ) : editing ? (
@@ -387,6 +383,6 @@ export const RollCall = () => {
           </button>
         </>
       )}
-    </MaterialPanel>
+    </MediaPanel>
   ) : null;
 };

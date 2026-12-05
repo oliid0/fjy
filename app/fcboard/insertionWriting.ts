@@ -33,6 +33,7 @@ export type InsertionWritingTarget = WritingPart & {
   stamp: string;
   index: number;
   maxWidth?: number;
+  hasInk: boolean;
 };
 
 export const boardWritingParts = (
@@ -42,7 +43,9 @@ export const boardWritingParts = (
     const insertion = element.customData?.fcInsertion as Insertion | undefined;
     return !element.isDeleted &&
       insertion &&
-      (element.type === "rectangle" || element.type === "text")
+      (element.type === "rectangle" ||
+        element.type === "text" ||
+        insertion.inkCell !== undefined)
       ? [
           {
             id: element.id,
@@ -68,22 +71,35 @@ export const documentWritingParts = (
   strokes: readonly InkStroke[],
 ): WritingPart[] =>
   strokes.flatMap((stroke) => {
-    // Cell handwriting is content, not another table/node boundary. In particular,
-    // never spread an arbitrarily long handwritten path into Math.min/max here.
-    if (!stroke.insertion || stroke.insertion.inkCell !== undefined) {
+    // Owned ink can extend writing, but never defines another node boundary.
+    if (!stroke.insertion) {
       return [];
     }
-    const xs = stroke.points.map(([x]) => x);
-    const ys = stroke.points.map(([, y]) => y);
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const [x, y] of stroke.points) {
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+    }
+    if (!Number.isFinite(left)) {
+      return [];
+    }
     return [
       {
         id: stroke.id,
-        x: Math.min(...xs),
-        y: Math.min(...ys),
-        width: Math.max(...xs) - Math.min(...xs),
-        height: Math.max(...ys) - Math.min(...ys),
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
         angle: 0,
-        rectangle: !stroke.text && stroke.points.length === 5,
+        rectangle:
+          stroke.insertion.inkCell === undefined &&
+          !stroke.text &&
+          stroke.points.length === 5,
         text: stroke.originalText || stroke.text,
         color: stroke.color,
         insertion: stroke.insertion,
@@ -141,6 +157,11 @@ export const insertionWritingTargets = (
         ...part,
         insertion: { ...part.insertion, textRuns },
         text,
+        hasInk: parts.some(
+          (item) =>
+            item.insertion.id === part.insertion.id &&
+            item.insertion.inkCell === index,
+        ),
         index,
         key: `${part.insertion.id}:${index}`,
         stamp: JSON.stringify([
@@ -192,7 +213,21 @@ export const insertionWritingForStroke = (
   if (!points.length) {
     return;
   }
-  const target = insertionWritingAt(targets, points[0]);
+  const target =
+    insertionWritingAt(targets, points[0]) ||
+    [...targets].reverse().find((candidate) => {
+      if (candidate.angle || (!candidate.text && !candidate.hasInk)) {
+        return false;
+      }
+      const { x, y } = localPoint(candidate, points[0]);
+      const gap = Math.max(strokeWidth * 3, Math.min(24, candidate.height / 5));
+      return (
+        x >= 0 &&
+        y >= 0 &&
+        x <= candidate.width + gap &&
+        y <= candidate.height + gap
+      );
+    });
   if (!target) {
     return;
   }
@@ -210,12 +245,8 @@ export const insertionWritingForStroke = (
       return;
     }
     if (!target.angle) {
-      if (x > width) {
-        width = Math.min(maxWidth, x + margin);
-      }
-      if (y > height) {
-        height = Math.min(maxHeight, y + margin);
-      }
+      width = Math.min(maxWidth, Math.max(width, x + margin));
+      height = Math.min(maxHeight, Math.max(height, y + margin));
     } else if (x > width || y > height) {
       return;
     }

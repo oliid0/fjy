@@ -104,9 +104,7 @@ for (const viewport of [
     });
     let questionRequests = 0;
     await routeModelResponses(page, endpoint, async ({ system, user }) => {
-      expect(system).toMatch(
-        /^Generate ONE original independent quiz question/,
-      );
+      expect(system).toMatch(/^Search for real questions in public exams/);
       questionRequests++;
       const index = JSON.parse(user).task - 1;
       if (index > 0) {
@@ -256,7 +254,7 @@ test("failed figures leave the question and answer usable and an image-only retr
   });
   let questions = 0;
   await routeModelResponses(page, endpoint, ({ system }) => {
-    expect(system).toMatch(/^Generate ONE original independent quiz question/);
+    expect(system).toMatch(/^Search for real questions in public exams/);
     questions++;
     return {
       ...question(1),

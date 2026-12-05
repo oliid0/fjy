@@ -1,3 +1,57 @@
-/** The selected screenshot supplies both the requirements and visual reference. */
-export const creativeImagePrompt = () =>
-  "截图中的文本是本次生图要求，务必遵循。Use the selected screenshot directly as both written requirements and visual reference; support text, images and mixed content. Read handwriting as the user's instructions. Without writing use the image as the subject and composition reference. Default to photorealistic photography unless the user explicitly requests another style. If its text requests no background, a transparent background or a cutout, return only the complete subject on real PNG alpha transparency: no paper, white rectangle, shadow backdrop or checkerboard. Otherwise generate freely according to the screenshot. Return the final image only, without app controls.";
+import { t } from "@fcboard/fcboard/i18n";
+
+import { chat, cropImage, parseJSON, visualMessage } from "./ai";
+import { currentSettings } from "./settings";
+
+export const creativeImagePlan = async (image: string, signal: AbortSignal) => {
+  const reply = await chat(
+    [
+      {
+        role: "system",
+        content:
+          'Understand this handwritten image-generation request. Read all handwriting as the user’s instructions. Distinguish writing from actual non-text strokes. Return a single JSON object {"prompt":"complete image-generation prompt","transparent":false,"sketch":null}. Translate the user’s intent into an accurate prompt, honoring every constraint. Default to a photorealistic rendering of an unlabelled sketch. Set transparent to true if the user asks for no background, an isolated cutout or transparency. With no actual sketch keep sketch null; for a drawing provide normalized {left,top,right,bottom} coordinates between 0 and 1 of the drawing only, excluding separate handwriting. Do not include the instructions as text in the resulting picture. Return an empty prompt only for wholly unreadable content.',
+      },
+      visualMessage("Read the selection and prepare the image request.", image),
+    ],
+    signal,
+    currentSettings(),
+    {
+      quickVision: true,
+      jsonObject: true,
+      responseLanguage: "explicit",
+      maxTokens: 1200,
+    },
+  );
+  const plan = parseJSON(reply) as {
+    prompt?: string;
+    transparent?: boolean;
+    sketch?: {
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    } | null;
+  } | null;
+  if (
+    typeof plan?.prompt !== "string" ||
+    !plan.prompt.trim() ||
+    plan.prompt.length > 5000
+  ) {
+    throw new Error(t("fcboard.no_content_recognized_select_the_area_again"));
+  }
+  const { sketch } = plan;
+  const referenceImage =
+    sketch &&
+    [sketch.left, sketch.top, sketch.right, sketch.bottom].every(
+      (value) => Number.isFinite(value) && value >= 0 && value <= 1,
+    ) &&
+    sketch.right > sketch.left &&
+    sketch.bottom > sketch.top
+      ? await cropImage(image, sketch, signal)
+      : undefined;
+  return {
+    prompt: plan.prompt.trim(),
+    transparent: plan.transparent === true,
+    referenceImage,
+  };
+};

@@ -4,10 +4,13 @@ import { blobToArrayBuffer } from "@fcboard/fcboard/data/blob";
 import {
   autoSaveRecording,
   prepareRecordingPackage,
+  prepareRecordingPlayback,
   recordingFiles,
   saveRecordingFiles,
   saveRecordingMedia,
 } from "./recordingExport";
+import { defaults, saveSettings } from "./settings";
+import { transcribe } from "./speech";
 
 import type { Recording } from "./recording";
 
@@ -19,6 +22,7 @@ const engine = vi.hoisted(() => ({
   saveDownloads: vi.fn(),
   share: vi.fn(),
   close: vi.fn(),
+  transcribeStored: vi.fn(),
 }));
 vi.mock("@capacitor/core", async (original) => ({
   ...(await original<typeof import("@capacitor/core")>()),
@@ -42,10 +46,70 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  sessionStorage.clear();
   delete (window as Window & { showDirectoryPicker?: unknown })
     .showDirectoryPicker;
   delete (window as Window & { showSaveFilePicker?: unknown })
     .showSaveFilePicker;
+});
+
+const stored = { storedId: "primary", size: 400000000, type: "video/mp4" };
+
+it.each([false, true])(
+  "stages both stored tracks without uploading them (playback: %s)",
+  async (playback) => {
+    const cameraBlob = { ...stored, storedId: "camera" };
+    const item = await (playback
+      ? prepareRecordingPlayback
+      : prepareRecordingPackage)(
+      { ...recording, blob: stored, cameraBlob },
+      new AbortController().signal,
+    );
+    expect(engine.begin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        storedId: "primary",
+        size: stored.size,
+        mime: stored.type,
+        camera: { storedId: "camera", size: stored.size, mime: stored.type },
+      }),
+    );
+    expect(engine.append).not.toHaveBeenCalled();
+    expect(engine.complete).toHaveBeenCalledWith(
+      playback ? { id: "export", playback: true } : { id: "export" },
+    );
+    await item.close();
+  },
+);
+
+it("uses the file-backed speech request for an Android stored recording", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  saveSettings(
+    {
+      ...defaults,
+      speech: "custom",
+      speechEndpoint: "https://example.com/transcriptions",
+      speechModel: "speech-test",
+    },
+    false,
+  );
+  engine.transcribeStored.mockResolvedValue({
+    status: 200,
+    data: '{"segments":[{"start":2,"text":"voice"}]}',
+  });
+  await expect(transcribe(stored)).resolves.toEqual([
+    { time: 2, text: "voice" },
+  ]);
+  expect(engine.transcribeStored).toHaveBeenCalledWith(
+    expect.objectContaining({
+      storedId: "primary",
+      size: stored.size,
+      model: "speech-test",
+    }),
+  );
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("opens a real media destination picker and writes exactly the recording bytes", async () => {

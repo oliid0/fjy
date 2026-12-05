@@ -2,6 +2,7 @@ import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { blobToArrayBuffer } from "@fcboard/fcboard/data/blob";
 
+import type { RecordingPCMSource } from "./nativeRecording";
 import type { TranscriptLine } from "./speech";
 
 const engine = registerPlugin<{
@@ -65,12 +66,14 @@ export type PCMSpeechTransport = {
   }): Promise<{ lines: TranscriptLine[] }>;
 };
 
+export type SpeechInput = MediaStream | RecordingPCMSource;
+
 /** Shared capture keeps streaming ASR and recording on the same microphone. */
 export const startPCMSpeech = async (
   transport: PCMSpeechTransport,
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
-  stream?: MediaStream,
+  stream?: SpeechInput,
   cloud = false,
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
@@ -83,7 +86,9 @@ export const startPCMSpeech = async (
       ),
     );
   }
-  if (!window.AudioContext) {
+  const nativePCM = stream && "listenPCM" in stream ? stream : undefined;
+  const browserStream = stream && "listenPCM" in stream ? undefined : stream;
+  if (!nativePCM && !window.AudioContext) {
     throw new Error(
       t(
         "fcboard.this_webview_cannot_capture_offline_speech_update_android_system_webview",
@@ -93,25 +98,28 @@ export const startPCMSpeech = async (
   // Resume in the initiating click, before model loading can consume activation.
   // Capture at the device's working rate; both capture backends resample cloud
   // frames to 16 kHz, as in the official duplex demo.
-  const context = new AudioContext();
-  const resumed = context.resume();
+  const context = nativePCM ? undefined : new AudioContext();
+  const resumed = context?.resume() ?? Promise.resolve();
   void resumed.catch(() => {});
   let session: string | undefined;
-  let media = stream;
+  let media = browserStream;
+  let detachPCM: (() => void) | undefined;
   try {
-    media ||= await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    });
+    if (!nativePCM) {
+      media ||= await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+    }
   } catch (error) {
-    if (!stream) {
+    if (!browserStream) {
       media?.getTracks().forEach((track) => track.stop());
     }
-    await context.close().catch(() => {});
+    await context?.close().catch(() => {});
     throw error;
   }
   let source: MediaStreamAudioSourceNode | undefined;
@@ -152,6 +160,7 @@ export const startPCMSpeech = async (
     (cleanupPromise ||= (async () => {
       clearTimeout(captureTimeout);
       clearTimeout(fallbackTimeout);
+      detachPCM?.();
       source?.disconnect();
       node?.disconnect();
       if (node && "port" in node) {
@@ -160,10 +169,10 @@ export const startPCMSpeech = async (
       } else if (node) {
         node.onaudioprocess = null;
       }
-      if (!stream) {
+      if (!browserStream) {
         media?.getTracks().forEach((track) => track.stop());
       }
-      await context.close().catch(() => {});
+      await context?.close().catch(() => {});
     })());
   const finish = (discard: boolean): Promise<void> => {
     cancelled ||= discard;
@@ -221,7 +230,54 @@ export const startPCMSpeech = async (
       void finish(true).catch(() => {});
     }, 12000);
   };
+  const push = async (pcm: string, sampleRate: number) => {
+    if (cancelled || !session) {
+      return;
+    }
+    const response = await transport.push({ session, pcm, sampleRate });
+    deliver(response.lines);
+    if (!cancelled && response.interim !== undefined) {
+      onInterim?.(response.interim);
+    }
+    if (!cancelled && response.activity) {
+      onActivity?.();
+    }
+  };
+  const failed = (error: unknown) => {
+    if (!cancelled) {
+      onError(error instanceof Error ? error.message : String(error));
+      void finish(true).catch(() => {});
+    }
+  };
   try {
+    if (nativePCM) {
+      let queuedCharacters = 0;
+      detachPCM = nativePCM.listenPCM((pcm, rate) => {
+        if (ended || cancelled) {
+          return;
+        }
+        resolveReady();
+        watchCapture();
+        // Keep stalled inference recoverable without losing the saved audio.
+        if (queuedCharacters + pcm.length > 512000) {
+          failed(new Error(t("fcboard.recordingLiveSpeechSlow")));
+          return;
+        }
+        queuedCharacters += pcm.length;
+        pending = pending
+          .then(() => push(pcm, rate))
+          .catch(failed)
+          .finally(() => {
+            queuedCharacters -= pcm.length;
+          });
+      });
+      watchCapture();
+      await opening;
+      return { ready, stop: () => finish(false), cancel: () => finish(true) };
+    }
+    if (!context || !media) {
+      throw new Error(t("fcboard.no_active_recording"));
+    }
     source = context.createMediaStreamSource(media);
     const receive = (data: {
       pcm?: Float32Array;
@@ -256,34 +312,15 @@ export const startPCMSpeech = async (
           if (tail === batch) {
             tail = undefined;
           }
-          if (!cancelled && session) {
-            const samples = new Float32Array(batch.samples);
-            let offset = 0;
-            for (const chunk of batch.chunks) {
-              samples.set(chunk, offset);
-              offset += chunk.length;
-            }
-            const pcm = encodePCM(samples);
-            const response = await transport.push({
-              session,
-              pcm,
-              sampleRate: rate,
-            });
-            deliver(response.lines);
-            if (!cancelled && response.interim !== undefined) {
-              onInterim?.(response.interim);
-            }
-            if (!cancelled && response.activity) {
-              onActivity?.();
-            }
+          const samples = new Float32Array(batch.samples);
+          let offset = 0;
+          for (const chunk of batch.chunks) {
+            samples.set(chunk, offset);
+            offset += chunk.length;
           }
+          await push(encodePCM(samples), rate);
         })
-        .catch((error) => {
-          if (!cancelled) {
-            onError(error instanceof Error ? error.message : String(error));
-            void finish(true).catch(() => {});
-          }
-        });
+        .catch(failed);
     };
     const fallback = () => {
       if (ended || cancelled || (node && "onaudioprocess" in node)) {
@@ -423,7 +460,7 @@ export const startPCMSpeech = async (
 export const startLocalSpeech = (
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
-  stream?: MediaStream,
+  stream?: SpeechInput,
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
 ) =>

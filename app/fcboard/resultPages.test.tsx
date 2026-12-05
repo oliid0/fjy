@@ -27,7 +27,7 @@ import { BoardSwitcher } from "./BoardSwitcher";
 import { classroomCommands } from "./commands";
 import { contentViewport, insertText, drawPlot } from "./board";
 import { insertImageResult } from "./imageGeneration";
-import { validatedPlot } from "./mathRecognition";
+import { validatedPlot } from "./mathPlotNotation";
 import { hasResultPages, writeResultPage } from "./resultPages";
 
 import type { Workspace } from "./boards";

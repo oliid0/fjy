@@ -1,106 +1,601 @@
-.fc-floating-tool.fc-media-panel {
-  background: rgba(250, 249, 245, 0.96);
+.MuiPaper-root.fc-floating-tool {
+  --fc-surface: #fffefa;
+  --fc-ink: #252822;
+  --fc-border: #ebe7dc;
+
+  box-sizing: border-box;
+  background: rgba(252, 251, 248, 0.96);
   color: #252822;
   backdrop-filter: blur(14px);
   border: 1px solid #fff;
   box-shadow: 0 12px 48px #24251f32;
-  padding: 12px;
-  box-sizing: border-box;
-  > header {
-    position: relative;
-    gap: 6px;
+
+  > .fc-floating-header {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 8px;
+    flex: 0 0 auto;
+    gap: 4px;
+    touch-action: none;
+    cursor: move;
   }
-  > header strong {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: calc(100% - 174px);
-    text-overflow: ellipsis;
-    overflow: hidden;
-    white-space: nowrap;
+
+  .fc-floating-title {
+    flex: 1 1 auto;
+    min-width: 0;
     text-align: center;
     overflow-wrap: anywhere;
+    line-height: 1.25;
   }
-  .fc-media-actions {
-    margin-left: auto;
+
+  .fc-floating-actions {
     display: flex;
-    gap: 4px;
+    align-items: center;
+    flex-shrink: 0;
   }
+
+  .fc-floating-actions > .fc-floating-chrome {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+
+    svg {
+      width: 20px;
+      height: 20px;
+    }
+  }
+
+  > button.fc-floating-resize {
+    position: absolute;
+    inset-inline-end: 6px;
+    bottom: 6px;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    padding: 4px;
+    background: transparent;
+    cursor: nwse-resize;
+    touch-action: none;
+
+    svg {
+      width: 100%;
+      height: 100%;
+    }
+  }
+}
+
+.fc-floating-tool.fc-media-panel {
   .fc-media-content {
     overflow: auto;
-    flex: 1;
+    overscroll-behavior: contain;
+    flex: 1 1 auto;
     min-height: 0;
+    min-width: 0;
+    padding-bottom: 34px;
   }
-  > input[type="range"] {
-    align-self: flex-end;
-    width: 84px;
-    margin: 10px 8px 2px;
-  }
+
   .fc-generated-summary {
     padding: 10px clamp(12px, 4vw, 40px);
     line-height: 1.75;
     font-size: 17px;
     user-select: text;
   }
-  .fc-mode-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-    padding: 14px;
-  }
-  .fc-mode-grid button {
-    padding: 16px 8px;
-    border-radius: 16px;
-    background: #f6f5f0;
-    box-shadow: 3px 3px 7px #cbc9c1, -3px -3px 7px white;
-  }
-  .fc-record-media {
-    position: relative;
-  }
-  video {
-    width: 100%;
-    max-height: 58vh;
-    display: block;
-  }
-  .fc-record-caption {
-    position: absolute;
-    bottom: 36px;
-    left: 5%;
-    right: 5%;
-    text-align: center;
-    pointer-events: none;
-    color: white;
-    text-shadow: 0 1px 3px black;
-    background: #0008;
-  }
-  .fc-record-document {
-    padding: 12px;
-    margin: auto;
-    max-width: 65ch;
-    user-select: text;
-  }
-  .fc-record-document button {
-    display: block;
-    text-align: left;
-  }
-  .fc-record-library {
-    list-style: none;
-    padding: 0;
-  }
-  .fc-record-library li {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px;
-    flex-wrap: wrap;
-  }
-  .fc-record-library video {
-    width: 72px;
-    height: 48px;
-    object-fit: cover;
+}
+
+.fc-quiz-panel > .fc-media-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.fc-media-panel[data-fullscreen] > .fc-media-content {
+  padding-bottom: 0;
+}
+
+.fc-recordings > .fc-media-content {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.fc-recordings .fc-floating-header {
+  display: grid;
+  grid-template-columns: minmax(90px, 1fr) minmax(0, 2fr) minmax(90px, 1fr);
+}
+
+.fc-recordings .fc-floating-header .fc-floating-actions {
+  justify-self: end;
+}
+
+.fc-classroom .fc-recordings .fc-floating-title > button {
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.fc-recordings .fc-floating-title input {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+  color: inherit;
+  background: #fff;
+  border: 1px solid #d7d4cc;
+  border-radius: 8px;
+  padding: 5px;
+}
+
+.fc-classroom
+  .fc-recordings
+  :is(.fc-recording-header-button, .fc-recording-delete, .fc-recording-transport
+    button) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 4px 8px;
+  font-size: 0.85rem;
+
+  svg {
+    width: 19px;
+    height: 19px;
   }
 }
 
-.fc-media-panel [role="log"] {
+.fc-recording-sort {
+  position: relative;
+}
+
+.fc-recording-sort-menu {
+  position: absolute;
+  z-index: 4;
+  display: grid;
+  gap: 3px;
+  min-width: max-content;
+  background: #fffefa;
+  padding: 6px;
+  border: 1px solid #ece9df;
+  border-radius: 10px;
+  box-shadow: 0 6px 16px #211e1525;
+
+  button[aria-pressed="true"] {
+    color: #174e96;
+    background: #ecf4ff;
+  }
+}
+
+.fc-recording-home,
+.fc-recording-detail {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 clamp(8px, 2vw, 26px);
+}
+
+.fc-recording-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  > li {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid #dedbd4;
+  }
+}
+
+.fc-classroom .fc-recordings .fc-recording-entry {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  text-align: start;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+
+  &:hover {
+    background: #fffdf5;
+  }
+
+  > div {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+    color: #5a5b55;
+  }
+
+  > time {
+    font-variant-numeric: tabular-nums;
+    color: #5a5b55;
+  }
+}
+
+.fc-recording-thumbnail {
+  position: relative;
+  display: block;
+  width: clamp(84px, 22%, 168px);
+  aspect-ratio: 16 / 9;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: #eeeae0;
+  border-radius: 9px;
+
+  img,
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  time {
+    position: absolute;
+    inset: auto 4px 4px auto;
+    border-radius: 4px;
+    padding: 2px 5px;
+    color: white;
+    font-size: 0.75rem;
+    background: #242329c9;
+  }
+}
+
+.fc-recording-start-controls {
+  min-height: 76px;
+  display: grid;
+  place-items: center;
+  padding: 7px 32px;
+}
+
+.fc-classroom .fc-recordings .fc-recording-start {
+  display: block;
+  min-height: 0;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 4px solid #fff;
+  border-radius: 50%;
+  background: #e8393a;
+  box-shadow: 0 0 0 1px #dc9290;
+}
+
+.fc-recording-mode-list,
+.fc-recording-detail-actions,
+.fc-recording-note-editor {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+
+  button {
+    font-size: 0.8rem;
+  }
+}
+
+.fc-recording-detail {
+  gap: 8px;
+  overflow: auto;
+  padding-bottom: 36px;
+  container-type: size;
+}
+
+.fc-recording-transcript,
+.fc-recording-summary {
+  background: #fffefa;
+  border: 1px solid #ebe7dc;
+  border-radius: 14px;
+  padding: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+
+.fc-recording-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 45%;
+  min-height: 72px;
+}
+
+.fc-recording-detail[data-video] .fc-recording-transcript {
+  flex-basis: 26%;
+}
+
+.fc-recording-detail[data-live]:not([data-video]) .fc-recording-transcript {
+  flex: 1 0 58%;
+}
+
+.fc-classroom .fc-recordings .fc-recording-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: fit-content;
+  max-width: 86%;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 12px;
+  background: #e9f2ff;
+  color: #272923;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  &[data-speaker="1"],
+  &[data-speaker="3"],
+  &[data-speaker="5"] {
+    align-self: flex-end;
+  }
+
+  &[data-speaker="1"] {
+    background: #e4f4e6;
+  }
+  &[data-speaker="2"] {
+    background: #fff1d4;
+  }
+  &[data-speaker="3"] {
+    background: #f2e7ff;
+  }
+  &[data-speaker="4"] {
+    background: #e1f5f4;
+  }
+  &[data-speaker="5"] {
+    background: #ffe7ee;
+  }
+
+  time {
+    font-size: 0.7rem;
+    color: #545955;
+  }
+}
+
+.fc-recording-summary {
+  flex: 0 0 30%;
+  min-height: 100px;
+}
+
+.fc-recording-summary-empty {
+  display: grid;
+  min-height: 100%;
+  place-items: center;
   text-align: center;
+}
+
+.fc-recording-player {
+  flex: 0 0 auto;
+  color: #272923;
+  background: #f4f0e6;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.fc-recording-video-pair {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: min(36vh, 300px);
+  max-height: 39cqh;
+  min-height: 112px;
+  isolation: isolate;
+  background: #24272a;
+
+  video {
+    position: absolute;
+    display: block;
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    object-fit: contain;
+    inset: 0;
+  }
+
+  .fc-recording-secondary,
+  &[data-swapped] .fc-recording-primary {
+    inset: auto 2% 4% auto;
+    width: 29%;
+    height: 32%;
+    object-fit: cover;
+    border: 1px solid #fff9;
+    border-radius: 8px;
+    z-index: 1;
+  }
+
+  &[data-swapped] .fc-recording-secondary {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    object-fit: contain;
+    z-index: auto;
+  }
+
+  .fc-recording-swap {
+    position: absolute;
+    inset: auto 2% 4% auto;
+    width: 29%;
+    height: 32%;
+    min-height: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    z-index: 2;
+  }
+}
+
+.fc-recording-player[data-player-fullscreen] {
+  position: fixed;
+  inset: 0;
+  z-index: 1501;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+
+  .fc-recording-video-pair {
+    flex: 1 1 auto;
+    max-height: none;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
+}
+
+.fc-recording-transport {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  font-size: 0.8rem;
+
+  input {
+    flex: 1;
+    width: 0;
+    accent-color: #887756;
+  }
+
+  time {
+    white-space: nowrap;
+  }
+}
+
+.fc-recording-elapsed {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  padding: 8px;
+}
+
+.fc-recording-pause {
+  align-self: center;
+}
+
+.fc-recording-note-editor textarea {
+  width: 100%;
+}
+
+.fc-native-recording-player {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 92px;
+
+  &.fc-recording-video-pair {
+    color: #fff;
+  }
+
+  button svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.fc-recording-chat {
+  display: flex;
+  flex: 0 0 42%;
+  flex-direction: column;
+  min-height: 140px;
+  border: 1px solid #ebe7dc;
+  border-radius: 14px;
+  background: #fffefa;
+
+  .fc-recording-chat-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 10px;
+    user-select: text;
+
+    p {
+      width: fit-content;
+      max-width: 96%;
+      margin: 0 0 6px;
+      padding: 5px 8px;
+      border-radius: 10px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    p[data-role="user"] {
+      margin-inline-start: auto;
+      background: #e9f2ff;
+    }
+
+    p[data-role="assistant"] {
+      background: #f4f0e6;
+    }
+  }
+
+  form {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 6px;
+    padding: 8px;
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.fc-classroom .fc-recording-chat .fc-recording-chat-time {
+  display: inline;
+  min-height: auto;
+  margin: 0 2px;
+  padding: 0 4px;
+  color: #205999;
+}
+
+.fc-recording-live-camera {
+  align-self: center;
+  width: min(100%, 360px);
+  text-align: center;
+
+  .fc-recording-live-camera-view {
+    aspect-ratio: 16 / 9;
+  }
+
+  time {
+    display: block;
+    padding: 3px;
+    font-variant-numeric: tabular-nums;
+  }
 }

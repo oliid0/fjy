@@ -13,7 +13,9 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -21,10 +23,108 @@ import java.net.NetworkInterface;
 import java.util.Collections;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import okhttp3.Call;
+import okhttp3.Callback;
+import okhttp3.MediaType;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 
 @CapacitorPlugin(name = "FcboardRecordingExport")
 public class RecordingExportPlugin extends Plugin {
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService worker = diskWorker("recording-export");
+    private final ExecutorService captureWorker = diskWorker("recording-disk");
+    private OkHttpClient transcription;
+
+    private static ExecutorService diskWorker(String name) {
+        return Executors.newSingleThreadExecutor(task -> new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            task.run();
+        }, name));
+    }
+
+    private RecordingStorage storage() { return new RecordingStorage(getContext().getNoBackupFilesDir()); }
+
+    @PluginMethod public void extractFrame(PluginCall call) {
+        captureWorker.execute(() -> {
+            try {
+                long time = call.getData().optLong("time", -1);
+                if (time < 0 || time > 24L * 60 * 60 * 1000) throw new IOException("Invalid recording time");
+                File file = storedTrack(call.getData());
+                if (file == null)
+                    file = RecordingPackage.playbackTrack(getContext().getCacheDir(), call.getString("id"), false);
+                if (file == null) throw new IOException("Recording video is unavailable");
+                int size = FcboardApplication.constrainedDevice(getContext()) ? 640 : 960;
+                try (WorkerBinding binding = new WorkerBinding(getContext(), RecordingFrameService.class)) {
+                    String image = IRecordingFrame.Stub.asInterface(binding.await()).jpeg(file.getAbsolutePath(), time, size);
+                    call.resolve(new JSObject().put("image", image));
+                }
+            } catch (Exception | OutOfMemoryError failure) {
+                call.reject(failure.getMessage() == null ? "Unable to extract recording frame" : failure.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod public void deleteStored(PluginCall call) {
+        captureWorker.execute(() -> {
+            try {
+                storage().delete(call.getString("storedId"), call.getString("mime", ""));
+                call.resolve();
+            } catch (Exception error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
+    @PluginMethod public void storedUri(PluginCall call) {
+        captureWorker.execute(() -> {
+            try {
+                File item = storedTrack(call.getData());
+                if (item == null) throw new IOException("Recording files are unavailable");
+                call.resolve(new JSObject().put("uri", android.net.Uri.fromFile(item).toString()));
+            } catch (Exception error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
+    private File storedTrack(JSObject track) throws IOException {
+        if (!track.has("storedId")) return null;
+        return storage().open(track.optString("storedId"), track.optString("mime"), track.optLong("size", -1));
+    }
+
+    @PluginMethod public void transcribeStored(PluginCall call) {
+        captureWorker.execute(() -> {
+            try {
+                File file = storedTrack(call.getData());
+                if (file == null) throw new IOException("Recording files are unavailable");
+                String mime = call.getString("mime", "");
+                String filename = "recording" + RecordingStorage.extension(mime);
+                RequestBody body = new MultipartBody.Builder().setType(MultipartBody.FORM)
+                    .addFormDataPart("file", filename, RequestBody.create(file, MediaType.get(mime)))
+                    .addFormDataPart("model", call.getString("model", ""))
+                    .addFormDataPart("response_format", "verbose_json").build();
+                Request.Builder request = new Request.Builder().url(call.getString("endpoint", "")).post(body);
+                String key = call.getString("key", "");
+                if (!key.isEmpty()) request.header("Authorization", "Bearer " + key);
+                if (transcription == null) {
+                    transcription = new OkHttpClient.Builder().callTimeout(180, TimeUnit.SECONDS).build();
+                }
+                transcription.newCall(request.build()).enqueue(new Callback() {
+                    @Override public void onFailure(Call ignored, IOException error) { call.reject(error.getMessage(), error); }
+
+                    @Override public void onResponse(Call ignored, Response response) {
+                        try (Response result = response) {
+                            if (result.body() == null || result.body().source().request(2_000_001)) {
+                                throw new IOException("Invalid transcription response");
+                            }
+                            call.resolve(new JSObject().put("status", result.code()).put("data", result.body().string()));
+                        } catch (IOException error) { call.reject(error.getMessage(), error); }
+                    }
+                });
+            } catch (Exception error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final java.util.Map<String, RecordingPackage> recordings = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.Map<String, Runnable> shareExpirations = new java.util.HashMap<>();
@@ -73,7 +173,11 @@ public class RecordingExportPlugin extends Plugin {
         worker.execute(() -> {
             try {
                 if (recordings.size() >= 4) throw new Exception("Close another recording export before preparing more files");
-                RecordingPackage recording = new RecordingPackage(getContext().getCacheDir(), call.getInt("size", 0), call.getString("mime", ""), call.getString("transcript"), call.getString("summary"));
+                JSObject camera = call.getObject("camera", new JSObject());
+                RecordingPackage recording = new RecordingPackage(getContext().getCacheDir(),
+                    call.getInt("size", 0), call.getString("mime", ""), call.getString("transcript"),
+                    call.getString("summary"), camera.optLong("size", 0), camera.optString("mime", ""),
+                    storedTrack(call.getData()), storedTrack(camera));
                 recordings.put(recording.id, recording);
                 call.resolve(new JSObject().put("id", recording.id));
             } catch (Exception error) { call.reject(error.getMessage(), error); }
@@ -84,14 +188,14 @@ public class RecordingExportPlugin extends Plugin {
             try {
                 String data = call.getString("data", "");
                 if (data.length() > 350000) throw new Exception("Recording chunk is too large");
-                current(call).append(call.getInt("offset", -1), Base64.decode(data, Base64.DEFAULT));
+                current(call).append(call.getInt("offset", -1), Base64.decode(data, Base64.DEFAULT), call.getBoolean("camera", false));
                 call.resolve();
             } catch (Exception error) { call.reject(error.getMessage(), error); }
         });
     }
     @PluginMethod public void complete(PluginCall call) {
         worker.execute(() -> {
-            try { current(call).finish();call.resolve(); }
+            try { current(call).finish(call.getBoolean("playback", false));call.resolve(); }
             catch (Exception error) { call.reject(error.getMessage(), error); }
         });
     }
@@ -188,5 +292,13 @@ public class RecordingExportPlugin extends Plugin {
         });
     }
     @PluginMethod public void close(PluginCall call) { worker.execute(() -> { clear(call.getString("id"));call.resolve(); }); }
-    @Override protected void handleOnDestroy() { timer.removeCallbacksAndMessages(null);worker.execute(this::clear);worker.shutdown(); }
+    @Override protected void handleOnDestroy() {
+        timer.removeCallbacksAndMessages(null);
+        worker.execute(this::clear);
+        worker.shutdown();
+        captureWorker.execute(() -> {
+            if (transcription != null) transcription.dispatcher().cancelAll();
+        });
+        captureWorker.shutdown();
+    }
 }

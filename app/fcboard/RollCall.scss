@@ -1,14 +1,14 @@
 .fc-classroom .fc-rollcall {
   box-sizing: border-box;
-  width: min(86vw, 1800px);
-  height: min(76vh, 1100px);
-  min-height: min(300px, 90vh);
-  padding: clamp(12px, 2vw, 48px);
-  border-radius: clamp(12px, 2vw, 36px);
   display: flex;
   pointer-events: auto;
   flex-direction: column;
-  gap: clamp(12px, 2vh, 32px);
+  > .fc-media-content {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 2vh, 32px);
+    padding-inline: clamp(12px, 2vw, 48px);
+  }
   color: #17243b;
   background: #f6f8ff;
   header,

@@ -237,36 +237,36 @@ it.each([
   },
 );
 
-it("preserves the UI target even when the source is already in that language", async () => {
-  vi.spyOn(i18n, "getLanguage").mockReturnValue({
-    ...i18n.getLanguage(),
-    code: "en",
-  });
-  saveSettings(
-    { ...defaults, translationProvider: "local", inkLanguage: "en-US" },
-    false,
-  );
-  vi.spyOn(ocr, "recognizeHandwriting").mockResolvedValue("Good morning.");
-  const translate = vi
-    .spyOn(localTranslation, "translateLocally")
-    .mockResolvedValue({
-      language: "en",
-      translation: "Good morning.",
+it.each([
+  ["en-US", "en", "Good morning.", "早上好", "zh"],
+  ["zh-Hani-CN", "zh", "早上好", "Good morning.", "en"],
+])(
+  "local language pen sends %s handwriting in the opposite direction",
+  async (inkLanguage, language, word, translation, targetLanguage) => {
+    vi.spyOn(i18n, "getLanguage").mockReturnValue({
+      ...i18n.getLanguage(),
+      code: language,
     });
-  const signal = new AbortController().signal;
-  await expect(
-    recognizeInkContent("language", vi.fn(), [], signal),
-  ).resolves.toMatchObject({
-    targetLanguage: "en",
-    translation: "Good morning.",
-  });
-  expect(translate).toHaveBeenCalledWith(
-    "Good morning.",
-    "en",
-    signal,
-    "en-US",
-  );
-});
+    saveSettings(
+      { ...defaults, translationProvider: "local", inkLanguage },
+      false,
+    );
+    vi.spyOn(ocr, "recognizeHandwriting").mockResolvedValue(word);
+    const translate = vi
+      .spyOn(localTranslation, "translateLocally")
+      .mockResolvedValue({ language, translation });
+    const signal = new AbortController().signal;
+    await expect(
+      recognizeInkContent("language", vi.fn(), [], signal),
+    ).resolves.toMatchObject({ targetLanguage, translation });
+    expect(translate).toHaveBeenCalledWith(
+      word,
+      targetLanguage,
+      signal,
+      language,
+    );
+  },
+);
 
 it("transcribes cloud functions then builds the curve specification locally", async () => {
   saveSettings(

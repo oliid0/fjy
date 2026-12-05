@@ -4,10 +4,11 @@ import { transferableAbortController } from "node:util";
 
 import { it } from "vitest";
 
-import { creativeImagePrompt } from "./selectionImagePrompt";
+import { creativeImagePlan } from "./selectionImagePrompt";
 
 import { chat } from "./ai";
 import { generateQuiz, quizDocument } from "./quiz";
+import { verifyQuizAnswer } from "./quizRequests";
 import { defaults, saveSettings } from "./settings";
 import protractor from "./factory-gizmo-icons/protractor.json";
 import { insertGeneratedImage } from "./imageGeneration";
@@ -459,12 +460,33 @@ it.runIf(live)(
 );
 
 it.runIf(live)(
-  "LIVE: researches and generates ten answerable high-school math cards using the actual quiz agent",
+  "LIVE: corrects a mistaken interval answer by independently solving the problem",
+  async () => {
+    const result = await verifyQuizAnswer(
+      {
+        type: "single",
+        question:
+          "f(x)关于 x=3 对称，在 [3,+∞) 上严格递增。若 f(m−1)<f(2)，求 m 的取值范围。",
+        options: ["(−∞,3)", "(3,+∞)", "(3,5)", "(−∞,3)∪(5,+∞)"],
+        answer: ["A"],
+      },
+      undefined,
+      AbortSignal.timeout(80000),
+      settings(),
+    );
+    expect(result.answer).toEqual(["C"]);
+    reports.answerVerification = result.answer;
+  },
+  90000,
+);
+
+it.runIf(live)(
+  "LIVE: researches and generates ten answerable high-school math cards using Chat Completions",
   async () => {
     const started = Date.now();
     saveSettings(settings(), false);
     const quiz = await generateQuiz(
-      "出10道高一数学单项选择题，涵盖集合与函数，每题4个选项。必须联网检索教材与教育机构资料，原创出题并逐题核算。",
+      "出10道高一数学单项选择题，涵盖集合与函数，每题4个选项。请联网检索公开试题或教材练习，保留真实出处，并逐题核算。",
       new AbortController().signal,
     );
     strictEqual(quiz.questions.length, 10, quiz.errors?.join("\n"));
@@ -503,14 +525,23 @@ it.runIf(live).each(["text", "drawing"])(
       false,
     );
     const started = Date.now();
-    const prompt = creativeImagePrompt();
+    const signal = new AbortController().signal;
     vi.stubGlobal("Image", PngDimensions);
+    if (kind === "drawing") {
+      // The live drawing fixture is already cropped; jsdom cannot encode pixels.
+      vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(input);
+    }
+    const { prompt, referenceImage, transparent } = await creativeImagePlan(
+      input,
+      signal,
+    );
+    expect(!!referenceImage).toBe(kind === "drawing");
     const api = sceneAPI();
     const requestCount = traces.length;
     const source = api.getSceneElements().map((element) => element.id);
-    await insertGeneratedImage(api, prompt, new AbortController().signal, {
-      referenceImage: input,
-      transparent: true,
+    await insertGeneratedImage(api, prompt, signal, {
+      referenceImage,
+      transparent,
       bounds: {
         left: 100,
         top: 100,
@@ -533,7 +564,7 @@ it.runIf(live).each(["text", "drawing"])(
       success: true,
       elapsedMs: Date.now() - started,
       prompt,
-      reference: !!input,
+      reference: !!referenceImage,
       width: inserted.width,
       height: inserted.height,
     };

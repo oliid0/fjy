@@ -124,6 +124,7 @@ public class MainActivity extends BridgeActivity {
         SplashScreen splash = SplashScreen.installSplashScreen(this);
         registerPlugin(ClassroomPlugin.class);
         registerPlugin(RecordingExportPlugin.class);
+        registerPlugin(RecordingCapturePlugin.class);
         registerPlugin(LocalSpeechPlugin.class);
         registerPlugin(CloudSpeechPlugin.class);
         registerPlugin(DuplexSpeechPlugin.class);

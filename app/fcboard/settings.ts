@@ -25,7 +25,6 @@ export type Settings = {
   speechSpeed: number;
   speechModel: string;
   speechLanguage: string;
-  autoSummary: boolean;
   autoMath: boolean;
   answerStyle: "match" | "handwritten" | "text";
 };
@@ -50,7 +49,6 @@ export const defaults: Settings = {
   speechSpeed: 0,
   speechModel: "whisper-1",
   speechLanguage: "auto",
-  autoSummary: true,
   autoMath: false,
   answerStyle: "match",
 };

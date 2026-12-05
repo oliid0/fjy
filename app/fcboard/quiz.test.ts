@@ -5,8 +5,10 @@ import { waitFor } from "@testing-library/react";
 import type { DataURL } from "@fcboard/fcboard/types";
 
 import { generateQuiz, quizDocument, quizUpdate, validateQuiz } from "./quiz";
+import { AIRequestTimeoutError, AIResponseLimitError } from "./aiTransport";
 import { defaults, saveSettings } from "./settings";
 import * as ai from "./ai";
+import * as quizRequests from "./quizRequests";
 
 import type { Quiz } from "./quiz";
 
@@ -50,19 +52,25 @@ const taskIndex = (messages: ai.Message[]) => {
       : content.find((item) => item.type === "text")!.text;
   return (JSON.parse(text).task as number) - 1;
 };
+beforeEach(() => {
+  vi.spyOn(quizRequests, "verifyQuizAnswer").mockImplementation(
+    async (question) => question,
+  );
+});
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
   sessionStorage.clear();
 });
 
-it("starts questions immediately with the chosen model and reports an invalid type without another model request", async () => {
+it("starts immediately with the chosen model and reports a wrong type after two replacement attempts", async () => {
   saveSettings({ ...defaults, apiKey: "test", model: "chosen-model" }, false);
   const chat = vi
     .spyOn(ai, "chat")
-    .mockResolvedValue(
-      JSON.stringify({ ...candidate(0), type: "calculation" }),
-    );
+    .mockImplementation(async (_messages, _signal, _settings, options) => {
+      options?.chatSearch?.(quiz().sources);
+      return JSON.stringify({ ...candidate(0), type: "calculation" });
+    });
   const progress = vi.fn();
   const result = await generateQuiz(
     "出1道题",
@@ -72,9 +80,9 @@ it("starts questions immediately with the chosen model and reports an invalid ty
     "single",
     progress,
   );
-  expect(chat).toHaveBeenCalledTimes(1);
+  expect(chat).toHaveBeenCalledTimes(3);
   expect(chat.mock.calls[0][3]).toMatchObject({ quickVision: true });
-  expect(chat.mock.calls[0][3]?.webSearch).toBe(true);
+  expect(typeof chat.mock.calls[0][3]?.chatSearch).toBe("function");
   expect(chat.mock.calls[0][2]).toMatchObject({ model: "chosen-model" });
   expect(result.questions).toEqual([]);
   expect(result.errors![0]).toContain(
@@ -91,6 +99,72 @@ it("starts questions immediately with the chosen model and reports an invalid ty
 });
 
 it.each([
+  "invalid choice",
+  "missing citation",
+  "length limit",
+  "bare LaTeX",
+  "timeout",
+])(
+  "replaces only the failed question (%s) while preserving the other sourced question",
+  async (failure) => {
+    const failedAttempts = failure === "invalid choice" ? 2 : 1;
+    const attempts = new Map<number, number>();
+    const chat = vi
+      .spyOn(ai, "chat")
+      .mockImplementation(async (messages, _signal, _settings, options) => {
+        const index = taskIndex(messages);
+        const attempt = (attempts.get(index) || 0) + 1;
+        attempts.set(index, attempt);
+        const fails = index === 0 && attempt <= failedAttempts;
+        if (fails && failure === "length limit") {
+          throw new AIResponseLimitError();
+        }
+        if (fails && failure === "timeout") {
+          throw new AIRequestTimeoutError();
+        }
+        if (!(fails && failure === "missing citation")) {
+          options?.chatSearch?.([
+            { title: "教材", url: `https://example.com/${index}/${attempt}` },
+          ]);
+        }
+        return JSON.stringify({
+          ...candidate(index),
+          ...(fails &&
+            failure === "bare LaTeX" && {
+              question: String.raw`f(x)=\begin{cases}x \end{cases}`,
+            }),
+          answer: [fails && failure === "invalid choice" ? "H" : "（B）"],
+        });
+      });
+    const progress = vi.fn();
+    const value = await generateQuiz(
+      "出2道题",
+      new AbortController().signal,
+      "",
+      undefined,
+      "single",
+      progress,
+    );
+    expect(value.questions).toHaveLength(2);
+    expect(value.questions.map((question) => question.answer)).toEqual([
+      ["B"],
+      ["B"],
+    ]);
+    expect(value.errors).toHaveLength(0);
+    expect(chat).toHaveBeenCalledTimes(failedAttempts + 2);
+    expect(attempts.get(0)).toBe(failedAttempts + 1);
+    expect(attempts.get(1)).toBe(1);
+    expect(value.sources.map(({ url }) => url).sort()).toEqual([
+      `https://example.com/0/${failedAttempts + 1}`,
+      "https://example.com/1/1",
+    ]);
+    expect(
+      progress.mock.calls.some(([quiz]) => quiz.questions.length === 1),
+    ).toBe(true);
+  },
+);
+
+it.each([
   ["出十道初中物理题", 10],
   ["根据第一道题出二十道选择题", 20],
   ["出两道数学题", 2],
@@ -99,9 +173,10 @@ it.each([
   async (prompt, count) => {
     const chat = vi
       .spyOn(ai, "chat")
-      .mockImplementation(async (messages) =>
-        JSON.stringify(candidate(taskIndex(messages))),
-      );
+      .mockImplementation(async (messages, _signal, _settings, options) => {
+        options?.chatSearch?.(quiz().sources);
+        return JSON.stringify(candidate(taskIndex(messages)));
+      });
     const result = await generateQuiz(
       prompt,
       new AbortController().signal,
@@ -110,30 +185,65 @@ it.each([
     );
     expect(result.questions).toHaveLength(count);
     expect(chat).toHaveBeenCalledTimes(count);
-    expect(chat.mock.calls[0][3]?.webSearch).toBe(true);
+    expect(typeof chat.mock.calls[0][3]?.chatSearch).toBe("function");
     expect(JSON.stringify(chat.mock.calls[0][0][1].content)).toContain(
       "data:image/png;base64,actual-board",
     );
   },
 );
 
-it("skips repeat search attempts after the gateway rejects the tool", async () => {
+it.each([
+  [
+    "若函数 f(x) 是定义在区间 [a−1, 2a] 上的偶函数，则实数 a 的值为（ ）",
+    "已知函数 f(x) 是定义在 [a-1,2a] 上的偶函数，则实数 a 的值为( )",
+  ],
+  [
+    "用定义证明函数 f(x)=2x+1 在 R 上单调递增时，作差 f(x₁)−f(x₂) 的结果及符号判断正确的是？",
+    "用定义证明函数f(x)=2x+1在R上单调递增时，作差f(x₁)−f(x₂)的变形结果及符号判断正确的是（ ）\nA. 零\nB. 一\nC. 二\nD. 三",
+  ],
+])(
+  "replaces a repeated question with differing wording or appended choices",
+  async (...originals) => {
+    const replacement = "集合 A={0,1} 与 B={1,2} 的交集是什么？";
+    const chat = vi
+      .spyOn(ai, "chat")
+      .mockImplementation(async (messages, _signal, _settings, options) => {
+        options?.chatSearch?.(quiz().sources);
+        const repaired = messages.length > 2;
+        return JSON.stringify({
+          ...candidate(0),
+          question: repaired ? replacement : originals[taskIndex(messages)],
+          options: ["Ａ．零", "B．一", "C．二", "D．三"],
+        });
+      });
+    const value = await generateQuiz(
+      "出2道选择题",
+      new AbortController().signal,
+    );
+    expect(chat).toHaveBeenCalledTimes(3);
+    expect(value.questions.map((item) => item.question)).toContain(replacement);
+    expect(value.questions).toHaveLength(2);
+    expect(value.questions[0].options).toEqual(["零", "一", "二", "三"]);
+    expect(
+      value.questions.some((item) => item.question.includes("\nA. 零")),
+    ).toBe(false);
+  },
+);
+
+it("does not publish unverified questions when the provider does not return citations", async () => {
   const chat = vi
     .spyOn(ai, "chat")
-    .mockImplementation(async (messages, _signal, _settings, options) => {
-      if (options?.webSearch) {
-        throw new Error("400 web_search is unsupported");
-      }
-      return JSON.stringify(candidate(taskIndex(messages)));
-    });
+    .mockImplementation(async (messages) =>
+      JSON.stringify(candidate(taskIndex(messages))),
+    );
   const result = await generateQuiz("出6道题", new AbortController().signal);
-  expect(result.questions).toHaveLength(6);
+  expect(result.questions).toHaveLength(0);
+  expect(result.errors).toHaveLength(6);
   expect(
-    chat.mock.calls.filter(([, , , options]) => options?.webSearch),
-  ).toHaveLength(3);
-  expect(chat.mock.calls.every(([, , , options]) => options?.jsonObject)).toBe(
-    true,
-  );
+    chat.mock.calls.every(
+      ([, , , options]) => !!options?.chatSearch && options.jsonObject,
+    ),
+  ).toBe(true);
 });
 
 it.each(["出零道题", "出0道题", "出五十一道题", "出一百道题"])(
@@ -152,21 +262,24 @@ it("limits twelve independent questions to three concurrent requests and publish
   const request = new AbortController();
   let running = 0;
   let maximum = 0;
-  vi.spyOn(ai, "chat").mockImplementation(async (messages, signal) => {
-    const index = taskIndex(messages);
-    running++;
-    maximum = Math.max(maximum, running);
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        pending.set(index, resolve);
-        signal?.addEventListener("abort", () => reject(signal.reason), {
-          once: true,
+  vi.spyOn(ai, "chat").mockImplementation(
+    async (messages, signal, _settings, options) => {
+      options?.chatSearch?.(quiz().sources);
+      const index = taskIndex(messages);
+      running++;
+      maximum = Math.max(maximum, running);
+      try {
+        return await new Promise<string>((resolve, reject) => {
+          pending.set(index, resolve);
+          signal?.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
         });
-      });
-    } finally {
-      running--;
-    }
-  });
+      } finally {
+        running--;
+      }
+    },
+  );
   const progress = vi.fn();
   const job = generateQuiz(
     "出12道题",
@@ -197,6 +310,79 @@ it("limits twelve independent questions to three concurrent requests and publish
     request.abort();
     await job.catch(() => {});
   }
+});
+
+it("publishes only document-backed questions when the requested count exceeds the valid matches", async () => {
+  const excerpt = "1. 2 + 3 等于几？\nA. 4\nB. 5\nC. 6\n答案 B";
+  const exact = {
+    type: "single",
+    question: "2 + 3 等于几？",
+    options: ["4", "5", "6"],
+    answer: ["B"],
+    excerpt,
+  };
+  const chat = vi.spyOn(ai, "chat").mockResolvedValue(
+    JSON.stringify({
+      questions: [
+        exact,
+        { ...exact, options: ["4", "5", "7"] },
+        {
+          ...exact,
+          question: "3 + 3 等于几？",
+          excerpt: excerpt.replace("2 + 3", "3 + 3"),
+        },
+        exact,
+      ],
+    }),
+  );
+  const result = await generateQuiz(
+    "出5道题",
+    new AbortController().signal,
+    "unrelated whiteboard",
+    "data:image/png;base64,unused",
+    "single",
+    undefined,
+    [{ name: "quiz.txt", text: `练习一\n${excerpt}` }],
+  );
+  expect(chat).toHaveBeenCalledTimes(1);
+  expect(chat.mock.calls[0][3]?.chatSearch).toBeUndefined();
+  expect(result.questions).toEqual([
+    expect.objectContaining({
+      question: exact.question,
+      options: exact.options,
+      answer: ["B"],
+    }),
+  ]);
+  expect(result.questions[0]).not.toHaveProperty("excerpt");
+  expect(result.sources).toEqual([]);
+  expect(result.errors).toEqual([
+    t("fcboard.quizForm.bankInsufficient", { ready: 1, total: 5 }),
+  ]);
+});
+
+it("continues to later sections of a long bank when earlier sections contain no matches", async () => {
+  const question = "计算 2×8。";
+  const chat = vi.spyOn(ai, "chat").mockImplementation(async (messages) => {
+    const { section } = JSON.parse(messages[1].content as string);
+    expect(section.text.length).toBeLessThanOrEqual(16000);
+    return JSON.stringify({
+      questions: section.text.includes(question)
+        ? [{ type: "calculation", question, excerpt: question, answer: ["16"] }]
+        : [],
+    });
+  });
+  const result = await generateQuiz(
+    "出1道题",
+    new AbortController().signal,
+    "",
+    undefined,
+    "calculation",
+    undefined,
+    [{ name: "long.txt", text: `${"无关内容\n".repeat(3300)}${question}` }],
+  );
+  expect(chat).toHaveBeenCalledTimes(2);
+  expect(result.questions).toHaveLength(1);
+  expect(result.errors).toEqual([]);
 });
 
 it("rejects truncated counts, duplicate questions, invalid choice keys while allowing an original quiz without invented sources", () => {
@@ -586,8 +772,11 @@ it("supports touch double-tap without reversing on a following browser double-cl
 });
 
 it("repairs an unescaped math command and maps a choice's text to its template key", async () => {
-  vi.spyOn(ai, "chat").mockResolvedValue(
-    String.raw`{"question":"Evaluate \sqrt{9}","options":["A. 2","B. 3"],"answer":"3"}`,
+  vi.spyOn(ai, "chat").mockImplementation(
+    async (_messages, _signal, _settings, options) => {
+      options?.chatSearch?.(quiz().sources);
+      return String.raw`{"question":"Evaluate \sqrt{9}","options":["A. 2","B. 3"],"answer":"3"}`;
+    },
   );
   const result = await generateQuiz(
     "出1道题",
@@ -604,4 +793,5 @@ it("repairs an unescaped math command and maps a choice's text to its template k
       answer: ["B"],
     },
   ]);
+  expect(quizDocument(result)).toContain('class="math-inline"');
 });

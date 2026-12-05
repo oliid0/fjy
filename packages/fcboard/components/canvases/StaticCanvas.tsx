@@ -93,7 +93,6 @@ const StaticCanvas = (props: StaticCanvasProps) => {
       appState: props.appState,
       renderConfig: props.renderConfig,
     };
-    const projection = config.renderConfig.projection;
     const paint = () => {
       if (props.nativeRenderer?.(config)) {
         renderStaticSceneThrottled.cancel();
@@ -118,17 +117,6 @@ const StaticCanvas = (props: StaticCanvasProps) => {
       }
     };
     paint();
-    if (
-      projection &&
-      !projection.fullscreen &&
-      !config.visibleElements.some(({ id }) => id === projection.elementId)
-    ) {
-      if ("position" in projection.video) {
-        projection.video.position(null);
-      } else {
-        projection.video.style.visibility = "hidden";
-      }
-    }
     let cancelled = false;
     const background = props.appState.whiteboardBackground;
     if (background && !backgroundImage(background)) {

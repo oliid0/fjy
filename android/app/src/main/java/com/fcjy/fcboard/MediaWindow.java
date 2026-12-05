@@ -43,6 +43,11 @@ final class MediaWindow {
     private final VisualDialog dialog;
     private final FrameLayout root;
     private final PlayerView video;
+    private final PlayerView camera;
+    private final Player cameraPlayer;
+    private final boolean embedded;
+    private boolean swapped;
+    private Long pendingPosition;
     private final LinearLayout header;
     private final LinearLayout controls;
     private final LinearLayout enhancement;
@@ -70,6 +75,7 @@ final class MediaWindow {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             updateProgress();
+            syncCamera(false);
             if (player.isPlaying()) root.postDelayed(this, 250);
         }
     };
@@ -78,6 +84,7 @@ final class MediaWindow {
     private float cssScale = 1;
     private boolean visual;
     private boolean expanded;
+    private boolean embeddedVisible;
     private boolean seekDragging;
     private boolean selectedOnBoard;
     private boolean controlsVisible = true;
@@ -90,10 +97,13 @@ final class MediaWindow {
     private int height;
 
     MediaWindow(Activity activity, Player player, VoiceEnhancementProcessor processor,
-                JSObject labels, Runnable close, java.util.function.Consumer<JSObject> movedWindow) {
+                JSObject labels, Runnable close, java.util.function.Consumer<JSObject> movedWindow,
+                boolean embedded, Player cameraPlayer) {
         this.movedWindow = movedWindow;
         this.activity = activity;
         this.player = player;
+        this.cameraPlayer = cameraPlayer;
+        this.embedded = embedded;
         this.processor = processor;
         this.labels = labels;
         board = activity.findViewById(android.R.id.content);
@@ -104,13 +114,21 @@ final class MediaWindow {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         dialog.setCanceledOnTouchOutside(false);
         root = new FrameLayout(activity);
-        root.setBackgroundColor(0xff151619);
-        video = new PlayerView(activity);
+        root.setBackgroundColor(embedded ? 0xfff4f0e6 : 0xff151619);
+        video = embedded ? recordingSurface() : new PlayerView(activity);
         video.setUseController(false);
-        video.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
+        if (!embedded) video.setResizeMode(androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
         video.setPlayer(player);
         root.addView(video, new FrameLayout.LayoutParams(-1, -1));
-        bindVideoGestures();
+        camera = cameraPlayer == null ? null : recordingSurface();
+        if (camera != null) {
+            camera.setPlayer(cameraPlayer);
+            root.addView(camera, new FrameLayout.LayoutParams(-1, -1));
+            root.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                if (r - l != oldR - oldL || b - t != oldB - oldT) placePair();
+            });
+        }
+        if (!embedded) bindVideoGestures();
 
         header = row();
         header.setBackgroundColor(0xdd222328);
@@ -124,7 +142,7 @@ final class MediaWindow {
         root.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         controls = column();
-        controls.setBackgroundColor(0xdd222328);
+        controls.setBackgroundColor(embedded ? 0xfff4f0e6 : 0xdd222328);
         root.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         enhancement = column();
         enhancement.setPadding(dp(8), 0, dp(8), 0);
@@ -176,12 +194,12 @@ final class MediaWindow {
                 if (user && player.getDuration() > 0) {
                     long position = player.getDuration() * value / SEEK_STEPS;
                     if (seekDragging) showTime(position);
-                    else player.seekTo(position);
+                    else seek(position);
                 }
             }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 seekDragging = false;
-                if (player.getDuration() > 0) player.seekTo(player.getDuration() * bar.getProgress() / SEEK_STEPS);
+                if (player.getDuration() > 0) seek(player.getDuration() * bar.getProgress() / SEEK_STEPS);
             }
         });
 
@@ -192,15 +210,20 @@ final class MediaWindow {
         LinearLayout buttons = row();
         buttons.setGravity(Gravity.CENTER);
         scroll.addView(buttons);
-        previous = button("⏮", label("previous", "Previous track"), () -> moveTrack(false));
+        previous = embedded ? button("−10", label("rewind", "Back 10 seconds"),
+            () -> seek(player.getCurrentPosition() - 10000))
+            : button("⏮", label("previous", "Previous track"), () -> moveTrack(false));
         play = button("▶", label("play", "Play"), this::togglePlayback);
-        next = button("⏭", label("next", "Next track"), () -> moveTrack(true));
+        next = embedded ? button("+10", label("forward", "Forward 10 seconds"),
+            () -> seek(player.getCurrentPosition() + 10000))
+            : button("⏭", label("next", "Next track"), () -> moveTrack(true));
         speed = button("1×", label("speed", "Playback speed"), this::chooseSpeed);
         enhance = button(label("enhance", "Enhance"), label("enhance", "Voice enhancement"), () -> {
             enhancement.setVisibility(enhancement.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         });
         fullscreen = button("⛶", label("fullscreen", "Full screen"), this::toggleFullscreen);
-        for (Button control : new Button[]{previous, play, next, speed, enhance, fullscreen}) {
+        for (Button control : embedded ? new Button[]{previous, play, next, fullscreen}
+                                       : new Button[]{previous, play, next, speed, enhance, fullscreen}) {
             buttons.addView(control);
         }
         volume = new SeekBar(activity);
@@ -214,7 +237,7 @@ final class MediaWindow {
                 if (user) player.setVolume(value / 100f);
             }
         });
-        buttons.addView(volume, new LinearLayout.LayoutParams(dp(96), dp(44)));
+        if (!embedded) buttons.addView(volume, new LinearLayout.LayoutParams(dp(96), dp(44)));
 
         error = text();
         error.setPadding(dp(12), dp(4), dp(12), dp(4));
@@ -229,18 +252,39 @@ final class MediaWindow {
         FrameLayout.LayoutParams boostPosition = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         boostPosition.topMargin = dp(48);
         root.addView(boost, boostPosition);
-        resize = button("↘", label("size", "Display size"), this::cycleVideoSize);
+        resize = button("", label("size", "Display size"), this::cycleVideoSize);
         resize.setMinimumWidth(0);
         resize.setMinWidth(0);
         resize.setMinimumHeight(0);
         resize.setMinHeight(0);
         resize.setPadding(0, 0, 0, 0);
-        resize.setBackgroundColor(0xbf202124);
+        resize.setBackgroundResource(R.drawable.factory_web_resize);
         resize.setOnTouchListener(videoResize());
         resize.setVisibility(View.GONE);
         root.addView(resize, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM | Gravity.RIGHT));
+        if (embedded) {
+            GradientDrawable rounded = new GradientDrawable();
+            rounded.setColor(0xfff4f0e6);
+            rounded.setCornerRadius(dp(12));
+            root.setBackground(rounded);
+            root.setClipToOutline(true);
+        }
+        if (camera != null) {
+            controls.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                if (b - t != oldB - oldT) placePair();
+            });
+        }
 
         dialog.setContentView(root);
+        if (embedded) {
+            dialog.setOnKeyListener((dialog, key, event) -> {
+                if (expanded && key == android.view.KeyEvent.KEYCODE_BACK) {
+                    if (event.getAction() == android.view.KeyEvent.ACTION_UP) toggleFullscreen();
+                    return true;
+                }
+                return false;
+            });
+        }
         dialog.setOnDismissListener(ignored -> close.run());
         Window window = dialog.getWindow();
         if (window != null) {
@@ -251,8 +295,59 @@ final class MediaWindow {
         }
     }
 
+    private PlayerView recordingSurface() {
+        return (PlayerView) activity.getLayoutInflater().inflate(R.layout.recording_video_surface, root, false);
+    }
+
+    private void placePair() {
+        if (camera == null) return;
+        PlayerView main = swapped ? camera : video;
+        PlayerView inset = swapped ? video : camera;
+        int availableHeight = Math.max(1, root.getHeight() - controls.getHeight());
+        FrameLayout.LayoutParams mainBounds = new FrameLayout.LayoutParams(-1, availableHeight);
+        FrameLayout.LayoutParams insetBounds = new FrameLayout.LayoutParams(
+            Math.max(1, Math.round(root.getWidth() * .29f)), Math.max(1, Math.round(availableHeight * .31f)),
+            Gravity.BOTTOM | Gravity.RIGHT);
+        insetBounds.bottomMargin = controls.getHeight() + dp(8);
+        insetBounds.rightMargin = dp(8);
+        main.setLayoutParams(mainBounds);
+        inset.setLayoutParams(insetBounds);
+        main.setOnClickListener(null);
+        main.setClickable(false);
+        main.setContentDescription(null);
+        inset.setContentDescription(label("swap", "Swap camera and screen"));
+        inset.setOnClickListener(view -> {
+            swapped = !swapped;
+            placePair();
+        });
+        inset.bringToFront();
+        controls.bringToFront();
+    }
+
+    void syncCamera(boolean seek) {
+        if (cameraPlayer == null) return;
+        long position = player.getCurrentPosition();
+        if (seek || Math.abs(cameraPlayer.getCurrentPosition() - position) > 300) cameraPlayer.seekTo(position);
+        if (player.isPlaying() && cameraPlayer.getPlaybackState() != Player.STATE_ENDED) {
+            cameraPlayer.play();
+        } else {
+            cameraPlayer.pause();
+        }
+    }
+
+    void seek(long position) {
+        if (player.getDuration() <= 0) {
+            if (embedded) pendingPosition = position;
+            return;
+        }
+        if (!player.isCurrentMediaItemSeekable()) return;
+        long time = Math.max(0, Math.min(player.getDuration(), position));
+        player.seekTo(time);
+        if (cameraPlayer != null) cameraPlayer.seekTo(time);
+    }
+
     void show() {
-        dialog.show();
+        if (!embedded || embeddedVisible) dialog.show();
         board.addOnLayoutChangeListener(boardLayout);
         readItem();
         update();
@@ -262,6 +357,7 @@ final class MediaWindow {
         board.removeOnLayoutChangeListener(boardLayout);
         root.removeCallbacks(tick);
         video.setPlayer(null);
+        if (camera != null) camera.setPlayer(null);
         dialog.setOnDismissListener(null);
         dialog.dismiss();
     }
@@ -274,7 +370,7 @@ final class MediaWindow {
     }
 
     void fitVideo(androidx.media3.common.VideoSize size) {
-        if (size.width <= 0 || size.height <= 0 || width <= 0 || height <= 0) return;
+        if (embedded || size.width <= 0 || size.height <= 0 || width <= 0 || height <= 0) return;
         float ratio = size.width * size.pixelWidthHeightRatio / size.height;
         int fitWidth = Math.min(width, Math.max(1, Math.round(height * ratio)));
         int fitHeight = Math.max(1, Math.round(fitWidth / ratio));
@@ -302,17 +398,24 @@ final class MediaWindow {
         }
         video.setVisibility(visual ? View.VISIBLE : View.GONE);
         fullscreen.setVisibility(visual ? View.VISIBLE : View.GONE);
-        resize.setVisibility(visual && !expanded ? View.VISIBLE : View.GONE);
+        resize.setVisibility(visual && !embedded && !expanded ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams bounds = (FrameLayout.LayoutParams) controls.getLayoutParams();
-        bounds.topMargin = visual ? 0 : dp(48);
+        bounds.topMargin = visual || embedded ? 0 : dp(48);
         controls.setLayoutParams(bounds);
         if (changed || !visual) setControlsVisible(!visual);
         layout();
     }
 
+    boolean isEmbedded() { return embedded; }
+
     void update() {
-        previous.setEnabled(player.hasPreviousMediaItem());
-        next.setEnabled(player.hasNextMediaItem());
+        if (pendingPosition != null && player.getDuration() > 0) {
+            long position = pendingPosition;
+            pendingPosition = null;
+            seek(position);
+        }
+        previous.setEnabled(embedded ? player.isCurrentMediaItemSeekable() : player.hasPreviousMediaItem());
+        next.setEnabled(embedded ? player.isCurrentMediaItemSeekable() : player.hasNextMediaItem());
         boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED
             && player.getPlayerError() == null;
         play.setText(playing ? "Ⅱ" : "▶");
@@ -449,18 +552,18 @@ final class MediaWindow {
     }
 
     private void setControlsVisible(boolean visible) {
-        controlsVisible = visible || !visual || error.getVisibility() == View.VISIBLE;
+        controlsVisible = visible || embedded || !visual || error.getVisibility() == View.VISIBLE;
         int visibility = controlsVisible ? View.VISIBLE : View.GONE;
-        header.setVisibility(visibility);
+        header.setVisibility(embedded ? View.GONE : visibility);
         controls.setVisibility(visibility);
         if (!controlsVisible) enhancement.setVisibility(View.GONE);
     }
 
     private void toggleFullscreen() {
         expanded = !expanded;
-        resize.setVisibility(visual && !expanded ? View.VISIBLE : View.GONE);
+        resize.setVisibility(visual && !embedded && !expanded ? View.VISIBLE : View.GONE);
         fullscreen.setContentDescription(expanded ? label("exitFullscreen", "Exit full screen") : label("fullscreen", "Full screen"));
-        video.setResizeMode(expanded ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+        video.setResizeMode(expanded || embedded ? androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
             : androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM);
         Window window = dialog.getWindow();
         if (window != null) {
@@ -478,7 +581,12 @@ final class MediaWindow {
             }
             WindowCompat.setDecorFitsSystemWindows(window, !expanded);
         }
-        layout();
+        if (embedded && !expanded && !embeddedVisible) {
+            dialog.hide();
+            player.pause();
+        } else {
+            layout();
+        }
     }
 
     void place(JSObject box, int webWidth) {
@@ -492,6 +600,7 @@ final class MediaWindow {
         height = (int) Math.round(box.optDouble("height") * cssScale);
         boolean visible = width > 0 && height > 0 && left < board.getWidth() && top < board.getHeight()
             && left + width > 0 && top + height > 0;
+        embeddedVisible = visible;
         if (!visible && !expanded) {
             dialog.hide();
             player.pause();
@@ -506,14 +615,14 @@ final class MediaWindow {
         if (window == null) return;
         int maxWidth = Math.max(dp(240), board.getWidth());
         int maxHeight = Math.max(dp(180), board.getHeight());
-        if (width == 0) {
+        if (width == 0 && !embedded) {
             width = Math.min(dp(620), maxWidth - dp(16));
             height = Math.min(dp(370), maxHeight - dp(16));
             left = (maxWidth - width) / 2;
             top = dp(8);
         }
-        width = Math.min(Math.max(visual || selectedOnBoard ? 1 : dp(232), width), maxWidth);
-        height = Math.min(Math.max(visual || selectedOnBoard ? 1 : dp(168), height), maxHeight);
+        width = Math.min(Math.max(visual || selectedOnBoard || embedded ? 1 : dp(232), width), maxWidth);
+        height = Math.min(Math.max(visual || selectedOnBoard || embedded ? 1 : dp(168), height), maxHeight);
         // An audio-only object wraps its controls. The controls are its entire body.
 
         WindowManager.LayoutParams attributes = window.getAttributes();
@@ -525,7 +634,7 @@ final class MediaWindow {
         attributes.y = expanded ? 0 : top;
         attributes.width = expanded ? ViewGroup.LayoutParams.MATCH_PARENT : width;
         attributes.height = expanded ? ViewGroup.LayoutParams.MATCH_PARENT
-            : visual || selectedOnBoard ? height : ViewGroup.LayoutParams.WRAP_CONTENT;
+            : visual || selectedOnBoard || embedded ? height : ViewGroup.LayoutParams.WRAP_CONTENT;
         window.setAttributes(attributes);
     }
 
@@ -652,7 +761,7 @@ final class MediaWindow {
 
     private TextView text() {
         TextView view = new TextView(activity);
-        view.setTextColor(Color.WHITE);
+        view.setTextColor(embedded ? 0xff222622 : Color.WHITE);
         view.setTextSize(14);
         return view;
     }
@@ -660,7 +769,7 @@ final class MediaWindow {
     private Button button(String text, String description, Runnable action) {
         Button button = new Button(activity, null, android.R.attr.borderlessButtonStyle);
         button.setText(text);
-        button.setTextColor(Color.WHITE);
+        button.setTextColor(embedded ? 0xff222622 : Color.WHITE);
         button.setTextSize(14);
         button.setAllCaps(false);
         button.setMinWidth(dp(42));

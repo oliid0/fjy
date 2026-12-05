@@ -1,15 +1,13 @@
 import { getLanguage, t } from "@fcboard/fcboard/i18n";
 
-import { recognizeHandwriting, recognizeMathImage } from "./ocr";
+import { recognizeHandwriting } from "./ocr";
 import { recognizeMath } from "./mathRecognition";
+import { repairMathInk } from "./mathNotation";
 import { currentSettings } from "./settings";
 import { explainLanguage, translateLanguageImage } from "./languageStudy";
+import { translationInkPair } from "./localTranslation";
 import { columnCalculation } from "./columnCalculation";
-import {
-  calculationInk,
-  numericSumCandidate,
-  preservesMathInkStructure,
-} from "./calculationInk";
+import { calculationInk } from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import {
   currentTextInkLanguage,
@@ -166,47 +164,19 @@ export async function recognizeInkContent(
     }
     const mathMode =
       mode === "function" || mode === "calculation" ? mode : undefined;
-    const cloudMath =
-      mathMode !== undefined && settings.mathRecognition === "cloud";
     const results = new Map<string, MathResult>();
     const sourceLanguage =
       languageHint ||
       (mode === "language" && settings.inkLanguage !== "auto"
         ? settings.inkLanguage
         : undefined);
-    const recognitionOptions: [
-      language?: string,
-      localOnly?: boolean,
-      writingArea?: { width: number; height: number },
-    ] =
-      writingArea ||
-      mode === "language" ||
-      mode === "function" ||
-      mode === "calculation"
-        ? writingArea
-          ? [
-              mode === "function" || mode === "calculation"
-                ? "en-US"
-                : sourceLanguage,
-              mode !== "text",
-              writingArea,
-            ]
-          : [
-              mode === "function" || mode === "calculation"
-                ? "en-US"
-                : sourceLanguage,
-              mode !== "text",
-            ]
-        : languageHint
-        ? [languageHint]
-        : [];
     const acceptMath = mathMode
       ? async (candidate: string) => {
           try {
             const normalized = normalizedMath(candidate);
             if (
-              (cloudMath && !preservesMathInkStructure(strokes, normalized)) ||
-              (mathMode === "calculation" && /^\d+(?:\.\d+)?$/.test(normalized))
+              mathMode === "calculation" &&
+              /^\d+(?:\.\d+)?$/.test(normalized)
             ) {
               return false;
             }
@@ -223,7 +193,7 @@ export async function recognizeInkContent(
       : undefined;
     const normalizedMath = (candidate: string) => {
       if (mathMode === "calculation") {
-        return numericSumCandidate(strokes, candidate);
+        return repairMathInk(candidate, mathMode);
       }
       if (mathMode === "function") {
         const aligned = candidate.match(
@@ -232,35 +202,24 @@ export async function recognizeInkContent(
         if (aligned) {
           return aligned[1]
             .split(/\\\\/)
-            .map((line) => line.replace(/&/g, "").trim())
+            .map((line) => repairMathInk(line.replace(/&/g, ""), mathMode))
             .join("\n");
         }
       }
-      return candidate;
+      return mathMode ? repairMathInk(candidate, mathMode) : candidate;
     };
-    let transcription: string;
-    if (cloudMath) {
-      transcription = await recognizeMathImage(
-        await capture(),
-        signal,
-        mathMode,
-      );
-      if (!(await acceptMath!(transcription))) {
-        throw new Error(
-          t("fcboard.no_content_recognized_select_the_area_again"),
-        );
-      }
-    } else {
-      transcription = await recognizeHandwriting(
-        capture,
-        signal,
-        () => {},
-        mathMode ? "math" : "text",
-        acceptMath,
-        strokes,
-        ...recognitionOptions,
-      );
-    }
+    const transcription = await recognizeHandwriting(
+      capture,
+      signal,
+      () => {},
+      mathMode ? "math" : "text",
+      acceptMath,
+      strokes,
+      mathMode ? "en-US" : sourceLanguage,
+      mode === "language",
+      writingArea,
+      mathMode,
+    );
     signal.throwIfAborted();
     const text = normalizedMath(transcription);
     if (!text.trim() || text.length > 4000) {
@@ -271,13 +230,14 @@ export async function recognizeInkContent(
     }
     if (mode === "language") {
       assertLanguageCurrent();
+      const pair = translationInkPair(text, targetLanguage, sourceLanguage);
       const study = await explainLanguage(
         text,
         signal,
-        targetLanguage,
+        pair.target,
         undefined,
         false,
-        sourceLanguage,
+        pair.source,
       );
       assertLanguageCurrent();
       return {
@@ -285,7 +245,7 @@ export async function recognizeInkContent(
         text,
         study,
         translation: study.translation,
-        targetLanguage,
+        targetLanguage: pair.target,
       };
     }
     return {

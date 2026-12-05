@@ -4,6 +4,14 @@ import "../../packages/fcboard/vendor/vega/compatibility.js";
 // eslint-disable-next-line import/order
 import { ComputeEngine } from "@cortex-js/compute-engine";
 
+export const normalizeFunctionLatex = (input: string): string => {
+  const engine = new ComputeEngine();
+  return engine.withTimeLimit(1800, () => {
+    const expression = engine.parse(input, { form: "raw" });
+    return expression.isValid ? expression.latex : input;
+  });
+};
+
 /** Only imported in the terminable calculation worker, never in the ink path. */
 export const calculateLatex = (input: string): string => {
   if (!input.trim() || input.length > 2000 || /:=/.test(input)) {

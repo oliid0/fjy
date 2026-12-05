@@ -1,20 +1,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { sceneCoordsToViewportCoords } from "@fcboard/common";
-import {
-  CaptureUpdateAction,
-  newElement,
-  newElementWith,
-} from "@fcboard/element";
 import { FactoryIcon } from "@fcboard/fcboard/components/FactoryIcon";
-import { CloseIcon, fullscreenIcon } from "@fcboard/fcboard/components/icons";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
@@ -25,6 +12,13 @@ import { QRCode } from "../share/QRCode";
 
 import { classroomCommands } from "./commands";
 import { MaterialPanel } from "./MaterialPanel";
+import {
+  closeToolWindow,
+  openToolWindow,
+  projectionResourceId,
+  toolWindows,
+  updateToolWindow,
+} from "./toolWindows";
 import {
   nativeProjection,
   nativeProtocols,
@@ -69,7 +63,7 @@ type Connection = {
   sender: Sender;
   pc: RTCPeerConnection;
   timer: ReturnType<typeof setTimeout>;
-  tile?: string;
+  windowId?: string;
 };
 
 const startErrorKey = (error: unknown) =>
@@ -101,365 +95,69 @@ function gatherIce(pc: RTCPeerConnection) {
   });
 }
 
-function attachProjection(api: FcboardImperativeAPI, video: ProjectionSource) {
-  const state = api.getAppState();
-  const zoom = state.zoom.value;
-  const ratio =
-    ("position" in video
-      ? video.width / video.height
-      : video.videoWidth / video.videoHeight) || 16 / 9;
-  const width =
-    Math.min(state.width * 0.76, state.height * 0.68 * ratio, 900) / zoom;
-  const height = width / ratio;
-  const element = newElement({
-    type: "rectangle",
-    x: (state.width / zoom - width) / 2 - state.scrollX,
-    y: (state.height / zoom - height) / 2 - state.scrollY,
-    width,
-    height,
-    roughness: 0,
-    strokeColor: "#424739",
-    backgroundColor: "#252623",
-    fillStyle: "solid",
-  });
-  api.setSceneProjection?.({
-    elementId: element.id,
-    video,
-    fullscreen: false,
-  });
-  api.updateScene({
-    elements: [...api.getSceneElementsIncludingDeleted(), element],
-    captureUpdate: CaptureUpdateAction.NEVER,
-  });
-  return element.id;
-}
-
-function resizeProjection(api: FcboardImperativeAPI, video: ProjectionSource) {
-  const current = api.getSceneProjection?.();
-  if (!current || current.video !== video) {
-    return;
-  }
-  const tile = api.getSceneElementsMapIncludingDeleted().get(current.elementId);
+function sourceRatio(video: ProjectionSource) {
   const ratio =
     "position" in video
       ? video.width / video.height
       : video.videoWidth / video.videoHeight;
-  if (!tile || tile.isDeleted || !Number.isFinite(ratio) || ratio <= 0) {
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9;
+}
+
+function attachProjection(
+  api: FcboardImperativeAPI,
+  video: ProjectionSource,
+  onDisconnect: () => void,
+) {
+  const state = api.getAppState();
+  const ratio = sourceRatio(video);
+  const width = Math.min(state.width * 0.76, state.height * 0.68 * ratio, 900);
+  const height = width / ratio;
+  return openToolWindow(
+    { id: projectionResourceId, title: t("projection.title"), html: "" },
+    {
+      projection: { owner: api.id, video, onDisconnect },
+      bounds: {
+        x: state.offsetLeft + (state.width - width) / 2,
+        y: state.offsetTop + (state.height - height) / 2,
+        width,
+        height,
+      },
+    },
+  ).ids[0];
+}
+
+function updateProjection(windowId: string, video: ProjectionSource) {
+  const window = toolWindows().find(({ id }) => id === windowId);
+  if (!window?.projection) {
     return;
   }
-  if (Math.abs(tile.width - tile.height * ratio) > 0.5) {
-    const state = api.getAppState();
+  const { bounds, projection } = window;
+  const ratio = sourceRatio(video);
+  let next = bounds;
+  if (Math.abs(bounds.width - bounds.height * ratio) > 0.5) {
     const width = Math.min(
-      Math.sqrt(tile.width * tile.height * ratio),
-      state.width / state.zoom.value,
-      (state.height * ratio) / state.zoom.value,
+      Math.sqrt(bounds.width * bounds.height * ratio),
+      innerWidth,
+      innerHeight * ratio,
     );
     const height = width / ratio;
-    api.updateScene({
-      elements: api.getSceneElementsIncludingDeleted().map((element) =>
-        element.id === tile.id
-          ? newElementWith(element, {
-              x: tile.x + (tile.width - width) / 2,
-              y: tile.y + (tile.height - height) / 2,
-              width,
-              height,
-            })
-          : element,
+    next = {
+      x: Math.max(
+        0,
+        Math.min(innerWidth - width, bounds.x + (bounds.width - width) / 2),
       ),
-      captureUpdate: CaptureUpdateAction.NEVER,
-    });
-  }
-  api.setSceneProjection?.({ ...current, video });
-}
-
-const restoreIcon = (
-  <svg
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-  >
-    <path d="M4 9h5V4m6 0v5h5M4 15h5v5m11-5h-5v5" />
-  </svg>
-);
-
-function projectionWindow(api: FcboardImperativeAPI) {
-  const cast = api.getSceneProjection?.();
-  const bounds = api.getAppState();
-  if (!cast) {
-    return;
-  }
-  if (cast.fullscreen) {
-    const { offsetLeft, offsetTop, width, height } = bounds;
-    return {
-      x: offsetLeft + width / 2,
-      y: offsetTop + height / 2,
+      y: Math.max(
+        0,
+        Math.min(innerHeight - height, bounds.y + (bounds.height - height) / 2),
+      ),
       width,
       height,
-      angle: 0,
     };
   }
-  const tile = api.getSceneElementsMapIncludingDeleted().get(cast.elementId);
-  if (!tile || tile.isDeleted) {
-    return;
-  }
-  const center = sceneCoordsToViewportCoords(
-    { sceneX: tile.x + tile.width / 2, sceneY: tile.y + tile.height / 2 },
-    bounds,
-  );
-  return {
-    ...center,
-    width: Math.abs(tile.width * bounds.zoom.value),
-    height: Math.abs(tile.height * bounds.zoom.value),
-    angle: tile.angle,
-  };
-}
-
-const CONTROLS_TIMEOUT = 3000;
-const TAP_SLOP = 10;
-
-function ProjectionControls({
-  api,
-  fullscreen,
-  onFullscreen,
-  onDisconnect,
-}: {
-  api: FcboardImperativeAPI;
-  fullscreen: boolean;
-  onFullscreen: () => void;
-  onDisconnect: () => void;
-}) {
-  const { t } = useI18n();
-  const controls = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(true);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const showing = useRef(true);
-  const reveal = useCallback(() => {
-    showing.current = true;
-    setVisible(true);
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      showing.current = false;
-      setVisible(false);
-    }, CONTROLS_TIMEOUT);
-  }, []);
-
-  useLayoutEffect(() => {
-    const board = document.querySelector(
-      `.fcboard[data-fcboard-id="${CSS.escape(api.id)}"]`,
-    );
-    const overlay = controls.current;
-    if (!board || !overlay) {
-      return;
-    }
-    let pressed: { id: number; x: number; y: number } | undefined;
-    const contains = (event: { clientX: number; clientY: number }) => {
-      if (fullscreen) {
-        return true;
-      }
-      const frame = projectionWindow(api);
-      if (!frame) {
-        return false;
-      }
-      const dx = event.clientX - frame.x;
-      const dy = event.clientY - frame.y;
-      const cos = Math.cos(frame.angle);
-      const sin = Math.sin(frame.angle);
-      return (
-        Math.abs(dx * cos + dy * sin) <= frame.width / 2 &&
-        Math.abs(dy * cos - dx * sin) <= frame.height / 2
-      );
-    };
-    const position = () => {
-      const frame = projectionWindow(api);
-      if (!frame) {
-        overlay.hidden = true;
-        return;
-      }
-      const cos = Math.cos(frame.angle);
-      const sin = Math.sin(frame.angle);
-      const right = frame.x + (frame.width * cos + frame.height * sin) / 2;
-      const top = frame.y + (frame.width * sin - frame.height * cos) / 2;
-      const halfWidth =
-        (frame.width * Math.abs(cos) + frame.height * Math.abs(sin)) / 2;
-      const halfHeight =
-        (frame.width * Math.abs(sin) + frame.height * Math.abs(cos)) / 2;
-      const boardBounds = board.getBoundingClientRect();
-      const hidden =
-        frame.x + halfWidth < boardBounds.left ||
-        frame.x - halfWidth > boardBounds.right ||
-        frame.y + halfHeight < boardBounds.top ||
-        frame.y - halfHeight > boardBounds.bottom;
-      if (overlay.hidden !== hidden) {
-        overlay.hidden = hidden;
-      }
-      const rightEdge = Math.min(
-        boardBounds.right,
-        Math.max(boardBounds.left + overlay.offsetWidth + 12, right),
-      );
-      const topEdge = Math.max(
-        boardBounds.top,
-        Math.min(top, boardBounds.bottom - overlay.offsetHeight - 12),
-      );
-      const rightOffset = `${innerWidth - rightEdge}px`;
-      const topOffset = `${topEdge}px`;
-      if (overlay.style.getPropertyValue("--cast-right") !== rightOffset) {
-        overlay.style.setProperty("--cast-right", rightOffset);
-      }
-      if (overlay.style.getPropertyValue("--cast-top") !== topOffset) {
-        overlay.style.setProperty("--cast-top", topOffset);
-      }
-    };
-    const tap = () => {
-      if (fullscreen && showing.current) {
-        clearTimeout(timer.current);
-        showing.current = false;
-        setVisible(false);
-      } else {
-        reveal();
-      }
-    };
-    const down = (event: PointerEvent) => {
-      if (!event.isPrimary || event.button !== 0) {
-        return;
-      }
-      if (
-        event.target instanceof Element &&
-        event.target.closest(".fc-projection__controls, .fc-unified-toolbar")
-      ) {
-        if (fullscreen || overlay.contains(event.target)) {
-          reveal();
-        }
-        return;
-      }
-      if (
-        event.target instanceof Element &&
-        board.contains(event.target) &&
-        (fullscreen ||
-          event.target.matches(
-            "canvas.interactive, .fcboard__canvas-wrapper",
-          )) &&
-        contains(event)
-      ) {
-        pressed = { id: event.pointerId, x: event.clientX, y: event.clientY };
-      }
-    };
-    const up = (event: PointerEvent) => {
-      if (pressed?.id !== event.pointerId) {
-        return;
-      }
-      if (
-        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <=
-          TAP_SLOP &&
-        contains(event)
-      ) {
-        tap();
-      }
-      pressed = undefined;
-    };
-    const move = (event: PointerEvent) => {
-      if (
-        pressed?.id === event.pointerId &&
-        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >
-          TAP_SLOP
-      ) {
-        pressed = undefined;
-      }
-    };
-    const cancel = () => {
-      pressed = undefined;
-    };
-    const nativeTap = (event: Event) => {
-      const { owner, clientX, clientY } = (
-        event as CustomEvent<{
-          owner: string;
-          clientX: number;
-          clientY: number;
-        }>
-      ).detail;
-      if (owner === api.id && contains({ clientX, clientY })) {
-        tap();
-      }
-    };
-    const unsubscribe = api.onChange(position);
-    position();
-    if (fullscreen) {
-      showing.current = false;
-      setVisible(false);
-      clearTimeout(timer.current);
-    } else {
-      reveal();
-    }
-    window.addEventListener("resize", position);
-    window.addEventListener("pointerdown", down, true);
-    window.addEventListener("pointermove", move, true);
-    window.addEventListener("pointerup", up, true);
-    window.addEventListener("pointercancel", cancel, true);
-    window.addEventListener("fcboard:projection-tap", nativeTap);
-    return () => {
-      clearTimeout(timer.current);
-      unsubscribe();
-      window.removeEventListener("resize", position);
-      window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("pointermove", move, true);
-      window.removeEventListener("pointerup", up, true);
-      window.removeEventListener("pointercancel", cancel, true);
-      window.removeEventListener("fcboard:projection-tap", nativeTap);
-    };
-  }, [api, fullscreen, reveal]);
-
-  useLayoutEffect(() => {
-    if (!fullscreen) {
-      return;
-    }
-    const prior = api.getAppState().toolbarHidden;
-    const board = document.querySelector(
-      `.fcboard[data-fcboard-id="${CSS.escape(api.id)}"]`,
-    );
-    board?.classList.add("fc-projection-fullscreen");
-    return () => {
-      board?.classList.remove("fc-projection-fullscreen");
-      api.updateScene({ appState: { toolbarHidden: prior } });
-    };
-  }, [api, fullscreen]);
-
-  useLayoutEffect(() => {
-    if (fullscreen) {
-      api.updateScene({ appState: { toolbarHidden: !visible } });
-    }
-  }, [api, fullscreen, visible]);
-
-  const fullscreenLabel = t(
-    fullscreen ? "projection.restore" : "projection.fullscreen",
-  );
-  const disconnectLabel = t("projection.disconnect");
-  return (
-    <div
-      ref={controls}
-      className={
-        visible
-          ? "fc-projection__controls fc-projection__controls--visible"
-          : "fc-projection__controls"
-      }
-    >
-      <button
-        type="button"
-        aria-label={fullscreenLabel}
-        onClick={(event) => {
-          event.currentTarget.blur();
-          onFullscreen();
-        }}
-      >
-        {fullscreen ? restoreIcon : fullscreenIcon}
-      </button>
-      <button type="button" aria-label={disconnectLabel} onClick={onDisconnect}>
-        {CloseIcon}
-      </button>
-    </div>
-  );
+  updateToolWindow(windowId, {
+    bounds: next,
+    projection: { ...projection, video },
+  });
 }
 
 type ProjectionState = {
@@ -615,11 +313,10 @@ const ProjectionSession = ({
   const nativeLive = useRef<{
     revision: number;
     protocol: NativeProtocol;
-    tile: string;
+    windowId: string;
     video: NativeProjectionSurface;
   }>(undefined);
   const [native, setNative] = useState<NativeReceivers>();
-  const disconnectCurrent = useRef<() => void>(undefined);
   const [open, setOpen] = useState(true);
   const [enabled, setEnabled] = useState(request.start);
   const [foreground, setForeground] = useState(() => !document.hidden);
@@ -629,7 +326,6 @@ const ProjectionSession = ({
   const [nativeError, setNativeError] = useState(false);
   const [error, setError] = useState<ProjectionErrorKey>();
   const [stage, setStage] = useState<"idle" | "connecting" | "live">("idle");
-  const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
     if (!enabled || !foreground || !supported) {
       return;
@@ -640,7 +336,7 @@ const ProjectionSession = ({
     const close = () => {
       const current = connection.current;
       const video = videoRef.current;
-      const tile = current?.tile || nativeLive.current?.tile;
+      const windowId = current?.windowId || nativeLive.current?.windowId;
       if (!current && !nativeLive.current) {
         return;
       }
@@ -661,22 +357,11 @@ const ProjectionSession = ({
         video.remove();
         videoRef.current = null;
       }
-      api.setSceneProjection?.();
-      if (tile && api.getSceneElements().some(({ id }) => id === tile)) {
-        api.updateScene({
-          elements: api
-            .getSceneElementsIncludingDeleted()
-            .map((element) =>
-              element.id === tile
-                ? newElementWith(element, { isDeleted: true })
-                : element,
-            ),
-          captureUpdate: CaptureUpdateAction.NEVER,
-        });
+      if (windowId) {
+        closeToolWindow(windowId);
       }
       if (!disposed) {
         setStage("idle");
-        setFullscreen(false);
       }
     };
     const endWithError = (current: Connection) => {
@@ -707,6 +392,10 @@ const ProjectionSession = ({
           });
       }
     };
+    const disconnect = () => {
+      stopSender();
+      setOpen(true);
+    };
     let latestRevision = 0;
     let minimumRevision = 0;
     const unwatch = watchNativeProjection(
@@ -727,7 +416,7 @@ const ProjectionSession = ({
         minimumRevision = revision;
         if (nativeLive.current) {
           nativeLive.current.video = video;
-          resizeProjection(api, video);
+          updateProjection(nativeLive.current.windowId, video);
           return;
         }
         document.documentElement.classList.add("fc-native-projection");
@@ -735,7 +424,7 @@ const ProjectionSession = ({
           revision,
           protocol,
           video,
-          tile: attachProjection(api, video),
+          windowId: attachProjection(api, video, disconnect),
         };
         setStage("live");
         setError(undefined);
@@ -755,22 +444,6 @@ const ProjectionSession = ({
       },
       () => setNativeError(true),
     );
-    disconnectCurrent.current = () => {
-      stopSender();
-      setOpen(true);
-    };
-
-    const cancel = api.onChange((elements) => {
-      const current = connection.current;
-      const nativeSource = nativeLive.current;
-      const tile = current?.tile || nativeSource?.tile;
-      if (
-        tile &&
-        !elements.some((element) => element.id === tile && !element.isDeleted)
-      ) {
-        stopSender();
-      }
-    });
     const answerOffer = async (active: Connection, sdp: string) => {
       const { pc, sender } = active;
       await pc.setRemoteDescription({ type: "offer", sdp });
@@ -832,8 +505,8 @@ const ProjectionSession = ({
         setStage("connecting");
         setError(undefined);
         video.onresize = () => {
-          if (connection.current === active) {
-            resizeProjection(api, video);
+          if (connection.current === active && active.windowId) {
+            updateProjection(active.windowId, video);
           }
         };
         const stream = new MediaStream();
@@ -857,11 +530,11 @@ const ProjectionSession = ({
             { once: true },
           );
           const onPlaying = () => {
-            if (connection.current !== active || active.tile) {
+            if (connection.current !== active || active.windowId) {
               return;
             }
             clearTimeout(active.timer);
-            active.tile = attachProjection(api, video);
+            active.windowId = attachProjection(api, video, disconnect);
             setStage("live");
             setOpen(false);
           };
@@ -881,7 +554,7 @@ const ProjectionSession = ({
           ) {
             clearTimeout(active.timer);
             active.timer = setTimeout(() => endWithError(active), 25000);
-          } else if (pc.connectionState === "connected" && active.tile) {
+          } else if (pc.connectionState === "connected" && active.windowId) {
             clearTimeout(active.timer);
           }
         };
@@ -985,8 +658,6 @@ const ProjectionSession = ({
       (stopped ||= (async () => {
         disposed = true;
         clearTimeout(networkTimer);
-        disconnectCurrent.current = undefined;
-        cancel();
         unwatch();
         close();
         receiver.current = undefined;
@@ -1057,7 +728,6 @@ const ProjectionSession = ({
         setNative(undefined);
         setNativeError(false);
         setStage("idle");
-        setFullscreen(false);
       }
     };
     document.addEventListener("visibilitychange", visibility);
@@ -1076,20 +746,6 @@ const ProjectionSession = ({
     setNative(undefined);
     setNativeError(false);
     setStage("idle");
-    setFullscreen(false);
-  };
-
-  const toggleFullscreen = () => {
-    const tile = connection.current?.tile || nativeLive.current?.tile;
-    const video = nativeLive.current?.video || videoRef.current;
-    if (tile && video) {
-      api.setSceneProjection?.({
-        elementId: tile,
-        video,
-        fullscreen: !fullscreen,
-      });
-      setFullscreen(!fullscreen);
-    }
   };
 
   const dismiss = () => {
@@ -1158,14 +814,6 @@ const ProjectionSession = ({
 
   return (
     <>
-      {stage === "live" && (
-        <ProjectionControls
-          api={api}
-          fullscreen={fullscreen}
-          onFullscreen={toggleFullscreen}
-          onDisconnect={() => disconnectCurrent.current?.()}
-        />
-      )}
       {open && (
         <MaterialPanel
           centered

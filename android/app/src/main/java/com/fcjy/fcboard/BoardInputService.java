@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Private input process. Its worker owns protocol state and the physical sideboard lock. */
+/** The device worker owns protocol state and the physical sideboard lock in the board process. */
 public final class BoardInputService extends Service implements InputManager.InputDeviceListener {
     private static final int GENERIC = 0;
     static final int CHORD = KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_META_ON;

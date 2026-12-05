@@ -104,7 +104,9 @@ export const RecordingActions = ({
         controller.signal.throwIfAborted();
         setUrls(result.urls);
       } else {
-        await prepared.current.save(action === "media");
+        await prepared.current.save(
+          action === "media" && !recording.cameraBlob,
+        );
       }
     } catch (failure) {
       if (

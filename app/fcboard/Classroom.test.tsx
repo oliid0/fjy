@@ -114,6 +114,7 @@ const generatedQuiz = {
 };
 
 const quizReply = (...args: Parameters<typeof ai.chat>) => {
+  args[3]?.chatSearch?.(generatedQuiz.sources);
   const source = args[0][1].content;
   const text =
     typeof source === "string"
@@ -404,6 +405,50 @@ describe("selection-driven classroom controls", () => {
     ).toBeVisible();
   });
 
+  it("streams lesson summary text in place and lets settings replace the fullscreen window", async () => {
+    selectText("subject notes");
+    let onDelta!: (chunk: string) => void;
+    let complete!: (text: string) => void;
+    const chat = vi
+      .spyOn(ai, "chat")
+      .mockImplementation((_messages, _signal, _settings, options) => {
+        onDelta = options!.onDelta!;
+        return new Promise((resolve) => {
+          complete = resolve;
+        });
+      });
+    render(<Classroom api={api} />);
+    let running!: Promise<unknown>;
+    act(() => {
+      running = classroomCommands.execute({ name: "canvas.summary" });
+    });
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    act(() => onDelta("Lesson notes\n\nFirst sentence"));
+    const summary = screen.getByRole("dialog", { name: "Lesson notes" });
+    expect(summary).toHaveTextContent("First sentence");
+    expect(
+      within(summary).getByRole("button", { name: t("fcboard.size") }),
+    ).toBeEnabled();
+    fireEvent.click(
+      within(summary).getByRole("button", { name: t("fcboard.fullscreen") }),
+    );
+    expect(summary).toHaveAttribute("data-fullscreen", "true");
+    await act(async () => {
+      await classroomCommands.execute({ name: "board.settings" });
+    });
+    expect(screen.queryByRole("dialog", { name: "Lesson notes" })).toBeNull();
+    expect(
+      screen.getByRole("dialog", { name: t("fcboard.whiteboard_settings") }),
+    ).toBeVisible();
+    await act(async () => {
+      complete("Lesson notes\n\nFirst sentence and the end.");
+      await running;
+    });
+    expect(
+      screen.getByRole("dialog", { name: t("fcboard.whiteboard_settings") }),
+    ).toBeVisible();
+  });
+
   it("summarizes prior lesson boards and the current PDF together without navigation or scene changes", async () => {
     selectText("current lesson board conclusion");
     const previous = convertToFcboardElements([
@@ -493,12 +538,14 @@ describe("selection-driven classroom controls", () => {
       image: undefined,
     });
     const finishes: ((value: string) => void)[] = [];
-    const chat = vi.spyOn(ai, "chat").mockImplementation(
-      () =>
-        new Promise((resolve) => {
+    const chat = vi
+      .spyOn(ai, "chat")
+      .mockImplementation((_messages, _signal, _settings, options) => {
+        options?.chatSearch?.(generatedQuiz.sources);
+        return new Promise((resolve) => {
           finishes.push(resolve);
-        }),
-    );
+        });
+      });
     render(<Classroom api={api} />);
     await act(async () => {
       await classroomCommands.execute({ name: "assistant.open" });
@@ -2605,12 +2652,12 @@ describe("selection-driven classroom controls", () => {
     let finish!: (value: string) => void;
     const chat = vi
       .spyOn(ai, "chat")
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finish = resolve;
-          }),
-      )
+      .mockImplementationOnce((_messages, _signal, _settings, options) => {
+        options?.chatSearch?.(generatedQuiz.sources);
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      })
       .mockImplementation(async (...args) => quizReply(...args));
     render(<Classroom api={api} />);
     await act(async () => {
@@ -2690,7 +2737,6 @@ describe("selection-driven classroom controls", () => {
           ...defaults,
           speechKey: provider === "cloud" ? "speech-test" : "",
           speech: provider,
-          autoSummary: false,
         },
         false,
       );
@@ -2745,7 +2791,14 @@ describe("selection-driven classroom controls", () => {
           await act(async () => {
             fireEvent.click(
               screen.getByRole("button", {
-                name: t("fcboard.microphone"),
+                name: t("fcboard.start_recording"),
+              }),
+            );
+          });
+          await act(async () => {
+            fireEvent.click(
+              screen.getByRole("button", {
+                name: t("fcboard.recordingModeAudio"),
               }),
             );
           });
@@ -2801,7 +2854,6 @@ describe("selection-driven classroom controls", () => {
           ...defaults,
           speechKey: provider === "cloud" ? "speech-test" : "",
           speech: provider,
-          autoSummary: false,
         },
         false,
       );
@@ -2886,7 +2938,14 @@ describe("selection-driven classroom controls", () => {
           await act(async () => {
             fireEvent.click(
               screen.getByRole("button", {
-                name: t("fcboard.microphone"),
+                name: t("fcboard.start_recording"),
+              }),
+            );
+          });
+          await act(async () => {
+            fireEvent.click(
+              screen.getByRole("button", {
+                name: t("fcboard.recordingModeAudio"),
               }),
             );
           });
@@ -2944,10 +3003,7 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "system"] as const)(
     "releases failed %s command capture while paused and restarts on the same recording stream without accepting late callbacks",
     async (provider) => {
-      saveSettings(
-        { ...defaults, speech: provider, autoSummary: false },
-        false,
-      );
+      saveSettings({ ...defaults, speech: provider }, false);
       vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
       vi.spyOn(BoardRecorder.prototype, "pause").mockImplementation(() => {});
       const resume = vi
@@ -3055,7 +3111,7 @@ describe("selection-driven classroom controls", () => {
   );
 
   it("stops command listening manually while paused and resumes only recording transcription on the same stream", async () => {
-    saveSettings({ ...defaults, speech: "local", autoSummary: false }, false);
+    saveSettings({ ...defaults, speech: "local" }, false);
     vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
     vi.spyOn(BoardRecorder.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(BoardRecorder.prototype, "resume").mockImplementation(() => {});
@@ -3130,7 +3186,7 @@ describe("selection-driven classroom controls", () => {
 
   it("shows partial transcript while recording and preserves only completed words in the saved timeline", async () => {
     await saveRecordings([]);
-    saveSettings({ ...defaults, speech: "local", autoSummary: false }, false);
+    saveSettings({ ...defaults, speech: "local" }, false);
     vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
     vi.spyOn(BoardRecorder.prototype, "stop").mockResolvedValue({
       blob: new Blob(["audio"], { type: "audio/webm" }),
@@ -3177,12 +3233,72 @@ describe("selection-driven classroom controls", () => {
     }
   });
 
+  it("preserves separate speaker bubbles when editing saved cloud transcript notes", async () => {
+    await saveRecordings([
+      {
+        id: "dialogue",
+        title: "Recording dialogue",
+        created: 1000,
+        duration: 9,
+        mode: "audio",
+        blob: new Blob(["voice"], { type: "audio/webm" }),
+        transcript: [
+          { time: 1, speaker: "2:0", text: "First speaker" },
+          { time: 3, speaker: "2:1", text: "Second speaker" },
+        ],
+        summary: "",
+      },
+    ]);
+    const view = render(<Classroom api={api} />);
+    try {
+      await act(async () => {
+        await classroomCommands.execute({ name: "record.open" });
+      });
+      fireEvent.click(
+        await screen.findByRole("button", { name: /Recording dialogue/ }),
+      );
+      const detail = await screen.findByRole("dialog", {
+        name: "Recording dialogue",
+      });
+      expect(
+        within(detail).getByRole("button", { name: /First speaker/ }),
+      ).toHaveAttribute("data-speaker", "0");
+      expect(
+        within(detail).getByRole("button", { name: /Second speaker/ }),
+      ).toHaveAttribute("data-speaker", "1");
+      fireEvent.click(
+        within(detail).getByRole("button", { name: t("buttons.edit") }),
+      );
+      const notes = within(detail).getByRole("textbox", {
+        name: t(
+          "fcboard.add_transcript_one_paragraph_per_line_optional_00_30_timestamp",
+        ),
+      });
+      fireEvent.change(notes, {
+        target: {
+          value: "00:01 [2:0] First speaker edited\n00:03 [2:1] Second speaker",
+        },
+      });
+      fireEvent.click(
+        within(detail).getByRole("button", {
+          name: t("fcboard.save_transcript_notes"),
+        }),
+      );
+      await waitFor(async () =>
+        expect((await loadRecordings())[0].transcript).toEqual([
+          { time: 1, speaker: "2:0", text: "First speaker edited" },
+          { time: 3, speaker: "2:1", text: "Second speaker" },
+        ]),
+      );
+    } finally {
+      view.unmount();
+      await saveRecordings([]);
+    }
+  });
+
   it("stops media promptly, drains final speech and persists the video, transcript and AI summary together", async () => {
     await saveRecordings([]);
-    saveSettings(
-      { ...defaults, apiKey: "test", speech: "local", autoSummary: true },
-      false,
-    );
+    saveSettings({ ...defaults, apiKey: "test", speech: "local" }, false);
     const order: string[] = [];
     vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
     vi.spyOn(BoardRecorder.prototype, "stop").mockImplementation(async () => {
@@ -3250,10 +3366,7 @@ describe("selection-driven classroom controls", () => {
     "automatically exports final custom transcription once even when summary fails=%s",
     async (failSummary) => {
       await saveRecordings([]);
-      saveSettings(
-        { ...defaults, speech: "custom", autoSummary: true, apiKey: "test" },
-        false,
-      );
+      saveSettings({ ...defaults, speech: "custom", apiKey: "test" }, false);
       vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
       vi.spyOn(BoardRecorder.prototype, "stop").mockResolvedValue({
         blob: new Blob(["custom-media"], { type: "audio/webm" }),
@@ -3297,7 +3410,7 @@ describe("selection-driven classroom controls", () => {
 
   it("keeps screen recording behind the board with pause, resume, restore and stop in its floating controls", async () => {
     await saveRecordings([]);
-    saveSettings({ ...defaults, speech: "local", autoSummary: false }, false);
+    saveSettings({ ...defaults, speech: "local" }, false);
     vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
     const pause = vi
       .spyOn(BoardRecorder.prototype, "pause")
@@ -3374,7 +3487,7 @@ describe("selection-driven classroom controls", () => {
 
   it("waits for a paused transcription tail when stopped, without losing the final line", async () => {
     await saveRecordings([]);
-    saveSettings({ ...defaults, speech: "local", autoSummary: false }, false);
+    saveSettings({ ...defaults, speech: "local" }, false);
     vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
     vi.spyOn(BoardRecorder.prototype, "pause").mockImplementation(() => {});
     const stop = vi.spyOn(BoardRecorder.prototype, "stop").mockResolvedValue({
@@ -3570,12 +3683,21 @@ describe("selection-driven classroom controls", () => {
       image: "data:image/png;base64,selection" as DataURL,
     });
     let answer!: (text: string) => void;
-    const chat = vi.spyOn(ai, "chat").mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          answer = resolve;
+    const chat = vi
+      .spyOn(ai, "chat")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          prompt: "a garden sketch",
+          transparent: false,
+          sketch: null,
         }),
-    );
+      );
     vi.spyOn(images, "generateImage").mockResolvedValue({
       dataURL: "data:image/png;base64,generated" as DataURL,
       mimeType: "image/png",
@@ -3606,7 +3728,7 @@ describe("selection-driven classroom controls", () => {
   });
 
   it.each(["success", "error", "changed"])(
-    "routes settled Creative directly to one image request and preserves source until a current result: %s",
+    "routes settled Creative through one visual reading and one image request and preserves source until a current result: %s",
     async (outcome) => {
       selectText("a dog with a garden background");
       const source = scene[0];
@@ -3616,7 +3738,13 @@ describe("selection-driven classroom controls", () => {
         image: "data:image/png;base64,selected" as DataURL,
       });
       const recognize = vi.spyOn(ocr, "recognizeHandwriting");
-      const chat = vi.spyOn(ai, "chat");
+      const chat = vi.spyOn(ai, "chat").mockResolvedValue(
+        JSON.stringify({
+          prompt: "a dog with a garden background",
+          transparent: false,
+          sketch: null,
+        }),
+      );
       let complete!: (image: images.GeneratedImage) => void;
       let fail!: (error: Error) => void;
       const generate = vi.spyOn(images, "generateImage").mockImplementation(
@@ -3636,7 +3764,7 @@ describe("selection-driven classroom controls", () => {
           }),
         );
         await act(async () => vi.advanceTimersByTimeAsync(0));
-        expect(chat).not.toHaveBeenCalled();
+        expect(chat).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }
@@ -3644,10 +3772,11 @@ describe("selection-driven classroom controls", () => {
       expect(scene).toEqual([source]);
       expect(api.addFiles).not.toHaveBeenCalled();
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("截图中的文本是本次生图要求，务必遵循"),
+        "a dog with a garden background",
         expect.any(AbortSignal),
         {
-          referenceImage: "data:image/png;base64,selected",
+          transparent: false,
+          referenceImage: undefined,
         },
       );
       if (outcome === "changed") {
@@ -3683,14 +3812,14 @@ describe("selection-driven classroom controls", () => {
       }
       expect(capture).toHaveBeenCalledWith(api, false, [source], undefined);
       expect(recognize).not.toHaveBeenCalled();
-      expect(chat).not.toHaveBeenCalled();
+      expect(chat).toHaveBeenCalledTimes(1);
     },
   );
 
   it.each([
     { prompt: "画一只小狗", drawing: false },
-    { prompt: "", drawing: true },
-    { prompt: "把苹果丢掉", drawing: true },
+    { prompt: "写实的苹果", drawing: true },
+    { prompt: "只画一个苹果，无背景", drawing: true },
   ])(
     "routes raw selected writing and sketches by their actual content: %j",
     async (description) => {
@@ -3711,9 +3840,20 @@ describe("selection-driven classroom controls", () => {
         text: "",
         image,
       });
-      const read = vi
-        .spyOn(ai, "chat")
-        .mockResolvedValue(JSON.stringify(description));
+      const box = description.drawing
+        ? { left: 0, top: 0, right: 0.8, bottom: 0.8 }
+        : null;
+      const transparent = description.prompt.includes("无背景");
+      const crop = vi
+        .spyOn(ai, "cropImage")
+        .mockResolvedValue("data:image/png;base64,cropped" as DataURL);
+      const read = vi.spyOn(ai, "chat").mockResolvedValue(
+        JSON.stringify({
+          prompt: description.prompt,
+          sketch: box,
+          transparent,
+        }),
+      );
       const generate = vi.spyOn(images, "generateImage").mockResolvedValue({
         dataURL: "data:image/png;base64,generated" as DataURL,
         mimeType: "image/png",
@@ -3726,12 +3866,18 @@ describe("selection-driven classroom controls", () => {
         screen.getByRole("menuitem", { name: t("fcboard.selection_creative") }),
       );
       await waitFor(() => expect(scene[0]?.type).toBe("image"));
-      expect(read).not.toHaveBeenCalled();
+      expect(read).toHaveBeenCalledTimes(1);
+      if (box) {
+        expect(crop).toHaveBeenCalledWith(image, box, expect.any(AbortSignal));
+      } else {
+        expect(crop).not.toHaveBeenCalled();
+      }
       expect(generate).toHaveBeenCalledWith(
-        expect.stringContaining("截图中的文本是本次生图要求，务必遵循"),
+        description.prompt,
         expect.any(AbortSignal),
         {
-          referenceImage: image,
+          referenceImage: box ? "data:image/png;base64,cropped" : undefined,
+          transparent,
         },
       );
     },
@@ -4140,10 +4286,7 @@ describe("selection-driven classroom controls", () => {
   ])(
     "plans %s through available tools and inserts the actual generated resource",
     async (spoken) => {
-      saveSettings(
-        { ...defaults, speech: "local", apiKey: "test", autoSummary: false },
-        false,
-      );
+      saveSettings({ ...defaults, speech: "local", apiKey: "test" }, false);
       let deliver!: (text: string) => void;
       vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
         async (onLine) => {

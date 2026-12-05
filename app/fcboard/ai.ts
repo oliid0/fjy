@@ -10,7 +10,12 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { withAILanguagePolicy } from "./aiLocale";
 
-import { AIStream, postAI, readAIResult } from "./aiTransport";
+import {
+  AIRequestTimeoutError,
+  AIStream,
+  postAI,
+  readAIResult,
+} from "./aiTransport";
 import {
   visionModel,
   currentSettings,
@@ -51,8 +56,10 @@ export const chat = async (
     onReset?: () => void;
     timeoutMs?: number;
     webSearch?: boolean;
+    chatSearch?: (sources: { title: string; url: string }[]) => void;
     jsonObject?: boolean;
     quickVision?: boolean;
+    reasoningEffort?: "low" | "medium";
     stream?: boolean;
   } = {},
 ): Promise<string> => {
@@ -89,6 +96,13 @@ export const chat = async (
   }
   const url = endpoint.href;
   const ark = endpoint.hostname === "ark.cn-beijing.volces.com";
+  const reasoningEffort =
+    ark &&
+    !streaming &&
+    !options.chatSearch &&
+    !options.quickVision &&
+    /^doubao-seed-(?:2-1-|evolving$)/.test(model) &&
+    options.reasoningEffort;
   // Ark's low-latency Responses API supports custom functions, while
   // web_search requires the ordinary tier.
   const fast = builtIn && streaming && !visual && !options.webSearch;
@@ -133,17 +147,28 @@ export const chat = async (
         }
       : { messages: localizedMessages }),
     stream: streaming,
-    ...(options.quickVision && visual && ark && model === defaults.model
+    ...(reasoningEffort
+      ? { thinking: { type: "enabled" }, reasoning_effort: reasoningEffort }
+      : ark &&
+        ((options.quickVision && visual && model === defaults.model) ||
+          (options.chatSearch && /^doubao-seed-2-1-/.test(model)))
       ? { thinking: { type: "disabled" } }
       : {}),
     ...(options.webSearch ? { tools: [{ type: "web_search" }] } : {}),
-    ...(builtIn && options.jsonObject
+    ...(options.chatSearch ? { web_search_options: {} } : {}),
+    ...(options.jsonObject && (builtIn || !streaming)
       ? streaming
         ? { text: { format: { type: "json_object" } } }
         : { response_format: { type: "json_object" } }
       : {}),
     ...(options.maxTokens
-      ? { [streaming ? "max_output_tokens" : "max_tokens"]: options.maxTokens }
+      ? {
+          [streaming
+            ? "max_output_tokens"
+            : ark && options.chatSearch
+            ? "max_completion_tokens"
+            : "max_tokens"]: options.maxTokens,
+        }
       : {}),
   };
   const controller = new AbortController();
@@ -154,14 +179,7 @@ export const chat = async (
   }
   const timeoutMs = Math.max(1000, Math.min(90000, options.timeoutMs || 90000));
   const timer = setTimeout(
-    () =>
-      controller.abort(
-        new Error(
-          t(
-            "fcboard.ai_request_timed_out_check_your_connection_or_try_again_later",
-          ),
-        ),
-      ),
+    () => controller.abort(new AIRequestTimeoutError()),
     timeoutMs,
   );
   let unsubscribe = () => {};
@@ -235,7 +253,37 @@ export const chat = async (
               streaming ? "responses" : "chat",
               options.jsonObject,
             );
-        if (deferPreview) {
+        if (options.chatSearch && !response.stream) {
+          const reply = JSON.parse(response.data);
+          const annotations = reply.choices?.[0]?.message?.annotations;
+          const sources = Array.isArray(annotations)
+            ? annotations.flatMap((item) => {
+                const citation = item?.url_citation;
+                if (
+                  item?.type !== "url_citation" ||
+                  typeof citation?.title !== "string" ||
+                  typeof citation?.url !== "string"
+                ) {
+                  return [];
+                }
+                try {
+                  const url = new URL(citation.url);
+                  return ["http:", "https:"].includes(url.protocol)
+                    ? [
+                        {
+                          title: citation.title.slice(0, 500) || url.hostname,
+                          url: url.href,
+                        },
+                      ]
+                    : [];
+                } catch {
+                  return [];
+                }
+              })
+            : [];
+          options.chatSearch(sources);
+        }
+        if (!response.stream || deferPreview) {
           options.onDelta?.(result);
         }
         return result;

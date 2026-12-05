@@ -66,7 +66,8 @@ for (const viewport of [
     if (viewport.width > 700) {
       expect(bounds.width).toBeGreaterThan(bounds.height);
     }
-    await dialog.getByRole("button", { name: "仅麦克风", exact: true }).click();
+    await dialog.getByRole("button", { name: "开始录制", exact: true }).click();
+    await dialog.getByRole("button", { name: "仅录音", exact: true }).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("log")).toContainText("Recording sample");
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();
@@ -120,13 +121,14 @@ for (const viewport of [
       .poll(() => widget.locator(".fc-recording-drag time").textContent())
       .not.toBe("00:00");
     await widget.getByRole("button", { name: "停止录制", exact: true }).click();
-    await expect(dialog).toBeVisible();
-    await expect(dialog.locator("video")).toHaveAttribute("src", /^blob:/);
+    const detail = page.locator(".fc-recordings");
+    await expect(detail).toBeVisible();
+    await expect(detail.locator("audio")).toHaveAttribute("src", /^blob:/);
     await expect(
-      dialog.getByRole("button", { name: /Recording sample/ }),
+      detail.getByRole("button", { name: /Recording sample/ }),
     ).toHaveCount(2);
     const downloading = page.waitForEvent("download");
-    await dialog.getByRole("button", { name: "下载录制", exact: true }).click();
+    await detail.getByRole("button", { name: "下载录制", exact: true }).click();
     const downloaded = await downloading;
     expect(downloaded.suggestedFilename()).toMatch(/\.webm$/);
     const bytes = await readFile((await downloaded.path())!);

@@ -4,7 +4,8 @@ import {
   hasStructuredMathInk,
   mathInkLayout,
   preservesMathInkStructure,
-  numericSumCandidate,
+  arithmeticInk,
+  inkOnes,
 } from "./calculationInk";
 import { inkRecognitionDelay } from "./inkRecognition";
 
@@ -78,18 +79,15 @@ it("keeps ambiguous letters when the ink does not contain two operands and a sep
       [100, 80],
     ],
   ];
-  expect(numericSumCandidate(sum.slice(1), "I+1")).toBe("I+1");
+  expect(arithmeticInk(sum.slice(1))).toBeUndefined();
   expect(
-    numericSumCandidate(
-      sum.filter((_, index) => index !== 2),
-      "I+1",
-    ),
-  ).toBe("I+1");
+    arithmeticInk(sum.filter((_, index) => index !== 2))?.operators,
+  ).toEqual(["-"]);
   expect(
-    numericSumCandidate([sum[0], [...sum[1], ...sum[2]], sum[3]], "I+1"),
-  ).toBe("I+1");
-  expect(numericSumCandidate(sum, "x+l")).toBe("x+l");
-  expect(numericSumCandidate(sum, "1+1")).toBe("1+1");
+    arithmeticInk([sum[0], [...sum[1], ...sum[2]], sum[3]]),
+  ).toBeUndefined();
+  expect(arithmeticInk(sum)?.operators).toEqual(["+"]);
+  expect(arithmeticInk(sum)?.groups.map(inkOnes)).toEqual(["1", "1"]);
 });
 
 it("starts and commits immediately after an explicit ending, without an additional completion delay", async () => {
@@ -324,15 +322,9 @@ it.each([3, 5, 12])(
         );
       }
     }
-    const candidate = `${Array.from(
-      { length: count },
-      (_, index) => ["I", "l", "|"][index % 3],
-    ).join("+")}=`;
-    expect(numericSumCandidate(strokes, candidate)).toBe(
-      `${Array(count).fill("1").join("+")}=`,
-    );
-    expect(numericSumCandidate(strokes.slice(0, -1), candidate)).toBe(
-      candidate,
-    );
+    const math = arithmeticInk(strokes);
+    expect(math?.operators).toEqual(Array(count - 1).fill("+"));
+    expect(math?.groups.map(inkOnes)).toEqual(Array(count).fill("1"));
+    expect(arithmeticInk(strokes.slice(0, -1))?.groups).toHaveLength(count - 1);
   },
 );

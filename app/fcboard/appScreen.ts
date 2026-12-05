@@ -4,7 +4,14 @@ import { classroomCommands } from "./commands";
 import { Classroom as NativeClassroom } from "./native";
 
 const touchPressure = 0.317;
-const scrollDirections = ["forward", "backward", "up", "down", "left", "right"] as const;
+const scrollDirections = [
+  "forward",
+  "backward",
+  "up",
+  "down",
+  "left",
+  "right",
+] as const;
 const point = {
   type: "array",
   items: { type: "number", minimum: 0, maximum: 1000 },
@@ -101,9 +108,13 @@ export const registerAppScreenCommands = () => {
           !Number.isInteger(windowId) ||
           !requested ||
           (selector !== undefined &&
-            (typeof selector !== "string" || !selector.trim() || selector.length > 256))
+            (typeof selector !== "string" ||
+              !selector.trim() ||
+              selector.length > 256))
         ) {
-          throw new Error("Missing the Android window or observed scroll direction");
+          throw new Error(
+            "Missing the Android window or observed scroll direction",
+          );
         }
         return NativeClassroom.scrollSystemWindow({
           windowId,
@@ -112,7 +123,8 @@ export const registerAppScreenCommands = () => {
         });
       },
       {
-        returns: "dispatched means Android accepted the scroll action. Reinspect to verify what is visible.",
+        returns:
+          "dispatched means Android accepted the scroll action. Reinspect to verify what is visible.",
         parameters: {
           type: "object",
           properties: {
@@ -299,13 +311,24 @@ export const registerAppScreenCommands = () => {
             !Array.isArray(path) ||
             (path.length !== 1 && path.length !== 2) ||
             (taps !== undefined && taps !== 1) ||
-            (durationMs !== undefined && durationMs !== (path.length === 1 ? 48 : 300)) ||
-            !path.every((point) =>
-              Array.isArray(point) && point.length === 2 &&
-              point.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1000),
+            (durationMs !== undefined &&
+              durationMs !== (path.length === 1 ? 48 : 300)) ||
+            !path.every(
+              (point) =>
+                Array.isArray(point) &&
+                point.length === 2 &&
+                point.every(
+                  (value) =>
+                    typeof value === "number" &&
+                    Number.isFinite(value) &&
+                    value >= 0 &&
+                    value <= 1000,
+                ),
             )
           ) {
-            throw new Error("An external frame supports one tap or a straight swipe");
+            throw new Error(
+              "An external frame supports one tap or a straight swipe",
+            );
           }
           externalPath = path;
         }

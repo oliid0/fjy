@@ -205,7 +205,7 @@ final class RecordingSpeakerDiarization implements AutoCloseable {
             JSArray embedding = new JSArray();
             for (float value : extractor.compute(stream)) {
                 if (!Float.isFinite(value)) return null;
-                embedding.put((double) value);
+                embedding.put(Float.valueOf(value));
             }
             return embedding;
         }

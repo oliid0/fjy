@@ -219,7 +219,9 @@ export const Classroom = registerPlugin<{
   ): Promise<PluginListenerHandle>;
   voiceWakeStatus(): Promise<{ enabled: boolean }>;
   setVoiceWake(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
-  voiceCaptureOwner(options: { claimed: boolean }): Promise<{ pcmPrefix?: string[] }>;
+  voiceCaptureOwner(options: {
+    claimed: boolean;
+  }): Promise<{ pcmPrefix?: string[] }>;
   voiceOrbState(options: { state: string }): Promise<void>;
   addListener(
     event: "assistantCommand",

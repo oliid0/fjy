@@ -60,7 +60,10 @@ it("forwards discovered Android controls to semantic actions and preserves parti
     inputs: [{ selector: "demo.reader:id/search", acceptsSubmit: false }],
     scrollAreas: [
       { selector: "demo.reader:id/results", directions: ["forward"] as const },
-    ].map(({ selector, directions }) => ({ selector, directions: [...directions] })),
+    ].map(({ selector, directions }) => ({
+      selector,
+      directions: [...directions],
+    })),
     truncated: false,
   };
   vi.mocked(Classroom.inspectSystemWindow).mockResolvedValue(window);
@@ -176,53 +179,65 @@ it("cancels only the native gesture owned by the interrupted task", async () => 
   }
 });
 
-it.each([false, true])("uses a scoped external gesture once (swipe=%s)", async (swipe) => {
-  vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
-  const external = {
-    ...frame,
-    frameId: "outside",
-    window: "external" as const,
-    packageName: "demo.reader",
-  };
-  const inspect = vi
-    .mocked(Classroom.inspectExternalScreen)
-    .mockResolvedValue(external);
-  const nativeTouch = vi.mocked(Classroom.touchExternalScreen).mockResolvedValue({
-    frameId: external.frameId,
-    dispatched: 1,
-    status: "delivered",
-  });
-  const stop = registerAppScreenCommands();
-  try {
-    const lookOutside = { ...look, args: { scope: "external" } };
-    const press = {
-      name: screenTouch,
-      args: {
-        frameId: external.frameId,
-        paths: [swipe ? [[230, 190], [230, 630]] : [[230, 190]]],
-      },
+it.each([false, true])(
+  "uses a scoped external gesture once (swipe=%s)",
+  async (swipe) => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    const external = {
+      ...frame,
+      frameId: "outside",
+      window: "external" as const,
+      packageName: "demo.reader",
     };
-    await expect(executeBoardCommand(lookOutside)).resolves.toEqual(external);
-    await expect(
-      executeBoardCommand({ ...press, args: { ...press.args, taps: 2 } }),
-    ).rejects.toThrow("one tap");
-    await expect(executeBoardCommand(press)).resolves.toMatchObject({
-      status: "delivered",
-      scope: "external",
-    });
-    await expect(executeBoardCommand(press)).rejects.toThrow(
-      "Inspect it again",
-    );
-    expect(inspect).toHaveBeenCalledTimes(1);
-    expect(nativeTouch).toHaveBeenCalledTimes(1);
-    expect(nativeTouch).toHaveBeenCalledWith({
-      id: expect.any(String),
-      frameId: external.frameId,
-      startX: 230,
-      startY: 190,
-      ...(swipe ? { endX: 230, endY: 630 } : {}),
-    });
-  } finally {
-    stop();
-  }
-});
+    const inspect = vi
+      .mocked(Classroom.inspectExternalScreen)
+      .mockResolvedValue(external);
+    const nativeTouch = vi
+      .mocked(Classroom.touchExternalScreen)
+      .mockResolvedValue({
+        frameId: external.frameId,
+        dispatched: 1,
+        status: "delivered",
+      });
+    const stop = registerAppScreenCommands();
+    try {
+      const lookOutside = { ...look, args: { scope: "external" } };
+      const press = {
+        name: screenTouch,
+        args: {
+          frameId: external.frameId,
+          paths: [
+            swipe
+              ? [
+                  [230, 190],
+                  [230, 630],
+                ]
+              : [[230, 190]],
+          ],
+        },
+      };
+      await expect(executeBoardCommand(lookOutside)).resolves.toEqual(external);
+      await expect(
+        executeBoardCommand({ ...press, args: { ...press.args, taps: 2 } }),
+      ).rejects.toThrow("one tap");
+      await expect(executeBoardCommand(press)).resolves.toMatchObject({
+        status: "delivered",
+        scope: "external",
+      });
+      await expect(executeBoardCommand(press)).rejects.toThrow(
+        "Inspect it again",
+      );
+      expect(inspect).toHaveBeenCalledTimes(1);
+      expect(nativeTouch).toHaveBeenCalledTimes(1);
+      expect(nativeTouch).toHaveBeenCalledWith({
+        id: expect.any(String),
+        frameId: external.frameId,
+        startX: 230,
+        startY: 190,
+        ...(swipe ? { endX: 230, endY: 630 } : {}),
+      });
+    } finally {
+      stop();
+    }
+  },
+);

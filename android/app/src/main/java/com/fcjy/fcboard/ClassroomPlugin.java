@@ -732,9 +732,8 @@ public class ClassroomPlugin extends Plugin {
             }
             return;
         }
-        if (!sceneOnly) {
-            new Canvas(image).drawColor(android.graphics.Color.WHITE, PorterDuff.Mode.DST_OVER);
-        }
+        // JPEG drops alpha. Resolve transparent gaps against the app background.
+        new Canvas(image).drawColor(android.graphics.Color.WHITE, PorterDuff.Mode.DST_OVER);
         done.accept(PixelCopy.SUCCESS);
     }
 

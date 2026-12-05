@@ -104,6 +104,15 @@ export const installResponsesModelFixture = () => {
               call_id: crypto.randomUUID(),
               arguments: JSON.stringify(command),
             }))
+          : value?.action === "observe"
+          ? [
+              {
+                type: "function_call",
+                name: "observe_visible_board",
+                call_id: crypto.randomUUID(),
+                arguments: "{}",
+              },
+            ]
           : value?.action === "done"
           ? []
           : [

@@ -202,3 +202,101 @@ it.each(["text", "language"])(
     expect(requests.source([a, b, other], mode, id, strokes)).toEqual([other]);
   },
 );
+
+it.each(["function", "calculation"])(
+  "starts adjacent %s expressions at their own deadlines even when both are written before inference",
+  (mode) => {
+    const requests = new InkRequests();
+    const first = new AbortController();
+    const second = new AbortController();
+    const firstInk = ink(100);
+    const secondInk = ink(240);
+    const startFirst = vi.fn();
+    const startSecond = vi.fn();
+    requests.reserve(first, ["a"], firstInk, mode);
+    requests.schedule(first, startFirst, 350);
+    vi.advanceTimersByTime(200);
+    requests.revise(secondInk, mode);
+    expect(first.signal.aborted).toBe(false);
+    requests.reserve(second, ["b"], secondInk, mode);
+    requests.schedule(second, startSecond, 350);
+    vi.advanceTimersByTime(150);
+    expect(startFirst).toHaveBeenCalledTimes(1);
+    expect(startSecond).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(startSecond).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("splits a batch of arithmetic at a completed equals sign even when the next sum is close", () => {
+  const points: InkInput = [
+    [
+      [10, 10],
+      [20, 50],
+    ],
+    [
+      [30, 10],
+      [40, 50],
+    ],
+    [
+      [43, 24],
+      [53, 24],
+    ],
+    [
+      [43, 31],
+      [53, 31],
+    ],
+    [
+      [62, 10],
+      [72, 50],
+    ],
+    [
+      [80, 10],
+      [90, 50],
+    ],
+  ];
+  const strokes = points.map((stroke, id) => ({ id: String(id), stroke }));
+  const requests = new InkRequests();
+  expect(
+    requests.source(
+      strokes,
+      "calculation",
+      ({ id }) => id,
+      (items) => items.map(({ stroke }) => stroke),
+    ),
+  ).toEqual(strokes.slice(4));
+});
+
+it("keeps a second function and its superscript separate from the previous row", () => {
+  const points: InkInput = [
+    [
+      [100, 60],
+      [115, 100],
+    ],
+    [
+      [120, 60],
+      [135, 100],
+    ],
+    [
+      [100, 125],
+      [115, 165],
+    ],
+    [
+      [120, 125],
+      [135, 165],
+    ],
+    [
+      [137, 117],
+      [148, 129],
+    ],
+  ];
+  const strokes = points.map((stroke, id) => ({ id: String(id), stroke }));
+  expect(
+    new InkRequests().source(
+      strokes,
+      "function",
+      ({ id }) => id,
+      (items) => items.map(({ stroke }) => stroke),
+    ),
+  ).toEqual(strokes.slice(2));
+});

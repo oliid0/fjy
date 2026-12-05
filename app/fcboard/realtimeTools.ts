@@ -8,7 +8,12 @@ import type { Command } from "./commands";
 export const isBoardObservation = (command: Command) =>
   isLessonInspection(command) ||
   /\.(?:inspect|list|pages|snapshot|describe)$/.test(command.name) ||
-  ["agent.tools", "agent.checkpoint", "document.ask"].includes(command.name) ||
+  [
+    "agent.tools",
+    "agent.checkpoint",
+    "document.ask",
+    "system.apps.find",
+  ].includes(command.name) ||
   command.args?.action === "read";
 
 const point = {

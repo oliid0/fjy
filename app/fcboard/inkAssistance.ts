@@ -13,7 +13,7 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
-import { currentSettings } from "./settings";
+import { currentSettings, SETTINGS_CHANGED } from "./settings";
 
 import { insertMagicInk } from "./magicPen";
 import { InkRequests, extendsInkRequest } from "./inkRequests";
@@ -53,6 +53,7 @@ import {
   inkRecognitionDelay,
   prepareInkAssist,
   recognizeInkContent,
+  retainLanguageInk,
 } from "./inkRecognition";
 
 /** Smart pen modes keep the real ink until a complete, still-current recognition is ready. */
@@ -118,6 +119,19 @@ export const observeInkAssistance = (
     | readonly import("@fcboard/element/types").FcboardElement[]
     | undefined;
   let observedButton: string | undefined;
+  let selectedPen: ReturnType<typeof inkAssistMode>;
+  const prepareSelectedPen = () => {
+    const state = api.getAppState();
+    const previousPen = selectedPen;
+    selectedPen =
+      state.activeTool.type === "freedraw"
+        ? inkAssistMode(state.currentItemInkAssist)
+        : undefined;
+    if (previousPen && previousPen !== selectedPen) {
+      requests.flush(previousPen);
+    }
+    prepareInkAssist(selectedPen, "board");
+  };
   let recognitionLocale = getLanguage().code;
   // A pause can produce an answer before the user finishes a longer chain.
   // Nearby continuation retires that answer and resubmits the complete source.
@@ -136,7 +150,7 @@ export const observeInkAssistance = (
         calculation.mode !== stroke.customData?.fcInk?.assist ||
         calculation.source.includes(stroke.id) ||
         !extendsInkRequest(
-          { ink: calculation.ink, mode: calculation.mode, started: true },
+          { ink: calculation.ink, mode: calculation.mode },
           boardInk([stroke]),
         )
       ) {
@@ -159,14 +173,20 @@ export const observeInkAssistance = (
       return;
     }
     const state = api.getAppState();
-    if (state.activeTool.type === "freedraw" && state.currentItemInkAssist) {
-      prepareInkAssist(inkAssistMode(state.currentItemInkAssist));
+    const modeChanged =
+      selectedPen !==
+      (state.activeTool.type === "freedraw"
+        ? inkAssistMode(state.currentItemInkAssist)
+        : undefined);
+    if (modeChanged || recognitionLocale !== getLanguage().code) {
+      prepareSelectedPen();
     }
     const nextLocale = getLanguage().code;
     const currentScene = api.getSceneElements();
     if (
       !rescan &&
       currentScene === observedScene &&
+      !modeChanged &&
       state.cursorButton === observedButton &&
       recognitionLocale === nextLocale
     ) {
@@ -280,10 +300,7 @@ export const observeInkAssistance = (
       }
       const ink = boardInk([element]);
       return !nearby.some((contact) =>
-        extendsInkRequest(
-          { ink, mode: contact.mode, started: false },
-          contact.ink,
-        ),
+        extendsInkRequest({ ink, mode: contact.mode }, contact.ink),
       );
     });
     const last = pending
@@ -338,6 +355,7 @@ export const observeInkAssistance = (
       boardInk(source),
       mode,
       current,
+      mode === "language" ? retainLanguageInk() : undefined,
     );
 
     requests.schedule(
@@ -620,15 +638,22 @@ export const observeInkAssistance = (
             );
             return;
           }
+          const converted = result.sourceIndices
+            ? result.sourceIndices.map((index) => source[index])
+            : source;
+          const ids = new Set(converted.map((element) => element.id));
           const shapes: FcboardElementSkeleton[] = recognizedShapeParts(
             result,
-            boardInk(source),
-          ).map((shape) => ({ ...shape, ...style }));
+            boardInk(converted),
+          ).map((shape) => ({
+            ...shape,
+            ...style,
+            customData: { ...style.customData, fcRecognizedSource: [...ids] },
+          }));
 
           if (!current()) {
             return;
           }
-          const ids = new Set(source.map((element) => element.id));
           api.updateScene({
             elements: [
               ...api
@@ -690,6 +715,8 @@ export const observeInkAssistance = (
       queueMicrotask(() => refresh(true));
     }
   };
+  prepareSelectedPen();
+  window.addEventListener(SETTINGS_CHANGED, prepareSelectedPen);
   const stop = api.onChange(() => refresh());
   const tables = new LiveTableWriting(api, getWritingParts);
   const erasureCommit = api.onErasureCommit?.((before) => {
@@ -713,6 +740,9 @@ export const observeInkAssistance = (
       continueExpression(stroke);
       const mode = inkAssistMode(stroke.customData?.fcInk?.assist);
       if (mode) {
+        if (phase === "start") {
+          prepareSelectedPen();
+        }
         noteLocalInferenceActivity();
         requests.revise(boardInk([stroke]), mode);
       }
@@ -881,6 +911,8 @@ export const observeInkAssistance = (
   );
   return () => {
     disposed = true;
+    window.removeEventListener(SETTINGS_CHANGED, prepareSelectedPen);
+    prepareInkAssist(undefined, "board");
     requests.cancelAll();
     stop();
     unobserveScene?.();

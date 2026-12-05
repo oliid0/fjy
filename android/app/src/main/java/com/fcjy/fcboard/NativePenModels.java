@@ -34,9 +34,12 @@ final class NativePenModels implements AutoCloseable {
         this.constrained = constrained;
     }
     boolean isLoaded() { return loaded != null; }
+    void prepare(String source, String target) throws Exception {
+        ensure("Xenova/opus-mt-" + source + "-" + target);
+    }
     Bundle infer(LocalInferenceService.Job job) throws Exception {
         String source = job.input.getString("source"), target = job.input.getString("target"), text = job.input.getString("text");
-        ensure("Xenova/opus-mt-" + source + "-" + target); job.check();
+        prepare(source, target); job.check();
         StringBuilder output = new StringBuilder();
         // Keep input order/newlines, cap encoder attention and KV cache size.
         int start = 0;

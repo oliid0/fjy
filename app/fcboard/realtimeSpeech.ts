@@ -169,7 +169,7 @@ export const startRealtimeSpeech = async (
   }
   // A provider may report a connection failure before its start promise resolves.
   await transition;
-  const finish = (discard: boolean) => {
+  const finish = (discard: boolean, paused = false) => {
     cancelled ||= discard;
     closed = true;
     onInterim?.(null);
@@ -181,11 +181,20 @@ export const startRealtimeSpeech = async (
       }
       const handle = await current.opening.catch(() => undefined);
       try {
-        await handle?.[cancelled ? "cancel" : "stop"]();
+        if (cancelled) {
+          await handle?.cancel();
+        } else if (paused) {
+          await handle?.stop(true);
+        } else {
+          await handle?.stop();
+        }
       } finally {
         finished = true;
       }
     })());
   };
-  return { stop: () => finish(false), cancel: () => finish(true) };
+  return {
+    stop: (paused) => finish(false, paused),
+    cancel: () => finish(true),
+  };
 };

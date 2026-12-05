@@ -105,7 +105,7 @@ it.each(["star", "triangle", "pentagon", "hexagon"] as const)(
     expect(recognizedShapeSkeleton(result!, dense(points)).type).toBe("line");
   },
 );
-it("recognizes a rectangle from separate unordered edge strokes without recognizing an unfinished corner", () => {
+it("fits a rectangle from unordered edges and keeps its partial outline as lines", () => {
   const strokes: InkInput = [
     [
       [100, 100],
@@ -125,7 +125,7 @@ it("recognizes a rectangle from separate unordered edge strokes without recogniz
     ],
   ];
   expect(fitInkShape(strokes)?.shape).toBe("rectangle");
-  expect(fitInkShape(strokes.slice(0, 2))).toBeUndefined();
+  expect(fitInkShape(strokes.slice(0, 2))?.edges).toEqual(strokes.slice(0, 2));
   expect(
     latestShapeInk([
       [
@@ -182,7 +182,7 @@ it("measures a drawn corner arc as 90 degrees and ignores a mark elsewhere", () 
   ).toBeUndefined();
 });
 
-it("keeps unfinished multi-stroke edges offline while waiting for the remaining sides", async () => {
+it("converts open hand-drawn edges locally without waiting for a closed template", async () => {
   saveSettings({ ...defaults, apiKey: "test" }, false);
   const capture = vi.fn();
   await expect(
@@ -201,7 +201,20 @@ it("keeps unfinished multi-stroke edges offline while waiting for the remaining 
       ],
       new AbortController().signal,
     ),
-  ).rejects.toThrow("Shape incomplete");
+  ).resolves.toEqual({
+    kind: "shape",
+    shape: "line",
+    edges: [
+      [
+        [0, 0],
+        [100, 0],
+      ],
+      [
+        [100, 0],
+        [50, 100],
+      ],
+    ],
+  });
   expect(capture).not.toHaveBeenCalled();
 });
 
@@ -239,5 +252,75 @@ it("preserves every drawn edge of a wireframe cube", () => {
     ...back.map((p, i) => [p, back[(i + 1) % 4]]),
     ...front.map((p, i) => [p, back[i]]),
   ];
-  expect(fitInkShape(edges)?.edges).toEqual(edges);
+  const wobbly = edges.map(([start, end]): InkPoint[] =>
+    Array.from({ length: 13 }, (_, i) => {
+      const t = i / 12;
+      const jitter = Math.sin((i * Math.PI) / 3) * (i === 12 ? 0 : 1.6);
+      return [
+        start[0] + (end[0] - start[0]) * t + jitter,
+        start[1] + (end[1] - start[1]) * t - jitter,
+      ];
+    }),
+  );
+  expect(fitInkShape(wobbly)?.edges).toEqual(edges);
+});
+
+it("can straighten several corners drawn with one pen stroke while retaining a broad curve", () => {
+  expect(
+    fitInkShape([
+      [
+        [0, 80],
+        [0, 45],
+        [1, 0],
+        [40, 2],
+        [80, 0],
+      ],
+    ])?.edges,
+  ).toEqual([
+    [
+      [0, 80],
+      [1, 0],
+    ],
+    [
+      [1, 0],
+      [80, 0],
+    ],
+  ]);
+  const curve: InkPoint[] = Array.from({ length: 25 }, (_, i) => {
+    const angle = (i * Math.PI) / 24;
+    return [Math.cos(angle) * 40, Math.sin(angle) * 40];
+  });
+  expect(fitInkShape([curve])).toBeUndefined();
+});
+
+it("straightens the valid edges of a group without replacing a nearby curve", async () => {
+  const curved: InkPoint[] = Array.from({ length: 25 }, (_, i) => {
+    const angle = (i * Math.PI) / 24;
+    return [40 + Math.cos(angle) * 40, Math.sin(angle) * 40];
+  });
+  const line: InkPoint[] = [
+    [0, 0],
+    [40, 2],
+    [80, 0],
+  ];
+  const diagonal: InkPoint[] = [
+    [80, 0],
+    [88, 15],
+    [100, 30],
+  ];
+  await expect(
+    recognizeInkContent(
+      "shape",
+      vi.fn(),
+      [line, curved, diagonal],
+      new AbortController().signal,
+    ),
+  ).resolves.toMatchObject({
+    shape: "line",
+    sourceIndices: [0, 2],
+    edges: [
+      [line[0], line[2]],
+      [diagonal[0], diagonal[2]],
+    ],
+  });
 });

@@ -13,6 +13,7 @@ import java.nio.ByteOrder;
 import java.util.UUID;
 
 final class BilingualSpeech {
+    static final long PAUSED_IDLE_MS = 5000;
     private final Model model;
     private OnlineStream stream;
     private String session;
@@ -29,18 +30,30 @@ final class BilingualSpeech {
         private final java.util.concurrent.ScheduledExecutorService idle =
             java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
         private java.util.concurrent.ScheduledFuture<?> eviction;
+        private long evictionGeneration;
 
-        synchronized void releaseWhenIdle() {
+        synchronized void releaseWhenIdle(long delayMs) {
             if (closed || streams != 0 || recognizer == null) return;
-            if (eviction != null) eviction.cancel(false);
+            cancelEviction();
+            long generation = evictionGeneration;
             eviction = idle.schedule(() -> {
                 synchronized (Model.this) {
-                    if (!closed && streams == 0 && recognizer != null) {
-                        recognizer.release();
-                        recognizer = null;
-                    }
+                    if (generation == evictionGeneration) releaseIdle();
                 }
-            }, ModelPool.IDLE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        synchronized void releaseIdle() {
+            if (closed || streams != 0 || recognizer == null) return;
+            cancelEviction();
+            recognizer.release();
+            recognizer = null;
+        }
+
+        private void cancelEviction() {
+            evictionGeneration++;
+            if (eviction != null) eviction.cancel(false);
+            eviction = null;
         }
 
         Model(Context context) { this.context = context; }
@@ -81,14 +94,14 @@ final class BilingualSpeech {
     void prewarm() {
         synchronized (model) {
             model.prepare();
-            model.releaseWhenIdle();
+            model.releaseWhenIdle(ModelPool.IDLE_MS);
         }
     }
 
     JSObject start(boolean separateSpeakers) {
         synchronized (model) {
             if (stream != null) throw new IllegalStateException("Speech session already active");
-            if (model.eviction != null) model.eviction.cancel(false);
+            model.cancelEviction();
             stream = model.prepare().createStream("嘿小方/HEY XIAO FANG/HEY WHITEBOARD/OPEN APP");
             model.streams++;
         }
@@ -141,18 +154,29 @@ final class BilingualSpeech {
             .put("interim", end || text.isEmpty() ? org.json.JSONObject.NULL : line);
     }
 
-    JSObject stop(String id) {
+    JSObject stop(String id) { return stop(id, false); }
+
+    JSObject stop(String id, boolean pause) {
         requireSession(id);
         try { return decode(new float[sampleRate], sampleRate, true); }
-        finally { release(); }
+        finally { release(pause ? PAUSED_IDLE_MS : ModelPool.IDLE_MS); }
+    }
+
+    void discard(String id) {
+        requireSession(id);
+        release(PAUSED_IDLE_MS);
     }
 
     void release() {
+        release(ModelPool.IDLE_MS);
+    }
+
+    private void release(long delayMs) {
         synchronized (model) {
             if (stream != null) {
                 stream.release();
                 model.streams--;
-                model.releaseWhenIdle();
+                model.releaseWhenIdle(delayMs);
             }
             stream = null;
             session = null;

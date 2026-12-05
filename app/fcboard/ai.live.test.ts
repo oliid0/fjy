@@ -338,6 +338,43 @@ it.runIf(live)(
 );
 
 it.runIf(live)(
+  "LIVE: chooses the Android action for a simple voice request without capturing the board",
+  async () => {
+    saveSettings(settings(), false);
+    const launch = vi.fn(() => ({ status: "opened" }));
+    const capture = vi.fn();
+    const releases = [
+      classroomCommands.register(
+        "system.action",
+        'Run one Android system action. Use open or 打开 followed by the exact installed app label. For example {"text":"打开相机"}.',
+        launch,
+      ),
+      classroomCommands.register("canvas.snapshot", "@internal", capture),
+    ];
+    try {
+      const answer = await runVoiceAgent(
+        "打开相机",
+        [],
+        new AbortController().signal,
+      );
+      expect(launch).toHaveBeenCalledTimes(1);
+      expect(launch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          text: expect.stringMatching(/相机|camera/i),
+        }),
+      );
+      expect(capture).not.toHaveBeenCalled();
+      expect(answer).toMatch(/相机|camera/i);
+    } finally {
+      releases.forEach((release) => release());
+      localStorage.clear();
+      sessionStorage.clear();
+    }
+  },
+  100000,
+);
+
+it.runIf(live)(
   "LIVE: turns the requested page and answers from newly captured pixels",
   async () => {
     const started = Date.now();

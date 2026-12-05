@@ -1,6 +1,60 @@
 import { t } from "@fcboard/fcboard/i18n";
 
 import { calculationNotation, hasLatexMath } from "./mathNotation";
+import { LOCAL_MODEL_IDLE_MS } from "./localInferenceQueue";
+
+type MathPreparation = "function" | "calculation";
+let standby:
+  | {
+      worker: Worker;
+      prepared: Set<MathPreparation>;
+      expiry: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
+const createMathWorker = () =>
+  new Worker(new URL("./math.worker.ts", import.meta.url), { type: "module" });
+
+export const releaseMathWorker = () => {
+  if (standby) {
+    const current = standby;
+    standby = undefined;
+    clearTimeout(current.expiry);
+    current.worker.terminate();
+  }
+};
+
+const parkMathWorker = (worker: Worker, prepared: Set<MathPreparation>) => {
+  const expire = () => {
+    if (standby?.worker === worker) {
+      releaseMathWorker();
+    }
+  };
+  worker.onmessage = null;
+  worker.onerror = (event) => {
+    event.preventDefault();
+    expire();
+  };
+  worker.onmessageerror = expire;
+  standby = {
+    worker,
+    prepared,
+    expiry: setTimeout(expire, LOCAL_MODEL_IDLE_MS),
+  };
+  return standby;
+};
+
+export const prepareMathWorker = (mode: MathPreparation) => {
+  if (typeof Worker === "undefined" || standby?.prepared.has(mode)) {
+    return;
+  }
+  try {
+    const idle = standby ?? parkMathWorker(createMathWorker(), new Set());
+    idle.worker.postMessage({ prepare: mode });
+    idle.prepared.add(mode);
+  } catch {
+    releaseMathWorker();
+  }
+};
 
 /** A symbolic solver can loop on valid syntax. Cancellation/timeout terminates its worker. */
 export const calculateAsync = async (
@@ -53,9 +107,13 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
     throw new Error(t("fcboard.this_expression_has_no_available_result"));
   }
   return new Promise<MathWorkerResult[K]>((resolve, reject) => {
-    const worker = new Worker(new URL("./math.worker.ts", import.meta.url), {
-      type: "module",
-    });
+    const idle = standby;
+    const worker = idle?.worker ?? createMathWorker();
+    const prepared = idle?.prepared ?? new Set<MathPreparation>();
+    if (idle) {
+      clearTimeout(idle.expiry);
+      standby = undefined;
+    }
     let finished = false;
     const finish = (answer?: MathWorkerResult[K], failure?: unknown) => {
       if (finished) {
@@ -64,7 +122,11 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
       finished = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      worker.terminate();
+      if (!failure && answer && !standby) {
+        parkMathWorker(worker, prepared);
+      } else {
+        worker.terminate();
+      }
       if (failure) {
         reject(failure);
       } else if (answer) {

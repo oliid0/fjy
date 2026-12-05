@@ -5,6 +5,7 @@ import {
   calculationAnswerText,
   recognizeInkContent,
   inkRecognitionDelay,
+  prepareInkAssist,
 } from "./inkRecognition";
 import { defaults, saveSettings } from "./settings";
 import { languageStudy } from "./test/language";
@@ -437,4 +438,29 @@ it("isolates an unreadable region from simultaneous successful cloud transcripti
     status: "fulfilled",
     value: { answer: "12" },
   });
+});
+
+it("preloads the selected language pair once and releases it on leaving the language pen", async () => {
+  saveSettings({ ...defaults, inkLanguage: "en-US" }, false);
+  const prepare = vi
+    .spyOn(localTranslation, "prepareLocalTranslation")
+    .mockResolvedValue(undefined);
+  const release = vi
+    .spyOn(localTranslation, "releaseLocalTranslation")
+    .mockResolvedValue(undefined);
+  const browserOcr = await import("./localOcr");
+  vi.spyOn(browserOcr, "prepareLocalHandwriting").mockResolvedValue(undefined);
+  try {
+    prepareInkAssist("language", "board");
+    prepareInkAssist("language", "board");
+    expect(prepare).toHaveBeenCalledTimes(1);
+    const [source, signal] = prepare.mock.calls[0];
+    expect(source).toBe("en");
+    expect(signal.aborted).toBe(false);
+    prepareInkAssist("shape", "board");
+    expect(signal.aborted).toBe(true);
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    prepareInkAssist(undefined, "board");
+  }
 });

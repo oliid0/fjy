@@ -20,13 +20,13 @@ import java.util.concurrent.CancellationException;
 
 /** Private worker hosting the offline translator. */
 public class LocalInferenceService extends Service {
-    static final int INFER = 1, CANCEL = 2, INK_PACKS_CHANGED = 3, TRIM = 4;
+    static final int INFER = 1, CANCEL = 2, INK_PACKS_CHANGED = 3, TRIM = 4, TRIM_TRANSLATION = 5;
     static final int MAX_INK_BYTES = 8 * 1024 * 1024;
     private static boolean sdkInitialized;
     private DigitalInkEngine ink;
     private TranslationEngine sdkTranslation;
     private volatile Messenger inkListener;
-    static final long IDLE_MS = 60000;
+    static final long IDLE_MS = ModelPool.IDLE_MS;
     private ExecutorService worker;
     private final ExecutorService dictionaryWorker = Executors.newSingleThreadExecutor();
     private NativeLexicon lexicon;
@@ -65,6 +65,8 @@ public class LocalInferenceService extends Service {
         String operation = message.getData().getString("sdk");
         if (message.what == TRIM && !closed) {
             releaseModels();
+        } else if (message.what == TRIM_TRANSLATION && !closed) {
+            releaseTranslation();
         } else if (message.what == CANCEL) {
             if ("translate".equals(operation)) {
                 if (sdkTranslation != null) sdkTranslation.cancel(id);
@@ -82,7 +84,7 @@ public class LocalInferenceService extends Service {
             Job job = new Job(message.getData(), message.replyTo);
             if (jobs.size() >= 8 || jobs.putIfAbsent(id, job) != null) {
                 Bundle error = new Bundle(); error.putString("error", "Native inference queue full"); respond(id, job, error);
-            } else if (job.input.getString("kind", "").equals("translation") && job.input.getString("source", "").equals("en") && job.input.getString("target", "").equals("zh")) {
+            } else if (!job.input.getBoolean("prepare") && job.input.getString("kind", "").equals("translation") && job.input.getString("source", "").equals("en") && job.input.getString("target", "").equals("zh")) {
                 dictionaryWorker.execute(() -> lookup(id, job));
             } else worker.execute(() -> execute(id, job));
         }
@@ -190,7 +192,11 @@ public class LocalInferenceService extends Service {
             if (closed) throw new CancellationException();
             String key = job.input.getString("source") + ":" + job.input.getString("target");
             lease = translationModels.acquire(key, () -> new NativePenModels(this, constrained));
-            result = lease.value().infer(job);
+            if (job.input.getBoolean("prepare")) {
+                lease.value().prepare(job.input.getString("source"), job.input.getString("target"));
+            } else {
+                result = lease.value().infer(job);
+            }
             job.check();
             success = true;
         } catch (Exception | LinkageError error) {
@@ -218,8 +224,12 @@ public class LocalInferenceService extends Service {
     }
     private void releaseModels() {
         if (ink != null) ink.trim();
+        releaseTranslation();
+    }
+    private void releaseTranslation() {
         if (sdkTranslation != null) sdkTranslation.trim();
-        translationModels.trim();
+        // Run after any model creation already queued before this release.
+        worker.execute(translationModels::trim);
         dictionaryWorker.execute(() -> lexicon = null);
     }
     @Override public void onDestroy() {

@@ -1,8 +1,7 @@
-import { screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { NativeRecordingPlayback } from "./NativeRecordingPlayback";
-import { render } from "./test/render";
 
 import type { Recording } from "./recording";
 
@@ -15,7 +14,9 @@ const media = vi.hoisted(() => ({
   release: vi.fn(),
 }));
 vi.mock("./builtinNative", () => ({ Media: media }));
-vi.mock("./recordingExport", () => ({ prepareRecordingPlayback: media.prepare }));
+vi.mock("./recordingExport", () => ({
+  prepareRecordingPlayback: media.prepare,
+}));
 
 const recording: Recording = {
   id: "replay",
@@ -31,6 +32,7 @@ const recording: Recording = {
 beforeEach(() => {
   vi.clearAllMocks();
   media.prepare.mockResolvedValue({ id: "staged", close: media.release });
+  media.release.mockResolvedValue(undefined);
   media.addListener.mockResolvedValue({ remove: vi.fn() });
   media.activateRecording.mockResolvedValue(undefined);
   media.place.mockResolvedValue(undefined);
@@ -49,12 +51,23 @@ it("reveals the player when a transcript timestamp is clicked from outside its v
   let playerTop = 170;
   player.getBoundingClientRect = () => new DOMRect(20, playerTop, 400, 150);
   viewport.getBoundingClientRect = () => new DOMRect(0, 0, 450, 250);
-  player.scrollIntoView = vi.fn(() => { playerTop = 75; });
+  player.scrollIntoView = vi.fn(() => {
+    playerTop = 75;
+  });
   view.rerender(content({ time: 12 }));
-  await waitFor(() => expect(media.action).toHaveBeenCalledWith(expect.objectContaining({ action: "seek", seconds: 12 })));
-  expect(player.scrollIntoView).toHaveBeenCalledOnce();
-  expect(media.activateRecording).toHaveBeenCalledWith(expect.objectContaining({
-    id: "staged", bounds: expect.objectContaining({ y: 75, width: 400, height: 150 }),
-  }));
-  expect(media.action).not.toHaveBeenCalledWith(expect.objectContaining({ action: "play" }));
+  await waitFor(() =>
+    expect(media.action).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "seek", seconds: 12 }),
+    ),
+  );
+  expect(player.scrollIntoView).toHaveBeenCalledTimes(1);
+  expect(media.activateRecording).toHaveBeenCalledWith(
+    expect.objectContaining({
+      id: "staged",
+      bounds: expect.objectContaining({ y: 75, width: 400, height: 150 }),
+    }),
+  );
+  expect(media.action).not.toHaveBeenCalledWith(
+    expect.objectContaining({ action: "play" }),
+  );
 });

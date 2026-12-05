@@ -103,7 +103,8 @@ public class ClassroomPlugin extends Plugin {
         } catch (RuntimeException error) { VoiceWakeService.startup = null; call.reject(error.toString()); }
     }
     @PluginMethod public void voiceCaptureOwner(PluginCall call) {
-        getActivity().runOnUiThread(() -> VoiceWakeService.captureOwner(call.getBoolean("claimed", false), call::resolve));
+        getActivity().runOnUiThread(() -> VoiceWakeService.captureOwner(call.getBoolean("claimed", false),
+            frames -> call.resolve(new JSObject().put("pcmPrefix", frames))));
     }
     @PluginMethod public void voiceOrbState(PluginCall call) {
         getActivity().runOnUiThread(() -> { VoiceWakeService.update(call.getString("state", "hidden")); call.resolve(); });
@@ -144,16 +145,99 @@ public class ClassroomPlugin extends Plugin {
     }
 
     @PluginMethod public void inspectSystemWindow(PluginCall call) {
-        try (WorkerBinding binding = new WorkerBinding(getContext(), LocalSpeechService.class)) {
-            String snapshot = ILocalSpeech.Stub.asInterface(binding.await()).inspectWindow();
+        try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+            String snapshot = IVoiceAccessibility.Stub.asInterface(binding.await()).inspectWindow();
             call.resolve(new JSObject(snapshot));
         } catch (Exception error) { call.reject(error.toString()); }
     }
 
+    @PluginMethod public void clickSystemWindow(PluginCall call) {
+        try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+            IVoiceAccessibility window = IVoiceAccessibility.Stub.asInterface(binding.await());
+            call.resolve(new JSObject().put("clicked", window.clickWindow(call.getInt("windowId", -1), call.getString("label", ""))));
+        } catch (Exception error) { call.reject(error.getMessage(), error); }
+    }
+
+    @PluginMethod public void scrollSystemWindow(PluginCall call) {
+        try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+            IVoiceAccessibility window = IVoiceAccessibility.Stub.asInterface(binding.await());
+            if (!window.scrollWindow(call.getInt("windowId", -1), call.getString("selector", ""),
+                    call.getString("direction", ""))) {
+                call.reject("The Android control did not accept the scroll. Inspect the current window again");
+                return;
+            }
+            call.resolve(new JSObject().put("dispatched", true));
+        } catch (Exception error) { call.reject(error.getMessage(), error); }
+    }
+
+    @PluginMethod public void editSystemWindow(PluginCall call) {
+        try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+            IVoiceAccessibility window = IVoiceAccessibility.Stub.asInterface(binding.await());
+            call.resolve(new JSObject(window.editWindow(call.getInt("windowId", -1),
+                call.getString("selector", ""), call.getString("text", ""), Boolean.TRUE.equals(call.getBoolean("submit")))));
+        } catch (Exception error) { call.reject(error.getMessage(), error); }
+    }
+
+    @PluginMethod public void inspectExternalScreen(PluginCall call) {
+        imageEncoder.execute(() -> {
+            try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+                android.os.Bundle info = new android.os.Bundle();
+                android.os.ParcelFileDescriptor fd = IVoiceAccessibility.Stub.asInterface(binding.await()).inspectExternal(info);
+                if (fd == null) throw new IOException("Android window image unavailable");
+                try (InputStream in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                    ByteArrayOutputStream image = new ByteArrayOutputStream();
+                    byte[] buffer = new byte[8192];
+                    for (int count; (count = in.read(buffer)) != -1;) {
+                        if (image.size() + count > 2 * 1024 * 1024) throw new IOException("Android window image is too large");
+                        image.write(buffer, 0, count);
+                    }
+                    call.resolve(new JSObject()
+                        .put("frameId", info.getString("frameId")).put("packageName", info.getString("packageName"))
+                        .put("window", "external").put("width", info.getInt("width")).put("height", info.getInt("height"))
+                        .put("image", "data:image/jpeg;base64," + Base64.encodeToString(image.toByteArray(), Base64.NO_WRAP)));
+                }
+            } catch (Exception error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
+    @PluginMethod public void touchExternalScreen(PluginCall call) {
+        String id = call.getString("id", "");
+        String frame = call.getString("frameId", "");
+        Double startX = call.getDouble("startX"), startY = call.getDouble("startY");
+        Double endX = call.getDouble("endX"), endY = call.getDouble("endY");
+        if (id.isEmpty() || frame.isEmpty() || startX == null || startY == null || (endX == null) != (endY == null)) {
+            call.reject("Invalid Android window gesture");
+            return;
+        }
+        double[] points = endX == null ? new double[]{startX, startY} : new double[]{startX, startY, endX, endY};
+        imageEncoder.execute(() -> {
+            try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+                boolean delivered = IVoiceAccessibility.Stub.asInterface(binding.await()).touchExternal(id, frame, points);
+                call.resolve(new JSObject().put("frameId", frame)
+                    .put("status", delivered ? "delivered" : "interrupted")
+                    .put("dispatched", delivered ? 1 : 0));
+            } catch (Exception error) { call.reject(error.getMessage(), error); }
+        });
+    }
+
+    @PluginMethod public void cancelExternalTouch(PluginCall call) {
+        try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
+            IVoiceAccessibility.Stub.asInterface(binding.await()).cancelExternal(call.getString("id", ""));
+            call.resolve();
+        } catch (Exception error) { call.reject(error.getMessage(), error); }
+    }
+
+    @PluginMethod public void searchLaunchableApps(PluginCall call) {
+        try {
+            call.resolve(new JSObject().put("matches",
+                SystemVoiceActions.searchLaunchableApps(getContext(), call.getString("query", ""))));
+        } catch (Exception error) { call.reject(error.getMessage(), error); }
+    }
+
     @PluginMethod public void systemVoiceAction(PluginCall call) {
         try {
-            boolean handled = SystemVoiceActions.execute(getActivity(), call.getString("text", ""));
-            call.resolve(new JSObject().put("handled", handled));
+            SystemVoiceActions.Status status = SystemVoiceActions.execute(getActivity(), call.getString("text", ""));
+            call.resolve(new JSObject().put("status", status.name().toLowerCase(java.util.Locale.ROOT)));
         } catch (Exception error) { call.reject(error.toString()); }
     }
 

@@ -1,7 +1,42 @@
 import { t } from "@fcboard/fcboard/i18n";
 
 import { hasNativeTranslation, translateNatively } from "./nativeTranslation";
-import { inferNatively } from "./nativeInference";
+import { inferNatively, releaseNativeTranslation } from "./nativeInference";
+import { trimLocalInference } from "./localInferenceQueue";
+
+export const prepareLocalTranslation = async (
+  source: string,
+  signal: AbortSignal,
+  targetLanguage: string,
+) => {
+  if (source !== "en" && source !== "zh") {
+    if (hasNativeTranslation() && source !== targetLanguage.split("-")[0]) {
+      // A short numeric input exercises the configured SDK translator.
+      await translateNatively("1", targetLanguage, signal, source);
+    }
+    return;
+  }
+  const target = source === "zh" ? "en" : "zh";
+  if (hasNativeTranslation()) {
+    await inferNatively(
+      { kind: "translation", source, target, prepare: true },
+      signal,
+    );
+  } else if (import.meta.env.VITE_NATIVE_INFERENCE !== "true") {
+    const { offlineInference } = await import("./offlineInference");
+    await offlineInference(
+      { kind: "translation", source, target, text: "", prepare: true },
+      signal,
+    );
+  }
+};
+
+export const releaseLocalTranslation = () => {
+  if (hasNativeTranslation()) {
+    return releaseNativeTranslation();
+  }
+  trimLocalInference("translation:");
+};
 
 /** The bilingual pen translates the script it recognized into the other language. */
 export const translationInkPair = (

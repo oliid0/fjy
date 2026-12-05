@@ -5,6 +5,7 @@ import { queueLocalInference } from "./localInferenceQueue";
 export type OfflineTask = {
   kind: "translation";
   text: string;
+  prepare?: true;
   source: "en" | "zh";
   target: "en" | "zh";
 };

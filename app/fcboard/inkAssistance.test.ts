@@ -1033,3 +1033,103 @@ it("replaces a provisional function graph when another stroke extends the expres
     unregister();
   }
 });
+
+it("recognizes separate adjacent functions before a switch to the calculation pen and commits them out of order", async () => {
+  vi.useFakeTimers();
+  const { api, ink, draw } = setup("function");
+  let state = api.getAppState();
+  vi.spyOn(api, "getAppState").mockImplementation(() => state);
+  const complete = new Map<number, (value: string) => void>();
+  const recognize = vi.spyOn(ocr, "recognizeHandwriting").mockImplementation(
+    async (_image, _signal, _progress, _kind, _accept, strokes) =>
+      new Promise((resolve) => {
+        complete.set(strokes![0][0][0], resolve);
+      }),
+  );
+  const plot = vi.fn((args) => ({
+    ids: drawPlot(api, validatedPlot(args), { x: 500, y: 420 }),
+  }));
+  const unregister = classroomCommands.register("math.plot", "test", plot);
+  const error = vi.fn();
+  const stop = observeInkAssistance(api, vi.fn(), error);
+  const second = { ...ink, id: "other-function", x: 240 };
+  try {
+    draw([ink]);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    draw([ink, second]);
+    state = { ...state, currentItemInkAssist: "calculation" };
+    api.updateScene({ elements: api.getSceneElements() });
+    await act(async () => vi.advanceTimersByTimeAsync(350));
+    expect(recognize.mock.calls.map((call) => call[5]?.length)).toEqual([1, 1]);
+    expect([...complete.keys()].sort()).toEqual([100, 240]);
+
+    await act(async () => complete.get(240)!("y=2x"));
+    expect(plot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceIds: [second.id],
+      }),
+    );
+    expect(plot).toHaveBeenCalledTimes(1);
+    await act(async () => complete.get(100)!("y=x"));
+    expect(plot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceIds: [ink.id],
+      }),
+    );
+    expect(plot).toHaveBeenCalledTimes(2);
+    expect(api.getAppState().currentItemInkAssist).toBe("calculation");
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    unregister();
+  }
+});
+
+it("finishes committed translation after switching pens and then releases its model", async () => {
+  vi.useFakeTimers();
+  const { api, ink, draw } = setup("language");
+  let state = api.getAppState();
+  vi.spyOn(api, "getAppState").mockImplementation(() => state);
+  const prepare = vi
+    .spyOn(localTranslation, "prepareLocalTranslation")
+    .mockResolvedValue(undefined);
+  const release = vi
+    .spyOn(localTranslation, "releaseLocalTranslation")
+    .mockResolvedValue(undefined);
+  vi.spyOn(ocr, "recognizeHandwriting").mockResolvedValue("hello");
+  let finish!: (value: { language: string; translation: string }) => void;
+  const translate = vi
+    .spyOn(localTranslation, "translateLocally")
+    .mockImplementation(
+      async () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const stop = observeInkAssistance(api, vi.fn(), vi.fn());
+  try {
+    draw();
+    state = { ...state, currentItemInkAssist: "calculation" };
+    api.updateScene({ elements: api.getSceneElements() });
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+
+    expect(translate).toHaveBeenCalledTimes(1);
+    expect(translate.mock.calls[0][2].aborted).toBe(false);
+    expect(prepare.mock.calls[0][1].aborted).toBe(false);
+    expect(release).not.toHaveBeenCalled();
+
+    await act(async () => finish({ language: "en", translation: "你好" }));
+    expect(
+      api
+        .getSceneElements()
+        .some((item) => item.type === "text" && item.text === "你好"),
+    ).toBe(true);
+    expect(
+      api.getSceneElements().find((item) => item.id === ink.id)?.customData
+        ?.fcLanguage?.source,
+    ).toBe(true);
+    expect(release).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+  }
+});

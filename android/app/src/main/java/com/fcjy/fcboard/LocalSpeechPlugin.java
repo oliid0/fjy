@@ -52,8 +52,11 @@ public class LocalSpeechPlugin extends Plugin {
                     disconnect();
                 call.reject("Offline speech failed: " + error.getMessage());
             } finally {
-                if (!closed && bound != null && session == null)
-                    idle = worker.schedule(this::disconnect, ModelPool.IDLE_MS, TimeUnit.MILLISECONDS);
+                if (!closed && bound != null && session == null) {
+                    boolean paused = Boolean.TRUE.equals(call.getBoolean("discard")) || Boolean.TRUE.equals(call.getBoolean("pause"));
+                    long delay = paused ? BilingualSpeech.PAUSED_IDLE_MS : ModelPool.IDLE_MS;
+                    idle = worker.schedule(this::disconnect, delay, TimeUnit.MILLISECONDS);
+                }
             }
         });
     }
@@ -78,8 +81,30 @@ public class LocalSpeechPlugin extends Plugin {
     @PluginMethod public void stop(PluginCall call) {
         request(call, service -> {
             String id = call.getString("session");
-            try { return new JSObject(service.stop(id)); }
+            try {
+                if (Boolean.TRUE.equals(call.getBoolean("discard"))) {
+                    service.discard(id);
+                    return new JSObject().put("lines", new com.getcapacitor.JSArray());
+                }
+                return new JSObject(service.stop(id, call.getBoolean("pause", false)));
+            }
             finally { if (id != null && id.equals(session)) session = null; }
+        });
+    }
+
+    @PluginMethod public void releaseIdle(PluginCall call) {
+        if (closed) { call.resolve(); return; }
+        worker.execute(() -> {
+            try {
+                if (bound != null && session == null) {
+                    ILocalSpeech.Stub.asInterface(bound.await()).releaseIdle();
+                    disconnect();
+                }
+                call.resolve();
+            } catch (Exception failure) {
+                disconnect();
+                call.reject("Offline speech could not be released", failure);
+            }
         });
     }
 

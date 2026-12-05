@@ -1,5 +1,18 @@
 import type { InkInput } from "./digitalInk";
 
+const inkBounds = (input: InkInput) =>
+  input.map((points) =>
+    points.reduce(
+      (box, [x, y]) => ({
+        left: Math.min(box.left, x),
+        right: Math.max(box.right, x),
+        top: Math.min(box.top, y),
+        bottom: Math.max(box.bottom, y),
+      }),
+      { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity },
+    ),
+  );
+
 /** Failed ink on an earlier row must not poison the next independent function. */
 export const latestFunctionInk = (
   input: InkInput,
@@ -11,17 +24,7 @@ export const latestFunctionInk = (
     useGroupHeight = false,
   } = {},
 ) => {
-  const bounds = input.map((points) =>
-    points.reduce(
-      (box, [x, y]) => ({
-        left: Math.min(box.left, x),
-        right: Math.max(box.right, x),
-        top: Math.min(box.top, y),
-        bottom: Math.max(box.bottom, y),
-      }),
-      { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity },
-    ),
-  );
+  const bounds = inkBounds(input);
   const latest = bounds.at(-1);
   if (!latest) {
     return new Set<number>();
@@ -71,4 +74,66 @@ export const latestFunctionInk = (
     }
   }
   return included;
+};
+
+const mathNeighbors = (input: InkInput, column: boolean) => {
+  const bounds = inkBounds(input);
+  const heights = bounds
+    .map((box) => box.bottom - box.top)
+    .filter((height) => height > 4)
+    .sort((a, b) => a - b);
+  const height = heights[Math.floor(heights.length / 2)] ?? 0;
+  const horizontalGap = Math.max(12, height * 0.5);
+  const arithmeticGlyphGap = Math.max(horizontalGap, height * 0.8);
+  const rowGap = Math.max(8, height * (column ? 0.9 : 0.35));
+  const adjacent = (a: typeof bounds[number], b: typeof bounds[number]) => {
+    const widthA = a.right - a.left;
+    const widthB = b.right - b.left;
+    const glyphSpacing =
+      column &&
+      Math.min(widthA, widthB) <= height * 0.4 &&
+      Math.max(widthA, widthB) <= height;
+    const gap = glyphSpacing ? arithmeticGlyphGap : horizontalGap;
+    return (
+      a.left <= b.right + gap &&
+      a.right >= b.left - gap &&
+      a.top <= b.bottom + rowGap &&
+      a.bottom >= b.top - rowGap
+    );
+  };
+  return { bounds, adjacent };
+};
+
+/** Follow actual neighboring marks, at the scale of the handwriting. */
+export const latestMathInk = (input: InkInput, column: boolean) => {
+  const { bounds, adjacent } = mathNeighbors(input, column);
+  const included = new Set<number>();
+  if (!bounds.length) {
+    return included;
+  }
+  included.add(bounds.length - 1);
+  // Set iteration also visits newly connected strokes.
+  for (const index of included) {
+    bounds.forEach((box, candidate) => {
+      if (!included.has(candidate) && adjacent(box, bounds[index])) {
+        included.add(candidate);
+      }
+    });
+  }
+  return included;
+};
+
+export const mathInkTouches = (
+  previous: InkInput,
+  incoming: InkInput,
+  column: boolean,
+) => {
+  const { bounds, adjacent } = mathNeighbors(
+    [...previous, ...incoming],
+    column,
+  );
+  const next = bounds.slice(previous.length);
+  return bounds
+    .slice(0, previous.length)
+    .some((box) => next.some((other) => adjacent(box, other)));
 };

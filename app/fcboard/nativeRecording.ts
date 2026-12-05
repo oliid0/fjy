@@ -49,6 +49,7 @@ export class NativeRecording implements RecordingPCMSource {
   private result?: Promise<Media>;
   private handles: PluginListenerHandle[] = [];
   private buffered: string[] = [];
+  private paused = false;
   private discarded = false;
   private stopping = false;
   private settled = false;
@@ -128,6 +129,16 @@ export class NativeRecording implements RecordingPCMSource {
           void nativeRecording.acknowledge({ id: this.id }).catch(() => {});
           if (this.listener) {
             this.listener(event.pcm, 16000);
+          } else if (this.paused) {
+            // Keep the most recent two seconds available for a wake command.
+            this.buffered.push(event.pcm);
+            let size = this.buffered.reduce(
+              (total, pcm) => total + pcm.length,
+              0,
+            );
+            while (size > 86000 && this.buffered.length > 1) {
+              size -= this.buffered.shift()!.length;
+            }
           } else if (this.buffered.length < 50) {
             this.buffered.push(event.pcm);
           }
@@ -159,11 +170,19 @@ export class NativeRecording implements RecordingPCMSource {
     return this.result;
   }
 
-  pause() {
-    return nativeRecording.control({ id: this.id, action: "pause" });
+  async pause() {
+    await nativeRecording.control({ id: this.id, action: "pause" });
+    this.paused = true;
   }
-  resume() {
-    return nativeRecording.control({ id: this.id, action: "resume" });
+  async resume() {
+    this.buffered = [];
+    this.paused = false;
+    try {
+      await nativeRecording.control({ id: this.id, action: "resume" });
+    } catch (error) {
+      this.paused = true;
+      throw error;
+    }
   }
 
   dispose() {

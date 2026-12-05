@@ -64,9 +64,21 @@ const evaluateLatex = async (latex: string) => {
   }
 };
 
-self.onmessage = async (event: MessageEvent<MathWorkerInput>) => {
+self.onmessage = async (
+  event: MessageEvent<
+    MathWorkerInput | { prepare: "function" | "calculation" }
+  >,
+) => {
+  const input = event.data;
+  if ("prepare" in input) {
+    const module =
+      input.prepare === "function"
+        ? import("./mathPlotNotation")
+        : import("./latexCalculation");
+    await module.catch(() => {});
+    return;
+  }
   try {
-    const input = event.data;
     if ("functionLatex" in input) {
       const { functionInkPlot } = await import("./mathPlotNotation");
       self.postMessage({ plot: await functionInkPlot(input.functionLatex) });

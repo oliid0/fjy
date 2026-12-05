@@ -238,7 +238,6 @@ export const runResponsesAgent = async (options: {
   answerTool?: boolean;
   requireMutation?: boolean;
   userRequest?: string;
-  callId?: string;
   verifyToolFailures?: boolean;
   responseLanguage?: AIResponseLanguage;
   observeAfterTools?: () => Promise<Message>;
@@ -542,9 +541,12 @@ export const runResponsesAgent = async (options: {
     viewport.value = inkViewport();
     return { image, result };
   };
-  const inspectAppScreen = async (owner: AbortSignal) =>
+  const inspectAppScreen = async (owner: AbortSignal, external = false) =>
     (await executeBoardCommand(
-      { name: screenInspect },
+      {
+        name: screenInspect,
+        ...(external ? { args: { scope: "external" } } : {}),
+      },
       owner,
     )) as AppScreenFrame;
   for (let round = 0; round < 32; round++) {
@@ -682,7 +684,6 @@ export const runResponsesAgent = async (options: {
         body,
         request.signal,
         (chunk) => stream.push(chunk),
-        round && options.callId ? `${options.callId}.${round}` : options.callId,
       );
       request.signal.throwIfAborted();
       check();
@@ -906,7 +907,10 @@ export const runResponsesAgent = async (options: {
             const frame =
               command.name === screenInspect
                 ? (result as Awaited<ReturnType<typeof inspectAppScreen>>)
-                : await inspectAppScreen(signal).catch((failure) => {
+                : await inspectAppScreen(
+                    signal,
+                    (result as { scope?: string })?.scope === "external",
+                  ).catch((failure) => {
                     check();
                     return {
                       unavailable:

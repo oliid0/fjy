@@ -3,7 +3,7 @@ export const createVoiceTurns = (
   execute: (
     text: string,
     signal: AbortSignal,
-    brain?: import("./duplexSpeech").BrainReply,
+    turn?: import("./duplexSpeech").DuplexTurn,
   ) => Promise<void>,
   onError: (failure: unknown) => void,
   delay = 3000,
@@ -31,7 +31,7 @@ export const createVoiceTurns = (
     fragments = [];
     cancelRequests();
   };
-  const flush = (brain?: import("./duplexSpeech").BrainReply) => {
+  const flush = (turn?: import("./duplexSpeech").DuplexTurn) => {
     clearTimeout(timer);
     const text = fragments.join(" ").trim();
     fragments = [];
@@ -48,8 +48,8 @@ export const createVoiceTurns = (
     const task = previous
       .then(async () => {
         if (!request.signal.aborted) {
-          if (brain) {
-            await execute(text, request.signal, brain);
+          if (turn) {
+            await execute(text, request.signal, turn);
           } else {
             await execute(text, request.signal);
           }
@@ -82,7 +82,7 @@ export const createVoiceTurns = (
     push(
       text: string,
       endOfTurn = false,
-      brain?: import("./duplexSpeech").BrainReply,
+      turn?: import("./duplexSpeech").DuplexTurn,
     ) {
       if (stopped || !text.trim()) {
         return;
@@ -100,7 +100,7 @@ export const createVoiceTurns = (
       fragments.push(text.trim());
       clearTimeout(timer);
       if (immediate || endOfTurn) {
-        flush(brain);
+        flush(turn);
       } else {
         timer = setTimeout(flush, delay);
       }

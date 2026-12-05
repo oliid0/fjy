@@ -53,8 +53,11 @@ const scheduleExpiry = () => {
     scheduleExpiry();
   }, delay);
 };
-export const trimLocalInference = () => {
+export const trimLocalInference = (prefix = "") => {
   for (const slot of [...slots]) {
+    if (!slot.key.startsWith(prefix)) {
+      continue;
+    }
     slot.discard = true;
     if (!slot.busy) {
       remove(slot);

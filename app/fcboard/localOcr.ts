@@ -71,6 +71,29 @@ const createOcr = () => {
 
   return { getEngine, dispose };
 };
+let preparation: Promise<void> | undefined;
+export const prepareLocalHandwriting = () => {
+  preparation ||= queueLocalInference("ocr", createOcr, async (resident) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        resident.getEngine(),
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error(t("fcboard.local_inference_timeout"))),
+            30000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }).finally(() => {
+    preparation = undefined;
+  });
+  return preparation;
+};
+
 let pending = 0;
 
 export const recognizeLocalHandwriting = async (

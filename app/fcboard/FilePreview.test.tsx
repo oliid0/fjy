@@ -1361,6 +1361,40 @@ it("keeps a pending courseware graph when the next calculation runs and fails", 
   ).toHaveLength(2);
 });
 
+it("plots neighboring courseware functions independently when the calculation pen is selected before recognition", async () => {
+  const jobs = new Map<number, (text: string) => void>();
+  const recognize = vi.spyOn(ocr, "recognizeHandwriting").mockImplementation(
+    async (_capture, _signal, _progress, _kind, _accept, strokes) =>
+      new Promise((resolve) => {
+        jobs.set(strokes![0][0][0], resolve);
+      }),
+  );
+  const { draw, pointer } = await setup("function");
+  vi.useFakeTimers();
+  draw();
+  pointer("pointerdown", 230, 100);
+  pointer("pointerup", 330, 140);
+  await act(async () => {
+    await classroomCommands.execute({
+      name: "document.style",
+      args: { pen: "calculation" },
+    });
+  });
+  expect(recognize.mock.calls.map((call) => call[5]?.length)).toEqual([1, 1]);
+
+  await act(async () => jobs.get(230)!("y=x^2"));
+  expect(
+    currentInk().some((stroke) => stroke.plot?.plot.expression === "x^2"),
+  ).toBe(true);
+  expect(
+    currentInk().some((stroke) => stroke.plot?.plot.expression === "x"),
+  ).toBe(false);
+  await act(async () => jobs.get(100)!("y=x"));
+  expect(
+    currentInk().some((stroke) => stroke.plot?.plot.expression === "x"),
+  ).toBe(true);
+});
+
 it("writes a completed calculation on courseware without the additional math pause", async () => {
   const recognize = vi
     .spyOn(ocr, "recognizeHandwriting")

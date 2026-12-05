@@ -27,8 +27,7 @@ const height = (box: { top: number; bottom: number }) => box.bottom - box.top;
 const width = (box: { left: number; right: number }) => box.right - box.left;
 
 /** Geometry identifies an ending, never the operands or arithmetic operation. */
-export const calculationInk = (input: InkInput) => {
-  const bounds = boxes(input);
+const calculationEnd = (bounds: ReturnType<typeof boxes>) => {
   const letters = bounds.slice(0, -1).filter((box) => height(box) > 4);
   const typical =
     letters.map(height).sort((a, b) => a - b)[Math.floor(letters.length / 2)] ||
@@ -38,7 +37,7 @@ export const calculationInk = (input: InkInput) => {
   const last = bounds.at(-1);
   const previous = bounds.at(-2);
   if (!last || !typical) {
-    return { complete: false, strokes: input };
+    return;
   }
   const right = Math.max(...letters.map((box) => box.right));
   if (
@@ -53,7 +52,7 @@ export const calculationInk = (input: InkInput) => {
     Math.abs(last.top - previous.top) >= Math.max(2, typical * 0.08) &&
     Math.abs(last.top - previous.top) <= typical * 0.45
   ) {
-    return { complete: true, strokes: input };
+    return "equals";
   }
   const left = Math.min(...letters.map((box) => box.left));
   const bottom = Math.max(...letters.map((box) => box.bottom));
@@ -74,12 +73,36 @@ export const calculationInk = (input: InkInput) => {
     last.right >= right - typical * 0.3 &&
     last.top >= bottom - typical * 0.12
   ) {
-    return {
-      complete: true,
-      strokes: input.filter((_, index) => index !== last.index),
-    };
+    return "column";
   }
-  return { complete: false, strokes: input };
+};
+
+export const calculationInk = (input: InkInput) => {
+  const bounds = boxes(input);
+  const ending = calculationEnd(bounds);
+  return {
+    complete: ending !== undefined,
+    strokes:
+      ending === "column"
+        ? input.filter((_, index) => index !== bounds.at(-1)!.index)
+        : input,
+  };
+};
+
+/** Start another calculation after a finished expression in the same ink batch. */
+export const lastCalculationBoundary = (input: InkInput) => {
+  const bounds = boxes(input);
+  for (let index = bounds.length - 2; index >= 2; index--) {
+    const box = bounds[index];
+    if (
+      width(box) > 0 &&
+      height(box) <= Math.max(3, width(box) * 0.16) &&
+      calculationEnd(bounds.slice(0, index + 1))
+    ) {
+      return box.index + 1;
+    }
+  }
+  return 0;
 };
 
 /** A completed bottom bar separates operand rows from a fraction or exponent. */

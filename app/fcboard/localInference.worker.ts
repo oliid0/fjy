@@ -29,6 +29,10 @@ self.onmessage = async (
       `Xenova/opus-mt-${task.source}-${task.target}`,
       { device: "wasm", dtype: "q8", local_files_only: true },
     );
+    if (task.prepare) {
+      self.postMessage({ id, ok: true });
+      return;
+    }
     // Upstream's callback type requires a full GenerationConfig, while
     // _call() merges these documented partial overrides into model defaults.
     const generation = {

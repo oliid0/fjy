@@ -1,10 +1,14 @@
-import { latestFunctionInk } from "./functionInk";
-import { calculationInk } from "./calculationInk";
+import {
+  latestFunctionInk,
+  latestMathInk,
+  mathInkTouches,
+} from "./functionInk";
+import { calculationInk, lastCalculationBoundary } from "./calculationInk";
 import { latestShapeInk } from "./shapeRecognition";
 
 import type { InkInput } from "./digitalInk";
 
-const region = (ink: InkInput, mode: string, continuing = false) => {
+const region = (ink: InkInput, mode: string) => {
   if (mode === "shape") {
     return latestShapeInk(ink);
   }
@@ -35,27 +39,24 @@ const region = (ink: InkInput, mode: string, continuing = false) => {
       useGroupHeight: true,
     });
   }
-  return latestFunctionInk(ink, {
-    rowGap: mode === "calculation" ? 1.1 : 0.35,
-    useGroupHeight: mode !== "function",
-    ...(continuing && {
-      minimumHorizontalGap: 14,
-      horizontalGapScale: mode === "calculation" ? 0.25 : 1,
-    }),
-  });
+  if (mode === "function" || mode === "calculation") {
+    return latestMathInk(ink, mode === "calculation");
+  }
+  return latestFunctionInk(ink, { useGroupHeight: true });
 };
 
 export const extendsInkRequest = (
-  entry: { ink: InkInput; mode: string; started: boolean },
+  entry: { ink: InkInput; mode: string },
   incoming: InkInput,
 ) => {
-  const { ink, mode, started } = entry;
+  const { ink, mode } = entry;
   if (mode === "calculation" && calculationInk(ink).complete) {
     return false;
   }
-  // After inference starts, only close neighbors can extend unfinished math.
-  const continuing = started && (mode === "function" || mode === "calculation");
-  const included = region([...ink, ...incoming], mode, continuing);
+  if (mode === "function" || mode === "calculation") {
+    return mathInkTouches(ink, incoming, mode === "calculation");
+  }
+  const included = region([...ink, ...incoming], mode);
   return Array.from(included).some((index) => index < ink.length);
 };
 
@@ -80,6 +81,8 @@ export class InkRequests {
       failed: boolean;
       current?: () => boolean;
       timer?: ReturnType<typeof setTimeout>;
+      run?: () => void;
+      release?: () => void;
     }
   >();
   available(id: string) {
@@ -95,7 +98,10 @@ export class InkRequests {
   ) {
     const available = pending.filter((item) => this.available(id(item)));
     const included = region(ink(available), mode);
-    const fresh = available.filter((_, index) => included.has(index));
+    let fresh = available.filter((_, index) => included.has(index));
+    if (mode === "calculation" && fresh.length > 3) {
+      fresh = fresh.slice(lastCalculationBoundary(ink(fresh)));
+    }
     if (!fresh.length) {
       return [];
     }
@@ -122,6 +128,7 @@ export class InkRequests {
     ink: InkInput,
     mode: string,
     current?: () => boolean,
+    release?: () => void,
   ) {
     this.entries.set(request, {
       ids,
@@ -130,6 +137,7 @@ export class InkRequests {
       started: false,
       failed: false,
       current,
+      release,
     });
   }
   /** Every region owns its debounce; other regions may keep writing meanwhile. */
@@ -137,15 +145,28 @@ export class InkRequests {
     const entry = this.entries.get(request);
     if (entry) {
       clearTimeout(entry.timer);
-      entry.timer = setTimeout(() => {
+      entry.run = () => {
+        clearTimeout(entry.timer);
+        entry.timer = undefined;
+        entry.run = undefined;
         if (entry.current && !entry.current()) {
           this.cancel(request);
         } else {
           work();
         }
-      }, delay);
+      };
+      entry.timer = setTimeout(entry.run, delay);
     }
   }
+  /** A pen change ends the previous pen's pause for completing a stroke. */
+  flush(mode: string) {
+    for (const entry of this.entries.values()) {
+      if (entry.mode === mode) {
+        entry.run?.();
+      }
+    }
+  }
+
   /** A new contact revises only nearby requests, including its own pending debounce. */
   revise(ink: InkInput, mode: string) {
     for (const [request, entry] of this.entries) {
@@ -158,15 +179,18 @@ export class InkRequests {
     }
   }
   private cancel(request: AbortController) {
-    clearTimeout(this.entries.get(request)?.timer);
-    request.abort();
+    const entry = this.entries.get(request);
+    clearTimeout(entry?.timer);
     this.entries.delete(request);
+    request.abort();
+    entry?.release?.();
   }
   start(request: AbortController) {
     const entry = this.entries.get(request);
     if (entry) {
       clearTimeout(entry.timer);
       entry.timer = undefined;
+      entry.run = undefined;
       entry.started = true;
     }
   }
@@ -176,6 +200,8 @@ export class InkRequests {
       return;
     }
     clearTimeout(entry.timer);
+    entry.release?.();
+    entry.release = undefined;
     if (!failed || request.signal.aborted) {
       this.entries.delete(request);
     } else {

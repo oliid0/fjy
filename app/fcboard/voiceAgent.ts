@@ -1,9 +1,7 @@
 import { agentContext } from "./agent";
 import { appScreenPolicy } from "./appScreen";
-import { visualMessage } from "./ai";
 import {
   classroomCommands,
-  directCommand,
   executeBoardCommand,
   explicitBoardOperation,
   verifyBoardCommandResult,
@@ -11,35 +9,17 @@ import {
 import { agentResponsesEndpoint, runResponsesAgent } from "./responsesAgent";
 import { currentSettings, visionModel } from "./settings";
 import { voiceBoardCommand } from "./boardAgents";
-import { localMathIntent } from "./intent";
-import {
-  boardObservationAfterTools,
-  boardObservationState,
-  boardSurfaceState,
-  boardViewContext,
-  observeBoard,
-} from "./boardObservation";
+import { boardObservationState } from "./boardObservation";
 
-import type { BoardTaskOutcome } from "./boardAgents";
 import type { Message } from "./ai";
 import type { Command } from "./commands";
 
-/** Capture during speech. Discard a frame when the board changed before dispatch. */
-export const prepareVoiceView = (signal: AbortSignal) => {
-  const revision = classroomCommands.revision;
-  const surface = boardSurfaceState(boardObservationState());
-  const current = () =>
-    !signal.aborted && revision === classroomCommands.revision;
-  const frame = observeBoard(signal, current).catch(() => undefined);
-  return async () => {
-    const view = await frame;
-    return current() && surface === boardSurfaceState(boardObservationState())
-      ? view
-      : undefined;
-  };
-};
+export const voiceNeedsVisualContext = (text: string) =>
+  /(?:看到|看看|看一下|画面|屏幕|螢幕|截[图圖]|这[份页张幅块]|白板上|板书|图里|图中|页面|课件|当前(?:白板|课件|页面)|(?:this|current|visible) (?:slide|page|board|screen|diagram)|screen|ppt|pdf|courseware)/iu.test(
+    text,
+  );
 
-/** ASR-only providers use the same model-directed tool registry as live speech. */
+/** The configured agent chooses among native, board, accessibility and visual tools. */
 export const runVoiceAgent = async (
   text: string,
   history: Message[],
@@ -47,78 +27,21 @@ export const runVoiceAgent = async (
   taskSignal: AbortSignal = signal,
   onTextPreview?: (text: string) => void,
   onTaskResultRead?: (id: string) => void,
-  liveDialogue = false,
-  onReceipt?: (outcome: BoardTaskOutcome) => void,
-  preparedView?: ReturnType<typeof prepareVoiceView>,
-  callId?: string,
+  onTaskStarted?: (id: string) => void,
 ): Promise<string | undefined> => {
   const configured = currentSettings();
-  const shortcut =
-    configured.speech !== "local" &&
-    directCommand(text, configured.speech === "cloud");
-  const executeDirect = async (command: Command) => {
-    const result = verifyBoardCommandResult(
-      command,
-      await executeBoardCommand(
-        command,
-        command.name === "agent.start" ? taskSignal : signal,
-      ),
-    );
-    if (
-      liveDialogue &&
-      result != null &&
-      command.name !== "agent.start" &&
-      !command.name.startsWith("voice.")
-    ) {
-      onReceipt?.({
-        id: crypto.randomUUID(),
-        goal: text,
-        receipts: [{ name: command.name, result }],
-      });
-    }
-  };
-  if (shortcut) {
-    await executeDirect(voiceBoardCommand(shortcut, text));
-    return;
-  }
-  const requireMutation =
-    configured.speech === "cloud" && explicitBoardOperation(text);
-  const math = configured.speech === "cloud" ? localMathIntent(text) : null;
-  if (math && (math.action === "calculate" || requireMutation)) {
-    const { action, ...args } = math;
-    const command = { name: `math.${action}`, args };
-    await executeDirect(command);
-    return;
-  }
   const endpoint = agentResponsesEndpoint(configured.endpoint);
-  const useVision = !!configured.apiKey.trim();
   const revision = classroomCommands.revision;
-  const current = () =>
-    useVision ? classroomCommands.isCurrent(revision, signal) : !signal.aborted;
+  const current = () => classroomCommands.isCurrent(revision, signal);
   const assertCurrent = () => {
     signal.throwIfAborted();
     if (!current()) {
       throw new DOMException("Voice surface changed", "AbortError");
     }
   };
-  const visible = useVision
-    ? (preparedView && (await preparedView())) ??
-      (await observeBoard(signal, current))
-    : undefined;
   assertCurrent();
-  const initialState = useVision
-    ? boardObservationState()
-    : {
-        canvas: classroomCommands.read("canvas"),
-        tasks: classroomCommands.read("agents"),
-      };
-  const observeAfterTools = useVision
-    ? boardObservationAfterTools(visible, signal, current)
-    : undefined;
-  const settings = {
-    ...configured,
-    model: useVision ? visionModel(configured) : configured.model,
-  };
+  const initialState = boardObservationState();
+  const settings = { ...configured, model: visionModel(configured) };
   const allowed = (name: string) =>
     !["agent.say", "agent.checkpoint"].includes(name) &&
     (configured.speech !== "cloud" ||
@@ -132,33 +55,25 @@ export const runVoiceAgent = async (
     if (routed.name === "agent.wait" && typeof routed.args?.id === "string") {
       onTaskResultRead?.(routed.args.id);
     }
-    return useVision ? verifyBoardCommandResult(routed, result) : result;
+    const verified = verifyBoardCommandResult(routed, result);
+    const task = verified as { id?: string; state?: string } | undefined;
+    if (routed.name === "agent.start" && task?.state === "running" && task.id) {
+      onTaskStarted?.(task.id);
+    }
+    return verified;
   };
   const messages: Message[] = [
     {
       role: "system",
-      content: `You are a continuously conversational whiteboard assistant. Your answer is the source of both subtitles and spoken dialogue. For corrections update the previously written object by its observed ID; never insert another title over it. Keep distinct new drawings in separate free areas. Use occurrence=2 only for a second identical operation explicitly requested by the user. Interpret the complete request, conversation and actual board in any language. Decide whether to answer, use tools or start independent background agents without a fixed keyword workflow. Keep talking while tasks run, and forward corrections with agent.update. Reply naturally with the requested conversation or explanation. When the conversation calls for a result, state what actually happened using the tool receipt. Keep task status bookkeeping internal and avoid scripted announcements. Follow actual results, never guess IDs or repeat completed operations. ${
-        useVision
-          ? `Use the current screenshot as evidence and scene data for IDs and coordinates. A screenshot with imageViewport matches the writable viewport, with its top-left at (0,0) and bottom-right at (1000,1000) in viewport mode. For explicitly given board coordinates use scene mode. When a screenshot has no imageViewport, use observed object bounds for coordinates. Observe again or explain what is missing if the view is absent or unreadable. Open files by actual name or use the real file picker and inspect the loaded page. Write ordinary words immediately with canvas.text; draw simple editable geometry immediately with canvas.ink. Delegate complex editable artwork and connected diagrams to pen.generate, whose streaming pen agent emits complete named-part batches. Use image.generate only for requested raster illustrations. Native shapes/3D objects use shapes.insert or tools.insert and their returned widget IDs. Interactive visualizations and teaching resources use the live resource tools; discover their actual schemas instead of inventing per-topic workflows. Read actual IDs and bounds to move, resize, style, order or erase objects. Use canvas.style target=pen for future pen settings and target=selection for object edits. Discover unfamiliar component actions with agent.tools. ${appScreenPolicy} Keep drawings at a sensible scale inside the observed viewport. Use record.open and let the user start the microphone. Delegate independent research or generation work. Execute dependent controls and edits in order. Never report a running task or a picker awaiting user input as complete.`
-          : ""
-      }${
-        useVision
-          ? "Use actual operation tools for every requested action. Respond in natural text for a requested reply or explanation. If a dependent action needs the result of a background task, use agent.wait with its actual ID in this turn; don't wait for independent work to answer a separate question."
-          : "Use the supplied tools; ordinary conversation may be answered directly without changing the board."
-      }\n${classroomCommands
-        .describe()
-        .split("\n")
-        .filter((line) => allowed(line.split(":")[0]))
-        .join("\n")}`,
+      content: `Understand the complete request and choose the fastest reliable available tools for each step. Simple app launches, browser searches, playback and supported settings can use one system.action. For an exact whiteboard change call its component API. Inspect the accessibility tree for named controls in another app when necessary. Capture a screenshot only when the task actually needs visual evidence or the required control has no semantic action. Ask for a specific missing recipient or purchase detail before committing any irreversible action. Return actual observations and a useful answer in the user's requested language. Use canvas.inspect for current object IDs, selection, pen settings and bounds. Use canvas.text for editable writing, shapes.insert for factory shapes, canvas.ink for editable paths, canvas.tool for selection and the eraser, canvas.style for pen or object styles, and the registered commands for widgets, inserts and document controls. Keep new objects in free areas. Use existing IDs for corrections, moves and resizing. Discover unfamiliar tools with agent.tools. Use observe_visible_board when you need to read visible content not present in the structured state. Reobserve after a change if the next step depends on the picture. A screenshot with imageViewport can ground 0–1000 viewport coordinates; explicit board coordinates use scene mode. ${appScreenPolicy} Open real files by name, use record.open for cloud voice and let the user start recording. Continue independent work with agent.start and use agent.wait for a dependent result. Only claim actions the receipts verify; a running task or open picker is pending. Do not invent observations, IDs or extra actions. Keep dependent steps in order.
+${classroomCommands
+  .describe()
+  .split("\n")
+  .filter((line) => allowed(line.split(":")[0]))
+  .join("\n")}`,
     },
     ...history,
-    visualMessage(
-      `${text}\n${agentContext({
-        ...initialState,
-        visible: boardViewContext(visible),
-      })}`,
-      visible?.image,
-    ),
+    { role: "user", content: [text, agentContext(initialState)].join("\n") },
   ];
   const result = await runResponsesAgent({
     endpoint,
@@ -167,13 +82,11 @@ export const runVoiceAgent = async (
     signal,
     current,
     allowed,
-    observeAfterTools,
-    verifyToolFailures: useVision,
+    verifyToolFailures: true,
     requireActions: false,
-    answerTool: useVision,
-    requireMutation,
+    answerTool: true,
+    requireMutation: explicitBoardOperation(text),
     userRequest: text,
-    callId,
     onTextPreview,
     responseLanguage: "input",
     dispatch,

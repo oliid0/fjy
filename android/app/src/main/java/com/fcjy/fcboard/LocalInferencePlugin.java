@@ -114,6 +114,18 @@ public class LocalInferencePlugin extends Plugin {
         catch (Exception error) { call.reject(error.getMessage()); return; }
         main.post(() -> enqueue(call, input));
     }
+    @PluginMethod public void releaseTranslation(PluginCall call) {
+        main.post(() -> {
+            Messenger destination = remote;
+            if (destination != null && !closed) {
+                ipc.execute(() -> {
+                    try { destination.send(Message.obtain(null, LocalInferenceService.TRIM_TRANSLATION)); }
+                    catch (RemoteException ignored) { /* Death handled by connection. */ }
+                });
+            }
+            call.resolve();
+        });
+    }
     void submitSdk(String operation, PluginCall call) {
         String id = call.getString("id", java.util.UUID.randomUUID().toString());
         if (!id.matches("[a-fA-F0-9-]{36}")) {
@@ -155,13 +167,15 @@ public class LocalInferencePlugin extends Plugin {
         String id = call.getString("id", "");
         if (!id.matches("[a-fA-F0-9-]{36}")) throw new IllegalArgumentException("Invalid inference ID");
         String text = call.getString("text", ""), source = call.getString("source", ""), target = call.getString("target", "");
-        if (text.trim().isEmpty() || text.length() > 4000 ||
+        boolean prepare = Boolean.TRUE.equals(call.getBoolean("prepare"));
+        if ((!prepare && text.trim().isEmpty()) || text.length() > 4000 ||
             !(source.equals("en") && target.equals("zh") || source.equals("zh") && target.equals("en"))) {
             throw new IllegalArgumentException("Invalid OPUS translation request");
         }
         Bundle data = new Bundle();
         data.putString("id", id);
         data.putString("kind", "translation");
+        data.putBoolean("prepare", prepare);
         data.putString("text", text);
         data.putString("source", source);
         data.putString("target", target);

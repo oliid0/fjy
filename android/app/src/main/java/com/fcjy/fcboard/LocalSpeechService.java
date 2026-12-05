@@ -20,33 +20,13 @@ public final class LocalSpeechService extends Service {
 
     private final class Session extends ILocalSpeech.Stub {
         private final BilingualSpeech speech = new BilingualSpeech(((FcboardApplication)getApplication()).speechModel());
-        private com.k2fsa.sherpa.onnx.Vad vad;
         private RecordingAudioDecoder recording;
         private String recordingSession;
         private byte[] recordingPcm;
         private boolean closed;
-        public synchronized boolean wakeSpeech(byte[] pcm) {
-            requireOpen();
-            if (vad == null) {
-                com.k2fsa.sherpa.onnx.VadModelConfig config = new com.k2fsa.sherpa.onnx.VadModelConfig();
-                config.getSileroVadModelConfig().setModel("speech/vad/silero_vad.onnx");
-                config.getSileroVadModelConfig().setMinSpeechDuration(0.032f);
-                vad = new com.k2fsa.sherpa.onnx.Vad(getAssets(), config);
-            }
-            float[] samples = new float[pcm.length / 2];
-            for (int i = 0; i < samples.length; i++) {
-                samples[i] = ((pcm[2*i] & 255) | (pcm[2*i+1] << 8)) / 32768f;
-            }
-            vad.acceptWaveform(samples);
-            boolean speaking = vad.isSpeechDetected();
-            while (!vad.empty()) vad.pop();
-            return speaking;
-        }
         private void requireOpen() {
             if (closed) throw new IllegalStateException("Speech binding closed");
         }
-        public String inspectWindow() { return VoiceAccessibilityService.inspectWindow(); }
-        public boolean accessibilityAction(String command) { return VoiceAccessibilityService.execute(command); }
         public synchronized void prepare() {
             requireOpen();
             try { speech.prewarm(); }
@@ -61,9 +41,17 @@ public final class LocalSpeechService extends Service {
             requireOpen();
             return speech.push(session, pcm, sampleRate).toString();
         }
-        public synchronized String stop(String session) {
+        public synchronized String stop(String session, boolean pause) {
             requireOpen();
-            return speech.stop(session).toString();
+            return speech.stop(session, pause).toString();
+        }
+        public synchronized void discard(String session) {
+            requireOpen();
+            speech.discard(session);
+        }
+        public synchronized void releaseIdle() {
+            requireOpen();
+            ((FcboardApplication) getApplication()).speechModel().releaseIdle();
         }
 
         public synchronized void openRecording(String storedId, String mime, long size, String playbackId) {
@@ -130,7 +118,6 @@ public final class LocalSpeechService extends Service {
             try { releaseRecording(); }
             finally {
                 speech.release();
-                if (vad != null) { vad.release(); vad = null; }
             }
         }
     }

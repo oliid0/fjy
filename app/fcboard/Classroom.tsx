@@ -65,6 +65,7 @@ import {
   classroomCommands,
   directCommand,
   executeBoardCommand,
+  explicitBoardOperation,
   verifyBoardCommandResult,
 } from "./commands";
 import { documentStrokeBounds, documentSourceSignature } from "./documents";
@@ -77,7 +78,7 @@ import { registerCanvasCommands } from "./canvasCommands";
 import { registerBoardAgents, voiceBoardCommand } from "./boardAgents";
 import { registerUICommands } from "./uiControls";
 import { registerAppScreenCommands } from "./appScreen";
-import { localMathIntent, visualizationRequest } from "./intent";
+import { localMathIntent } from "./intent";
 import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
 import { defaultPlot } from "./math";
 import { mathNotation } from "./mathNotation";
@@ -88,6 +89,11 @@ import { validatedPlot } from "./mathPlotNotation";
 import { Classroom as NativeClassroom } from "./native";
 import { createNarrator, isNarrationEcho } from "./narration";
 import { startRealtimeSpeech } from "./realtimeSpeech";
+import {
+  prepareLocalSpeech,
+  releaseIdleLocalSpeech,
+  startLocalSpeech,
+} from "./localSpeech";
 import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
 import { startDuplexSpeech } from "./duplexSpeech";
 
@@ -123,7 +129,7 @@ import { boardInk, clipInk } from "./digitalInk";
 import { placePanel, useAnchoredPanel } from "./floating";
 import { startSystemSpeech, transcribe } from "./speech";
 import { createVoiceTurns } from "./voiceTurns";
-import { prepareVoiceView, runVoiceAgent } from "./voiceAgent";
+import { runVoiceAgent, voiceNeedsVisualContext } from "./voiceAgent";
 import {
   createVoiceTaskResults,
   respondToVoiceTaskResults,
@@ -136,7 +142,11 @@ import { captureDocumentRegion } from "./documentCapture";
 import type { DocumentInput } from "./documentInput";
 
 import type { SettingsPage } from "./SettingsNavigation";
-import type { DuplexSpeechHandle, SpeechReply } from "./duplexSpeech";
+import type {
+  DuplexSpeechHandle,
+  DuplexTurn,
+  VoiceResult,
+} from "./duplexSpeech";
 import type { ContentRect } from "./placement";
 import type { InkStroke } from "./documents";
 import type { Message } from "./ai";
@@ -149,6 +159,9 @@ import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { Settings } from "./settings";
 import type { VoiceTurns } from "./voiceTurns";
 import type { RecordingPhase } from "./RecordingPanel";
+
+const wakePhrase =
+  /^(?:嘿|嗨|hey)[，,、\s]*(?:white\s*board(?![a-z])|小\s*方|xiao\s*fang(?![a-z]))[，,。.!！?？、\s]*/iu;
 
 const BoardSettings = lazy(() =>
   import("./BoardSettings").then(({ BoardSettings }) => ({
@@ -256,10 +269,11 @@ export const Classroom = ({
       }
     };
     document.addEventListener("visibilitychange", hide);
-    window.addEventListener("pagehide", trimLocalInference);
+    const trimOnPageHide = () => trimLocalInference();
+    window.addEventListener("pagehide", trimOnPageHide);
     return () => {
       document.removeEventListener("visibilitychange", hide);
-      window.removeEventListener("pagehide", trimLocalInference);
+      window.removeEventListener("pagehide", trimOnPageHide);
       trimLocalInference();
     };
   }, []);
@@ -313,20 +327,14 @@ export const Classroom = ({
     new WeakMap<BoardRecorder, RecordingSpeakerMatcher>(),
   );
   const recordUsesCloud = useRef(false);
-  const executedVoiceCalls = useRef(new WeakMap<AbortSignal, Set<string>>());
   const duplexListening = useRef(false);
-  const voiceView = useRef<
-    | {
-        owner: AbortSignal;
-        read: ReturnType<typeof prepareVoiceView>;
-      }
-    | undefined
-  >(undefined);
   const duplexSpeech = useRef<DuplexSpeechHandle | null>(null);
   const duplexOpening = useRef<Promise<void> | null>(null);
   const duplexOpeningAbort = useRef<AbortController | null>(null);
   const voiceRelease = useRef<Promise<void> | undefined>(undefined);
-  const voiceTurns = useRef<VoiceTurns | null>(null);
+  const voiceTurns = useRef<
+    (VoiceTurns & { stop(preserveTasks?: boolean): void }) | null
+  >(null);
   const voiceTaskResults = useRef<
     | {
         owner: AbortSignal;
@@ -339,7 +347,7 @@ export const Classroom = ({
         text: string,
         signal: AbortSignal,
         taskSignal: AbortSignal,
-        brain?: import("./duplexSpeech").BrainReply,
+        turn?: DuplexTurn,
       ) => Promise<void>)
     | null
   >(null);
@@ -403,6 +411,7 @@ export const Classroom = ({
   const voicePlaying = useRef(false);
   const activeVoice = useRef<AbortSignal | undefined>(undefined);
   const recordingVoiceCommand = useRef(false);
+  const recordingWakePrefix = useRef(false);
   const narrator = useRef<ReturnType<typeof createNarrator> | null>(null);
   if (!narrator.current) {
     narrator.current = createNarrator();
@@ -530,7 +539,7 @@ export const Classroom = ({
           continue;
         }
         spoken.set(task.id, task.speech.sequence);
-        if (!voiceTurns.current) {
+        if (!voiceTurns.current || !duplexListening.current) {
           continue;
         }
         voiceTaskResults.current?.delivery.stage(
@@ -572,21 +581,38 @@ export const Classroom = ({
     },
     [showPreview],
   );
-  const invalidateVoice = useCallback(() => {
-    cancelAssistantRequests();
-    voiceView.current = undefined;
-    duplexListening.current = false;
-    voiceGeneration.current++;
-    voiceReplyOrder.current.published = ++voiceReplyOrder.current.next;
-    voicePlayback.current++;
-    activeVoice.current = undefined;
-    voicePlaying.current = false;
-    void duplexSpeech.current?.interrupt().catch(() => {});
-    narrator.current?.stop();
-    voiceTurns.current?.stop();
-    voiceTurns.current = null;
-    assistantGeneration.current++;
-  }, [cancelAssistantRequests]);
+  const closeVoiceOutput = useCallback(() => {
+    const output = duplexSpeech.current;
+    const opening = duplexOpening.current;
+    duplexSpeech.current = null;
+    if (!output) {
+      duplexOpeningAbort.current?.abort();
+    }
+    duplexOpeningAbort.current = null;
+    voiceRelease.current = Promise.allSettled([
+      voiceRelease.current,
+      opening,
+      output?.cancel(),
+    ]).then(() => {});
+    return voiceRelease.current;
+  }, []);
+  const invalidateVoice = useCallback(
+    (preserveTasks = false) => {
+      cancelAssistantRequests();
+      duplexListening.current = false;
+      voiceGeneration.current++;
+      voiceReplyOrder.current.published = ++voiceReplyOrder.current.next;
+      voicePlayback.current++;
+      activeVoice.current = undefined;
+      voicePlaying.current = false;
+      void duplexSpeech.current?.interrupt().catch(() => {});
+      narrator.current?.stop();
+      voiceTurns.current?.stop(preserveTasks);
+      voiceTurns.current = null;
+      assistantGeneration.current++;
+    },
+    [cancelAssistantRequests],
+  );
 
   useEffect(() => {
     if (!voicePaused) {
@@ -596,10 +622,11 @@ export const Classroom = ({
       voicePausedRef.current = false;
       setVoicePaused(false);
       voiceConversation.current = [];
-      invalidateVoice();
+      void closeVoiceOutput();
+      invalidateVoice(true);
     }, 5000);
     return () => clearTimeout(timer);
-  }, [voicePaused, invalidateVoice]);
+  }, [voicePaused, invalidateVoice, closeVoiceOutput]);
 
   useEffect(() => {
     const documentKey = () => {
@@ -1550,10 +1577,6 @@ export const Classroom = ({
           void interruptVoice().catch((failure) =>
             setError(errorMessage(failure)),
           );
-          const owner = voiceTaskResults.current?.owner;
-          if (owner && currentSettings().apiKey.trim()) {
-            voiceView.current = { owner, read: prepareVoiceView(owner) };
-          }
         },
       })
         .then(async (handle) => {
@@ -1585,10 +1608,11 @@ export const Classroom = ({
     order = ++voiceReplyOrder.current.next,
     claim?: () => boolean,
     waitForPlayback = false,
+    useDuplex = true,
   ) => {
     signal?.throwIfAborted();
     const generation = assistantGeneration.current;
-    const output = await ensureVoiceOutput();
+    const output = useDuplex ? await ensureVoiceOutput() : undefined;
     signal?.throwIfAborted();
     if (
       generation !== assistantGeneration.current ||
@@ -1641,225 +1665,237 @@ export const Classroom = ({
     await duplexSpeech.current?.interrupt();
     return { listening: !!voiceTurns.current, interrupted: true };
   };
-  voiceExecute.current = async (text, signal, taskSignal, brain) => {
-    const view = voiceView.current;
-    voiceView.current = undefined;
-    const order =
-      Math.max(
-        voiceReplyOrder.current.next,
-        voiceReplyOrder.current.published,
-      ) + 1;
-    voiceReplyOrder.current.next = order;
+  const voiceStatusWords = (state: VoiceResult["state"]) => {
+    switch (state) {
+      case "opened":
+      case "settings_opened":
+        return t("fcboard.voice_opened");
+      case "closed":
+        return t("fcboard.voice_closed");
+      case "requires_key":
+        return t("fcboard.voice_requires_key");
+      case "offline":
+        return t("fcboard.search_offline");
+      case "running":
+        return t("fcboard.assistant_executing");
+      case "failed":
+        return t("fcboard.voice_failed");
+      case "cancelled":
+      case "conversation":
+        return "";
+      case "dispatched":
+      case "completed":
+        return t("fcboard.assistant_completed");
+    }
+  };
+
+  voiceExecute.current = async (text, signal, taskSignal, turn) => {
+    const settings = currentSettings();
+    const canPlan = !!settings.apiKey.trim() && navigator.onLine !== false;
+    const order = ++voiceReplyOrder.current.next;
     const generation = ++assistantGeneration.current;
+    const current = () =>
+      !signal.aborted && generation === assistantGeneration.current;
     const history = voiceConversation.current;
     const input: Message = { role: "user", content: text };
     voiceConversation.current = [...history, input].slice(-12);
     if (!voicePlaying.current) {
       setVoiceCaption(text);
-    }
-    if (
-      Capacitor.getPlatform() === "android" &&
-      !currentSettings().apiKey.trim() &&
-      (await NativeClassroom.systemVoiceAction({ text })).handled
-    ) {
-      if (brain) {
-        await brain.finish(t("fcboard.assistant_completed"));
-      } else if (generation === assistantGeneration.current) {
-        await speakVoice(t("fcboard.assistant_completed"), signal, order);
-      }
-      return;
-    }
-    const cloud = !!currentSettings().apiKey.trim();
-    const direct = cloud ? null : directCommand(text);
-    if (direct) {
-      const routed =
-        direct.name === "record.start" && currentSettings().speech !== "cloud"
-          ? direct
-          : voiceBoardCommand(direct, text);
-      const result = await executeBoardCommand(
-        routed,
-        routed.name === "agent.start" ? taskSignal : signal,
-      );
-      if (currentSettings().speech !== "local") {
-        verifyBoardCommandResult(routed, result);
-      }
-      if (routed.name !== "agent.start" && !routed.name.startsWith("voice.")) {
-        const words = t("fcboard.assistant_completed");
-        if (brain) {
-          await brain.finish(words);
-        } else if (
-          (duplexListening.current || Capacitor.getPlatform() === "android") &&
-          generation === assistantGeneration.current
-        ) {
-          await speakVoice(words, signal, order);
-        }
-      }
-      return;
-    }
-    if (!cloud) {
-      const visualization =
-        currentSettings().speech === "custom" && visualizationRequest(text);
-      if (visualization) {
-        await executeBoardCommand(
-          { name: "visualizations.generate", args: { prompt: visualization } },
-          signal,
-        );
-        return;
-      }
-      if (recognitionPattern("Classroom_0").test(text)) {
-        await summarize(signal);
-        return;
-      }
-      if (recognitionPattern("Classroom_1").test(text)) {
-        await solveMath(undefined, undefined, signal);
-        return;
-      }
-      const math =
-        !recognitionPattern("Classroom_2").test(text) && localMathIntent(text);
-      if (math) {
-        if (math.action === "plot") {
-          createPlot({
-            ...plot,
-            expression: math.expression,
-            surface: math.surface,
-          });
-          if (math.surface) {
-            setPanel("plot");
-          }
-        } else {
-          await solveMath(math.expression, undefined, signal, text);
-        }
-        return;
-      }
-    }
-    activeVoice.current = signal;
-    if (!voicePlaying.current) {
       setVoiceState("thinking");
     }
-    const current = () =>
-      !signal.aborted && generation === assistantGeneration.current;
-    const publishable = () =>
-      current() && order >= voiceReplyOrder.current.published;
-    let speech: SpeechReply | undefined = brain;
-    const output = ensureVoiceOutput();
-    void output.catch(() => {});
-    let hasPreview = false;
-    const acknowledgment = setTimeout(() => {
-      if (
-        duplexListening.current &&
-        !hasPreview &&
-        publishable() &&
-        activeVoice.current === signal &&
-        !duplexSpeech.current?.busy() &&
-        !voicePlaying.current
-      ) {
-        if (brain) {
-          brain.acknowledge(t("fcboard.voice_acknowledge"));
-          return;
-        }
-        void speakVoice(
-          t("fcboard.voice_acknowledge"),
-          signal,
-          order,
-          () => !hasPreview && publishable() && activeVoice.current === signal,
-        ).catch((failure) => {
-          if (current()) {
-            setError(errorMessage(failure));
-          }
-        });
+    activeVoice.current = signal;
+    const publish = async ({ state, answer, detail }: VoiceResult) => {
+      if (!current()) {
+        await turn?.finish({ state: "cancelled" });
+        return;
       }
-    }, 600);
-    const result = runVoiceAgent(
-      text,
-      history,
-      signal,
-      taskSignal,
-      (caption) => {
-        hasPreview = !!caption.trim();
-        void output
-          .then((handle) => {
-            if (!caption.trim()) {
-              if (publishable()) {
-                if (brain) {
-                  brain.update("");
-                } else {
-                  speech?.cancel();
-                  speech = undefined;
-                }
-              }
-              return;
-            }
-            if (!publishable()) {
-              return;
-            }
-            voiceReplyOrder.current.published = order;
-            if (handle) {
-              (speech ??= handle.reply(signal)).update(caption);
-            } else {
-              setVoiceCaption(caption);
-            }
-          })
-          .catch((failure) => {
-            if (publishable()) {
-              setError(errorMessage(failure));
-            }
+      voiceReplyOrder.current.published = order;
+      const statusWords = voiceStatusWords(state);
+      if (answer) {
+        const conversation = [...voiceConversation.current];
+        const index = conversation.indexOf(input);
+        if (index >= 0) {
+          conversation.splice(index + 1, 0, {
+            role: "assistant",
+            content: answer,
           });
-      },
-      (id) => {
-        const session = voiceTaskResults.current;
-        if (session?.owner === taskSignal) {
-          session.delivery.consumed(id);
+          voiceConversation.current = conversation.slice(-12);
         }
-      },
-      duplexListening.current,
-      (outcome) => {
-        const session = voiceTaskResults.current;
-        if (session?.owner === taskSignal) {
-          session.delivery.enqueue(outcome);
+      }
+      if (turn) {
+        await turn.finish({ state, answer, detail }, answer || statusWords);
+      } else if (duplexListening.current && answer) {
+        await speakVoice(answer, signal, order);
+      } else {
+        if (answer && statusWords) {
+          setVoiceCaption(answer);
         }
-      },
-      view?.owner === taskSignal ? view.read : undefined,
-      brain?.callId,
-    );
-    try {
-      const reply = await result;
-      clearTimeout(acknowledgment);
-      if (reply && publishable()) {
-        const handle = await output;
-        if (publishable()) {
-          voiceReplyOrder.current.published = order;
-          if (handle) {
-            await (speech ??= handle.reply(signal)).finish(reply, !brain);
+        if (statusWords) {
+          if (Capacitor.isNativePlatform() || window.speechSynthesis) {
+            await speakVoice(
+              statusWords,
+              signal,
+              order,
+              undefined,
+              false,
+              false,
+            ).catch((failure) => {
+              if (current()) {
+                setError(errorMessage(failure));
+              }
+            });
           } else {
-            await speakVoice(reply, signal, order);
+            setVoiceCaption(statusWords);
           }
-          if (!publishable()) {
+        }
+      }
+    };
+    const complete = (
+      result: unknown,
+      command: import("./commands").Command,
+    ) => {
+      const receipt = result as { state?: string } | undefined;
+      return publish({
+        state:
+          receipt?.state === "running"
+            ? "running"
+            : command.name === "tools.timer" && command.args?.action === "close"
+            ? "closed"
+            : "completed",
+      });
+    };
+    try {
+      const direct = directCommand(text);
+      if (
+        direct &&
+        direct.name !== "resources.generate" &&
+        (!canPlan || direct.name === "voice.interrupt")
+      ) {
+        const routed =
+          direct.name === "record.start" && settings.speech === "cloud"
+            ? { name: "record.open" }
+            : !classroomCommands.has(direct.name)
+            ? voiceBoardCommand(direct, text)
+            : direct;
+        const result = verifyBoardCommandResult(
+          routed,
+          await executeBoardCommand(routed, signal),
+        );
+        if (routed.name.startsWith("voice.")) {
+          await turn?.finish({ state: "cancelled" });
+        } else {
+          await complete(result, routed);
+        }
+        return;
+      }
+      if (!canPlan) {
+        if (Capacitor.getPlatform() === "android") {
+          const { status } = await NativeClassroom.systemVoiceAction({ text });
+          signal.throwIfAborted();
+          if (status && status !== "unhandled") {
+            await publish({ state: status });
             return;
           }
-          const conversation = [...voiceConversation.current];
-          const index = conversation.indexOf(input);
-          if (index >= 0) {
-            conversation.splice(index + 1, 0, {
-              role: "assistant",
-              content: reply,
-            });
-            voiceConversation.current = conversation.slice(-12);
-          }
         }
-      } else if (!brain || !publishable()) {
-        speech?.cancel();
+        const math = recognitionPattern("Classroom_2").test(text)
+          ? null
+          : localMathIntent(text);
+        if (math || recognitionPattern("Classroom_1").test(text)) {
+          const command: import("./commands").Command = {
+            name: math?.action === "plot" ? "math.plot" : "math.calculate",
+            args: math
+              ? {
+                  expression: math.expression,
+                  ...(math.action === "plot" ? { surface: math.surface } : {}),
+                }
+              : {},
+          };
+          const result = verifyBoardCommandResult(
+            command,
+            await executeBoardCommand(command, signal),
+          ) as { answer?: string | number } | undefined;
+          await publish({
+            state: "completed",
+            answer:
+              result?.answer === undefined ? undefined : String(result.answer),
+          });
+          return;
+        }
+        if (
+          turn &&
+          !voiceNeedsVisualContext(text) &&
+          !explicitBoardOperation(text) &&
+          (/^(?:你好[呀啊]?|您好|嗨|哈[啰喽]|早上好|谢谢(?:你)?|晚安|hello|hi|hey|good morning|good evening|thank you|thanks)[!！。.,，\s]*$/iu.test(
+            text,
+          ) ||
+            (!settings.apiKey.trim() &&
+              /^(?:为什么|什么是|你是谁|你好吗|怎么理解|请解释|(?:why|what is|what are|who are you|how are you)\b)/iu.test(
+                text,
+              )))
+        ) {
+          await publish({ state: "conversation" });
+          return;
+        }
+        await publish({
+          state: settings.apiKey.trim() ? "offline" : "requires_key",
+        });
+        return;
       }
+      const running = new Set<string>();
+      const result = await runVoiceAgent(
+        text,
+        history,
+        signal,
+        taskSignal,
+        (caption) => {
+          if (current() && caption.trim()) {
+            setVoiceCaption(caption);
+          }
+        },
+        (id) => {
+          const session = voiceTaskResults.current;
+          running.delete(id);
+          if (session?.owner === taskSignal) {
+            session.delivery.consumed(id);
+          }
+        },
+        (id) => running.add(id),
+      );
+      if (!running.size || !turn || !current()) {
+        await publish({
+          state: running.size ? "running" : "completed",
+          answer: result,
+        });
+        return;
+      }
+      const tasks = await Promise.all(
+        [...running].map(async (id) => {
+          const task = (await executeBoardCommand(
+            { name: "agent.wait", args: { id } },
+            signal,
+          )) as import("./boardAgents").BoardTask;
+          if (current()) {
+            voiceTaskResults.current?.delivery.consumed(id);
+          }
+          return task;
+        }),
+      );
+      const answer = tasks
+        .map((task) => {
+          const summary = task.result as { summary?: string } | undefined;
+          return task.speech?.text || summary?.summary;
+        })
+        .filter(Boolean)
+        .join("\n");
+      await publish({ state: "completed", answer: answer || undefined });
     } catch (failure) {
-      if (current() && (failure as Error)?.name !== "AbortError") {
-        if (brain) {
-          await brain.finish(errorMessage(failure));
-        } else {
-          speech?.cancel();
-        }
-        throw failure;
+      if (!signal.aborted && (failure as Error)?.name !== "AbortError") {
+        setError(errorMessage(failure));
+        await publish({ state: "failed", detail: errorMessage(failure) });
+      } else {
+        await turn?.finish({ state: "cancelled" });
       }
     } finally {
-      clearTimeout(acknowledgment);
       if (activeVoice.current === signal) {
         activeVoice.current = undefined;
         voiceTaskResults.current?.delivery.wake();
@@ -1867,29 +1903,15 @@ export const Classroom = ({
           setVoiceState("listening");
         }
       }
-      if (!signal.aborted && generation === assistantGeneration.current) {
-        setStatus((previous) =>
-          previous === t("fcboard.understanding_your_request") ? "" : previous,
-        );
-      }
     }
   };
   const executeVoiceRequest = async (
     text: string,
     signal: AbortSignal,
     taskSignal?: AbortSignal,
-    brain?: import("./duplexSpeech").BrainReply,
+    turn?: DuplexTurn,
   ) => {
     signal.throwIfAborted();
-    const scope = taskSignal ?? signal;
-    const calls = executedVoiceCalls.current.get(scope) ?? new Set<string>();
-    if (brain && calls.has(brain.callId)) {
-      return;
-    }
-    if (brain) {
-      executedVoiceCalls.current.set(scope, calls);
-      calls.add(brain.callId);
-    }
     const request = new AbortController();
     const abort = () => request.abort(signal.reason);
     signal.addEventListener("abort", abort, { once: true });
@@ -1899,9 +1921,8 @@ export const Classroom = ({
         text,
         request.signal,
         taskSignal ?? request.signal,
-        brain,
+        turn,
       );
-      await brain?.finish("");
     } catch (failure) {
       if (
         !request.signal.aborted &&
@@ -1930,7 +1951,19 @@ export const Classroom = ({
         !voicePlaying.current &&
         !duplexSpeech.current?.busy(),
       respond: (outcomes, signal) =>
-        respondToVoiceTaskResults(outcomes, voiceConversation.current, signal),
+        duplexListening.current
+          ? respondToVoiceTaskResults(
+              outcomes,
+              voiceConversation.current,
+              signal,
+            )
+          : Promise.resolve(
+              voiceStatusWords(
+                outcomes.some((outcome) => outcome.error)
+                  ? "failed"
+                  : "completed",
+              ),
+            ),
       speak: async (text, signal, claim) => {
         let claimed = false;
         await speakVoice(
@@ -1939,6 +1972,7 @@ export const Classroom = ({
           undefined,
           () => (claimed = claim()),
           true,
+          duplexListening.current,
         );
         if (claimed && !signal.aborted) {
           voiceConversation.current = [
@@ -1951,8 +1985,8 @@ export const Classroom = ({
       quietMs: turnDelay,
     });
     const turns = createVoiceTurns(
-      (text, signal, brain) =>
-        executeVoiceRequest(text, signal, taskScope.signal, brain),
+      (text, signal, turn) =>
+        executeVoiceRequest(text, signal, taskScope.signal, turn),
       (failure) => setError(errorMessage(failure)),
       turnDelay,
       {
@@ -1973,8 +2007,10 @@ export const Classroom = ({
         delivery.clear();
         turns.reset();
       },
-      stop() {
-        taskScope.abort();
+      stop(preserveTasks = false) {
+        if (!preserveTasks) {
+          taskScope.abort();
+        }
         delivery.clear();
         if (voiceTaskResults.current?.owner === taskScope.signal) {
           voiceTaskResults.current = undefined;
@@ -2008,7 +2044,10 @@ export const Classroom = ({
       }).catch((failure) => setError(errorMessage(failure)));
     }
   }, [listening, recording, voiceState, voicePaused, wakeEnabled]);
-  const toggleVoice = async (resumeExisting: unknown = false) => {
+  const toggleVoice = async (
+    resumeExisting: unknown = false,
+    offline = false,
+  ) => {
     if (voicePausedRef.current) {
       voicePausedRef.current = false;
       setVoicePaused(false);
@@ -2035,8 +2074,16 @@ export const Classroom = ({
             ),
           );
         }
+        await recordControlTask.current;
+        if (!recorder.current || recordPausedAt.current === undefined) {
+          return;
+        }
         recordingVoiceCommand.current = true;
         recordSpeechPausedForCommands.current = true;
+        const pauses = recordCommandPauses.current;
+        if (!pauses.length || pauses.at(-1)?.end !== undefined) {
+          pauses.push({ start: recordPausedAt.current });
+        }
         if (!voiceTurns.current) {
           beginVoiceTurns();
         }
@@ -2045,6 +2092,7 @@ export const Classroom = ({
         if (!recordingVoiceCommand.current || !recorder.current) {
           return;
         }
+        warmRecordingSpeech();
         await (recordSpeechTask.current = startRecordingSpeech(
           recorder.current!,
         ));
@@ -2072,11 +2120,13 @@ export const Classroom = ({
         if (recordPausedAt.current !== undefined) {
           recordSpeechPausedForCommands.current = false;
           recordSpeechGeneration.current++;
-          const handle = localSpeech.current;
+          const handle = cloudRecordingSpeech.current ?? localSpeech.current;
+          cloudRecordingSpeech.current = null;
           localSpeech.current = null;
           stopSpeech.current?.();
           stopSpeech.current = null;
-          await handle?.cancel();
+          recordSpeechRelease.current = handle?.cancel();
+          await recordSpeechRelease.current;
         }
       }
       voicePausedRef.current = !recordingVoiceCommand.current;
@@ -2128,8 +2178,21 @@ export const Classroom = ({
         ),
       );
     }
-    await claimWakeMicrophone();
-    if (["local", "cloud"].includes(currentSettings().speech)) {
+    const speech = currentSettings();
+    if (
+      Capacitor.getPlatform() === "android" &&
+      (speech.speech === "local" ||
+        (speech.speech === "cloud" &&
+          (offline || !speech.speechKey.trim() || navigator.onLine === false)))
+    ) {
+      void prepareLocalSpeech().catch(() => {});
+    }
+    await voiceRelease.current;
+    const { pcmPrefix } = (await claimWakeMicrophone()) || {};
+    if (
+      pcmPrefix?.length ||
+      ["local", "cloud"].includes(currentSettings().speech)
+    ) {
       const generation = ++voiceGeneration.current;
       const turns =
         resumeExisting === true && voiceTurns.current
@@ -2137,6 +2200,7 @@ export const Classroom = ({
           : beginVoiceTurns();
       setListening(true);
       const cloud =
+        !offline &&
         currentSettings().speech === "cloud" &&
         !!currentSettings().speechKey.trim();
       setStatus(
@@ -2146,13 +2210,25 @@ export const Classroom = ({
       );
       try {
         let utterance = false;
+        let fromWake = !!pcmPrefix?.length;
         const receive = (
-          text: string,
+          transcript: string,
           final: boolean,
-          brain?: import("./duplexSpeech").BrainReply,
+          turn?: DuplexTurn,
         ) => {
+          const text = fromWake
+            ? transcript.trim().replace(wakePhrase, "")
+            : transcript;
           if (generation !== voiceGeneration.current || isNarrationEcho(text)) {
             return;
+          }
+          if (fromWake && final) {
+            fromWake = false;
+            if (!text.trim()) {
+              utterance = false;
+              void turn?.finish({ state: "cancelled" });
+              return;
+            }
           }
           if (!duplexListening.current && !utterance && text) {
             void interruptVoice().catch((failure) =>
@@ -2164,7 +2240,7 @@ export const Classroom = ({
             setVoiceCaption(text);
           }
           if (final) {
-            turns.push(text, duplexListening.current, brain);
+            turns.push(text, duplexListening.current, turn);
           } else {
             turns.activity();
           }
@@ -2177,32 +2253,82 @@ export const Classroom = ({
             setError(message);
           }
         };
-        const duplex =
-          cloud && Capacitor.isNativePlatform() && navigator.onLine !== false
-            ? await ensureVoiceOutput()
-            : undefined;
+        const useDuplex =
+          cloud && Capacitor.isNativePlatform() && navigator.onLine !== false;
+        if (useDuplex && Capacitor.getPlatform() === "android") {
+          void releaseIdleLocalSpeech().catch(() => {});
+        }
+        const duplex = useDuplex ? await ensureVoiceOutput() : undefined;
         if (generation !== voiceGeneration.current) {
           return;
         }
         duplexListening.current = !!duplex;
-        const handle = duplex
-          ? await duplex.listen(receive, failInput)
-          : await startRealtimeSpeech(
-              (line) => receive(line.text, true),
-              failInput,
-              undefined,
-              () => receive("", false),
-              (line) => {
-                if (line) {
-                  receive(line.text, false);
-                }
-              },
+        let handle: LocalSpeechHandle | undefined;
+        if (duplex) {
+          let openingError: string | undefined;
+          const recover = async (message: string) => {
+            if (
+              generation !== voiceGeneration.current ||
+              !duplexListening.current
+            ) {
+              return;
+            }
+            if (!handle) {
+              openingError = message;
+              return;
+            }
+            duplexListening.current = false;
+            localSpeech.current = null;
+            duplexSpeech.current = null;
+            await handle.cancel().catch(() => {});
+            await duplex.cancel().catch(() => {});
+            if (generation === voiceGeneration.current) {
+              await toggleVoice(true, true);
+            }
+          };
+          try {
+            handle = await duplex.listen(
+              receive,
               (message) => {
-                if (generation === voiceGeneration.current) {
-                  setStatus(message);
-                }
+                void recover(message).catch((failure) =>
+                  failInput(errorMessage(failure)),
+                );
               },
+              pcmPrefix,
             );
+            if (openingError) {
+              throw new Error(openingError);
+            }
+          } catch (failure) {
+            await handle?.cancel().catch(() => {});
+            await duplex.cancel().catch(() => {});
+            if (generation !== voiceGeneration.current) {
+              return;
+            }
+            duplexListening.current = false;
+            duplexSpeech.current = null;
+            handle = undefined;
+          }
+        }
+        if (!handle) {
+          const input = [
+            (line: TranscriptLine) => receive(line.text, true),
+            failInput,
+            undefined,
+            () => receive("", false),
+            (line: TranscriptLine | null) => {
+              if (line) {
+                receive(line.text, false);
+              }
+            },
+          ] as const;
+          handle =
+            Capacitor.getPlatform() === "android" &&
+            (currentSettings().speech === "cloud" || pcmPrefix?.length)
+              ? await startLocalSpeech(...input, undefined, pcmPrefix)
+              : await startRealtimeSpeech(...input);
+          await handle.ready;
+        }
         if (generation !== voiceGeneration.current) {
           await handle.cancel();
           return;
@@ -2320,6 +2446,14 @@ export const Classroom = ({
   };
 
   onWake.current = async (text, toggle) => {
+    if (
+      !toggle &&
+      !text &&
+      recorder.current &&
+      recordPausedAt.current !== undefined
+    ) {
+      recordingWakePrefix.current = true;
+    }
     if (toggle || !voiceTurns.current || voicePausedRef.current) {
       await toggleVoice();
     }
@@ -2333,14 +2467,13 @@ export const Classroom = ({
   };
 
   useEffect(() => {
-    if (!listening || voiceState !== "listening" || !voiceTurns.current) {
+    if (!listening || !voiceTurns.current) {
       return;
     }
     lastVoiceInput.current = Date.now();
     const timer = setInterval(() => {
       if (
         Date.now() - lastVoiceInput.current >= 30000 &&
-        !activeVoice.current &&
         !voicePlaying.current &&
         !voicePausedRef.current
       ) {
@@ -2351,7 +2484,7 @@ export const Classroom = ({
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [listening, voiceState]);
+  }, [listening]);
 
   const previousSpeechRoute = useRef([settings.speech, settings.speechKey]);
   useEffect(() => {
@@ -2366,6 +2499,7 @@ export const Classroom = ({
       }
       try {
         await onWake.current?.("", true);
+        await closeVoiceOutput();
         if (voicePausedRef.current) {
           await onWake.current?.("", true);
         }
@@ -2374,7 +2508,7 @@ export const Classroom = ({
       }
     }, 400);
     return () => clearTimeout(timer);
-  }, [settings.speech, settings.speechKey]);
+  }, [settings.speech, settings.speechKey, closeVoiceOutput]);
 
   const summaryFor = (item: Recording) =>
     chat(
@@ -2389,6 +2523,18 @@ export const Classroom = ({
       currentSettings(),
       { responseLanguage: "explicit" },
     );
+
+  const warmRecordingSpeech = () => {
+    const settings = currentSettings();
+    if (
+      Capacitor.getPlatform() === "android" &&
+      (settings.speech !== "cloud" ||
+        !settings.speechKey.trim() ||
+        navigator.onLine === false)
+    ) {
+      void prepareLocalSpeech().catch(() => {});
+    }
+  };
 
   const startRecordingSpeech = async (instance: BoardRecorder) => {
     const speechGeneration = ++recordSpeechGeneration.current;
@@ -2452,12 +2598,15 @@ export const Classroom = ({
         return;
       }
       if (recordingVoiceCommand.current) {
-        voiceTurns.current?.push(text);
+        const command = recordingWakePrefix.current
+          ? text.trim().replace(wakePhrase, "")
+          : text;
+        recordingWakePrefix.current = false;
+        if (command.trim()) {
+          voiceTurns.current?.push(command);
+        }
       } else if (wakeEnabledRef.current) {
-        const wake =
-          /^(?:嘿|嗨|hey)[，,、 ]*(?:white\s*board(?![a-z])|小\s*方|xiao\s*fang(?![a-z]))[，,。.!！?？、 ]*/i.exec(
-            text.trim(),
-          );
+        const wake = wakePhrase.exec(text.trim());
         if (wake) {
           void onWake
             .current?.(text.trim().slice(wake[0].length), false)
@@ -2568,7 +2717,8 @@ export const Classroom = ({
         );
         const ownedHandle = tap
           ? {
-              stop: () => handle.stop().finally(releaseTap),
+              stop: (paused?: boolean) =>
+                handle.stop(paused).finally(releaseTap),
               cancel: () => handle.cancel().finally(releaseTap),
             }
           : handle;
@@ -2682,6 +2832,7 @@ export const Classroom = ({
     }
     transcript.current = [];
     recordUsesCloud.current = cloudRecording;
+    recordingWakePrefix.current = false;
     recordingSpeakers.current.clear();
     setInterimTranscript(null);
     setElapsed(0);
@@ -2694,6 +2845,7 @@ export const Classroom = ({
     setRecordPhase("starting");
     try {
       source?.throwIfAborted();
+      warmRecordingSpeech();
       await claimWakeMicrophone();
       await instance.start(selectedMode, () => {
         setRecording(false);
@@ -2923,10 +3075,7 @@ export const Classroom = ({
           setRecordingPaused(true);
           setInterimTranscript(null);
           setRecordPhase("paused");
-          if (
-            (recordingVoiceCommand.current && voiceTurns.current) ||
-            recordUsesCloud.current
-          ) {
+          if (recordingVoiceCommand.current && voiceTurns.current) {
             recordSpeechPausedForCommands.current = true;
             recordCommandPauses.current.push({ start: recordPausedAt.current });
             await recordSpeechTask.current;
@@ -2935,10 +3084,12 @@ export const Classroom = ({
           recordSpeechPausedForCommands.current = false;
           recordingVoiceCommand.current = false;
           setListening(false);
-          const handle = localSpeech.current;
+          await recordSpeechTask.current;
+          const handle = cloudRecordingSpeech.current ?? localSpeech.current;
+          cloudRecordingSpeech.current = null;
           localSpeech.current = null;
           try {
-            await handle?.stop();
+            await handle?.stop(true);
           } finally {
             recordSpeechGeneration.current++;
             await recordSpeechTask.current;
@@ -2946,6 +3097,13 @@ export const Classroom = ({
             stopSpeech.current = null;
           }
         } else {
+          if (
+            !localSpeech.current &&
+            !cloudRecordingSpeech.current &&
+            !stopSpeech.current
+          ) {
+            warmRecordingSpeech();
+          }
           await instance.resume();
           const paused = recordCommandPauses.current.at(-1);
           if (paused && paused.end === undefined) {

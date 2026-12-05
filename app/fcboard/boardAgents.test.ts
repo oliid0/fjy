@@ -977,7 +977,7 @@ it.each([
   },
 );
 
-it("updates a cloud worker with the rendered page after its own navigation", async () => {
+it("gives a worker the newly rendered page when it requests visual evidence", async () => {
   saveSettings(
     {
       ...defaults,
@@ -1015,8 +1015,9 @@ it("updates a cloud worker with the rendered page after its own navigation", asy
         commands: [{ name: "document.next" }],
       }),
     )
+    .mockResolvedValueOnce(JSON.stringify({ action: "observe" }))
     .mockImplementationOnce(async (messages) => {
-      observation = JSON.stringify(messages.at(-1));
+      observation = JSON.stringify(messages.slice(-2));
       return JSON.stringify({
         action: "commands",
         commands: [{ name: "canvas.ink" }],
@@ -1028,11 +1029,11 @@ it("updates a cloud worker with the rendered page after its own navigation", asy
     await waitFor(async () =>
       expect((await inspect(task.id)).state).toBe("completed"),
     );
-    expect(JSON.stringify(model.mock.calls[0][0])).toContain("base64,page-1");
+    expect(JSON.stringify(model.mock.calls[0][0])).not.toContain("base64,");
     expect(observation).toContain("base64,page-2");
     expect(observation).toContain("课件第2页");
     expect(draw).toHaveBeenCalledTimes(1);
-    expect(capture).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenCalledTimes(1);
   } finally {
     releases.forEach((release) => release());
     stop();
@@ -1045,17 +1046,17 @@ it("finishes seven dependent tool observations within the independent task budge
   vi.spyOn(ai, "chat").mockImplementation(async (messages) => {
     if (calls > 0) {
       const last = String(messages.at(-1)?.content);
-      expect(last).toContain(`步骤${calls}`);
-      expect(
-        host.api
-          .getSceneElements()
-          .filter(
-            (item) =>
-              !item.isDeleted &&
-              item.type === "text" &&
-              item.text.startsWith("步骤"),
-          ),
-      ).toHaveLength(calls);
+      const written = host.api
+        .getSceneElements()
+        .filter(
+          (item) =>
+            !item.isDeleted &&
+            item.type === "text" &&
+            item.text.startsWith("步骤"),
+        );
+      expect(written).toHaveLength(calls);
+      expect(written.at(-1)).toMatchObject({ text: `步骤${calls}` });
+      expect(last).toContain(written.at(-1)!.id);
     }
     return ++calls <= 7
       ? JSON.stringify({

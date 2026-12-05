@@ -15,17 +15,6 @@ import {
 export const visualizationTopic = (text: string) =>
   recognitionPattern("intent_0").test(text);
 
-/** Explicit chart requests bypass command planning and the single-function route. */
-export const visualizationRequest = (text: string) => {
-  if (recognitionPattern("intent_1").test(text)) {
-    return null;
-  }
-  return visualizationTopic(text) &&
-    recognitionPattern("intent_2").test(text.trim())
-    ? text.trim()
-    : null;
-};
-
 /** A selected heading remains ink; an explicit question or instruction can act on the board. */
 export const selectionRequest = (text: string) =>
   /[?？]\s*$/.test(text.trim()) ||

@@ -148,7 +148,7 @@ it("rewrites a moved and resized handwritten title as one editable group", async
       .getSceneElements()
       .filter((element) => ids.includes(element.id));
     const [left, top] = getCommonBounds(title);
-    const correction = directCommand("把标题改成 Motion", true);
+    const correction = directCommand("把标题改成 Motion");
     expect(correction?.name).toBe("canvas.text");
     const replacement = (await classroomCommands.execute(correction!)) as {
       ids: string[];

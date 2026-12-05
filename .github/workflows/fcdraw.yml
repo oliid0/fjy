@@ -124,6 +124,7 @@ jobs:
           path: |
             android/app/src/main/assets/speech/zh-en
             android/app/src/main/assets/speech/vad
+            android/app/src/main/assets/speech/kws
             android/app/src/main/assets/speech/speakers
           key: fcboard-speech-${{ hashFiles('scripts/speech-models.json') }}
       - name: Bundle offline speech and speaker models

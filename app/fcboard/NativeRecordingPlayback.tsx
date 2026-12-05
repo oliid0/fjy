@@ -135,6 +135,13 @@ export const NativeRecordingPlayback = ({
     if (!cue) {
       return;
     }
+    const position = bounds();
+    if (!position.height) {
+      frame.current?.scrollIntoView?.({
+        block: "nearest",
+        behavior: "instant",
+      });
+    }
     const seconds = Math.min(Math.max(0, cue.time), recording.duration);
     if (active.current) {
       void Media.action({

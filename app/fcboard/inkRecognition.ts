@@ -4,8 +4,14 @@ import { recognizeHandwriting } from "./ocr";
 import { recognizeMath } from "./mathRecognition";
 import { repairMathInk } from "./mathNotation";
 import { currentSettings } from "./settings";
+import { prepareMathWorker } from "./mathComputation";
+import { LOCAL_MODEL_IDLE_MS } from "./localInferenceQueue";
 import { explainLanguage, translateLanguageImage } from "./languageStudy";
-import { translationInkPair } from "./localTranslation";
+import {
+  prepareLocalTranslation,
+  releaseLocalTranslation,
+  translationInkPair,
+} from "./localTranslation";
 import { columnCalculation } from "./columnCalculation";
 import { calculationInk } from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
@@ -52,19 +58,110 @@ export type InkRecognitionResult =
       text?: string;
     });
 
-export const prepareInkAssist = (mode?: InkAssistMode) => {
+let boardMode: InkAssistMode | undefined;
+let documentMode: { mode?: InkAssistMode } | undefined;
+let lastOcrPreparation = -Infinity;
+let translationKey: string | undefined;
+let recentTranslationSource: string | undefined;
+let translationPreparation:
+  | { controller: AbortController; time: number; key: string }
+  | undefined;
+
+let pendingLanguageInk = 0;
+let translationUsed = false;
+
+const releaseTranslationIfIdle = () => {
+  if (translationKey || pendingLanguageInk || !translationUsed) {
+    return;
+  }
+  translationUsed = false;
+  recentTranslationSource = undefined;
+  translationPreparation?.controller.abort();
+  translationPreparation = undefined;
+  void releaseLocalTranslation()?.catch(() => {});
+};
+
+export const retainLanguageInk = () => {
+  pendingLanguageInk++;
+  return () => {
+    pendingLanguageInk--;
+    releaseTranslationIfIdle();
+  };
+};
+
+/** The foreground document, when present, owns the selected pen. */
+export const prepareInkAssist = (
+  mode: InkAssistMode | undefined,
+  surface: "board" | "document",
+  active = true,
+) => {
+  if (surface === "board") {
+    boardMode = mode;
+  } else {
+    documentMode = active ? { mode } : undefined;
+  }
+  const selected = documentMode ? documentMode.mode : boardMode;
   const settings = currentSettings();
+  const language =
+    settings.inkLanguage === "auto"
+      ? currentTextInkLanguage()
+      : settings.inkLanguage;
+  const math = selected === "calculation" || selected === "function";
+  const localLanguage =
+    selected === "language" && settings.translationProvider === "local";
+  const nextKey = localLanguage ? language : undefined;
+  if (nextKey !== translationKey) {
+    if (nextKey && nextKey !== translationPreparation?.key) {
+      recentTranslationSource = undefined;
+    }
+    translationKey = nextKey;
+    releaseTranslationIfIdle();
+  }
+  if (math) {
+    prepareMathWorker(selected);
+  }
+  const inkLanguage =
+    selected === "shape"
+      ? "zxx-Zsym-x-shapes"
+      : selected === "magic"
+      ? "zxx-Zsye-x-emoji"
+      : math && settings.mathRecognition === "local"
+      ? "en-US"
+      : localLanguage
+      ? language
+      : selected === "text"
+      ? currentTextInkLanguage()
+      : undefined;
+  if (inkLanguage) {
+    if (hasDigitalInk()) {
+      prepareDigitalInk(inkLanguage);
+    } else if (
+      import.meta.env.VITE_NATIVE_INFERENCE !== "true" &&
+      (selected === "text" || localLanguage || math) &&
+      Date.now() - lastOcrPreparation >= LOCAL_MODEL_IDLE_MS / 2
+    ) {
+      lastOcrPreparation = Date.now();
+      void import("./localOcr")
+        .then(({ prepareLocalHandwriting }) => prepareLocalHandwriting())
+        .catch(() => {});
+    }
+  }
+  // The recognized script can still switch direction. Warm only one pair so
+  // selecting the pen never loads both OPUS models on a low-memory device.
+  const source = recentTranslationSource ?? language.split("-")[0];
   if (
-    (mode === "calculation" || mode === "function") &&
-    settings.mathRecognition === "local"
+    nextKey &&
+    (!translationPreparation ||
+      Date.now() - translationPreparation.time >= LOCAL_MODEL_IDLE_MS / 2)
   ) {
-    prepareDigitalInk("en-US");
-  } else if (mode === "language" && settings.translationProvider === "local") {
-    prepareDigitalInk(
-      settings.inkLanguage === "auto"
-        ? currentTextInkLanguage()
-        : settings.inkLanguage,
-    );
+    const controller = new AbortController();
+    translationUsed = true;
+    translationPreparation = { controller, time: Date.now(), key: nextKey };
+    void prepareLocalTranslation(
+      source,
+      controller.signal,
+      getLanguage().code,
+    ).catch(() => {});
   }
 };
 
@@ -231,6 +328,7 @@ export async function recognizeInkContent(
     if (mode === "language") {
       assertLanguageCurrent();
       const pair = translationInkPair(text, targetLanguage, sourceLanguage);
+      translationUsed = true;
       const study = await explainLanguage(
         text,
         signal,
@@ -240,6 +338,12 @@ export async function recognizeInkContent(
         pair.source,
       );
       assertLanguageCurrent();
+      if (translationKey && pair.source) {
+        recentTranslationSource = pair.source.split("-")[0].toLowerCase();
+        if (translationPreparation) {
+          translationPreparation.time = Date.now();
+        }
+      }
       return {
         kind: "language",
         text,

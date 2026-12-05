@@ -39,7 +39,7 @@ const preparedLanguages = new Map<string, number>();
 export const prepareDigitalInk = (language: string) => {
   if (
     !hasDigitalInk() ||
-    (preparedLanguages.get(language) ?? -Infinity) > Date.now() - 45000
+    (preparedLanguages.get(language) ?? -Infinity) > Date.now() - 7500
   ) {
     return;
   }

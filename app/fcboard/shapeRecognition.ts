@@ -22,6 +22,7 @@ export type RecognizedShape = {
     | "hexagon";
   points?: InkPoint[];
   edges?: InkInput;
+  sourceIndices?: number[];
 };
 const bounds = (points: InkPoint[]) => {
   let left = Infinity;
@@ -126,6 +127,87 @@ export const isShapeClosed = (strokes: InkInput) => {
   );
 };
 
+const straightParts = (
+  stroke: InkPoint[],
+): [InkPoint, InkPoint][] | undefined => {
+  const edges: [InkPoint, InkPoint][] = [];
+  if (
+    stroke.length < 2 ||
+    stroke.some((point) => !point.every(Number.isFinite))
+  ) {
+    return;
+  }
+  const box = bounds(stroke);
+  const size = Math.hypot(box.width, box.height);
+  const absTolerance = Math.max(1.5, Math.min(6, size * 0.06));
+  const path = simplify(stroke, absTolerance) as InkPoint[];
+  if (path.length < 2 || path.length > 13) {
+    return;
+  }
+  let sample = 0;
+  for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]];
+    const [x, y] = [b[0] - a[0], b[1] - a[1]];
+    const length = Math.hypot(x, y);
+    const c = path[i + 1];
+    if (length < Math.max(8, absTolerance * 2)) {
+      return;
+    }
+    if (c) {
+      sample = stroke.indexOf(b, sample + 1);
+      const gap = absTolerance * 1.6;
+      let before = sample - 1;
+      let after = sample + 1;
+      while (
+        before > 0 &&
+        Math.hypot(b[0] - stroke[before][0], b[1] - stroke[before][1]) < gap
+      ) {
+        before--;
+      }
+      while (
+        after < stroke.length - 1 &&
+        Math.hypot(b[0] - stroke[after][0], b[1] - stroke[after][1]) < gap
+      ) {
+        after++;
+      }
+      const [bx, by] = [b[0] - stroke[before][0], b[1] - stroke[before][1]];
+      const [dx, dy] = [stroke[after][0] - b[0], stroke[after][1] - b[1]];
+      const direction =
+        (bx * dx + by * dy) / (Math.hypot(bx, by) * Math.hypot(dx, dy));
+      // Check the pen samples next to the vertex so a smooth arc cannot
+      // become a corner simply because simplification produced wide chords.
+      if (direction > 0.82 || direction < -0.97) {
+        return;
+      }
+    }
+    edges.push([a, b]);
+  }
+  return edges.length ? edges : undefined;
+};
+
+const straightShape = (strokes: InkInput): RecognizedShape | undefined => {
+  if (strokes.length > 64) {
+    return;
+  }
+  const edges: InkInput = [];
+  const sourceIndices: number[] = [];
+  strokes.forEach((stroke, index) => {
+    const parts = straightParts(stroke);
+    if (parts) {
+      edges.push(...parts);
+      sourceIndices.push(index);
+    }
+  });
+  if (edges.length) {
+    return {
+      kind: "shape",
+      shape: "line",
+      ...(edges.length === 1 ? { points: edges[0] } : { edges }),
+      ...(sourceIndices.length < strokes.length && { sourceIndices }),
+    };
+  }
+};
+
 /** Bidirectional boundary fitting uses the APK-derived factory paths. Coverage in
  * both directions rejects incomplete polygons; stroke order/direction is irrelevant.
  * Work is bounded by simplifying and sampling, independent of raw pen sample count.
@@ -150,8 +232,33 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
       return { kind: "shape", shape: "line", points: [first, last] };
     }
   }
+  const closed = isShapeClosed(strokes);
+  if (!closed) {
+    return straightShape(strokes);
+  }
   if (Math.min(box.width, box.height) < 8 || !Number.isFinite(diagonal)) {
-    return;
+    return straightShape(strokes);
+  }
+  const wireframe = strokes.length > 3 ? straightShape(strokes) : undefined;
+  if (
+    wireframe?.edges &&
+    wireframe.edges.length >= 7 &&
+    !wireframe.sourceIndices
+  ) {
+    const endpoints = wireframe.edges.flat();
+    const toleranceSquared = Math.max(2, Math.min(8, diagonal * 0.04)) ** 2;
+    if (
+      endpoints.some(([x, y]) => {
+        let degree = 0;
+        return endpoints.some(([u, v]) => {
+          const distanceSquared = (x - u) ** 2 + (y - v) ** 2;
+          return distanceSquared <= toleranceSquared && ++degree >= 3;
+        });
+      })
+    ) {
+      // A wireframe junction cannot be represented by a single outline.
+      return wireframe;
+    }
   }
   const input = strokes.map(
     (stroke) => simplify(stroke, diagonal * 0.012) as InkPoint[],
@@ -159,7 +266,7 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
   // A tilted square/rectangle is still a rectangle. Preserve its measured
   // corners rather than choosing between equivalent rotated diamond templates.
   const contour = input.length === 1 ? input[0] : undefined;
-  if (contour?.length === 5 && isShapeClosed(strokes)) {
+  if (contour?.length === 5) {
     const corners = contour.slice(0, -1);
     const edges = corners.map(
       (point, index): InkPoint => [
@@ -295,13 +402,7 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
       }
     }
   }
-  if (
-    !best.match &&
-    contour &&
-    contour.length >= 4 &&
-    contour.length <= 13 &&
-    isShapeClosed(strokes)
-  ) {
+  if (!best.match && contour && contour.length >= 4 && contour.length <= 13) {
     const vertices = contour.slice(0, -1);
     if (
       vertices.every((p, i) => {
@@ -316,24 +417,10 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
       };
     }
   }
-  if (
-    !best.match &&
-    strokes.length >= 3 &&
-    strokes.length <= 64 &&
-    isShapeClosed(strokes)
-  ) {
-    const edges = strokes.map((stroke) => fitInkShape([stroke]));
-    if (
-      edges.every((edge) => edge?.shape === "line" && edge.points?.length === 2)
-    ) {
-      return {
-        kind: "shape",
-        shape: "line",
-        edges: edges.map((edge) => edge!.points!),
-      };
-    }
-  }
-  return best.match?.result;
+  return (
+    best.match?.result ??
+    (strokes.length > 3 ? wireframe : straightShape(strokes))
+  );
 };
 
 /** Both board and document use the same fitted vertices and native element schema. */

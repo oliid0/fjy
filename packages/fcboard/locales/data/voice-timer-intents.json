@@ -1,0 +1,422 @@
+{
+  "upstream": "https://github.com/OHF-Voice/intents",
+  "intents": [
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "{timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s] timer",
+      "pattern": "^(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "timer for {timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s]",
+      "pattern": "^timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_hours:hours} and [a] {timer_half:minutes} hour[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*and\\s*(?:a)?\\s*(?<half>half|1/2)\\s*hour(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "timer for {timer_hours:hours} and [a] {timer_half:minutes} hour[s]",
+      "pattern": "^timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*and\\s*(?:a)?\\s*(?<half>half|1/2)\\s*hour(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "{timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "timer for {timer_hours:hours}( |-)hour[s] [and] {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_hours:hours}( |-)hour[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_hours:hours}( |-)hour[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "{timer_hours:hours}( |-)hour[s] timer",
+      "pattern": "^(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "timer for {timer_hours:hours}( |-)hour[s]",
+      "pattern": "^timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "set a timer for {timer_hours:hours} hour[s]",
+      "pattern": "^set\\s*a\\s*timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*hour(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "timer for {timer_hours:hours} hour[s]",
+      "pattern": "^timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*hour(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_hours:hours}( |-)hour[s] [and] {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_hours:hours}( |-)hour[s] [and] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "{timer_hours:hours}( |-)hour[s] [and] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "timer for {timer_hours:hours}( |-)hour[s] [and] {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^timer\\s*for\\s*(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])hour(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_minutes:minutes}( |-)minute[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_minutes:minutes}( |-)minute[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "{timer_minutes:minutes}( |-)minute[s] timer",
+      "pattern": "^(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "timer for {timer_minutes:minutes}( |-)minute[s]",
+      "pattern": "^timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_half:minutes} an hour[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<half>half|1/2)\\s*an\\s*hour(?:s)?$"
+    },
+    { "source": "sentences/en/HassStartTimer/minutes_only.yaml", "action": "start", "template": "timer for {timer_half:minutes} an hour[s]", "pattern": "^timer\\s*for\\s*(?<half>half|1/2)\\s*an\\s*hour(?:s)?$" },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "set a timer for {timer_minutes:minutes} minute[s]",
+      "pattern": "^set\\s*a\\s*timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "timer for {timer_minutes:minutes} minute[s]",
+      "pattern": "^timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*minute(?:s)?$"
+    },
+    { "source": "sentences/en/HassStartTimer/minutes_only.yaml", "action": "start", "template": "set a timer for {timer_half:minutes} an hour", "pattern": "^set\\s*a\\s*timer\\s*for\\s*(?<half>half|1/2)\\s*an\\s*hour$" },
+    { "source": "sentences/en/HassStartTimer/minutes_only.yaml", "action": "start", "template": "timer for {timer_half:minutes} an hour", "pattern": "^timer\\s*for\\s*(?<half>half|1/2)\\s*an\\s*hour$" },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "{timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "timer for {timer_minutes:minutes}( |-)minute[s] [and] {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])minute(?:s)?\\s*(?:and)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_minutes:minutes} and [a] {timer_half:seconds} minute[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*and\\s*(?:a)?\\s*(?<half>half|1/2)\\s*minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "timer for {timer_minutes:minutes} and [a] {timer_half:seconds} minute[s]",
+      "pattern": "^timer\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*and\\s*(?:a)?\\s*(?<half>half|1/2)\\s*minute(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] {timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "{timer_seconds:seconds}( |-)second[s] timer",
+      "pattern": "^(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?\\s*timer$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "timer for {timer_seconds:seconds}( |-)second[s]",
+      "pattern": "^timer\\s*for\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:\\s*|[-])second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "<timer_set> [a|an|the|my] timer for {timer_half:seconds} a minute[s]",
+      "pattern": "^(?:(?:start|set|create))\\s*(?:a|an|the|my)?\\s*timer\\s*for\\s*(?<half>half|1/2)\\s*a\\s*minute(?:s)?$"
+    },
+    { "source": "sentences/en/HassStartTimer/seconds_only.yaml", "action": "start", "template": "timer for {timer_half:seconds} a minute[s]", "pattern": "^timer\\s*for\\s*(?<half>half|1/2)\\s*a\\s*minute(?:s)?$" },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "set a timer for {timer_seconds:seconds} second[s]",
+      "pattern": "^set\\s*a\\s*timer\\s*for\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*second(?:s)?$"
+    },
+    {
+      "source": "sentences/en/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "timer for {timer_seconds:seconds} second[s]",
+      "pattern": "^timer\\s*for\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*second(?:s)?$"
+    },
+    { "source": "sentences/en/HassCancelTimer/default.yaml", "action": "close", "template": "<timer_cancel> [the|my] timer", "pattern": "^(?:(?:cancel|stop))\\s*(?:the|my)?\\s*timer$" },
+    { "source": "sentences/en/HassPauseTimer/default.yaml", "action": "pause", "template": "pause [the|my] timer", "pattern": "^pause\\s*(?:the|my)?\\s*timer$" },
+    { "source": "sentences/en/HassUnpauseTimer/default.yaml", "action": "start", "template": "(resume|continue) [the|my] timer", "pattern": "^(?:resume|continue)\\s*(?:the|my)?\\s*timer$" },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[和]{timer_minutes:minutes}分[钟][后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_hours:hours}(小时|个小时|钟头)[和]{timer_minutes:minutes}分[钟][的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_minutes.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[和]{timer_minutes:minutes}分[钟]",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[和]{timer_minutes:minutes}分[钟][和]{timer_seconds:seconds}秒[钟][后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_hours:hours}(小时|个小时|钟头)[和]{timer_minutes:minutes}分[钟][和]{timer_seconds:seconds}秒[钟][的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_minutes_seconds.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[和]{timer_minutes:minutes}分[钟][和]{timer_seconds:seconds}秒[钟]",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_hours:hours}(小时|个小时|钟头)[的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_only.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[和]{timer_seconds:seconds}秒[钟][后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_hours:hours}(小时|个小时|钟头)[和]{timer_seconds:seconds}秒[钟][的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/hours_seconds.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_hours:hours}(小时|个小时|钟头)[和]{timer_seconds:seconds}秒[钟]",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<hours>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))(?:小时|个小时|钟头)(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_minutes:minutes}分[钟][后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_minutes:minutes}分[钟][的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/minutes_only.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_minutes:minutes}分[钟]",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_minutes:minutes}分[钟][和]{timer_seconds:seconds}秒[钟][后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_minutes:minutes}分[钟][和]{timer_seconds:seconds}秒[钟][的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/minutes_seconds.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_minutes:minutes}分[钟][和]{timer_seconds:seconds}秒[钟]",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?(?:和)?(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建){timer_seconds:seconds}秒[钟][后][开始](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:后)?(?:开始)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "(开始|设置|创建)一个{timer_seconds:seconds}秒[钟][的](计时器|倒计时|计时|定时)",
+      "pattern": "^(?:开始|设置|创建)一个(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?(?:的)?(?:计时器|倒计时|计时|定时)$"
+    },
+    {
+      "source": "sentences/zh-CN/HassStartTimer/seconds_only.yaml",
+      "action": "start",
+      "template": "(计时器|倒计时|计时|定时)(开始|设置|创建){timer_seconds:seconds}秒[钟]",
+      "pattern": "^(?:计时器|倒计时|计时|定时)(?:开始|设置|创建)(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?$"
+    },
+    { "source": "sentences/zh-CN/HassCancelTimer/default.yaml", "action": "close", "template": "(取消|停止|关闭|删除|清除)(计时器|倒计时|计时|定时)", "pattern": "^(?:取消|停止|关闭|删除|清除)(?:计时器|倒计时|计时|定时)$" },
+    { "source": "sentences/zh-CN/HassCancelTimer/default.yaml", "action": "close", "template": "[把|将|让|给](计时器|倒计时|计时|定时)(取消|停止|关闭|删除|清除)", "pattern": "^(?:把|将|让|给)?(?:计时器|倒计时|计时|定时)(?:取消|停止|关闭|删除|清除)$" },
+    { "source": "sentences/zh-CN/HassPauseTimer/default.yaml", "action": "pause", "template": "(暂停|停止)(计时器|倒计时|计时|定时)", "pattern": "^(?:暂停|停止)(?:计时器|倒计时|计时|定时)$" },
+    { "source": "sentences/zh-CN/HassPauseTimer/default.yaml", "action": "pause", "template": "[把|将|让|给](计时器|倒计时|计时|定时)(暂停|停止)", "pattern": "^(?:把|将|让|给)?(?:计时器|倒计时|计时|定时)(?:暂停|停止)$" },
+    { "source": "sentences/zh-CN/HassUnpauseTimer/default.yaml", "action": "start", "template": "(恢复|继续)(计时器|倒计时|计时|定时)", "pattern": "^(?:恢复|继续)(?:计时器|倒计时|计时|定时)$" },
+    { "source": "sentences/zh-CN/HassUnpauseTimer/default.yaml", "action": "start", "template": "[把|将|让|给](计时器|倒计时|计时|定时)(恢复|继续)", "pattern": "^(?:把|将|让|给)?(?:计时器|倒计时|计时|定时)(?:恢复|继续)$" },
+    {
+      "source": "fcboard",
+      "action": "start",
+      "template": "开始(计时|倒计时)[{timer_minutes:minutes}分[钟]]",
+      "pattern": "^开始(?:计时|倒计时)(?:(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?)?$"
+    },
+    {
+      "source": "fcboard",
+      "action": "start",
+      "template": "开始(计时|倒计时){timer_seconds:seconds}秒[钟]",
+      "pattern": "^开始(?:计时|倒计时)(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?$"
+    },
+    {
+      "source": "fcboard",
+      "action": "start",
+      "template": "(计时|倒计时){timer_minutes:minutes}分[钟]",
+      "pattern": "^(?:计时|倒计时)(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))分(?:钟)?$"
+    },
+    {
+      "source": "fcboard",
+      "action": "start",
+      "template": "(计时|倒计时){timer_seconds:seconds}秒[钟]",
+      "pattern": "^(?:计时|倒计时)(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))秒(?:钟)?$"
+    },
+    { "source": "fcboard", "action": "start", "template": "start [the] (timer|countdown)", "pattern": "^start\\s*(?:the)?\\s*(?:timer|countdown)$" },
+    {
+      "source": "fcboard",
+      "action": "start",
+      "template": "start [the] (timer|countdown) for {timer_minutes:minutes} (min[s]|minute[s])",
+      "pattern": "^start\\s*(?:the)?\\s*(?:timer|countdown)\\s*for\\s*(?<minutes>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*(?:min(?:s)?|minute(?:s)?)$"
+    },
+    {
+      "source": "fcboard",
+      "action": "start",
+      "template": "start [the] (timer|countdown) for {timer_seconds:seconds} (sec[s]|second[s])",
+      "pattern": "^start\\s*(?:the)?\\s*(?:timer|countdown)\\s*for\\s*(?<seconds>(?:[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4}|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?)))\\s*(?:sec(?:s)?|second(?:s)?)$"
+    },
+    { "source": "fcboard", "action": "close", "template": "close [the] timer", "pattern": "^close\\s*(?:the)?\\s*timer$" }
+  ]
+}

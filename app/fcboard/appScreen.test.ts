@@ -10,7 +10,15 @@ import { Classroom } from "./native";
 
 vi.mock("./native", () => ({
   Classroom: {
+    inspectSystemWindow: vi.fn(),
+    clickSystemWindow: vi.fn(),
+    editSystemWindow: vi.fn(),
+    scrollSystemWindow: vi.fn(),
+    searchLaunchableApps: vi.fn(),
     inspectAppScreen: vi.fn(),
+    inspectExternalScreen: vi.fn(),
+    touchExternalScreen: vi.fn(),
+    cancelExternalTouch: vi.fn(),
     touchAppScreen: vi.fn(),
     cancelAppTouch: vi.fn(),
   },
@@ -42,6 +50,65 @@ const touch = {
 };
 
 afterEach(() => vi.restoreAllMocks());
+
+it("forwards discovered Android controls to semantic actions and preserves partial results", async () => {
+  vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+  const window = {
+    packageName: "demo.reader",
+    windowId: 17,
+    labels: ["Search"],
+    inputs: [{ selector: "demo.reader:id/search", acceptsSubmit: false }],
+    scrollAreas: [
+      { selector: "demo.reader:id/results", directions: ["forward"] as const },
+    ].map(({ selector, directions }) => ({ selector, directions: [...directions] })),
+    truncated: false,
+  };
+  vi.mocked(Classroom.inspectSystemWindow).mockResolvedValue(window);
+  const click = vi
+    .mocked(Classroom.clickSystemWindow)
+    .mockResolvedValue({ clicked: true });
+  const edit = vi.mocked(Classroom.editSystemWindow).mockResolvedValue({
+    changed: true,
+    submitted: false,
+  });
+  const scroll = vi
+    .mocked(Classroom.scrollSystemWindow)
+    .mockResolvedValue({ dispatched: true });
+  const stop = registerAppScreenCommands();
+  try {
+    await expect(
+      executeBoardCommand({ name: "system.window.inspect" }),
+    ).resolves.toEqual(window);
+    const button = { windowId: window.windowId, label: window.labels[0] };
+    await expect(
+      executeBoardCommand({ name: "system.window.click", args: button }),
+    ).resolves.toEqual({ clicked: true });
+    expect(click).toHaveBeenCalledWith(button);
+    const field = {
+      windowId: window.windowId,
+      selector: window.inputs[0].selector,
+      text: "牛顿第二定律",
+      submit: true,
+    };
+    await expect(
+      executeBoardCommand({ name: "system.window.edit", args: field }),
+    ).resolves.toEqual({ changed: true, submitted: false });
+    expect(edit).toHaveBeenCalledWith(field);
+    const area = window.scrollAreas[0];
+    const move = {
+      windowId: window.windowId,
+      direction: area.directions[0],
+      selector: area.selector,
+    };
+    await expect(
+      executeBoardCommand({ name: "system.window.scroll", args: move }),
+    ).resolves.toEqual({ dispatched: true });
+    expect(scroll).toHaveBeenCalledWith(move);
+    expect(Classroom.inspectExternalScreen).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
 
 it("requires a current frame and preserves its two coordinated touch paths", async () => {
   vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
@@ -103,6 +170,57 @@ it("cancels only the native gesture owned by the interrupted task", async () => 
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(cancel).toHaveBeenCalledWith({
       id: nativeTouch.mock.calls[0][0].id,
+    });
+  } finally {
+    stop();
+  }
+});
+
+it.each([false, true])("uses a scoped external gesture once (swipe=%s)", async (swipe) => {
+  vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+  const external = {
+    ...frame,
+    frameId: "outside",
+    window: "external" as const,
+    packageName: "demo.reader",
+  };
+  const inspect = vi
+    .mocked(Classroom.inspectExternalScreen)
+    .mockResolvedValue(external);
+  const nativeTouch = vi.mocked(Classroom.touchExternalScreen).mockResolvedValue({
+    frameId: external.frameId,
+    dispatched: 1,
+    status: "delivered",
+  });
+  const stop = registerAppScreenCommands();
+  try {
+    const lookOutside = { ...look, args: { scope: "external" } };
+    const press = {
+      name: screenTouch,
+      args: {
+        frameId: external.frameId,
+        paths: [swipe ? [[230, 190], [230, 630]] : [[230, 190]]],
+      },
+    };
+    await expect(executeBoardCommand(lookOutside)).resolves.toEqual(external);
+    await expect(
+      executeBoardCommand({ ...press, args: { ...press.args, taps: 2 } }),
+    ).rejects.toThrow("one tap");
+    await expect(executeBoardCommand(press)).resolves.toMatchObject({
+      status: "delivered",
+      scope: "external",
+    });
+    await expect(executeBoardCommand(press)).rejects.toThrow(
+      "Inspect it again",
+    );
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(nativeTouch).toHaveBeenCalledTimes(1);
+    expect(nativeTouch).toHaveBeenCalledWith({
+      id: expect.any(String),
+      frameId: external.frameId,
+      startX: 230,
+      startY: 190,
+      ...(swipe ? { endX: 230, endY: 630 } : {}),
     });
   } finally {
     stop();

@@ -12,6 +12,7 @@ import type { TranscriptLine } from "./speech";
 
 const engine = registerPlugin<{
   prepare(): Promise<void>;
+  releaseIdle(): Promise<void>;
   start(options?: { separateSpeakers: boolean }): Promise<{ session: string }>;
   push(options: {
     session: string;
@@ -21,6 +22,7 @@ const engine = registerPlugin<{
   stop(options: {
     session: string;
     discard?: boolean;
+    pause?: boolean;
   }): Promise<{ lines: TranscriptLine[] }>;
   openRecording(
     options: { id: string } & (
@@ -37,15 +39,24 @@ const engine = registerPlugin<{
 
 let preparation: Promise<void> | undefined;
 export const prepareLocalSpeech = () => {
-  preparation ||= engine.prepare().catch((error) => {
-    preparation = undefined;
-    throw error;
-  });
+  if (!preparation) {
+    const pending = engine.prepare().finally(() => {
+      if (preparation === pending) {
+        preparation = undefined;
+      }
+    });
+    preparation = pending;
+  }
   return preparation;
 };
 
+export const releaseIdleLocalSpeech = () => {
+  preparation = undefined;
+  return engine.releaseIdle();
+};
+
 export type LocalSpeechHandle = {
-  stop(): Promise<void>;
+  stop(paused?: boolean): Promise<void>;
   cancel(): Promise<void>;
   readonly ready?: Promise<void>;
   readonly stream?: MediaStream;
@@ -79,6 +90,7 @@ export type PCMSpeechTransport = {
   stop(options: {
     session: string;
     discard?: boolean;
+    pause?: boolean;
   }): Promise<{ lines: TranscriptLine[] }>;
 };
 
@@ -93,7 +105,7 @@ export const startPCMSpeech = async (
   cloud = false,
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
-  capture?: { blockDuration: 0.02 | 0.1 | 0.5 },
+  capture?: { blockDuration?: 0.02 | 0.1 | 0.5; pcmPrefix?: readonly string[] },
 ): Promise<LocalSpeechHandle> => {
   if (!Capacitor.isNativePlatform()) {
     throw new Error(
@@ -156,9 +168,6 @@ export const startPCMSpeech = async (
     | { chunks: Float32Array[]; samples: number; rate: number }
     | undefined;
   const opening = (async () => {
-    if (!cloud) {
-      await prepareLocalSpeech();
-    }
     session = (await transport.start()).session;
   })();
   // Buffer capture while the recognizer prepares its first session.
@@ -190,7 +199,7 @@ export const startPCMSpeech = async (
       }
       await context?.close().catch(() => {});
     })());
-  const finish = (discard: boolean): Promise<void> => {
+  const finish = (discard: boolean, paused = false): Promise<void> => {
     cancelled ||= discard;
     clearTimeout(captureTimeout);
     if (cancelled) {
@@ -225,7 +234,8 @@ export const startPCMSpeech = async (
           (
             await transport.stop({
               session,
-              ...(cloud ? { discard: cancelled } : {}),
+              ...(cloud || cancelled ? { discard: cancelled } : {}),
+              ...(!cloud && paused ? { pause: true } : {}),
             })
           ).lines,
         );
@@ -265,6 +275,16 @@ export const startPCMSpeech = async (
       void finish(true).catch(() => {});
     }
   };
+  if (capture?.pcmPrefix?.length) {
+    const prefix = capture.pcmPrefix;
+    pending = pending
+      .then(async () => {
+        for (const frame of prefix) {
+          await push(frame, 16000);
+        }
+      })
+      .catch(failed);
+  }
   try {
     if (nativePCM) {
       let queuedCharacters = 0;
@@ -289,7 +309,11 @@ export const startPCMSpeech = async (
       });
       watchCapture();
       await opening;
-      return { ready, stop: () => finish(false), cancel: () => finish(true) };
+      return {
+        ready,
+        stop: (paused) => finish(false, paused),
+        cancel: () => finish(true),
+      };
     }
     if (!context || !media) {
       throw new Error(t("fcboard.no_active_recording"));
@@ -456,7 +480,7 @@ export const startPCMSpeech = async (
     await opening;
     return {
       ready,
-      stop: () => finish(false),
+      stop: (paused) => finish(false, paused),
       cancel: () => finish(true),
       get stream() {
         return media;
@@ -491,6 +515,7 @@ export const startLocalSpeech = (
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
   identifySpeaker?: RecordingSpeakerMatcher,
+  pcmPrefix?: readonly string[],
 ) => {
   const transport = identifySpeaker
     ? {
@@ -507,6 +532,7 @@ export const startLocalSpeech = (
     false,
     onActivity,
     onInterim,
+    { pcmPrefix },
   );
 };
 

@@ -58,6 +58,28 @@ import { comparisonVisualization } from "./test/comparisonVisualization";
 
 import type { InkStroke } from "./documents";
 
+const nativeVoice = vi.hoisted(() => ({
+  systemVoiceAction: vi.fn(),
+  voiceCaptureOwner: vi.fn(),
+  voiceWakeStatus: vi.fn(),
+  addListener: vi.fn(),
+}));
+
+vi.mock("./native", async (importOriginal) => {
+  const native = await importOriginal<typeof import("./native")>();
+  return {
+    ...native,
+    Classroom: new Proxy(native.Classroom, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && Object.hasOwn(nativeVoice, key)) {
+          return nativeVoice[key as keyof typeof nativeVoice];
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    }),
+  };
+});
+
 vi.mock("@fcboard/fcboard", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@fcboard/fcboard")>()),
   exportToBlob: vi.fn(async () => new Blob(["jpeg"], { type: "image/jpeg" })),
@@ -915,13 +937,13 @@ describe("selection-driven classroom controls", () => {
         expect(handwritingText(scene)).toContain("1+1=2");
         expect(
           view.container.querySelector(".fc-voice-caption"),
-        ).toHaveTextContent("写一个1+1=2");
+        ).toHaveTextContent(t("fcboard.assistant_completed"));
         await act(async () => {
           await vi.advanceTimersByTimeAsync(2500);
         });
         expect(
           view.container.querySelector(".fc-voice-caption"),
-        ).toHaveTextContent("写一个1+1=2");
+        ).toHaveTextContent(t("fcboard.assistant_completed"));
         expect(view.container.querySelector(".fc-voice-orb")).not.toBeNull();
         expect(scene.every((element) => element.type === "freedraw")).toBe(
           true,
@@ -956,7 +978,123 @@ describe("selection-driven classroom controls", () => {
     },
   );
 
-  it("executes a corrective voice turn during playback and immediately suppresses stale speech", async () => {
+  it.each([
+    { apiKey: "", online: true },
+    { apiKey: "configured", online: false },
+  ])(
+    "uses direct Android commands when the agent is unavailable ($online, $apiKey)",
+    async ({ apiKey, online }) => {
+      vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(online);
+      saveSettings({ ...defaults, speech: "local", apiKey }, false);
+      vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      nativeVoice.voiceCaptureOwner.mockResolvedValue(undefined);
+      nativeVoice.voiceWakeStatus.mockResolvedValue({ enabled: false });
+      nativeVoice.addListener.mockResolvedValue({
+        remove: () => Promise.resolve(),
+      });
+      const system = nativeVoice.systemVoiceAction
+        .mockReset()
+        .mockImplementation(async ({ text }) => ({
+          status: text === "写一个标题" ? "unhandled" : "opened",
+        }));
+      let deliver!: (text: string) => void;
+      vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
+        async (onLine) => {
+          deliver = (text) => onLine({ time: 0, text });
+          return {
+            stop: vi.fn(),
+            cancel: vi.fn().mockResolvedValue(undefined),
+          };
+        },
+      );
+      const post = vi.spyOn(transport, "postAI");
+      const view = render(<Classroom api={api} />);
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          await classroomCommands.execute({ name: "voice.toggle" });
+        });
+        const sendText = (text: string) => act(() => deliver(text));
+        for (const text of ["打开相机", "浏览器搜索月球"]) {
+          sendText(text);
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(450);
+          });
+          expect(system).toHaveBeenLastCalledWith({ text });
+          expect(
+            view.container.querySelector(".fc-voice-caption"),
+          ).toHaveTextContent(t("fcboard.voice_opened"));
+        }
+        act(() => deliver("写一个标题"));
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(450);
+        });
+        expect(
+          view.container.querySelector(".fc-voice-caption"),
+        ).toHaveTextContent(
+          t(apiKey ? "fcboard.search_offline" : "fcboard.voice_requires_key"),
+        );
+        expect(handwritingText(scene)).toHaveLength(0);
+        expect(post).not.toHaveBeenCalled();
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("lets the online agent choose an Activity for a complete compound request", async () => {
+    saveSettings({ ...defaults, speech: "local", apiKey: "configured" }, false);
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    nativeVoice.voiceCaptureOwner.mockResolvedValue(undefined);
+    nativeVoice.voiceWakeStatus.mockResolvedValue({ enabled: false });
+    nativeVoice.addListener.mockResolvedValue({
+      remove: () => Promise.resolve(),
+    });
+    const system = nativeVoice.systemVoiceAction
+      .mockReset()
+      .mockResolvedValue({ status: "opened" });
+    let deliver!: (text: string) => void;
+    vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
+      async (onLine) => {
+        deliver = (text) => onLine({ time: 0, text });
+        return { stop: vi.fn(), cancel: vi.fn().mockResolvedValue(undefined) };
+      },
+    );
+    const request = "打开azmon购买一件毛衣，然后邮件发送链接给我的闺蜜";
+    const agent = vi
+      .spyOn(ai, "chat")
+      .mockImplementationOnce(async (messages) => {
+        expect(system).not.toHaveBeenCalled();
+        expect(JSON.stringify(messages)).toContain(request);
+        expect(JSON.stringify(messages)).not.toContain("image_url");
+        return JSON.stringify({
+          action: "commands",
+          commands: [{ name: "system.action", args: { text: "open Amazon" } }],
+        });
+      })
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          action: "text",
+          text: "亚马逊已打开。请确认收件人。",
+        }),
+      );
+    const view = render(<Classroom api={api} />);
+    try {
+      await act(async () => {
+        await classroomCommands.execute({ name: "voice.toggle" });
+      });
+      act(() => deliver(request));
+      await waitFor(() => expect(agent).toHaveBeenCalledTimes(2));
+      expect(system).toHaveBeenCalledTimes(1);
+      expect(system).toHaveBeenCalledWith({ text: "open Amazon" });
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("executes a corrective live turn and suppresses the superseded model answer", async () => {
     saveSettings(
       {
         ...defaults,
@@ -988,7 +1126,15 @@ describe("selection-driven classroom controls", () => {
         };
         return {
           listen: async (transcript) => {
-            deliver = (text) => transcript(text, true);
+            deliver = (text) =>
+              transcript(text, true, {
+                id: text,
+                finish: async (result) => {
+                  if (result.answer) {
+                    update(result.answer);
+                  }
+                },
+              });
             return {
               stop: vi.fn().mockResolvedValue(undefined),
               cancel: cancelCapture,
@@ -1081,8 +1227,8 @@ describe("selection-driven classroom controls", () => {
       await act(async () => {
         await classroomCommands.execute({ name: "voice.toggle" });
       });
-      act(() => deliver("画一个三角形"));
-      await waitFor(() => expect(published).toContain("我已经画"), {
+      act(() => deliver("用笔迹画一个三角形轮廓"));
+      await waitFor(() => expect(releaseOld).toBeDefined(), {
         timeout: 2000,
       });
       const triangle = api.getSceneElements()[0];
@@ -1098,11 +1244,11 @@ describe("selection-driven classroom controls", () => {
           height: 100,
         }),
       ]);
-      expect(published).toEqual(["我已经画"]);
+      expect(published).toEqual([]);
       await act(async () => {
         extendOld();
       });
-      expect(published.at(-1)).toBe("我已经画");
+      expect(published).toEqual([]);
       await act(async () => {
         releaseNew();
       });
@@ -1677,12 +1823,28 @@ describe("selection-driven classroom controls", () => {
       image: undefined,
     });
     let reply!: (value: string) => void;
-    const chat = vi.spyOn(ai, "chat").mockImplementation(
-      () =>
-        new Promise<string>((resolve) => {
-          reply = resolve;
+    const chat = vi
+      .spyOn(ai, "chat")
+      .mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            reply = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({
+          action: "commands",
+          commands: [
+            {
+              name: "canvas.text",
+              args: { text: "2", presentation: "handwritten" },
+            },
+          ],
         }),
-    );
+      )
+      .mockResolvedValueOnce(
+        JSON.stringify({ action: "text", text: "已写好" }),
+      );
     const view = render(<Classroom api={api} />);
     vi.useFakeTimers();
     try {
@@ -1720,7 +1882,7 @@ describe("selection-driven classroom controls", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(handwritingText(scene)).toEqual(["2"]);
-      expect(chat).toHaveBeenCalledTimes(1);
+      expect(chat).toHaveBeenCalledTimes(3);
       expect(classroomCommands.read("classroom")).toMatchObject({
         listening: true,
       });
@@ -4399,7 +4561,7 @@ describe("selection-driven classroom controls", () => {
       const chat = vi.spyOn(ai, "chat").mockImplementation(async (messages) => {
         if (
           String(messages[0]?.content).includes(
-            "You are a continuously conversational whiteboard assistant",
+            "choose the fastest reliable available tools",
           )
         ) {
           return JSON.stringify(
@@ -4517,6 +4679,7 @@ describe("selection-driven classroom controls", () => {
           commands: [{ name: "document.next" }],
         }),
       )
+      .mockResolvedValueOnce(JSON.stringify({ action: "observe" }))
       .mockResolvedValue(JSON.stringify({ action: "done" }));
     const view = render(<Classroom api={api} />);
     const release: (() => void)[] = [];
@@ -4569,12 +4732,12 @@ describe("selection-driven classroom controls", () => {
           text: "打开课件 Physics.pptx，然后翻到第二页并查看内容",
         }),
       );
-      await waitFor(() => expect(chat).toHaveBeenCalledTimes(3), {
+      await waitFor(() => expect(chat).toHaveBeenCalledTimes(4), {
         timeout: 2000,
       });
       expect(owner?.aborted).toBe(false);
       expect(page).toBe(2);
-      expect(JSON.stringify(chat.mock.calls[2][0])).toContain("base64,page2");
+      expect(JSON.stringify(chat.mock.calls[3][0])).toContain("base64,page2");
     } finally {
       view.unmount();
       release.forEach((stop) => stop());

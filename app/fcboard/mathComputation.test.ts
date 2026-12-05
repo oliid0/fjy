@@ -1,7 +1,12 @@
-import { calculateAsync } from "./mathComputation";
+import {
+  calculateAsync,
+  prepareMathWorker,
+  releaseMathWorker,
+} from "./mathComputation";
 import { recognizeMath } from "./mathRecognition";
 
 afterEach(() => {
+  releaseMathWorker();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -39,7 +44,8 @@ it.each([
   },
 );
 
-it("keeps bounded numerical arithmetic local and runs symbolic work in a module worker", async () => {
+it("keeps bounded arithmetic local and releases the symbolic worker after idle", async () => {
+  vi.useFakeTimers();
   const { instance, create } = worker();
   expect(await calculateAsync("0.1+0.2")).toBe("0.3");
   expect(create).not.toHaveBeenCalled();
@@ -50,6 +56,8 @@ it("keeps bounded numerical arithmetic local and runs symbolic work in a module 
   });
   instance.onmessage?.({ data: { answer: "2*x" } } as MessageEvent);
   expect(await answer).toBe("2*x");
+  expect(instance.terminate).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(15000);
   expect(instance.terminate).toHaveBeenCalledTimes(1);
 });
 
@@ -118,7 +126,7 @@ it("sends unflattened LaTeX and nontrivial scientific work to the worker", async
   instance.onmessage?.({ data: { answer: "1/2" } } as MessageEvent);
   expect(await result).toBe("1/2");
   const next = calculateAsync("sin30°");
-  expect(create).toHaveBeenCalledTimes(2);
+  expect(create).toHaveBeenCalledTimes(1);
   expect(instance.postMessage.mock.calls[1][0]).toHaveProperty("expression");
   instance.onmessage?.({ data: { answer: "1/2" } } as MessageEvent);
   expect(await next).toBe("1/2");
@@ -174,6 +182,38 @@ it("finishes another symbolic expression while the first stalls, then cancels on
   source.abort();
   await rejected;
   expect(instances[0].terminate).toHaveBeenCalledTimes(1);
-  expect(instances[1].terminate).toHaveBeenCalledTimes(1);
-  expect(vi.getTimerCount()).toBe(0);
+  expect(instances[1].terminate).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(1);
+});
+
+it("starts the function worker on selection and uses it for the first handwritten expression", async () => {
+  const { instance, create } = worker();
+  prepareMathWorker("function");
+  prepareMathWorker("function");
+  const result = recognizeMath("y=x", "function", new AbortController().signal);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(instance.postMessage.mock.calls).toEqual([
+    [{ prepare: "function" }],
+    [{ functionLatex: "y=x" }],
+  ]);
+  instance.onmessage?.({ data: { plot: { expression: "x" } } } as MessageEvent);
+  await expect(result).resolves.toMatchObject({ plot: { expression: "x" } });
+});
+
+it("reuses the prepared math worker across pen changes", async () => {
+  const { instance, create } = worker();
+  prepareMathWorker("function");
+  prepareMathWorker("calculation");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(instance.postMessage.mock.calls).toEqual([
+    [{ prepare: "function" }],
+    [{ prepare: "calculation" }],
+  ]);
+  const result = recognizeMath("y=x", "function", new AbortController().signal);
+  expect(instance.postMessage).toHaveBeenLastCalledWith({
+    functionLatex: "y=x",
+  });
+  instance.onmessage?.({ data: { plot: { expression: "x" } } } as MessageEvent);
+  await expect(result).resolves.toMatchObject({ plot: { expression: "x" } });
+  expect(instance.terminate).not.toHaveBeenCalled();
 });

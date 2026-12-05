@@ -313,22 +313,40 @@ it.each(["cloud", "local"] as const)(
       "@internal",
       visible,
     );
-    const post = vi.spyOn(transport, "postAI").mockResolvedValue({
-      status: 200,
-      stream: false,
-      data: JSON.stringify({
-        id: "observed",
-        status: "completed",
-        output: [
-          {
-            type: "function_call",
-            name: "voice_answer",
-            call_id: "answer",
-            arguments: JSON.stringify({ text: "力等于质量乘以加速度。" }),
-          },
-        ],
-      }),
-    });
+    const post = vi
+      .spyOn(transport, "postAI")
+      .mockResolvedValueOnce({
+        status: 200,
+        stream: false,
+        data: JSON.stringify({
+          id: "view",
+          status: "completed",
+          output: [
+            {
+              type: "function_call",
+              name: "observe_visible_board",
+              call_id: "observe",
+              arguments: "{}",
+            },
+          ],
+        }),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        stream: false,
+        data: JSON.stringify({
+          id: "observed",
+          status: "completed",
+          output: [
+            {
+              type: "function_call",
+              name: "voice_answer",
+              call_id: "answer",
+              arguments: JSON.stringify({ text: "力等于质量乘以加速度。" }),
+            },
+          ],
+        }),
+      });
     try {
       expect(
         await runVoiceAgent(
@@ -343,8 +361,10 @@ it.each(["cloud", "local"] as const)(
           signal: expect.any(AbortSignal),
         }),
       );
-      const request = post.mock.calls[0][2];
-      expect(request.model).toBe("configured-vision");
+      const initial = post.mock.calls[0][2];
+      expect(initial.model).toBe("configured-vision");
+      expect(JSON.stringify(initial.input)).not.toContain("input_image");
+      const request = post.mock.calls[1][2];
       expect(JSON.stringify(request.input)).toContain(
         "data:image/jpeg;base64,current-window",
       );
@@ -355,100 +375,68 @@ it.each(["cloud", "local"] as const)(
   },
 );
 
-it.each(["chat", "responses"])(
-  "refreshes the visible screenshot after its own page change using %s",
-  async (provider) => {
-    saveSettings(
-      {
-        ...defaults,
-        endpoint:
-          provider === "responses"
-            ? defaults.endpoint
-            : "https://example.com/v1/responses",
-        apiKey: "configured",
-        speech: "cloud",
-      },
-      false,
+it("lets the model choose when to inspect the page it just opened", async () => {
+  saveSettings({ ...defaults, apiKey: "configured", speech: "cloud" }, false);
+  let page = 1;
+  const capture = vi.fn(() => ({
+    name: "lesson.pdf",
+    page,
+    text: page === 1 ? "旧页面" : "当前页面",
+    image: `data:image/png;base64,page${page}`,
+  }));
+  const next = vi.fn((args: Record<string, unknown>) => {
+    page++;
+    classroomCommands.touch(args.signal as AbortSignal);
+    return { page };
+  });
+  const release = [
+    classroomCommands.register("canvas.snapshot", "@internal", capture),
+    classroomCommands.register("document.next", "Next page", next),
+    classroomCommands.context("document", () => ({ id: "lesson", page })),
+  ];
+  const respond = (id: string, name: string, args: object) => ({
+    status: 200,
+    stream: false,
+    data: JSON.stringify({
+      id,
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          name,
+          call_id: id,
+          arguments: JSON.stringify(args),
+        },
+      ],
+    }),
+  });
+  const post = vi
+    .spyOn(transport, "postAI")
+    .mockResolvedValueOnce(
+      respond("go", "board_command", { name: "document.next" }),
+    )
+    .mockResolvedValueOnce(respond("see", "observe_visible_board", {}))
+    .mockResolvedValueOnce(
+      respond("answer", "voice_answer", { text: "第二页" }),
     );
-    let page = 1;
-    const capture = vi.fn(() => ({
-      name: "lesson.pdf",
-      page,
-      text: page === 1 ? "旧页面" : "当前页面",
-      image: `data:image/png;base64,page${page}`,
-    }));
-    const next = vi.fn((args: Record<string, unknown>) => {
-      page++;
-      classroomCommands.touch(args.signal as AbortSignal);
-      return { page };
-    });
-    const release = [
-      classroomCommands.register("canvas.snapshot", "@internal", capture),
-      classroomCommands.register("document.next", "Next page", next),
-      classroomCommands.context("document", () => ({ id: "lesson", page })),
-    ];
-    const command = { name: "document.next" };
-    const state = (id: string, output: unknown[]) => ({
-      status: 200,
-      stream: false,
-      data: JSON.stringify({ id, status: "completed", output }),
-    });
-    const chat = vi.spyOn(ai, "chat");
-    const post = vi.spyOn(transport, "postAI");
-    if (provider === "chat") {
-      chat
-        .mockResolvedValueOnce(
-          JSON.stringify({ action: "commands", commands: [command] }),
-        )
-        .mockResolvedValueOnce(
-          JSON.stringify({ action: "text", text: "第二页" }),
-        );
-    } else {
-      post
-        .mockResolvedValueOnce(
-          state("turn1", [
-            {
-              type: "function_call",
-              name: "board_command",
-              call_id: "go",
-              arguments: JSON.stringify(command),
-            },
-          ]),
-        )
-        .mockResolvedValueOnce(
-          state("turn2", [
-            {
-              type: "function_call",
-              name: "voice_answer",
-              call_id: "answer",
-              arguments: JSON.stringify({ text: "第二页" }),
-            },
-          ]),
-        );
-    }
-    try {
-      expect(
-        await runVoiceAgent(
-          "翻页并解释新页面",
-          [],
-          new AbortController().signal,
-        ),
-      ).toBe("第二页");
-      const request =
-        provider === "chat"
-          ? chat.mock.calls[1][0].at(-1)
-          : post.mock.calls[1][2].input;
-      expect(JSON.stringify(request)).toContain("base64,page2");
-      expect(JSON.stringify(request)).toContain("当前页面");
-      expect(capture).toHaveBeenCalledTimes(2);
-      expect(next).toHaveBeenCalledTimes(1);
-    } finally {
-      release.forEach((stop) => stop());
-    }
-  },
-);
+  try {
+    expect(
+      await runVoiceAgent("翻页并解释新页面", [], new AbortController().signal),
+    ).toBe("第二页");
+    expect(JSON.stringify(post.mock.calls[1][2].input)).not.toContain(
+      "input_image",
+    );
+    const after = JSON.stringify(post.mock.calls[2][2].input);
+    expect(after).toContain("base64,page2");
+    expect(after).toContain("当前页面");
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(next).toHaveBeenCalledTimes(1);
+  } finally {
+    release.forEach((stop) => stop());
+  }
+});
 
-it("refreshes a same-page drawing once and keeps the new image for read-only tools", async () => {
+it("completes a drawing and reads its structured state without making a screenshot", async () => {
   saveSettings(
     {
       ...defaults,
@@ -490,8 +478,8 @@ it("refreshes a same-page drawing once and keeps the new image for read-only too
     expect(
       await runVoiceAgent("画完再看一下", [], new AbortController().signal),
     ).toBe("三角形");
-    expect(capture).toHaveBeenCalledTimes(2);
-    expect(JSON.stringify(model.mock.calls[2][0])).toContain("base64,triangle");
+    expect(capture).not.toHaveBeenCalled();
+    expect(JSON.stringify(model.mock.calls[2][0])).toContain("triangle");
     expect(JSON.stringify(model.mock.calls[2][0].at(-1))).not.toContain(
       "base64,",
     );
@@ -572,25 +560,46 @@ it.each(["chat", "responses"])(
   },
 );
 
-it("drops cloud tool output if a manual switch occurs while the original image is in flight", async () => {
+it("drops visual output if the user switches pages before a requested image arrives", async () => {
   saveSettings({ ...defaults, apiKey: "configured", speech: "cloud" }, false);
   let done!: () => void;
+  let begin!: () => void;
+  const started = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
   const release = classroomCommands.register(
     "canvas.snapshot",
     "@internal",
     () =>
       new Promise((resolve) => {
         done = () => resolve({ image: "data:image/png;base64,old" });
+        begin();
       }),
   );
-  const post = vi.spyOn(transport, "postAI");
+  const post = vi.spyOn(transport, "postAI").mockResolvedValueOnce({
+    status: 200,
+    stream: false,
+    data: JSON.stringify({
+      id: "waiting",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          name: "observe_visible_board",
+          call_id: "observe",
+          arguments: "{}",
+        },
+      ],
+    }),
+  });
   try {
     const task = runVoiceAgent("解释这页", [], new AbortController().signal);
     const rejected = expect(task).rejects.toMatchObject({ name: "AbortError" });
+    await started;
     classroomCommands.invalidate();
     done();
     await rejected;
-    expect(post).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
   } finally {
     release();
   }
@@ -656,69 +665,6 @@ it("does not accept a cloud success message without a real call and continues to
       y: 300,
     });
     expect(post).toHaveBeenCalledTimes(3);
-  } finally {
-    release();
-  }
-});
-
-it("writes a cloud voice title as editable handwriting directly without a model request", async () => {
-  saveSettings({ ...defaults, apiKey: "configured", speech: "cloud" }, false);
-  const api = sceneAPI();
-  const originalIds = new Set(
-    api.getSceneElements().map((element) => element.id),
-  );
-  const release = registerCanvasCommands(api);
-  const post = vi.spyOn(transport, "postAI");
-  const model = vi.spyOn(ai, "chat");
-  try {
-    expect(
-      await runVoiceAgent("手写标题 Energy", [], new AbortController().signal),
-    ).toBeUndefined();
-    expect(api.getSceneElements().length).toBeGreaterThan(0);
-    expect(
-      api
-        .getSceneElements()
-        .filter((element) => !originalIds.has(element.id))
-        .every((element) => element.type === "freedraw"),
-    ).toBe(true);
-    expect(post).not.toHaveBeenCalled();
-    expect(model).not.toHaveBeenCalled();
-  } finally {
-    release();
-  }
-});
-
-it("opens cloud recording controls without acquiring the microphone", async () => {
-  saveSettings({ ...defaults, speech: "cloud" }, false);
-  const open = vi.fn();
-  const start = vi.fn();
-  const release = [
-    classroomCommands.register("record.open", "Open", open),
-    classroomCommands.register("record.start", "Start", start),
-  ];
-  try {
-    await runVoiceAgent("开始录制", [], new AbortController().signal);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(start).not.toHaveBeenCalled();
-  } finally {
-    release.forEach((stop) => stop());
-  }
-});
-
-it("routes a concrete cloud function request to the existing graph command without a planning model", async () => {
-  saveSettings({ ...defaults, speech: "cloud", apiKey: "" }, false);
-  const plot = vi.fn();
-  const release = classroomCommands.register("math.plot", "Insert graph", plot);
-  const post = vi.spyOn(transport, "postAI");
-  try {
-    const signal = new AbortController().signal;
-    await runVoiceAgent("画 y=x 的函数图像", [], signal);
-    expect(plot).toHaveBeenCalledWith({
-      expression: "x",
-      surface: false,
-      signal,
-    });
-    expect(post).not.toHaveBeenCalled();
   } finally {
     release();
   }

@@ -132,7 +132,7 @@ import {
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
 import { chat, visualMessage } from "./ai";
 
-import { currentSettings } from "./settings";
+import { currentSettings, SETTINGS_CHANGED } from "./settings";
 import { selectionPathBounds } from "./selection";
 import { answerFontSize, layoutBoardText } from "./textLayout";
 import {
@@ -152,6 +152,7 @@ import {
   inkRecognitionDelay,
   prepareInkAssist,
   recognizeInkContent,
+  retainLanguageInk,
 } from "./inkRecognition";
 import {
   documentWritingParts,
@@ -360,9 +361,6 @@ export const FilePreview = ({
   );
   const penStateRef = useRef(penState);
   const updateDocumentPen = (patch: Partial<AppState>) => {
-    if (patch.currentItemInkAssist) {
-      prepareInkAssist(inkAssistMode(patch.currentItemInkAssist));
-    }
     penStateRef.current = { ...penStateRef.current, ...patch };
     setPenState(penStateRef.current);
   };
@@ -535,6 +533,30 @@ export const FilePreview = ({
     : erase
     ? "eraser"
     : "freedraw";
+  const documentPen =
+    inkOn && !erase && !selecting
+      ? inkAssistMode(penState.currentItemInkAssist)
+      : undefined;
+  useEffect(() => {
+    if (active) {
+      return () => prepareInkAssist(undefined, "document", false);
+    }
+  }, [active]);
+  const previousDocumentPen = useRef(documentPen);
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    const previousPen = previousDocumentPen.current;
+    previousDocumentPen.current = documentPen;
+    if (previousPen && previousPen !== documentPen) {
+      assistRequests.current.flush(previousPen);
+    }
+    const prepare = () => prepareInkAssist(documentPen, "document");
+    prepare();
+    window.addEventListener(SETTINGS_CHANGED, prepare);
+    return () => window.removeEventListener(SETTINGS_CHANGED, prepare);
+  }, [active, documentPen, langCode]);
   const selectedInkRef = useRef<string[]>([]);
   const inkSurface = useRef<SVGSVGElement>(null);
   const [editingText, setEditingText] = useState<string>();
@@ -3313,12 +3335,12 @@ export const FilePreview = ({
       requests.cancelAll();
       results.clear();
     };
-  }, [file, page]);
+  }, [active, file, page]);
   const [assistPass, setAssistPass] = useState(0);
   const drawing = !!draft;
   useEffect(() => {
     const requests = assistRequests.current;
-    if (!ready || loading || !inkOn || erase || selecting) {
+    if (!active || !ready || loading) {
       return;
     }
     const currentInk = inkRef.current[page] || [];
@@ -3347,7 +3369,6 @@ export const FilePreview = ({
           {
             ink: [stroke.points],
             mode: stroke.fcInk?.assist || "text",
-            started: false,
           },
           [contact.points],
         )
@@ -3397,7 +3418,6 @@ export const FilePreview = ({
             {
               ink: original.map((stroke) => stroke.points),
               mode: result.mode,
-              started: true,
             },
             [last.points],
           )
@@ -3466,6 +3486,7 @@ export const FilePreview = ({
       source.map((stroke) => stroke.points),
       assistMode,
       current,
+      assistMode === "language" ? retainLanguageInk() : undefined,
     );
 
     requests.schedule(
@@ -3678,9 +3699,13 @@ export const FilePreview = ({
               answers,
             });
           } else {
+            const converted = result.sourceIndices
+              ? result.sourceIndices.map((index) => source[index])
+              : source;
+            const convertedIds = new Set(converted.map((stroke) => stroke.id));
             const shapes = recognizedShapeParts(
               result,
-              source.map((stroke) => stroke.points),
+              converted.map((stroke) => stroke.points),
             );
             const group = `recognized:${crypto.randomUUID()}`;
             const parts = shapes.map((shape) =>
@@ -3688,9 +3713,9 @@ export const FilePreview = ({
                 {
                   ...shape,
                   id: crypto.randomUUID(),
-                  strokeWidth: source[0].width,
-                  strokeColor: source[0].color,
-                  opacity: source[0].opacity ?? 100,
+                  strokeWidth: converted[0].width,
+                  strokeColor: converted[0].color,
+                  opacity: converted[0].opacity ?? 100,
                 },
                 group,
               ),
@@ -3699,11 +3724,13 @@ export const FilePreview = ({
               ...inkRef.current,
               [page]: [
                 ...(inkRef.current[page] || []).filter(
-                  (stroke) => !sourceIds.includes(stroke.id),
+                  (stroke) => !convertedIds.has(stroke.id),
                 ),
                 ...parts,
               ],
             });
+            convertedIds.forEach((id) => recognized.current.add(id));
+            return;
           }
           sourceIds.forEach((id) => recognized.current.add(id));
           if (result.kind === "function" || result.kind === "calculation") {
@@ -3752,14 +3779,13 @@ export const FilePreview = ({
     }
   }, [
     assistPass,
+    active,
     ink,
     page,
     drawing,
     ready,
     loading,
-    inkOn,
-    erase,
-    selecting,
+    documentPen,
     scroll,
     size,
     zoom,
@@ -5472,6 +5498,10 @@ export const FilePreview = ({
                         points: [point(event)],
                       };
                       if (stroke.fcInk?.assist) {
+                        prepareInkAssist(
+                          inkAssistMode(stroke.fcInk.assist),
+                          "document",
+                        );
                         assistRequests.current.revise(
                           [stroke.points],
                           stroke.fcInk.assist,

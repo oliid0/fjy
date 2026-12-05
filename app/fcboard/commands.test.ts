@@ -37,24 +37,39 @@ describe("component commands", () => {
     expect(directCommand("帮我新建白板")?.name).toBe("board.new");
     expect(directCommand("帮我画一条经过这些点的抛物线")).toBeNull();
   });
-  it("routes cloud timer, split and export requests with the component's actual arguments", () => {
-    expect(directCommand("开始计时三分钟", true)).toEqual({
+  it("routes timer, split and export requests offline with the component's actual arguments", () => {
+    expect(directCommand("开始计时三分钟")).toEqual({
       name: "tools.timer",
       args: { action: "start", seconds: 180 },
     });
-    expect(directCommand("切到三分屏", true)).toEqual({
+    expect(directCommand("切到三分屏")).toEqual({
       name: "tools.split",
       args: { open: true, count: 3 },
     });
-    expect(directCommand("保存当前页为 paf", true)).toEqual({
+    expect(directCommand("保存当前页为 paf")).toEqual({
       name: "board.saveFile",
       args: { format: "pdf" },
     });
-    expect(directCommand("开始计时三分钟")).toBeNull();
-    expect(directCommand("写下水循环然后打开计时器", true)).toBeNull();
+    expect(directCommand("写一个标题")).toBeNull();
+    expect(directCommand("write a title")).toBeNull();
+    expect(directCommand("写下水循环然后打开计时器")).toBeNull();
     expect(explicitBoardOperation("在空白处画三角形")).toBe(true);
     expect(explicitBoardOperation("在白板空白处画三角形")).toBe(true);
     expect(explicitBoardOperation("为什么会下雨？")).toBe(false);
+  });
+  it.each([
+    ["设置10分钟计时器", { action: "start", seconds: 600 }],
+    [
+      "set a timer for two hours and twenty minutes",
+      { action: "start", seconds: 8400 },
+    ],
+    ["timer for half an hour", { action: "start", seconds: 1800 }],
+    ["设置1小时10分钟30秒计时器", { action: "start", seconds: 4230 }],
+    ["把倒计时暂停", { action: "pause" }],
+    ["continue my timer", { action: "start" }],
+    ["取消定时", { action: "close" }],
+  ])("maps imported sentence %s to the board timer", (text, args) => {
+    expect(directCommand(text)).toEqual({ name: "tools.timer", args });
   });
   it("recognizes an explicit interruption without confusing it with a recording or lesson action", () => {
     for (const text of [

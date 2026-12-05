@@ -778,94 +778,103 @@ it.each([
   },
 );
 
-it("grounds native touch on the observed app frame and sends the changed screen back as an image", async () => {
-  const before = {
-    frameId: "before-touch",
-    width: 1024,
-    height: 768,
-    window: "dialog",
-    image: "data:image/jpeg;base64,YQ==",
-  };
-  const after = {
-    ...before,
-    frameId: "after-touch",
-    image: "data:image/jpeg;base64,Yg==",
-  };
-  const inspect = vi
-    .fn()
-    .mockResolvedValueOnce(before)
-    .mockResolvedValueOnce(after);
-  const touch = vi.fn(() => ({ dispatched: 2, frameId: before.frameId }));
-  const stopInspect = classroomCommands.register(
-    "ui.screen.inspect",
-    "Observe actual app pixels",
-    inspect,
-  );
-  const stopTouch = classroomCommands.register(
-    "ui.screen.touch",
-    "Dispatch the real touch",
-    touch,
-  );
-  const visibleImage = (image: string) =>
-    expect.objectContaining({
-      role: "user",
-      content: expect.arrayContaining([
-        { type: "input_image", image_url: image },
-      ]),
-    });
-  const post = vi
-    .spyOn(transport, "postAI")
-    .mockResolvedValueOnce(
-      response("visual-1", [
-        call("screen", "board_command", { name: "ui.screen.inspect" }),
-      ]),
-    )
-    .mockResolvedValueOnce(
-      response("visual-2", [
-        call("gesture", "board_command", {
-          name: "ui.screen.touch",
-          args: { frameId: before.frameId, paths: [[[581, 460]]] },
-        }),
-      ]),
-    )
-    .mockResolvedValueOnce(response("visual-3", [done]));
-  try {
-    await runResponsesAgent({
-      ...options(),
-      allowed: (name) => name.startsWith("ui.screen."),
-    });
-    expect(inspect).toHaveBeenCalledTimes(2);
-    expect(touch).toHaveBeenCalledWith({
-      frameId: before.frameId,
-      paths: [[[581, 460]]],
-    });
-    const inspectInput = post.mock.calls[1][2].input as { output: string }[];
-    expect(JSON.parse(inspectInput[0].output)).toEqual({
-      ok: true,
-      result: {
+it.each(["dialog", "external"])(
+  "grounds native touch on the observed %s frame and sends the changed screen back as an image",
+  async (window) => {
+    const before = {
+      frameId: "before-touch",
+      width: 1024,
+      height: 768,
+      window,
+      image: "data:image/jpeg;base64,YQ==",
+    };
+    const after = {
+      ...before,
+      frameId: "after-touch",
+      image: "data:image/jpeg;base64,Yg==",
+    };
+    const inspect = vi
+      .fn()
+      .mockResolvedValueOnce(before)
+      .mockResolvedValueOnce(after);
+    const scope = window === "external" ? { scope: "external" } : {};
+    const receipt = { dispatched: 2, frameId: before.frameId, ...scope };
+    const touch = vi.fn(() => receipt);
+    const stopInspect = classroomCommands.register(
+      "ui.screen.inspect",
+      "Observe actual app pixels",
+      inspect,
+    );
+    const stopTouch = classroomCommands.register(
+      "ui.screen.touch",
+      "Dispatch the real touch",
+      touch,
+    );
+    const visibleImage = (image: string) =>
+      expect.objectContaining({
+        role: "user",
+        content: expect.arrayContaining([
+          { type: "input_image", image_url: image },
+        ]),
+      });
+    const post = vi
+      .spyOn(transport, "postAI")
+      .mockResolvedValueOnce(
+        response("visual-1", [
+          call("screen", "board_command", {
+            name: "ui.screen.inspect",
+            ...(window === "external" ? { args: scope } : {}),
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(
+        response("visual-2", [
+          call("gesture", "board_command", {
+            name: "ui.screen.touch",
+            args: { frameId: before.frameId, paths: [[[581, 460]]] },
+          }),
+        ]),
+      )
+      .mockResolvedValueOnce(response("visual-3", [done]));
+    try {
+      await runResponsesAgent({
+        ...options(),
+        allowed: (name) => name.startsWith("ui.screen."),
+      });
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(inspect).toHaveBeenLastCalledWith(scope);
+      expect(touch).toHaveBeenCalledWith({
         frameId: before.frameId,
-        width: 1024,
-        height: 768,
-        window: "dialog",
-      },
-    });
-    expect(inspectInput[1]).toEqual(visibleImage(before.image));
-    const touchInput = post.mock.calls[2][2].input as { output: string }[];
-    expect(JSON.parse(touchInput[0].output)).toEqual({
-      ok: true,
-      result: {
-        dispatched: { dispatched: 2, frameId: before.frameId },
-        observation: {
-          frameId: after.frameId,
+        paths: [[[581, 460]]],
+      });
+      const inspectInput = post.mock.calls[1][2].input as { output: string }[];
+      expect(JSON.parse(inspectInput[0].output)).toEqual({
+        ok: true,
+        result: {
+          frameId: before.frameId,
           width: 1024,
           height: 768,
-          window: "dialog",
+          window,
         },
-      },
-    });
-    expect(touchInput[1]).toEqual(visibleImage(after.image));
-  } finally {
-    stopTouch();
-    stopInspect();
-  }
-});
+      });
+      expect(inspectInput[1]).toEqual(visibleImage(before.image));
+      const touchInput = post.mock.calls[2][2].input as { output: string }[];
+      expect(JSON.parse(touchInput[0].output)).toEqual({
+        ok: true,
+        result: {
+          dispatched: receipt,
+          observation: {
+            frameId: after.frameId,
+            width: 1024,
+            height: 768,
+            window,
+          },
+        },
+      });
+      expect(touchInput[1]).toEqual(visibleImage(after.image));
+    } finally {
+      stopTouch();
+      stopInspect();
+    }
+  },
+);

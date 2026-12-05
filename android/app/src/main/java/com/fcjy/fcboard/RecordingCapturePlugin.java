@@ -39,6 +39,7 @@ public final class RecordingCapturePlugin extends Plugin {
     private IBinder.DeathRecipient serviceDeath;
     private PluginCall opening;
     private PluginCall changing;
+    private boolean paused;
     private SurfaceView monitor;
     private final Runnable expired = () -> {
         fail("Recording service did not respond");
@@ -219,13 +220,15 @@ public final class RecordingCapturePlugin extends Plugin {
                 if (opening != null) { opening.resolve(); opening = null; }
                 break;
             case RecordingCaptureService.PCM:
+                byte[] bytes = data.getByteArray("pcm");
+                if (paused && bytes != null) VoiceWakeService.recordingAudio(bytes);
                 if (hasListeners("recordingAudio")) {
-                    byte[] bytes = data.getByteArray("pcm");
                     if (bytes != null) notifyListeners("recordingAudio", new JSObject().put("id", id)
                         .put("pcm", Base64.encodeToString(bytes, Base64.NO_WRAP)));
                 } else send(RecordingCaptureService.PCM, new Bundle());
                 break;
             case RecordingCaptureService.CHANGED:
+                paused = data.getBoolean("paused");
                 if (changing != null) { changing.resolve(); changing = null; }
                 break;
             case RecordingCaptureService.FINISHED:
@@ -278,6 +281,7 @@ public final class RecordingCapturePlugin extends Plugin {
     }
 
     private void reset() {
+        paused = false;
         main.removeCallbacks(expired);
         closePreview();
         if (changing != null) changing.reject("Recording stopped");

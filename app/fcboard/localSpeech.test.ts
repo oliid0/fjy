@@ -79,11 +79,24 @@ describe("built-in speech audio lifecycle", () => {
   });
 
   it("resumes audio in the initiating action before waiting for the native model/session", async () => {
+    engine.prepare.mockClear();
     const handle = await startLocalSpeech(vi.fn(), vi.fn(), stream);
     expect(resume.mock.invocationCallOrder[0]).toBeLessThan(
       engine.start.mock.invocationCallOrder.at(-1)!,
     );
+    expect(engine.prepare).not.toHaveBeenCalled();
     await handle.cancel();
+  });
+
+  it("flushes a paused recording's last words and requests rapid model eviction", async () => {
+    const lines = vi.fn();
+    const handle = await startLocalSpeech(lines, vi.fn(), stream);
+    await handle.stop(true);
+    expect(engine.stop).toHaveBeenLastCalledWith({
+      session: "session-1",
+      pause: true,
+    });
+    expect(lines).toHaveBeenCalledWith({ time: 1, text: "末尾文稿" });
   });
 
   it("does not declare microphone readiness until actual nonempty PCM arrives", async () => {

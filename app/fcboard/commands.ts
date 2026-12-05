@@ -1,3 +1,4 @@
+import timerVocabulary from "@fcboard/fcboard/locales/data/voice-timer-intents.json";
 import voiceVocabulary from "@fcboard/fcboard/locales/data/voiceCommands.json";
 import { t } from "@fcboard/fcboard/i18n";
 
@@ -392,7 +393,6 @@ export const commandObjectIds = (
 type VoiceRule = {
   patterns: string[];
   compact: boolean;
-  cloudOnly?: boolean;
   rejectCompound?: boolean;
   command?: Command;
   kind?: string;
@@ -416,21 +416,125 @@ const voiceNumber = (value: string) =>
     ? Number(value)
     : (voiceVocabulary.numbers as Record<string, number>)[value.toLowerCase()];
 
-/** Localized exact labels and unambiguous speech shortcuts share the component routes. */
-export const directCommand = (text: string, cloud = false): Command | null => {
-  const request = text.trim();
-  const compact = request.replace(/[，。！!？?\s]/g, "");
-  for (const rule of voiceRules) {
-    if (rule.cloudOnly && !cloud) {
+const timerRules = timerVocabulary.intents.map(({ action, pattern }) => ({
+  action,
+  pattern: new RegExp(pattern, "iu"),
+}));
+const englishTimerUnits = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
+  "seventeen",
+  "eighteen",
+  "nineteen",
+];
+const englishTimerTens = [
+  "twenty",
+  "thirty",
+  "forty",
+  "fifty",
+  "sixty",
+  "seventy",
+  "eighty",
+  "ninety",
+];
+const timerAmount = (input?: string) => {
+  if (!input) {
+    return 0;
+  }
+  if (/^\d+$/.test(input)) {
+    return Number(input);
+  }
+  const digits = "零一二三四五六七八九";
+  const value = input
+    .toLowerCase()
+    .replace(/[两兩]/g, "二")
+    .replace(/〇/g, "零");
+  const chinese = value.match(
+    /^([一二三四五六七八九])?十([一二三四五六七八九])?$/,
+  );
+  if (chinese) {
+    return (
+      (chinese[1] ? digits.indexOf(chinese[1]) : 1) * 10 +
+      (chinese[2] ? digits.indexOf(chinese[2]) : 0)
+    );
+  }
+  if (value === "一百") {
+    return 100;
+  }
+  if ([...value].every((digit) => digits.includes(digit))) {
+    return Number([...value].map((digit) => digits.indexOf(digit)).join(""));
+  }
+  const [first, last = "zero"] = value.split(/[ -]/);
+  const tens = englishTimerTens.indexOf(first);
+  return tens >= 0
+    ? (tens + 2) * 10 + englishTimerUnits.indexOf(last)
+    : englishTimerUnits.indexOf(first);
+};
+const timerCommand = (text: string): Command | null => {
+  const input = text
+    .normalize("NFKC")
+    .replace(/^(?:(?:请|帮我|麻烦你|please\s+)\s*)+/iu, "")
+    .replace(/[.!?。！？]+$/u, "")
+    .trim();
+  for (const { action, pattern } of timerRules) {
+    const match = input.match(pattern);
+    if (!match) {
       continue;
     }
+    const { hours, minutes, seconds, half } = match.groups || {};
+    const args: Record<string, unknown> = { action };
+    if (hours || minutes || seconds || half) {
+      const amounts = [
+        timerAmount(hours),
+        timerAmount(minutes),
+        timerAmount(seconds),
+      ];
+      if (amounts.some((amount) => amount < 0)) {
+        return null;
+      }
+      const duration =
+        amounts[0] * 3600 + amounts[1] * 60 + amounts[2] + (half ? 1800 : 0);
+      if (duration < 1 || duration > 359999) {
+        return null;
+      }
+      args.seconds = duration;
+    }
+    return { name: "tools.timer", args };
+  }
+  return null;
+};
+
+/** Localized exact labels and unambiguous speech shortcuts share the component routes. */
+export const directCommand = (text: string): Command | null => {
+  const request = text.trim();
+  const timer = timerCommand(request);
+  if (timer) {
+    return timer;
+  }
+  const compact = request.replace(/[，。！!？?\s]/g, "");
+  for (const rule of voiceRules) {
     const input = rule.compact ? compact : request;
     const match = rule.patterns
       .map((pattern) => input.match(pattern))
       .find(Boolean);
     if (
       !match ||
-      ((rule.rejectCompound || (cloud && rule.kind === "write")) &&
+      ((rule.rejectCompound || rule.kind === "write") &&
         compoundRequests.some((pattern) => pattern.test(request)))
     ) {
       continue;
@@ -466,6 +570,14 @@ export const directCommand = (text: string, cloud = false): Command | null => {
       }
       case "title":
       case "write":
+        if (
+          rule.kind === "write" &&
+          /^(?:标题|題目|標題|题目|(?:an? |the )?(?:title|heading))[。.!！?？]*$/i.test(
+            value,
+          )
+        ) {
+          return null;
+        }
         if (value) {
           return {
             name: "canvas.text",
@@ -505,20 +617,6 @@ export const directCommand = (text: string, cloud = false): Command | null => {
               : {}),
           },
         };
-      case "timer": {
-        const amount = value ? voiceNumber(value) : undefined;
-        const seconds =
-          amount === undefined
-            ? undefined
-            : amount * (/^(分钟|分|minutes?|mins?)$/i.test(match[2]) ? 60 : 1);
-        if (value && (!seconds || seconds > 359999)) {
-          return null;
-        }
-        return {
-          name: "tools.timer",
-          args: { action: "start", ...(seconds ? { seconds } : {}) },
-        };
-      }
       case "table": {
         const rows = voiceNumber(match[1]);
         const columns = voiceNumber(match[2]);

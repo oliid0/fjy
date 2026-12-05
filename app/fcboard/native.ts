@@ -11,8 +11,17 @@ export type AppScreenFrame = {
   frameId: string;
   width: number;
   height: number;
-  window: "whiteboard" | "dialog";
+  window: "whiteboard" | "dialog" | "external";
+  packageName?: string;
 };
+
+export type SystemWindowDirection =
+  | "forward"
+  | "backward"
+  | "up"
+  | "down"
+  | "left"
+  | "right";
 
 export const captureRegion = (
   rect: Pick<DOMRect, "left" | "top" | "right" | "bottom">,
@@ -210,7 +219,7 @@ export const Classroom = registerPlugin<{
   ): Promise<PluginListenerHandle>;
   voiceWakeStatus(): Promise<{ enabled: boolean }>;
   setVoiceWake(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
-  voiceCaptureOwner(options: { claimed: boolean }): Promise<void>;
+  voiceCaptureOwner(options: { claimed: boolean }): Promise<{ pcmPrefix?: string[] }>;
   voiceOrbState(options: { state: string }): Promise<void>;
   addListener(
     event: "assistantCommand",
@@ -220,11 +229,54 @@ export const Classroom = registerPlugin<{
     packageName: string;
     windowId: number;
     labels: string[];
+    inputs: { selector: string; hint?: string; acceptsSubmit: boolean }[];
+    scrollAreas: { selector?: string; directions: SystemWindowDirection[] }[];
     truncated: boolean;
   }>;
-  systemVoiceAction(options: { text: string }): Promise<{ handled: boolean }>;
+  clickSystemWindow(options: {
+    windowId: number;
+    label: string;
+  }): Promise<{ clicked: boolean }>;
+  scrollSystemWindow(options: {
+    windowId: number;
+    direction: SystemWindowDirection;
+    selector?: string;
+  }): Promise<{ dispatched: boolean }>;
+  editSystemWindow(options: {
+    windowId: number;
+    selector: string;
+    text: string;
+    submit: boolean;
+  }): Promise<{ changed: boolean; submitted: boolean }>;
+  searchLaunchableApps(options: {
+    query: string;
+  }): Promise<{ matches: { label: string; packageName: string }[] }>;
+  systemVoiceAction(options: { text: string }): Promise<{
+    status:
+      | "unhandled"
+      | "opened"
+      | "closed"
+      | "completed"
+      | "dispatched"
+      | "settings_opened"
+      | "failed";
+  }>;
   exitApp(): Promise<void>;
   inspectAppScreen(): Promise<AppScreenFrame>;
+  inspectExternalScreen(): Promise<AppScreenFrame>;
+  touchExternalScreen(options: {
+    id: string;
+    frameId: string;
+    startX: number;
+    startY: number;
+    endX?: number;
+    endY?: number;
+  }): Promise<{
+    dispatched: number;
+    frameId: string;
+    status: "delivered" | "interrupted";
+  }>;
+  cancelExternalTouch(options: { id: string }): Promise<void>;
   touchAppScreen(options: {
     id: string;
     frameId: string;

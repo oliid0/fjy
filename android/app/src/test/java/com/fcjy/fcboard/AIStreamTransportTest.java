@@ -11,8 +11,9 @@ import org.junit.Test;
 
 public class AIStreamTransportTest {
     @Test
-    public void startsMoreThanEightRequestsWithoutWaitingForEarlierResponses() throws Exception {
-        CountDownLatch entered = new CountDownLatch(9);
+    public void runsEightRequestsConcurrentlyAndDispatchesTheNextWhenCapacityFrees() throws Exception {
+        CountDownLatch entered = new CountDownLatch(8);
+        CountDownLatch overflow = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch finished = new CountDownLatch(9);
         java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
@@ -20,8 +21,9 @@ public class AIStreamTransportTest {
             @Override public Response serve(IHTTPSession session) {
                 try {
                     session.parseBody(new HashMap<>());
-                    entered.countDown();
-                    if (!release.await(5, TimeUnit.SECONDS)) throw new java.io.IOException("Requests queued behind earlier work");
+                    if (session.getUri().equals("/overflow")) overflow.countDown();
+                    else entered.countDown();
+                    if (!release.await(10, TimeUnit.SECONDS)) throw new java.io.IOException("Test did not release the held responses");
                     return newFixedLengthResponse(Response.Status.OK, "application/json", "{}");
                 } catch (Exception error) {
                     failure.set(error);
@@ -40,10 +42,15 @@ public class AIStreamTransportTest {
             public void failed(Exception error) { failure.set(error); finished.countDown(); }
         };
         try {
-            String endpoint = "http://127.0.0.1:" + server.getListeningPort() + "/chat";
-            for (int i = 0; i < 9; i++) transport.start("concurrent-" + i, endpoint, new HashMap<>(), "{}", callback);
-            assertTrue("All requests must reach HTTP before any response completes", entered.await(5, TimeUnit.SECONDS));
+            String endpoint = "http://127.0.0.1:" + server.getListeningPort();
+            for (int i = 0; i < 8; i++) {
+                transport.start("concurrent-" + i, endpoint + "/chat", new HashMap<>(), "{}", callback);
+            }
+            assertTrue("Eight requests must reach HTTP before any response completes", entered.await(5, TimeUnit.SECONDS));
+            transport.start("overflow", endpoint + "/overflow", new HashMap<>(), "{}", callback);
+            assertFalse("The ninth request must wait for capacity", overflow.await(300, TimeUnit.MILLISECONDS));
             release.countDown();
+            assertTrue("The queued request must start once capacity frees", overflow.await(5, TimeUnit.SECONDS));
             assertTrue(finished.await(5, TimeUnit.SECONDS));
             assertNull(failure.get());
         } finally { release.countDown(); transport.close(); server.stop(); }

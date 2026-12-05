@@ -193,6 +193,10 @@ jobs:
           name: Fcboard-${{ env.FCBOARD_EDITION }}-Android-APK-x86_64
           path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/debug/*-x86_64-debug.apk
           if-no-files-found: error
+      - name: Prepare verified browser OCR and translation assets
+        run: |
+          node scripts/fetch-ocr-models.mjs
+          node scripts/fetch-local-models.mjs
       - name: Package whiteboard web assets
         timeout-minutes: 8
         run: pnpm --dir app exec vite build

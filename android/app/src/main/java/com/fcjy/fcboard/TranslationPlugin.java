@@ -10,6 +10,6 @@ public final class TranslationPlugin extends Plugin {
     private LocalInferencePlugin compute() {
         return (LocalInferencePlugin) getBridge().getPlugin("FcboardLocalInference").getInstance();
     }
-    @PluginMethod public void translate(PluginCall call) { compute().submitSdk("translate", call); }
+    @PluginMethod public void translate(PluginCall call) { compute().submitTranslation(call); }
     @PluginMethod public void cancel(PluginCall call) { compute().cancel(call); }
 }

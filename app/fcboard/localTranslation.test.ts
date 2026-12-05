@@ -5,7 +5,10 @@ vi.mock("./offlineInference", () => ({ offlineInference: vi.fn() }));
 vi.mock("./localDictionary", () => ({
   lookupLocalWord: vi.fn().mockResolvedValue(undefined),
 }));
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
 it("uses only the local English/Chinese model with no API settings", async () => {
   vi.mocked(offlineInference).mockResolvedValue([
     { translation_text: "你好世界" },
@@ -56,10 +59,52 @@ it("reports missing language pairs and aborts without a remote fallback", async 
   expect(offlineInference).not.toHaveBeenCalled();
 });
 
-it("returns one sourced dictionary translation for a known word without starting a model", async () => {
+it("gives the model ten seconds before looking up a single word", async () => {
+  vi.useFakeTimers();
+  vi.mocked(offlineInference).mockImplementationOnce(
+    () => new Promise(() => {}),
+  );
   vi.mocked(lookupLocalWord).mockResolvedValueOnce("喂");
+  const result = translateLocally(
+    "hello",
+    "zh-CN",
+    new AbortController().signal,
+  );
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(offlineInference).toHaveBeenCalledTimes(1);
+  expect(lookupLocalWord).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(result).resolves.toEqual({ language: "en", translation: "喂" });
+  expect(vi.mocked(offlineInference).mock.calls[0][1]?.aborted).toBe(true);
+});
+
+it("uses the model for a warm single-word translation without loading the dictionary", async () => {
+  vi.mocked(offlineInference).mockResolvedValue([{ translation_text: "你好" }]);
   await expect(
     translateLocally("hello", "zh-CN", new AbortController().signal),
-  ).resolves.toEqual({ language: "en", translation: "喂" });
-  expect(offlineInference).not.toHaveBeenCalled();
+  ).resolves.toEqual({ language: "en", translation: "你好" });
+  expect(lookupLocalWord).not.toHaveBeenCalled();
+});
+
+it("keeps waiting for a sentence model after the single-word fallback deadline", async () => {
+  vi.useFakeTimers();
+  vi.mocked(offlineInference).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        setTimeout(() => resolve([{ translation_text: "你好吗？" }]), 11000);
+      }),
+  );
+  const result = translateLocally(
+    "how are you",
+    "zh-CN",
+    new AbortController().signal,
+  );
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(11000);
+  await expect(result).resolves.toEqual({
+    language: "en",
+    translation: "你好吗？",
+  });
+  expect(lookupLocalWord).not.toHaveBeenCalled();
 });

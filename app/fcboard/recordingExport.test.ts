@@ -23,9 +23,6 @@ const engine = vi.hoisted(() => ({
   share: vi.fn(),
   close: vi.fn(),
   transcribeStored: vi.fn(),
-  openRecording: vi.fn(),
-  readRecording: vi.fn(),
-  closeRecording: vi.fn(),
 }));
 vi.mock("@capacitor/core", async (original) => ({
   ...(await original<typeof import("@capacitor/core")>()),
@@ -113,81 +110,6 @@ it("uses the file-backed speech request for an Android stored recording", async 
     }),
   );
   expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("streams private recording transcript batches without downloading or buffering the media in the WebView", async () => {
-  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
-  saveSettings({ ...defaults, speech: "local" }, false);
-  const fetcher = vi.fn();
-  vi.stubGlobal("fetch", fetcher);
-  vi.stubGlobal("AudioContext", undefined);
-  const first = Array.from({ length: 192 }, (_, index) => Number(index === 0));
-  const second = Array.from({ length: 192 }, (_, index) => Number(index === 1));
-  engine.openRecording.mockResolvedValue(undefined);
-  engine.readRecording
-    .mockResolvedValueOnce({
-      lines: [{ time: 2, text: "甲", speakerEmbedding: first }],
-      done: false,
-    })
-    .mockResolvedValueOnce({ lines: [], done: false })
-    .mockResolvedValueOnce({
-      lines: [
-        { time: 8, text: "乙", speakerEmbedding: second },
-        { time: 9, text: "甲继续", speakerEmbedding: first },
-      ],
-      done: true,
-    });
-  engine.closeRecording.mockResolvedValue(undefined);
-  await expect(transcribe(stored)).resolves.toEqual([
-    { time: 2, text: "甲", speaker: "A" },
-    { time: 8, text: "乙", speaker: "B" },
-    { time: 9, text: "甲继续", speaker: "A" },
-  ]);
-  const { id } = engine.openRecording.mock.calls[0][0];
-  expect(engine.openRecording).toHaveBeenCalledWith({
-    id,
-    storedId: stored.storedId,
-    mime: stored.type,
-    size: stored.size,
-  });
-  expect(engine.readRecording.mock.calls).toEqual([
-    [{ id }],
-    [{ id }],
-    [{ id }],
-  ]);
-  expect(engine.closeRecording).toHaveBeenCalledWith({ id });
-  expect(engine.begin).not.toHaveBeenCalled();
-  expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("stages an older Blob in bounded chunks and releases the reader and staging entry on failure", async () => {
-  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
-  saveSettings({ ...defaults, speech: "local" }, false);
-  engine.openRecording.mockResolvedValue(undefined);
-  engine.readRecording.mockRejectedValueOnce(
-    new Error("Unavailable audio decoder"),
-  );
-  engine.closeRecording.mockResolvedValue(undefined);
-  await expect(transcribe(recording.blob)).rejects.toThrow(
-    "Unavailable audio decoder",
-  );
-  const { id } = engine.openRecording.mock.calls[0][0];
-  expect(engine.openRecording).toHaveBeenCalledWith({
-    id,
-    playbackId: "export",
-  });
-  expect(engine.append.mock.calls.map(([options]) => options.offset)).toEqual([
-    0, 262144,
-  ]);
-  expect(engine.complete).toHaveBeenCalledWith({
-    id: "export",
-    playback: true,
-  });
-  expect(engine.closeRecording).toHaveBeenCalledWith({ id });
-  expect(engine.close).toHaveBeenCalledWith({ id: "export" });
-  expect(engine.closeRecording.mock.invocationCallOrder[0]).toBeLessThan(
-    engine.close.mock.invocationCallOrder[0],
-  );
 });
 
 it("opens a real media destination picker and writes exactly the recording bytes", async () => {

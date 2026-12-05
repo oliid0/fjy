@@ -130,10 +130,10 @@ export const currentSettings = (): Settings => {
       ...settings,
       ...JSON.parse(sessionStorage.getItem("fcboard-keys") || "{}"),
     };
-    if (Capacitor.isNativePlatform() && merged.speech !== "custom") {
-      if (merged.speechKey?.trim()) {
+    if (Capacitor.isNativePlatform()) {
+      if (merged.speech === "local" && merged.speechKey?.trim()) {
         merged.speech = "cloud";
-      } else if (merged.speech === "cloud") {
+      } else if (merged.speech === "cloud" && !merged.speechKey?.trim()) {
         merged.speech = "local";
       }
     }
@@ -141,6 +141,20 @@ export const currentSettings = (): Settings => {
   } catch {
     return settings;
   }
+};
+
+export const customSpeechInput = (settings = currentSettings()) => {
+  if (settings.speech !== "custom") {
+    return;
+  }
+  try {
+    const endpoint = validateEndpoint(settings.speechEndpoint.trim());
+    if (
+      !/\/(?:audio\/speech|tts\/create)\/?$/.test(new URL(endpoint).pathname)
+    ) {
+      return endpoint;
+    }
+  } catch {}
 };
 
 export const validateEndpoint = (value: string) => {

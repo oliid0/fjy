@@ -15,7 +15,7 @@ describe("classroom mathematics", () => {
     expect(calculate("(2+3i)*(2-3i)")).toBe("13");
   });
   it("supports symbolic derivatives, integrals, definite integrals, limits and equations", () => {
-    expect(calculate("diff(x^3,x)")).toBe("3*x^2");
+    expect(calculate("diff(x^3,x)")).toBe("3x^2");
     expect(calculate("integrate(x,x)")).toContain("x^2");
     expect(calculate("defint(x^2,0,3,x)")).toBe("9");
     expect(calculate("limit(sin(x)/x,x,0)")).toBe("1");

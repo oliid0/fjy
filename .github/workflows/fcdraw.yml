@@ -46,8 +46,6 @@ jobs:
         run: |
           pnpm exec eslint --max-warnings=0 config/resourceAssets.mjs packages/fcboard/tests/resourceAssets.test.mjs
           node --test packages/fcboard/tests/resourceAssets.test.mjs
-      - name: Verify model replacement and integrity rules
-        run: python3 -m unittest discover -s scripts -p test_tts_models.py
       - name: Verify optional IndexTTS adapter
         run: python -m unittest discover -s services/index-tts -p 'test_*.py'
 
@@ -131,12 +129,8 @@ jobs:
         run: node scripts/fetch-speech-models.mjs
       - uses: actions/cache@v4
         with:
-          path: |
-            android/app/src/main/assets/tts
-            android/app/libs/sherpa-onnx-1.13.8.aar
-          key: fcboard-tts-${{ hashFiles('scripts/tts-models.json') }}
-      - name: Bundle verified offline Chinese and English narration
-        run: python3 scripts/fetch-tts-models.py
+          path: android/app/libs/sherpa-onnx-1.13.8.aar
+          key: fcboard-sherpa-runtime-${{ hashFiles('scripts/speech-models.json') }}
       - name: Prepare verified native ONNX runtimes without duplicate libraries
         run: |
           python3 -m unittest discover -s scripts -p test_android_ort.py

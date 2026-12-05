@@ -22,7 +22,7 @@ const point = {
 export const screenInspect = "ui.screen.inspect";
 export const screenTouch = "ui.screen.touch";
 export const appScreenPolicy =
-  "Use system.action for launching Android apps, opening Android settings, supported device controls and browser searches. Use registered whiteboard commands for pens, erasers, text, shapes, selections, objects and widgets. If identifying a target requires the visible screen and ui.screen.touch is available, ground the gesture on the current screenshot's frameId or call ui.screen.inspect. Never apply semantic and coordinate actions to the same intended effect. If input was delivered or interrupted, inspect the new screen or semantic state before making another attempt or reporting success. Use system.apps.find to resolve an unfamiliar installed app before trying to launch it. For another app requested by the user, system.window.inspect reports visible labels, editable fields and scroll areas. Use system.window.click for named controls, system.window.edit to fill or submit a field, and system.window.scroll for an accessible list. If the required control has no semantic action, request ui.screen.inspect with scope=external and use its frame for one tap or one single-finger swipe.";
+  "Use system.action for Android app entry and exit, browser searches and URLs, system Back and Home, recent apps, device settings and user-requested system screenshots. Use registered whiteboard commands for pens, erasers, text, shapes, selections, objects and widgets. If identifying a target requires the visible screen and ui.screen.touch is available, ground the gesture on the current screenshot's frameId or call ui.screen.inspect. Never apply semantic and coordinate actions to the same intended effect. If input was delivered or interrupted, inspect the new screen or semantic state before making another attempt or reporting success. Use system.apps.find to resolve an unfamiliar installed app before trying to launch it. For another app requested by the user, system.window.inspect reports visible labels, editable fields and scroll areas. Use system.window.click for named controls, system.window.edit to fill or submit a field, and system.window.scroll for an accessible list. If the required control has no semantic action, request ui.screen.inspect with scope=external and use its frame for one tap or one single-finger swipe.";
 
 export const registerAppScreenCommands = () => {
   if (Capacitor.getPlatform() !== "android") {
@@ -194,7 +194,7 @@ export const registerAppScreenCommands = () => {
     ),
     classroomCommands.register(
       "system.action",
-      "Run one Android system action. Use open or 打开 followed by the exact installed app label. Camera, Android settings, calendar, mail, browser, Wi-Fi, volume, weather, media controls and web search accept Chinese or English commands, including mixed requests such as open app,搜索123. With voice accessibility enabled, 返回上一级, 返回桌面, 打开最近任务, 展开通知栏, 打开快捷设置 and 点击屏幕上的 followed by an exact visible button label are supported.",
+      "Run one Chinese or English Android action. Examples include 打开相机, 返回上一级, 关闭当前页面, 关闭当前应用, 返回桌面, 截屏, 搜索月球, 打开https://example.com, 把屏幕亮度调到60%, 关闭蓝牙, 暂停播放 and 打开蓝牙设置. Use app.exit to save and exit the whiteboard through its confirmation. Use the exact label for a named app and verify a settings_opened or dispatched result before claiming completion.",
       async ({ text }) => {
         if (typeof text !== "string" || !text.trim()) {
           throw new Error("Missing system command");

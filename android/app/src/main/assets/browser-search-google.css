@@ -18,3 +18,19 @@ div[aria-label="Sponsored results"] {
   max-width: 100% !important;
   box-sizing: border-box !important;
 }
+
+body { background: #f6f7f8; }
+#rcnt, #center_col, #search, #rso {
+  width: auto !important;
+  margin: 0 !important;
+}
+#rhs { display: none !important; }
+#rso > .MjjYud {
+  margin: 8px 10px !important;
+  padding: 12px 14px;
+  border: 1px solid #dce0e4;
+  border-radius: 10px;
+  background: Canvas;
+  overflow-wrap: anywhere;
+}
+#rso h3 { white-space: normal; }

@@ -1,14 +1,25 @@
-import { registerPlugin } from "@capacitor/core";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 
-/** Audio is synthesized on the Android worker; the existing narrator owns playback. */
-export const OfflineTts = registerPlugin<{
+/** Audio is synthesized by the Android system TTS engine; the existing narrator owns playback. */
+export const SystemTts = registerPlugin<{
   synthesize(options: {
     id: string;
     text: string;
     language?: string;
   }): Promise<{ path: string }>;
   cancel(options: { id: string }): Promise<void>;
-}>("FcboardOfflineTts");
+  listEngines(): Promise<{ engines: { id: string; label: string }[] }>;
+}>("FcboardSystemTts");
+
+export const systemSpeechEngines = async () => {
+  if (Capacitor.getPlatform() === "android") {
+    return (await SystemTts.listEngines()).engines;
+  }
+  return (window.speechSynthesis?.getVoices?.() ?? []).map((voice) => ({
+    id: voice.voiceURI,
+    label: voice.name,
+  }));
+};
 
 /** Bound per-request inference/memory and retain every character for caption offsets. */
 export const narrationChunks = (text: string) => {

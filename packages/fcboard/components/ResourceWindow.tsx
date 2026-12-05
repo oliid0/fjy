@@ -40,6 +40,7 @@ export const ResourceWindow = ({
   headerActions,
   dragIcon,
   dragToClose = false,
+  closeLabel = t("buttons.close"),
   minimumSize,
   resizeAspectRatio,
   onPreviewBounds,
@@ -56,6 +57,7 @@ export const ResourceWindow = ({
   headerActions?: ReactNode;
   dragIcon?: ReactNode;
   dragToClose?: boolean;
+  closeLabel?: string;
   minimumSize?: { width: number; height: number };
   resizeAspectRatio?: number;
   onPreviewBounds?: (bounds: ResourceWindowBounds | undefined) => void;
@@ -312,7 +314,7 @@ export const ResourceWindow = ({
       <button
         type="button"
         className="fc-resource-window-drag"
-        aria-label={t("buttons.close")}
+        aria-label={closeLabel}
         onClick={(event) => {
           if (event.detail === 0) {
             onClose();

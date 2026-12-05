@@ -526,6 +526,56 @@ describe("explicit handwriting actions", () => {
     expect(backend.native).toHaveBeenCalledTimes(3);
     expect(backend.cloud).not.toHaveBeenCalled();
   });
+  it("keeps the handwritten equals sign when the English ink recognizer drops it", async () => {
+    const ink: import("./digitalInk").InkInput = [
+      [
+        [10, 12],
+        [18, 28],
+        [30, 12],
+        [18, 53],
+      ],
+      [
+        [43, 25],
+        [64, 25],
+      ],
+      [
+        [43, 34],
+        [64, 34],
+      ],
+      [
+        [80, 12],
+        [103, 43],
+      ],
+      [
+        [103, 12],
+        [80, 43],
+      ],
+    ];
+    backend.nativeAvailable = true;
+    backend.native
+      .mockResolvedValueOnce(["x", "y-x"])
+      .mockResolvedValueOnce(["y"])
+      .mockResolvedValueOnce(["x"]);
+    const { recognizeInkContent } = await import("./inkRecognition");
+    expect(
+      await recognizeInkContent(
+        "function",
+        vi.fn(),
+        ink,
+        new AbortController().signal,
+      ),
+    ).toMatchObject({
+      kind: "function",
+      text: "y=x",
+      plot: { expression: "x" },
+    });
+    expect(backend.native.mock.calls.map(([part]) => part)).toEqual([
+      ink,
+      ink.slice(0, 1),
+      ink.slice(3),
+    ]);
+    expect(backend.cloud).not.toHaveBeenCalled();
+  });
   it("uses the device's handwritten inverse-trig candidate", async () => {
     backend.nativeAvailable = true;
     backend.native.mockResolvedValue(["arcsin(x)"]);

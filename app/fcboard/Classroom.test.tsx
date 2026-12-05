@@ -3396,7 +3396,7 @@ describe("selection-driven classroom controls", () => {
     }
   });
 
-  it("preserves separate speaker bubbles when editing saved cloud transcript notes", async () => {
+  it("shows each saved utterance inside its own read-only seek bubble", async () => {
     await saveRecordings([
       {
         id: "dialogue",
@@ -3429,30 +3429,43 @@ describe("selection-driven classroom controls", () => {
       expect(
         within(detail).getByRole("button", { name: /Second speaker/ }),
       ).toHaveAttribute("data-speaker", "1");
-      fireEvent.click(
-        within(detail).getByRole("button", { name: t("buttons.edit") }),
+      const header = detail.querySelector(".fc-floating-actions")!;
+      const controls = within(header);
+      const fullscreen = controls.getByRole("button", {
+        name: t("fcboard.fullscreen"),
+      });
+      const saveAs = controls.getByRole("button", {
+        name: t("buttons.saveAs"),
+      });
+      const download = controls.getByRole("button", {
+        name: t("fcboard.download_recording"),
+      });
+      for (const action of [saveAs, download]) {
+        expect(action).toHaveTextContent("");
+        expect(
+          action.compareDocumentPosition(fullscreen) &
+            Node.DOCUMENT_POSITION_FOLLOWING,
+        ).toBeTruthy();
+      }
+      const first = within(detail).getByRole("button", {
+        name: /First speaker/,
+      });
+      expect(first.querySelector(".fc-recording-line-text")).toHaveTextContent(
+        "First speaker",
       );
-      const notes = within(detail).getByRole("textbox", {
-        name: t(
-          "fcboard.add_transcript_one_paragraph_per_line_optional_00_30_timestamp",
-        ),
-      });
-      fireEvent.change(notes, {
-        target: {
-          value: "00:01 [2:0] First speaker edited\n00:03 [2:1] Second speaker",
-        },
-      });
-      fireEvent.click(
-        within(detail).getByRole("button", {
-          name: t("fcboard.save_transcript_notes"),
+      expect(
+        within(detail).queryByRole("button", { name: t("buttons.edit") }),
+      ).toBeNull();
+      expect(
+        within(detail).queryByRole("button", {
+          name: t("fcboard.transcribe_transcribe_again"),
         }),
-      );
-      await waitFor(async () =>
-        expect((await loadRecordings())[0].transcript).toEqual([
-          { time: 1, speaker: "2:0", text: "First speaker edited" },
-          { time: 3, speaker: "2:1", text: "Second speaker" },
-        ]),
-      );
+      ).toBeNull();
+      fireEvent.click(first);
+      expect((await loadRecordings())[0].transcript).toEqual([
+        { time: 1, speaker: "2:0", text: "First speaker" },
+        { time: 3, speaker: "2:1", text: "Second speaker" },
+      ]);
     } finally {
       view.unmount();
       await saveRecordings([]);
@@ -3529,7 +3542,15 @@ describe("selection-driven classroom controls", () => {
     "automatically exports final custom transcription once even when summary fails=%s",
     async (failSummary) => {
       await saveRecordings([]);
-      saveSettings({ ...defaults, speech: "custom", apiKey: "test" }, false);
+      saveSettings(
+        {
+          ...defaults,
+          speech: "custom",
+          speechEndpoint: "https://speech.test/audio/transcriptions",
+          apiKey: "test",
+        },
+        false,
+      );
       vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
       vi.spyOn(BoardRecorder.prototype, "stop").mockResolvedValue({
         blob: new Blob(["custom-media"], { type: "audio/webm" }),

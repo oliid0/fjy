@@ -102,7 +102,7 @@ final class BilingualSpeech {
         synchronized (model) {
             if (stream != null) throw new IllegalStateException("Speech session already active");
             model.cancelEviction();
-            stream = model.prepare().createStream("嘿小方/HEY XIAO FANG/HEY WHITEBOARD/OPEN APP");
+            stream = model.prepare().createStream("嘿小方/HEY XIAO FANG");
             model.streams++;
         }
         elapsed = segmentStart = 0;

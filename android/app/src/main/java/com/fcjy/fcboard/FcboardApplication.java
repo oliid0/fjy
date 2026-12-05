@@ -26,6 +26,13 @@ public final class FcboardApplication extends Application implements Configurati
         manager.getMemoryInfo(memory);
         return memory.totalMem <= 4L * 1024 * 1024 * 1024;
     }
+    static boolean lowModelMemory(android.content.Context context) {
+        android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+        if (manager == null) return false;
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(memory);
+        return memory.lowMemory || memory.totalMem > 0 && memory.availMem <= memory.totalMem / 5;
+    }
     @Override public void onCreate() {
         super.onCreate();
         // CastPlusSupport only initializes the adapter in Huawei's nearby process.

@@ -1,10 +1,4 @@
-import {
-  randomId,
-  FONT_FAMILY,
-  getLineHeight,
-  getFontString,
-} from "@fcboard/common";
-import { measureText } from "@fcboard/element/textMeasurements";
+import { randomId, FONT_FAMILY, getLineHeight } from "@fcboard/common";
 
 import type { FcboardElement } from "@fcboard/element/types";
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
@@ -32,7 +26,6 @@ export type InsertionWritingTarget = WritingPart & {
   key: string;
   stamp: string;
   index: number;
-  maxWidth?: number;
   hasInk: boolean;
 };
 
@@ -231,27 +224,29 @@ export const insertionWritingForStroke = (
   if (!target) {
     return;
   }
-  const maxWidth = Math.max(target.width, (viewport.right - viewport.left) / 5);
   const maxHeight = Math.max(
     target.height,
     (viewport.bottom - viewport.top) / 5,
   );
-  let width = target.width;
   let height = target.height;
   const margin = Math.max(2, strokeWidth);
   for (const point of points) {
     const { x, y } = localPoint(target, point);
-    if (x < -margin || y < -margin || x > maxWidth || y > maxHeight) {
+    if (
+      x < -margin ||
+      y < -margin ||
+      x > target.width + margin ||
+      y > maxHeight
+    ) {
       return;
     }
     if (!target.angle) {
-      width = Math.min(maxWidth, Math.max(width, x + margin));
       height = Math.min(maxHeight, Math.max(height, y + margin));
-    } else if (x > width || y > height) {
+    } else if (x > target.width || y > height) {
       return;
     }
   }
-  return { target: { ...target, maxWidth }, width, height };
+  return { target, height };
 };
 
 export const insertionWritingTextIds = (
@@ -286,23 +281,7 @@ export const insertionWritingText = (
   const fontSize =
     target.height *
     (alphabet || nativeNode ? 0.66 / getLineHeight(fontFamily) : 20 / 48);
-  // HAlphabetObject.calcTextRect grows horizontally and keeps one line at
-  // 3.3 fifths of the paper height. It never shrinks a word into the old box.
-  const width = alphabet
-    ? Math.min(
-        target.maxWidth ?? Infinity,
-        Math.max(
-          target.insertion.alphabetBaseWidth ?? target.width,
-          target.insertion.alphabetInkWidth ?? 0,
-          4 * inset +
-            measureText(
-              text,
-              getFontString({ fontSize, fontFamily }),
-              getLineHeight(fontFamily),
-            ).width,
-        ),
-      )
-    : target.width;
+  const width = target.width;
   const layout = layoutBoardText(
     text,
     fontSize,
@@ -358,13 +337,6 @@ export const insertionWritingText = (
       fcRecognizedSource: sourceIds,
       fcInsertion: {
         ...target.insertion,
-        ...(alphabet
-          ? {
-              width,
-              alphabetBaseWidth:
-                target.insertion.alphabetBaseWidth ?? target.width,
-            }
-          : {}),
         textRuns,
         origin: { x, y },
         textIndex: target.index,

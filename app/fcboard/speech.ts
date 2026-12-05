@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 
 import { startAndroidSpeech } from "./systemSpeech";
 
-import { currentSettings, validateEndpoint } from "./settings";
+import { currentSettings, customSpeechInput } from "./settings";
 import { isStoredRecordingTrack, recordingBridge } from "./recordingBridge";
 
 import type { RecordingTrack } from "./recordingBridge";
@@ -98,16 +98,12 @@ export const transcribe = async (
   track: RecordingTrack,
 ): Promise<TranscriptLine[]> => {
   const settings = currentSettings();
-  if (settings.speech === "local") {
-    const { transcribeLocalRecording } = await import("./localSpeech");
-    return transcribeLocalRecording(track);
-  }
-  if (!settings.speechEndpoint) {
+  const endpoint = customSpeechInput(settings);
+  if (!endpoint) {
     throw new Error(
       t("fcboard.configure_a_compatible_audio_transcription_endpoint"),
     );
   }
-  const endpoint = validateEndpoint(settings.speechEndpoint);
   const response = await (async () => {
     if (isStoredRecordingTrack(track)) {
       const reply = await recordingBridge.transcribeStored({

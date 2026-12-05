@@ -87,14 +87,19 @@
   right: max(calc(var(--cast-right) + 6px), env(safe-area-inset-right));
   display: flex;
   gap: 4px;
-  opacity: 0.5;
 
   &[hidden] {
     display: none;
   }
 
-  &:not(.fc-projection__controls--visible):not(:focus-within) {
+  &:not(.fc-projection__controls--visible):not(.fc-projection__controls--windowed):not(:focus-within) {
     visibility: hidden;
+  }
+
+  &.fc-projection__controls--windowed {
+    position: absolute;
+    top: 6px;
+    right: 6px;
   }
 
   button:not(.MuiButtonBase-root) {
@@ -137,10 +142,6 @@
   }
 
   .fc-resource-window-drag {
-    position: absolute;
-    inset: 0 0 auto;
-    height: 36px;
-    pointer-events: auto;
-    cursor: move;
+    flex: none;
   }
 }

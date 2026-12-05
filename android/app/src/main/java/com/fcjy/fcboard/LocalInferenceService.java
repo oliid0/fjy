@@ -8,7 +8,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
-import android.os.ParcelFileDescriptor;
 import com.getcapacitor.JSObject;
 import android.os.RemoteException;
 import ai.onnxruntime.OrtSession;
@@ -20,14 +19,12 @@ import java.util.concurrent.CancellationException;
 
 /** Private worker hosting the offline translator. */
 public class LocalInferenceService extends Service {
-    static final int INFER = 1, CANCEL = 2, INK_PACKS_CHANGED = 3, TRIM = 4, TRIM_TRANSLATION = 5;
-    static final int MAX_INK_BYTES = 8 * 1024 * 1024;
+    static final int INFER = 1, CANCEL = 2, TRIM = 4, TRIM_TRANSLATION = 5;
     private static boolean sdkInitialized;
-    private DigitalInkEngine ink;
     private TranslationEngine sdkTranslation;
-    private volatile Messenger inkListener;
     static final long IDLE_MS = ModelPool.IDLE_MS;
     private ExecutorService worker;
+    private final Handler fallbackTimer = new Handler(Looper.getMainLooper());
     private final ExecutorService dictionaryWorker = Executors.newSingleThreadExecutor();
     private NativeLexicon lexicon;
     private final Map<String, Job> jobs = new ConcurrentHashMap<>();
@@ -48,6 +45,8 @@ public class LocalInferenceService extends Service {
     static final class Job {
         final Bundle input;
         final Messenger reply;
+        final java.util.concurrent.atomic.AtomicBoolean responded = new java.util.concurrent.atomic.AtomicBoolean();
+        Runnable fallback;
         private boolean cancelled;
         private OrtSession.RunOptions running;
         Job(Bundle input, Messenger reply) { this.input = input; this.reply = reply; }
@@ -62,31 +61,38 @@ public class LocalInferenceService extends Service {
     }
     private final Messenger messenger = new Messenger(new Handler(Looper.getMainLooper(), message -> {
         String id = message.getData().getString("id", "");
-        String operation = message.getData().getString("sdk");
+        boolean sdk = message.getData().getBoolean("sdk");
         if (message.what == TRIM && !closed) {
             releaseModels();
         } else if (message.what == TRIM_TRANSLATION && !closed) {
             releaseTranslation();
         } else if (message.what == CANCEL) {
-            if ("translate".equals(operation)) {
+            if (sdk) {
                 if (sdkTranslation != null) sdkTranslation.cancel(id);
-            } else if (operation != null) {
-                if (ink != null) ink.cancel(id);
             } else {
                 Job job = jobs.get(id);
-                if (job != null) job.cancel();
+                if (job != null) {
+                    job.cancel();
+                    if (job.fallback != null) fallbackTimer.removeCallbacks(job.fallback);
+                }
             }
         } else if (message.what == INFER && message.replyTo != null && !closed) {
-            if (operation != null) {
-                handleSdk(operation, message.getData(), message.replyTo);
+            if (sdk) {
+                translateWithSdk(message.getData(), message.replyTo);
                 return true;
             }
             Job job = new Job(message.getData(), message.replyTo);
             if (jobs.size() >= 8 || jobs.putIfAbsent(id, job) != null) {
                 Bundle error = new Bundle(); error.putString("error", "Native inference queue full"); respond(id, job, error);
-            } else if (!job.input.getBoolean("prepare") && job.input.getString("kind", "").equals("translation") && job.input.getString("source", "").equals("en") && job.input.getString("target", "").equals("zh")) {
-                dictionaryWorker.execute(() -> lookup(id, job));
-            } else worker.execute(() -> execute(id, job));
+            } else {
+                if (!job.input.getBoolean("prepare") &&
+                    "en".equals(job.input.getString("source")) && "zh".equals(job.input.getString("target")) &&
+                    NativeLexicon.canLookUp(job.input.getString("text", ""))) {
+                    job.fallback = () -> dictionaryWorker.execute(() -> lookup(id, job));
+                    fallbackTimer.postDelayed(job.fallback, 10000);
+                }
+                worker.execute(() -> execute(id, job));
+            }
         }
         return true;
     }));
@@ -99,33 +105,11 @@ public class LocalInferenceService extends Service {
         }
     }
 
-    @SuppressWarnings("deprecation")
-    private void handleSdk(String operation, Bundle input, Messenger reply) {
-        if (!"translate".equals(operation)) inkListener = reply;
-        ParcelFileDescriptor descriptor = input.getParcelable("inkFile");
-        DigitalInkEngine.Call call = new DigitalInkEngine.Call(input.getString("id", ""), input.getString("language", "zh-Hani-CN")) {
-            private final java.util.concurrent.atomic.AtomicBoolean completed = new java.util.concurrent.atomic.AtomicBoolean();
-            @Override JSObject read() throws Exception {
-                if ("prepare".equals(operation)) {
-                    return new JSObject("{\"strokes\":[[[10,10],[10,50]]]}");
-                }
-                if (descriptor == null) return new JSObject(input.getString("json", "{}"));
-                try (java.io.InputStream source = new ParcelFileDescriptor.AutoCloseInputStream(descriptor);
-                     java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream()) {
-                    byte[] buffer = new byte[16384];
-                    int count;
-                    while ((count = source.read(buffer)) != -1) {
-                        if (count > MAX_INK_BYTES - bytes.size()) throw new java.io.IOException("Handwriting selection is too large");
-                        bytes.write(buffer, 0, count);
-                    }
-                    return new JSObject(bytes.toString("UTF-8"));
-                }
-            }
+    private void translateWithSdk(Bundle input, Messenger reply) {
+        TranslationEngine.Call call = new TranslationEngine.Call(input.getString("id", "")) {
             @Override void resolve(JSObject value) { respond(value, null, null); }
-            @Override void reject(String message, String code, JSObject data) { respond(data, message, code); }
+            @Override void reject(String message, String code) { respond(null, message, code); }
             private void respond(JSObject json, String error, String code) {
-                if (!completed.compareAndSet(false, true)) return;
-                if (descriptor != null) try { descriptor.close(); } catch (java.io.IOException ignored) { }
                 Bundle result = new Bundle();
                 result.putString("id", id);
                 result.putInt("processId", android.os.Process.myPid());
@@ -137,29 +121,10 @@ public class LocalInferenceService extends Service {
                 sendReply(reply, 0, result);
             }
         };
-        if ("translate".equals(operation)) {
-            if (sdkTranslation == null) sdkTranslation = new TranslationEngine(this::initializeSdk);
-            sdkTranslation.translate(call, input.getString("text", ""), input.getString("source", "auto"), input.getString("target", ""));
-            return;
-        }
-        if (ink == null) ink = new DigitalInkEngine(this, constrained ? 1 : 2, this::packsChanged, this::initializeSdk);
-        switch (operation) {
-            case "prepare":
-            case "recognize": ink.recognize(call); break;
-            case "list": ink.listPacks(call); break;
-            case "download": ink.changePack(call, input.getString("tag", ""), false); break;
-            case "delete": ink.changePack(call, input.getString("tag", ""), true); break;
-            default: call.reject("Invalid handwriting request", "HANDWRITING_INFERENCE_FAILED", null);
-        }
+        if (sdkTranslation == null) sdkTranslation = new TranslationEngine(this::initializeSdk);
+        sdkTranslation.translate(call, input.getString("text", ""), input.getString("source", "auto"), input.getString("target", ""));
     }
 
-    private void packsChanged(JSObject data) {
-        Messenger listener = inkListener;
-        if (listener == null) return;
-        Bundle result = new Bundle();
-        result.putString("json", data.toString());
-        sendReply(listener, INK_PACKS_CHANGED, result);
-    }
     private static void sendReply(Messenger target, int which, Bundle result) {
         Message response = Message.obtain();
         response.what = which;
@@ -172,16 +137,21 @@ public class LocalInferenceService extends Service {
         return lexicon;
     }
     private void lookup(String id, Job job) {
-        Bundle result = new Bundle();
         try {
+            if (closed || job.responded.get()) return;
             job.check();
-            if (closed) throw new java.util.concurrent.CancellationException();
             String text = dictionary().lookup(job.input.getString("text", ""));
             job.check();
-            if (text == null) { worker.execute(() -> execute(id, job)); return; }
-            result.putString("language", "en"); result.putString("translation", text); result.putString("engine", "dictionary");
-        } catch (Exception error) { result.putString("error", "Local dictionary failed: " + error.getMessage()); }
-        jobs.remove(id, job); respond(id, job, result);
+            if (text == null || !job.responded.compareAndSet(false, true)) return;
+            job.cancel();
+            Bundle result = new Bundle();
+            result.putString("language", "en");
+            result.putString("translation", text);
+            result.putString("engine", "dictionary");
+            respond(id, job, result);
+        } catch (Exception error) {
+            // The model request owns its result if the optional lookup fails.
+        }
     }
     private void execute(String id, Job job) {
         Bundle result = new Bundle();
@@ -205,7 +175,8 @@ public class LocalInferenceService extends Service {
             if (lease != null) lease.release(!closed && (success || job.isCancelled() && lease.value().isLoaded()));
             jobs.remove(id, job);
         }
-        respond(id, job, result);
+        if (job.fallback != null) fallbackTimer.removeCallbacks(job.fallback);
+        if (job.responded.compareAndSet(false, true)) respond(id, job, result);
     }
     private static void respond(String id, Job job, Bundle result) {
         result.putString("id", id);
@@ -223,7 +194,6 @@ public class LocalInferenceService extends Service {
         if (!closed) releaseModels();
     }
     private void releaseModels() {
-        if (ink != null) ink.trim();
         releaseTranslation();
     }
     private void releaseTranslation() {
@@ -234,10 +204,9 @@ public class LocalInferenceService extends Service {
     }
     @Override public void onDestroy() {
         closed = true;
-        inkListener = null;
-        if (ink != null) ink.close();
         if (sdkTranslation != null) sdkTranslation.close();
         translationModels.close();
+        fallbackTimer.removeCallbacksAndMessages(null);
         for (Job job : jobs.values()) job.cancel();
         dictionaryWorker.execute(() -> lexicon = null); dictionaryWorker.shutdown();
         worker.shutdown(); super.onDestroy();

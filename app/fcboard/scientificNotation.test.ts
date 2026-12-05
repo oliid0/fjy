@@ -36,7 +36,7 @@ it.each([
   "permutations(100000,2)",
   "combinations(200,2^1000)",
 ])("rejects unchecked excessive work: %s", (input) => {
-  expect(() => prepareCalculation(input)).toThrow();
+  expect(() => calculateLocal(input)).toThrow();
 });
 
 it("distinguishes a function's power from its argument's power", () => {

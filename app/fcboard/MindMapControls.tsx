@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ButtonBase from "@mui/material/ButtonBase";
 import { CaptureUpdateAction } from "@fcboard/fcboard";
-import { t, useI18n } from "@fcboard/fcboard/i18n";
+import { getLanguage, t, useI18n } from "@fcboard/fcboard/i18n";
 import { isPalmContact } from "@fcboard/fcboard/eraser/stroke";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
@@ -20,7 +20,13 @@ import { createNarrator } from "./narration";
 import { boardInk } from "./digitalInk";
 import { recognizeHandwriting } from "./ocr";
 import { handwritingImage } from "./handwritingImage";
-import { currentSettings } from "./settings";
+import { currentSettings, SETTINGS_CHANGED } from "./settings";
+import { systemSpeechEngines } from "./nativeNarration";
+import {
+  createStudyAudio,
+  customSpeechOutput,
+  generateCustomSpeech,
+} from "./studyAudio";
 import { TransientMessage } from "./TransientMessage";
 import deleteIcon from "./mindmap-assets/g_delete_note.svg?url";
 import moveIcon from "./mindmap-assets/note_move.svg?url";
@@ -72,6 +78,8 @@ export const MindMapControls = ({
 }) => {
   useI18n();
   const [narrator] = useState(createNarrator);
+  const [cloudAudio] = useState(createStudyAudio);
+  const [canRead, setCanRead] = useState(false);
   const reading = useRef<AbortController | undefined>(undefined);
   const readingSurface = useRef<string | undefined>(undefined);
   const [readingId, setReadingId] = useState<string>();
@@ -543,6 +551,45 @@ export const MindMapControls = ({
     }
     refreshRef.current();
   };
+  useEffect(() => {
+    let generation = 0;
+    const refresh = () => {
+      const current = ++generation;
+      const settings = currentSettings();
+      if (settings.speech === "system") {
+        void systemSpeechEngines()
+          .catch(() => [])
+          .then((engines) => {
+            if (generation === current) {
+              setCanRead(engines.length > 0);
+            }
+          });
+      } else {
+        setCanRead(
+          (settings.speech === "cloud" && !!settings.speechKey.trim()) ||
+            !!customSpeechOutput(settings),
+        );
+      }
+    };
+    const settingsChanged = () => {
+      reading.current?.abort();
+      narrator.stop();
+      cloudAudio.clear();
+      refresh();
+    };
+    refresh();
+    window.addEventListener(SETTINGS_CHANGED, settingsChanged);
+    window.speechSynthesis?.addEventListener?.("voiceschanged", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      generation++;
+      window.removeEventListener(SETTINGS_CHANGED, settingsChanged);
+      window.speechSynthesis?.removeEventListener?.("voiceschanged", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      cloudAudio.clear();
+    };
+  }, [cloudAudio, narrator]);
+
   const readPaper = async (paper: typeof papers[number]) => {
     reading.current?.abort();
     narrator.stop();
@@ -590,18 +637,35 @@ export const MindMapControls = ({
       }
       const text = [paper.text, handwriting].filter(Boolean).join(" ");
       if (text) {
+        const pronunciationLanguage =
+          language ||
+          (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(text)
+            ? "ja-JP"
+            : /\p{Script=Hangul}/u.test(text)
+            ? "ko-KR"
+            : /\p{Script=Han}/u.test(text)
+            ? "zh-CN"
+            : /[a-z]/i.test(text)
+            ? "en-US"
+            : getLanguage().code);
+        const settings = currentSettings();
+        const custom = customSpeechOutput(settings);
+        if (
+          settings.speech !== "system" &&
+          settings.speech !== "cloud" &&
+          !custom
+        ) {
+          return;
+        }
         await narrator.speak(text, {
-          language:
-            language ||
-            (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(text)
-              ? "ja-JP"
-              : /\p{Script=Hangul}/u.test(text)
-              ? "ko-KR"
-              : /[\u3400-\u9fff]/.test(text)
-              ? "zh-CN"
-              : /^[a-z\s'-]+$/i.test(text)
-              ? "en-US"
-              : undefined),
+          language: pronunciationLanguage,
+          ...(settings.speech === "cloud" && {
+            audio: (signal) =>
+              cloudAudio.generate(text, pronunciationLanguage, signal),
+          }),
+          ...(custom && {
+            audio: (signal) => generateCustomSpeech(text, signal, custom),
+          }),
         });
         await narrator.finished;
       }
@@ -620,37 +684,38 @@ export const MindMapControls = ({
     api.getAppState().width < 620 ? 1.1 : 1 / (window.devicePixelRatio || 1);
   return (
     <>
-      {papers.map((paper) => (
-        <ButtonBase
-          key={paper.id}
-          type="button"
-          aria-label={t("fcboard.pronunciation")}
-          aria-busy={paper.id === readingId}
-          disabled={paper.id === readingId || (!paper.text && !paper.hasInk)}
-          style={{
-            position: "fixed",
-            pointerEvents: "auto",
-            zIndex: 45,
-            left: paper.left,
-            top: paper.top,
-            transform: "translateX(-100%)",
-            width: 24,
-            height: 24,
-            color: "#174b3e",
-          }}
-          onClick={() => void readPaper(paper)}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
-            <path
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.7"
-              d="M15 8q4 4 0 8m3-11q7 7 0 14"
-            />
-          </svg>
-        </ButtonBase>
-      ))}
+      {canRead &&
+        papers.map((paper) => (
+          <ButtonBase
+            key={paper.id}
+            type="button"
+            aria-label={t("fcboard.pronunciation")}
+            aria-busy={paper.id === readingId}
+            disabled={paper.id === readingId || (!paper.text && !paper.hasInk)}
+            style={{
+              position: "fixed",
+              pointerEvents: "auto",
+              zIndex: 45,
+              left: paper.left,
+              top: paper.top,
+              transform: "translateX(-100%)",
+              width: 24,
+              height: 24,
+              color: "#174b3e",
+            }}
+            onClick={() => void readPaper(paper)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
+              <path
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                d="M15 8q4 4 0 8m3-11q7 7 0 14"
+              />
+            </svg>
+          </ButtonBase>
+        ))}
       {view && (
         <div
           data-mindmap-controls

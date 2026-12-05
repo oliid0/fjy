@@ -51,7 +51,14 @@ final class NativePenModels implements AutoCloseable {
             if (part.trim().isEmpty()) output.append(part);
             else {
                 if (output.length() > 0 && target.equals("en") && !Character.isWhitespace(output.charAt(output.length() - 1))) output.append(' ');
-                output.append(translate(part, job));
+                String translated = translate(part, job);
+                String word = part.trim();
+                if (source.equals("en") && target.equals("zh") && damagedTranslation(translated) &&
+                    word.matches("[a-z][a-z'-]*")) {
+                    translated = translate(Character.toUpperCase(word.charAt(0)) + word.substring(1), job);
+                }
+                if (damagedTranslation(translated)) throw new IllegalStateException("Local translation returned unusable characters");
+                output.append(translated);
                 if (part.endsWith("\n")) output.append('\n');
             }
             start = end; job.check();
@@ -59,6 +66,9 @@ final class NativePenModels implements AutoCloseable {
         String translated = output.toString().trim();
         if (translated.isEmpty() || translated.length() > 10000) throw new IllegalStateException("Empty or oversized translation");
         Bundle result = new Bundle(); result.putString("language", source); result.putString("translation", translated); result.putString("engine", "onnxruntime"); return result;
+    }
+    private static boolean damagedTranslation(String text) {
+        return text.codePoints().anyMatch(code -> code == 0xfffd || Character.getType(code) == Character.PRIVATE_USE);
     }
     private JSONObject json(String name) throws Exception {
         try (InputStream input = context.getAssets().open("inference/" + name); ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {

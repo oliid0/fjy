@@ -45,7 +45,7 @@ it("uses HAlphabetObject's native colors, responsive line insets, 50px corners a
   }
 });
 
-it("grows four-line paper for a word without shrinking its handwriting and removes source ink atomically", async () => {
+it("keeps the four-line width while wrapping recognized text and removing source ink", async () => {
   const api = sceneAPI();
   const paper = {
     ...insertionDefaults("fourline", { x: 300, y: 200 }),
@@ -83,11 +83,12 @@ it("grows four-line paper for a word without shrinking its handwriting and remov
         element.customData?.fcInsertion?.id === paper.id &&
         element.type === "text",
     )!;
-  expect(word.type === "text" && word.text).toBe("Hello world");
-  expect(body.width).toBeGreaterThan(paper.width);
-  expect(word.height).toBeCloseTo(paper.height * 0.66);
+  expect(word.type === "text" && word.text.replace(/\s+/g, " ")).toBe(
+    "Hello world",
+  );
+  expect(body.width).toBe(paper.width);
   expect(word.x).toBeCloseTo(body.x + paper.width / 8);
-  expect(body.width).toBeCloseTo(paper.width / 2 + word.width);
+  expect(word.width).toBeLessThanOrEqual(body.width);
   await renderInsertion(api, { ...readInsertions(api)[0], text: "" }, true, {
     select: false,
   });

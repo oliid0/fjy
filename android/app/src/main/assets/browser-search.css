@@ -24,3 +24,23 @@
   max-width: 100% !important;
   box-sizing: border-box !important;
 }
+
+#head, #s_tab, #content_right, #rs, #foot, [data-tuiguang] {
+  display: none !important;
+}
+#container, #content_left {
+  width: auto !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+#content_left > .c-container, #results > .c-result {
+  margin: 8px 10px !important;
+  padding: 12px 14px;
+  border: 1px solid #dce0e4;
+  border-radius: 10px;
+  background: Canvas;
+  overflow-wrap: anywhere;
+}
+#content_left h3, #results h3 { white-space: normal; }

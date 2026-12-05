@@ -4,6 +4,7 @@ import {
   releaseMathWorker,
 } from "./mathComputation";
 import { recognizeMath } from "./mathRecognition";
+import { calculateLocal } from "./mathCalculation";
 
 afterEach(() => {
   releaseMathWorker();
@@ -29,44 +30,55 @@ it.each([
   ["23+4+4=", "31"],
   ["1+1+1+1+1=", "5"],
   ["2+3*4-8/2=", "10"],
-  ["(23+4+4)/2=", "15.5"],
+  ["(23+4+4)/2=", "31/2"],
   ["1+2-（2+2）=", "-1"],
   ["1*2/2=*", "1"],
   ["*1+1=*", "2"],
   ["2*2=", "4"],
   [`${Array(30).fill("1").join("+")}=`, "30"],
 ])(
-  "computes the complete arithmetic chain %s without a worker",
+  "sends the complete arithmetic chain %s through the calculation worker",
   async (input, answer) => {
-    const { create } = worker();
-    await expect(calculateAsync(input)).resolves.toBe(answer);
-    expect(create).not.toHaveBeenCalled();
+    const { instance } = worker();
+    const result = calculateAsync(input);
+    expect(instance.postMessage).toHaveBeenCalledWith({ expression: input });
+    instance.onmessage?.({
+      data: { answer: calculateLocal(input, true) },
+    } as MessageEvent);
+    await expect(result).resolves.toBe(answer);
   },
 );
 
-it("keeps bounded arithmetic local and releases the symbolic worker after idle", async () => {
+it("reuses the same worker for decimal arithmetic and differentiation", async () => {
   vi.useFakeTimers();
   const { instance, create } = worker();
-  expect(await calculateAsync("0.1+0.2")).toBe("0.3");
-  expect(create).not.toHaveBeenCalled();
+  const decimal = calculateAsync("0.1+0.2");
+  instance.onmessage?.({ data: { answer: "0.3" } } as MessageEvent);
+  await expect(decimal).resolves.toBe("0.3");
   const answer = calculateAsync("diff(x^2,x)");
   expect(create).toHaveBeenCalledWith(expect.any(URL), { type: "module" });
+  expect(create).toHaveBeenCalledTimes(1);
   expect(instance.postMessage).toHaveBeenCalledWith({
     expression: "diff(x^2,x)",
   });
   instance.onmessage?.({ data: { answer: "2*x" } } as MessageEvent);
   expect(await answer).toBe("2*x");
   expect(instance.terminate).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(15000);
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(instance.terminate).not.toHaveBeenCalled();
+  releaseMathWorker();
   expect(instance.terminate).toHaveBeenCalledTimes(1);
 });
 
 it.each(["12÷3=", "12/3=", "12∕3=", String.raw`12\div3=`])(
   "evaluates handwritten division locally as %s",
   async (input) => {
-    const { create } = worker();
-    await expect(calculateAsync(input)).resolves.toBe("4");
-    expect(create).not.toHaveBeenCalled();
+    const { instance } = worker();
+    const result = calculateAsync(input);
+    instance.onmessage?.({
+      data: { answer: calculateLocal(input, true) },
+    } as MessageEvent);
+    await expect(result).resolves.toBe("4");
   },
 );
 
@@ -183,7 +195,7 @@ it("finishes another symbolic expression while the first stalls, then cancels on
   await rejected;
   expect(instances[0].terminate).toHaveBeenCalledTimes(1);
   expect(instances[1].terminate).not.toHaveBeenCalled();
-  expect(vi.getTimerCount()).toBe(1);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("starts the function worker on selection and uses it for the first handwritten expression", async () => {
@@ -196,6 +208,20 @@ it("starts the function worker on selection and uses it for the first handwritte
     [{ prepare: "function" }],
     [{ functionLatex: "y=x" }],
   ]);
+  instance.onmessage?.({ data: { plot: { expression: "x" } } } as MessageEvent);
+  await expect(result).resolves.toMatchObject({ plot: { expression: "x" } });
+});
+
+it("keeps the engine warm when an OCR candidate is rejected before plotting y=x", async () => {
+  const { instance, create } = worker();
+  const signal = new AbortController().signal;
+  const rejected = recognizeMath("yz==x", "function", signal);
+  instance.onmessage?.({
+    data: { error: "Invalid function expression" },
+  } as MessageEvent);
+  await expect(rejected).rejects.toThrow("Invalid function expression");
+  const result = recognizeMath("y=x", "function", signal);
+  expect(create).toHaveBeenCalledTimes(1);
   instance.onmessage?.({ data: { plot: { expression: "x" } } } as MessageEvent);
   await expect(result).resolves.toMatchObject({ plot: { expression: "x" } });
 });
@@ -216,4 +242,14 @@ it("reuses the prepared math worker across pen changes", async () => {
   instance.onmessage?.({ data: { plot: { expression: "x" } } } as MessageEvent);
   await expect(result).resolves.toMatchObject({ plot: { expression: "x" } });
   expect(instance.terminate).not.toHaveBeenCalled();
+});
+
+it("finishes active calculations during memory pressure before releasing them", async () => {
+  const { instance } = worker();
+  const result = calculateAsync("1+1");
+  releaseMathWorker();
+  expect(instance.terminate).not.toHaveBeenCalled();
+  instance.onmessage?.({ data: { answer: "2" } } as MessageEvent);
+  await expect(result).resolves.toBe("2");
+  expect(instance.terminate).toHaveBeenCalledTimes(1);
 });

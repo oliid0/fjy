@@ -128,6 +128,8 @@ describe("component commands", () => {
     ["开始录制", { name: "record.start" }],
     ["打开录制", { name: "record.open" }],
     ["关闭录制", { name: "record.close" }],
+    ["退出白板", { name: "app.exit" }],
+    ["Please exit this whiteboard", { name: "app.exit" }],
     ["暂停录制", { name: "record.pause" }],
     ["继续录制", { name: "record.resume" }],
     ["使用聚光灯", { name: "tools.spotlight", args: { open: true } }],

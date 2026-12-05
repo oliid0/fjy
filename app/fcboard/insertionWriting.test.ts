@@ -62,7 +62,7 @@ it.each(["fourline", "mindmap"] as const)(
       insertionWritingForStroke(targets, [[405, 185]], viewport, 2),
     ).toBeUndefined();
     const text = insertionWritingText(
-      { ...target, maxWidth: undefined },
+      target,
       "Writing in the visible object",
       "#e03131",
       ["ink"],

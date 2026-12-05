@@ -7,8 +7,13 @@ import {
   samplePlot,
 } from "./math";
 import { mathNotation, unwrapMathColumn } from "./mathNotation";
+import { normalizeFunctionLatex } from "./latexCalculation";
 
 import type { Plot } from "./math";
+
+export const prepareFunctionPlot = () => {
+  compileExpression("x");
+};
 
 /** This is the only function schema accepted from a model or command. No image/point data. */
 export const validatedPlot = (value: Record<string, unknown>): Plot => {
@@ -177,9 +182,8 @@ const functionRows = (text: string) =>
     .map((line) => line.trim())
     .filter(Boolean);
 
-export const functionInkPlot = async (text: string) => {
+export const functionInkPlot = (text: string) => {
   if (text.length <= 500 && /\\[A-Za-z]/.test(text)) {
-    const { normalizeFunctionLatex } = await import("./latexCalculation");
     text = functionRows(text)
       .map((line) =>
         /\\[A-Za-z]/.test(line) ? normalizeFunctionLatex(line) : line,

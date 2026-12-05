@@ -52,10 +52,9 @@ class DigitalInkEngine implements AutoCloseable {
         this.packsChanged = packsChanged;
         this.initializeSdk = initializeSdk;
         inference = new java.util.concurrent.Semaphore(limit);
-        clients = new ModelPool<>(limit, LocalInferenceService.IDLE_MS, key -> false);
+        clients = new ModelPool<>(limit, ModelPool.KEEP_WARM, key -> false);
+        clients.observe(context.getApplicationContext());
     }
-
-    void trim() { clients.trim(); }
 
     private interface Action { void run() throws Exception; }
     private static final class Request {
@@ -236,7 +235,12 @@ class DigitalInkEngine implements AutoCloseable {
                 }
                 if (closed || request.settled.get()) { inference.release(); return; }
                 ModelPool.Lease<DigitalInkRecognizer> lease;
-                try { lease = clients.acquire(request.language, () -> createRecognizer(ready.getResult())); }
+                try {
+                    lease = clients.acquire(request.language, () -> {
+                        if (FcboardApplication.lowModelMemory(context)) clients.trimIdle();
+                        return createRecognizer(ready.getResult());
+                    });
+                }
                 catch (Exception | LinkageError error) { inference.release(); throw error; }
                 Task<RecognitionResult> actual;
                 try { actual = context == null ? lease.value().recognize(ink.build()) : lease.value().recognize(ink.build(), context); }
@@ -245,7 +249,7 @@ class DigitalInkEngine implements AutoCloseable {
                 // until actual completion, even after deletion, timeout or plugin unload.
                 actual.addOnCompleteListener(DIRECT, ignored -> {
                     // A cancelled reply does not invalidate a successful SDK client.
-                    // The pool still discards a retired or memory-trimmed lease.
+                    // A removed language still retires its lease once inference finishes.
                     try { lease.release(ignored.isSuccessful()); } finally { inference.release(); }
                 });
                 Tasks.withTimeout(actual, 25, TimeUnit.SECONDS).addOnCompleteListener(DIRECT, result -> dispatch(request, () -> {

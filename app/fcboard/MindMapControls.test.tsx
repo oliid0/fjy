@@ -22,6 +22,8 @@ import {
 } from "./insertObjects";
 import { boardWritingParts, insertionWritingTargets } from "./insertionWriting";
 
+afterEach(() => vi.unstubAllGlobals());
+
 const setup = async (scale = 1) => {
   let api!: FcboardImperativeAPI;
   const editor = await render(
@@ -339,6 +341,9 @@ it.each([
 ])(
   "converts ordinary four-line ink and reads the resulting $text without a second transcription",
   async ({ text, ink, language }) => {
+    vi.stubGlobal("speechSynthesis", {
+      getVoices: () => [{ voiceURI: "test-voice", name: "System Test Voice" }],
+    });
     const narrator = narration.createNarrator();
     const speak = vi.spyOn(narrator, "speak").mockResolvedValue(undefined);
     vi.spyOn(narration, "createNarrator").mockReturnValue(narrator);
@@ -359,7 +364,7 @@ it.each([
           ),
         ),
       );
-      const button = screen.getByRole("button", {
+      const button = await screen.findByRole("button", {
         name: t("fcboard.pronunciation"),
       });
       fireEvent.click(button);

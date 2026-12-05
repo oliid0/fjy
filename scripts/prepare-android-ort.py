@@ -96,10 +96,11 @@ def download(entry, cache):
 
 def main():
     manifest = json.loads((ROOT / "scripts/android-ort.json").read_text())
-    speech = json.loads((ROOT / "scripts/tts-models.json").read_text())
+    speech = json.loads((ROOT / "scripts/speech-models.json").read_text())
     libs = ROOT / "android/app/libs"
     source = download(manifest, libs / "onnxruntime-android-source.aar")
-    prepare(source, (libs / "sherpa-onnx-1.13.8.aar").read_bytes(),
+    sherpa = download(speech["runtime"], libs / "sherpa-onnx-1.13.8.aar")
+    prepare(source, sherpa,
             libs / f'onnxruntime-android-{manifest["version"]}.aar', manifest, speech)
     media = ROOT / "android/app/src/main/assets/media"
     download(manifest["fastenhancer"], media / "fastenhancer-s-48khz.onnx")

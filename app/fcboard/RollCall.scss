@@ -3,6 +3,9 @@
   display: flex;
   pointer-events: auto;
   flex-direction: column;
+  .fc-floating-title {
+    text-align: start;
+  }
   > .fc-media-content {
     display: flex;
     flex-direction: column;

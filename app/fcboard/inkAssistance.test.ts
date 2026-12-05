@@ -62,7 +62,7 @@ it("grows a table cell around its raw handwriting without invoking recognition",
 });
 
 it.each(["fourline", "mindmap"] as const)(
-  "grows %s around committed ink and leaves out an over-limit continuation",
+  "keeps the %s width while admitting ink near the bottom edge",
   async (kind) => {
     const base = sceneAPI();
     await renderInsertion(base, {
@@ -96,7 +96,7 @@ it.each(["fourline", "mindmap"] as const)(
       const grown = insertionWritingTargets(
         boardWritingParts(api.getSceneElements()),
       ).find((item) => item.key === target.key)!;
-      expect(grown.width).toBeCloseTo(target.width + 5);
+      expect(grown.width).toBeCloseTo(target.width);
       expect(grown.height).toBeCloseTo(target.height + 6);
       expect(
         api.getSceneElements().find(({ id }) => id === inside.id),

@@ -90,7 +90,7 @@ import {
 import { DocumentTextEditor } from "./DocumentTextEditor";
 import { validImageCrop } from "./imageCropGeometry";
 import {
-  growWritingInsertion,
+  growWritingInsertionHeight,
   insertionSkeletons,
   readDocumentInsertions,
   renderInsertion,
@@ -5679,9 +5679,9 @@ export const FilePreview = ({
                           stroke.width,
                         );
                         if (hit) {
-                          const { target, width, height } = hit;
+                          const { target, height } = hit;
                           const object =
-                            width > target.width || height > target.height
+                            height > target.height
                               ? readDocumentInsertions(
                                   currentInk.filter(
                                     (item) =>
@@ -5691,10 +5691,9 @@ export const FilePreview = ({
                                 )[0]
                               : undefined;
                           const insertion = object
-                            ? growWritingInsertion(
+                            ? growWritingInsertionHeight(
                                 object,
                                 target.index,
-                                width,
                                 height,
                               )
                             : target.insertion;

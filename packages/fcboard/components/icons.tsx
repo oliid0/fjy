@@ -958,22 +958,13 @@ export const stop = createIcon(
 );
 
 export const CloseIcon = createIcon(
-  <>
-    <g
-      clipPath="url(#a)"
-      stroke="currentColor"
-      strokeWidth="1.25"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M15 5 5 15M5 5l10 10" />
-    </g>
-    <defs>
-      <clipPath id="a">
-        <path fill="#fff" d="M0 0h20v20H0z" />
-      </clipPath>
-    </defs>
-  </>,
+  <path
+    d="M15 5 5 15M5 5l10 10"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+  />,
   modifiedTablerIconProps,
 );
 

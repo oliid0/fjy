@@ -507,7 +507,7 @@ export const recognizedShapeParts = (
       )
     : [recognizedShapeSkeleton(result, strokes)];
 
-/** A small arc drawn at a polygon vertex requests its measured interior angle. */
+/** A short stroke across the interior of a vertex requests its measured angle. */
 export const recognizeAngleMark = (
   strokes: InkInput,
   polygons: { id: string; points: InkPoint[] }[],
@@ -516,7 +516,7 @@ export const recognizeAngleMark = (
   const marks = rawMarks.filter(
     (_, i) => i % Math.max(1, Math.ceil(rawMarks.length / 256)) === 0,
   );
-  if (marks.length < 3) {
+  if (marks.length < 2) {
     return;
   }
   const box = bounds(marks);
@@ -576,15 +576,10 @@ export const recognizeAngleMark = (
         sweep += 2 * Math.PI;
       }
       const angleFrom = (point: InkPoint) => {
-        let value =
+        const value =
           Math.atan2(point[1] - vertex[1], point[0] - vertex[0]) - start;
-        if (sweep < 0 && value > 0) {
-          value -= 2 * Math.PI;
-        }
-        if (sweep > 0 && value < 0) {
-          value += 2 * Math.PI;
-        }
-        return value / sweep;
+        const turn = 2 * Math.PI;
+        return (value - turn * Math.round((value - sweep / 2) / turn)) / sweep;
       };
       if (
         Math.abs(sweep) < 0.1 ||

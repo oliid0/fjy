@@ -22,7 +22,7 @@ it.each([
   [{ expression: "1.1 + 0.9" }, "2"],
   [{ expression: "1/2 + 1/2" }, "1"],
   [{ latex: String.raw`\log_{2}4` }, "2"],
-  [{ latex: String.raw`\int x\,dx` }, "(1/2)*x^2 + C"],
+  [{ latex: String.raw`\int x\,dx` }, "1/2 * x^2 + C"],
   [{ latex: String.raw`\frac{x}{2}=3` }, "x = 6"],
   [{ expression: "2^12" }, "4096"],
   [{ expression: "cos90°" }, "0"],
@@ -30,7 +30,8 @@ it.each([
   [{ expression: "2^sqrt(4)" }, "4"],
   [{ expression: "permutations(6,2)" }, "30"],
   [{ expression: "std([1,2,3])" }, "1"],
-  [{ expression: "diff(x^2,x)" }, "2*x"],
+  [{ expression: "diff(x^2,x)" }, "2x"],
+  [{ expression: "1/3" }, "1/3"],
   [{ expression: "det([1,2;3,4])" }, "-2"],
   [{ latex: String.raw`\frac{1}{\sqrt{4}}` }, "1/2"],
 ])("calculates through the real worker handler: %j", async (data, answer) => {

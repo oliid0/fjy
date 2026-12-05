@@ -1,7 +1,7 @@
 import { t, getLanguage } from "@fcboard/fcboard/i18n";
 import { Capacitor } from "@capacitor/core";
 
-import { OfflineTts, narrationChunks } from "./nativeNarration";
+import { SystemTts, narrationChunks } from "./nativeNarration";
 
 let activeOwner: { pause: () => void } | undefined;
 let audible: { owner: object; text: string; until: number } | undefined;
@@ -64,7 +64,7 @@ export const createNarrator = () => {
     }
     player = undefined;
     if (nativeId) {
-      void OfflineTts.cancel({ id: nativeId }).catch(() => {});
+      void SystemTts.cancel({ id: nativeId }).catch(() => {});
       nativeId = undefined;
     }
     if (utterance && activeOwner === owner) {
@@ -179,10 +179,10 @@ export const createNarrator = () => {
             }
             const id = crypto.randomUUID();
             nativeId = id;
-            const result = await OfflineTts.synthesize({
+            const result = await SystemTts.synthesize({
               id,
               text: chunks[index],
-              ...(!/^(zh|en)(-|$)/i.test(language) && { language }),
+              language,
             });
             if (controller.signal.aborted) {
               return;
@@ -205,7 +205,7 @@ export const createNarrator = () => {
               }
               player = undefined;
               nativeId = undefined;
-              void OfflineTts.cancel({ id }).catch(() => {});
+              void SystemTts.cancel({ id }).catch(() => {});
               offset += chunks[index].length;
               boundary?.(offset);
               if (index + 1 === chunks.length) {

@@ -1,10 +1,4 @@
-import {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { CloseIcon, fullscreenIcon } from "@fcboard/fcboard/components/icons";
 import { ResourceWindow } from "@fcboard/fcboard/components/ResourceWindow";
 import { useI18n } from "@fcboard/fcboard/i18n";
@@ -33,30 +27,20 @@ const restoreIcon = (
 const CONTROLS_TIMEOUT = 3000;
 const TAP_SLOP = 10;
 
-function ProjectionControls({
+function FullscreenProjectionControls({
   api,
-  fullscreen,
-  bounds,
-  onFullscreen,
+  onRestore,
   onDisconnect,
 }: {
   api: FcboardImperativeAPI;
-  fullscreen: boolean;
-  bounds: ResourceWindowBounds;
-  onFullscreen: () => void;
+  onRestore: () => void;
   onDisconnect: () => void;
 }) {
   const { t } = useI18n();
   const controls = useRef<HTMLDivElement>(null);
-  const windowBounds = useRef(bounds);
-  const positionControls = useRef<(() => void) | undefined>(undefined);
-  useLayoutEffect(() => {
-    windowBounds.current = bounds;
-    positionControls.current?.();
-  }, [bounds]);
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const showing = useRef(true);
+  const showing = useRef(false);
   const reveal = useCallback(() => {
     showing.current = true;
     setVisible(true);
@@ -76,46 +60,16 @@ function ProjectionControls({
       return;
     }
     let pressed: { id: number; x: number; y: number } | undefined;
-    const contains = ({
-      clientX,
-      clientY,
-    }: {
-      clientX: number;
-      clientY: number;
-    }) => {
-      const { x, y, width, height } = windowBounds.current;
-      return (
-        fullscreen ||
-        (clientX >= x &&
-          clientX <= x + width &&
-          clientY >= y &&
-          clientY <= y + height)
-      );
-    };
     const position = () => {
-      const boardBounds = board.getBoundingClientRect();
-      const frame = fullscreen ? boardBounds : windowBounds.current;
-      overlay.hidden =
-        frame.x + frame.width < boardBounds.left ||
-        frame.x > boardBounds.right ||
-        frame.y + frame.height < boardBounds.top ||
-        frame.y > boardBounds.bottom;
-      const right = Math.min(
-        boardBounds.right,
-        Math.max(
-          boardBounds.left + overlay.offsetWidth + 12,
-          frame.x + frame.width,
-        ),
+      const frame = board.getBoundingClientRect();
+      overlay.style.setProperty(
+        "--cast-right",
+        `${innerWidth - frame.right}px`,
       );
-      const top = Math.max(
-        boardBounds.top,
-        Math.min(frame.y, boardBounds.bottom - overlay.offsetHeight - 12),
-      );
-      overlay.style.setProperty("--cast-right", `${innerWidth - right}px`);
-      overlay.style.setProperty("--cast-top", `${top}px`);
+      overlay.style.setProperty("--cast-top", `${frame.top}px`);
     };
     const tap = () => {
-      if (fullscreen && showing.current) {
+      if (showing.current) {
         clearTimeout(timer.current);
         showing.current = false;
         setVisible(false);
@@ -124,30 +78,14 @@ function ProjectionControls({
       }
     };
     const down = (event: PointerEvent) => {
-      if (!event.isPrimary || event.button !== 0) {
+      if (!(event.target instanceof Element)) {
         return;
       }
       if (
-        event.target instanceof Element &&
         event.target.closest(".fc-projection__controls, .fc-unified-toolbar")
       ) {
-        if (fullscreen || overlay.contains(event.target)) {
-          reveal();
-        }
-        return;
-      }
-      if (
-        event.target instanceof Element &&
-        ((board.contains(event.target) &&
-          (fullscreen ||
-            event.target.matches(
-              "canvas.interactive, .fcboard__canvas-wrapper",
-            ))) ||
-          event.target.matches(
-            ".fc-projection-window .fc-resource-window-drag",
-          )) &&
-        contains(event)
-      ) {
+        reveal();
+      } else if (board.contains(event.target)) {
         pressed = { id: event.pointerId, x: event.clientX, y: event.clientY };
       }
     };
@@ -157,70 +95,43 @@ function ProjectionControls({
       }
       if (
         Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <=
-          TAP_SLOP &&
-        contains(event)
+        TAP_SLOP
       ) {
         tap();
       }
       pressed = undefined;
-    };
-    const move = (event: PointerEvent) => {
-      if (
-        pressed?.id === event.pointerId &&
-        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >
-          TAP_SLOP
-      ) {
-        pressed = undefined;
-      }
     };
     const cancel = () => {
       pressed = undefined;
     };
     const nativeTap = (event: Event) => {
-      const { owner, clientX, clientY } = (
-        event as CustomEvent<{
-          owner: string;
-          clientX: number;
-          clientY: number;
-        }>
-      ).detail;
-      if (owner === api.id && contains({ clientX, clientY })) {
+      if ((event as CustomEvent<{ owner: string }>).detail.owner === api.id) {
         tap();
       }
     };
-    positionControls.current = position;
-    const unsubscribe = api.onChange(position);
     position();
-    if (fullscreen) {
-      showing.current = false;
-      setVisible(false);
-      clearTimeout(timer.current);
-    } else {
-      reveal();
-    }
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(position);
+    observer?.observe(board);
     window.addEventListener("resize", position);
     window.addEventListener("pointerdown", down, true);
-    window.addEventListener("pointermove", move, true);
     window.addEventListener("pointerup", up, true);
     window.addEventListener("pointercancel", cancel, true);
     window.addEventListener("fcboard:projection-tap", nativeTap);
     return () => {
       clearTimeout(timer.current);
-      positionControls.current = undefined;
-      unsubscribe();
+      observer?.disconnect();
       window.removeEventListener("resize", position);
       window.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("pointercancel", cancel, true);
       window.removeEventListener("fcboard:projection-tap", nativeTap);
     };
-  }, [api, fullscreen, reveal]);
+  }, [api, reveal]);
 
   useLayoutEffect(() => {
-    if (!fullscreen) {
-      return;
-    }
     const prior = api.getAppState().toolbarHidden;
     const board = document.querySelector(
       `.fcboard[data-fcboard-id="${CSS.escape(api.id)}"]`,
@@ -230,12 +141,9 @@ function ProjectionControls({
       board?.classList.remove("fc-projection-fullscreen");
       api.updateScene({ appState: { toolbarHidden: prior } });
     };
-  }, [api, fullscreen]);
+  }, [api]);
 
   useLayoutEffect(() => {
-    if (!fullscreen) {
-      return;
-    }
     const syncToolbar = () => {
       if (api.getAppState().toolbarHidden !== !visible) {
         api.updateScene({ appState: { toolbarHidden: !visible } });
@@ -243,11 +151,8 @@ function ProjectionControls({
     };
     syncToolbar();
     return api.onChange(syncToolbar);
-  }, [api, fullscreen, visible]);
+  }, [api, visible]);
 
-  const fullscreenLabel = t(
-    fullscreen ? "projection.restore" : "projection.fullscreen",
-  );
   const disconnectLabel = t("projection.disconnect");
   return (
     <div
@@ -260,13 +165,13 @@ function ProjectionControls({
     >
       <button
         type="button"
-        aria-label={fullscreenLabel}
+        aria-label={t("projection.restore")}
         onClick={(event) => {
           event.currentTarget.blur();
-          onFullscreen();
+          onRestore();
         }}
       >
-        {fullscreen ? restoreIcon : fullscreenIcon}
+        {restoreIcon}
       </button>
       <button type="button" aria-label={disconnectLabel} onClick={onDisconnect}>
         {CloseIcon}
@@ -291,44 +196,52 @@ export const ProjectionPlayback = ({
 }) => {
   const [fullscreen, setFullscreen] = useState(false);
   const [preview, setPreview] = useState<ResourceWindowBounds>();
-  const movable = useSyncExternalStore(
-    api.onChange,
-    () => api.getAppState().activeTool.type === "selection",
-  );
+  const { t } = useI18n();
   const bounds = preview || frame.bounds;
+  const video = projection.video;
   useLayoutEffect(() => {
-    api.setSceneProjection?.({ bounds, video: projection.video, fullscreen });
-  }, [api, bounds, projection, fullscreen]);
+    api.setSceneProjection?.({ bounds, video, fullscreen });
+  }, [api, bounds, video, fullscreen]);
   useLayoutEffect(() => () => api.setSceneProjection?.(), [api]);
-  return (
-    <>
-      <ProjectionControls
+
+  if (fullscreen) {
+    return (
+      <FullscreenProjectionControls
         api={api}
-        bounds={bounds}
-        fullscreen={fullscreen}
-        onFullscreen={() => {
-          setPreview(undefined);
-          setFullscreen(!fullscreen);
-        }}
+        onRestore={() => setFullscreen(false)}
         onDisconnect={projection.onDisconnect}
       />
-      {!fullscreen && (
-        <div
-          className="fc-projection-window"
-          data-movable={movable || undefined}
-        >
-          <ResourceWindow
-            {...frame}
-            title={title}
-            minimumSize={{ width: 112, height: 64 }}
-            resizeAspectRatio={frame.bounds.width / frame.bounds.height}
-            onPreviewBounds={setPreview}
-            dragIcon={<span aria-hidden="true" />}
-          >
-            {(drag) => movable && drag}
-          </ResourceWindow>
-        </div>
-      )}
-    </>
+    );
+  }
+  return (
+    <div className="fc-projection-window">
+      <ResourceWindow
+        {...frame}
+        title={title}
+        minimumSize={{ width: 112, height: 64 }}
+        resizeAspectRatio={frame.bounds.width / frame.bounds.height}
+        onPreviewBounds={setPreview}
+        onClose={projection.onDisconnect}
+        closeLabel={t("projection.disconnect")}
+        dragToClose
+        dragIcon={CloseIcon}
+      >
+        {(close) => (
+          <div className="fc-projection__controls fc-projection__controls--windowed">
+            <button
+              type="button"
+              aria-label={t("projection.fullscreen")}
+              onClick={() => {
+                setPreview(undefined);
+                setFullscreen(true);
+              }}
+            >
+              {fullscreenIcon}
+            </button>
+            {close}
+          </div>
+        )}
+      </ResourceWindow>
+    </div>
   );
 };

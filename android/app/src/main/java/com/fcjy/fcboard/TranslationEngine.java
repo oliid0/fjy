@@ -33,14 +33,21 @@ final class TranslationEngine implements AutoCloseable {
     TranslationEngine(Runnable initializeSdk) { this.initializeSdk = initializeSdk; }
     void trim() { clients.trim(); }
 
+    abstract static class Call {
+        final String id;
+        Call(String id) { this.id = id; }
+        abstract void resolve(JSObject value);
+        abstract void reject(String message, String code);
+    }
+
     private static final class Request {
-        final DigitalInkEngine.Call call;
+        final Call call;
         final String id, text, source, target;
         final AtomicBoolean settled = new AtomicBoolean();
         java.util.concurrent.ScheduledFuture<?> timeout;
         ModelPool.Lease<Translator> translator;
         LanguageIdentifier identifier;
-        Request(DigitalInkEngine.Call call, String text, String source, String target) {
+        Request(Call call, String text, String source, String target) {
             this.call = call;
             this.id = call.id;
             this.text = text;
@@ -50,7 +57,7 @@ final class TranslationEngine implements AutoCloseable {
         void fail(String message) {
             if (settled.compareAndSet(false, true)) {
                 if (timeout != null) timeout.cancel(false);
-                call.reject(message, "NATIVE_INFERENCE_FAILED", null);
+                call.reject(message, "NATIVE_INFERENCE_FAILED");
             }
         }
         void resolve(String source, String translation) {
@@ -65,7 +72,7 @@ final class TranslationEngine implements AutoCloseable {
         if (result == null) throw new IllegalArgumentException("Local translation language unavailable: " + tag);
         return result;
     }
-    void translate(DigitalInkEngine.Call call, String text, String source, String target) {
+    void translate(Call call, String text, String source, String target) {
         Request request = new Request(call, text, source, target);
         if (!request.id.matches("[a-fA-F0-9-]{36}") || request.text.trim().isEmpty() || request.text.length() > 4000) {
             request.fail("Invalid translation request"); return;

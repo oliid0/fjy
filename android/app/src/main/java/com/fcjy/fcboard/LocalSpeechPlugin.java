@@ -6,7 +6,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -15,13 +14,6 @@ import java.util.concurrent.TimeUnit;
 @CapacitorPlugin(name = "FcboardLocalSpeech")
 public class LocalSpeechPlugin extends Plugin {
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
-    private final ExecutorService fileWorker = Executors.newSingleThreadExecutor(task -> new Thread(() -> {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
-        task.run();
-    }, "offline-recording-speech"));
-    private WorkerBinding recordingBinding;
-    private ILocalSpeech recordingSpeech;
-    private String recordingId;
     private WorkerBinding bound;
     private ScheduledFuture<?> idle;
     private String session;
@@ -108,61 +100,9 @@ public class LocalSpeechPlugin extends Plugin {
         });
     }
 
-    private void closeRecordingBinding() {
-        if (recordingBinding != null) recordingBinding.close();
-        recordingBinding = null;
-        recordingSpeech = null;
-        recordingId = null;
-    }
-
-    @PluginMethod public void openRecording(PluginCall call) {
-        fileWorker.execute(() -> {
-            if (closed || recordingBinding != null) { call.reject("Recording transcription unavailable or already active"); return; }
-            String id = call.getString("id");
-            if (!RecordingPackage.validId(id)) { call.reject("Invalid recording transcription ID"); return; }
-            try {
-                recordingBinding = new WorkerBinding(getContext(), LocalSpeechService.class);
-                recordingSpeech = ILocalSpeech.Stub.asInterface(recordingBinding.await());
-                recordingSpeech.openRecording(call.getString("storedId", ""), call.getString("mime", ""),
-                    call.getData().optLong("size", -1), call.getString("playbackId", ""));
-                recordingId = id;
-                call.resolve();
-            } catch (Exception failure) {
-                closeRecordingBinding();
-                call.reject("Offline recording transcription failed: " + failure.getMessage());
-            }
-        });
-    }
-
-    @PluginMethod public void readRecording(PluginCall call) {
-        fileWorker.execute(() -> {
-            if (closed || recordingId == null || !recordingId.equals(call.getString("id"))) {
-                call.reject("Recording transcription ended");
-                return;
-            }
-            try {
-                JSObject batch = new JSObject(recordingSpeech.readRecording());
-                if (batch.optBoolean("done")) closeRecordingBinding();
-                call.resolve(batch);
-            } catch (Exception failure) {
-                closeRecordingBinding();
-                call.reject("Offline recording transcription failed: " + failure.getMessage());
-            }
-        });
-    }
-
-    @PluginMethod public void closeRecording(PluginCall call) {
-        fileWorker.execute(() -> {
-            if (recordingId != null && recordingId.equals(call.getString("id"))) closeRecordingBinding();
-            call.resolve();
-        });
-    }
-
     @Override protected void handleOnDestroy() {
         closed = true;
         worker.execute(this::disconnect);
         worker.shutdown();
-        fileWorker.execute(this::closeRecordingBinding);
-        fileWorker.shutdown();
     }
 }

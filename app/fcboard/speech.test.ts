@@ -177,3 +177,25 @@ it.each(["auto", "ja-JP"])(
     }
   },
 );
+
+it("keeps audio upload away from a configured custom text-to-speech endpoint", async () => {
+  saveSettings(
+    {
+      ...defaults,
+      speech: "custom",
+      speechEndpoint: "https://speech.test/v1/audio/speech",
+      speechModel: "tts-1",
+    },
+    false,
+  );
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  try {
+    await expect(
+      transcribe(new Blob(["mic"], { type: "audio/webm" })),
+    ).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

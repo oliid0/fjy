@@ -8,10 +8,11 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-/** Bounded exclusive leases: reuse during a writing burst, unload after idle.
+/** Bounded exclusive leases: reuse clients and release them under the configured retention policy.
  * Factories and close() run outside the pool lock, never on the input path. */
 final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
     static final long IDLE_MS = 15000;
+    static final long KEEP_WARM = Long.MAX_VALUE;
     private static volatile long lastInk;
     private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(task -> new Thread(() -> {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -47,8 +48,10 @@ final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
     private android.content.Context observing;
     private final android.content.ComponentCallbacks2 memory = new android.content.ComponentCallbacks2() {
         @Override public void onConfigurationChanged(android.content.res.Configuration configuration) { }
-        @Override public void onLowMemory() { trim(); }
-        @Override public void onTrimMemory(int level) { if (level >= TRIM_MEMORY_RUNNING_LOW) trim(); }
+        @Override public void onLowMemory() { TIMER.execute(ModelPool.this::trimIdle); }
+        @Override public void onTrimMemory(int level) {
+            if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) onLowMemory();
+        }
     };
     ModelPool(int limit) { this(limit, IDLE_MS, key -> true); }
     ModelPool(int limit, long idleMs) { this(limit, idleMs, key -> true); }
@@ -99,7 +102,7 @@ final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
     private void schedule() {
         if (expiry != null) expiry.cancel(false);
         expiry = null;
-        if (closed) return;
+        if (closed || idleMs == KEEP_WARM) return;
         long delay = Long.MAX_VALUE, now = SystemClock.elapsedRealtime();
         for (Slot<T> slot : slots) if (!slot.busy) delay = Math.min(delay, Math.max(1, idleMs - (now - used(slot))));
         if (delay != Long.MAX_VALUE) expiry = TIMER.schedule(this::expire, delay, TimeUnit.MILLISECONDS);
@@ -111,6 +114,18 @@ final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
             slots.removeIf(slot -> {
                 if (slot.busy || now - used(slot) < idleMs) return false;
                 values.add(slot.value); return true;
+            });
+            schedule();
+        }
+        for (T value : values) closeValue(value);
+    }
+    void trimIdle() {
+        List<T> values = new ArrayList<>();
+        synchronized (this) {
+            slots.removeIf(slot -> {
+                if (slot.busy) return false;
+                values.add(slot.value);
+                return true;
             });
             schedule();
         }

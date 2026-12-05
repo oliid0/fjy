@@ -54,8 +54,6 @@ export type InsertObject = {
   baseRowHeights?: number[];
   /** HAlphabetObject's fixed 80/50/4 physical-pixel metrics in scene units. */
   alphabetScale?: number;
-  alphabetBaseWidth?: number;
-  alphabetInkWidth?: number;
   /** Raw handwriting belongs to a cell; it is never OCR-replaced. */
   inkCell?: number;
   nodePositions?: ({ x: number; y: number } | null)[];
@@ -75,11 +73,7 @@ export const configureInsertion = (
   args: Record<string, unknown>,
 ): InsertObject => {
   const next = { ...object };
-  for (const metric of [
-    "alphabetScale",
-    "alphabetBaseWidth",
-    "alphabetInkWidth",
-  ] as const) {
+  for (const metric of ["alphabetScale"] as const) {
     if (args[metric] !== undefined) {
       if (
         typeof args[metric] !== "number" ||
@@ -535,26 +529,14 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
       height,
       object.textColors?.[0] || "#333333",
     );
-    const paperWidth = Math.max(
-      labels[0]?.customData?.fcInsertion?.width ??
-        object.alphabetBaseWidth ??
-        width,
-      object.alphabetInkWidth ?? 0,
-    );
-    const paperData = {
-      fcInsertion: {
-        width: paperWidth,
-        alphabetBaseWidth: object.alphabetBaseWidth ?? width,
-      },
-    };
-    const inset = Math.min(80 * unit, paperWidth / 8);
+    const inset = Math.min(80 * unit, width / 8);
     // HAlphabetObject draws four lines at fifths inside its green rounded panel.
     return [
       {
         type: "rectangle",
         x: 0,
         y: 0,
-        width: paperWidth,
+        width,
         height,
         backgroundColor: object.color || "#0ed49f",
         fillStyle: "solid",
@@ -563,19 +545,17 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
         opacity: object.opacity ?? 100,
         roundness: { type: 3, value: 50 * unit },
         insertionText: 0,
-        customData: paperData,
       },
       ...Array.from({ length: 4 }, (_, index) => ({
         ...line(
           [
             [inset, (height * (index + 1)) / 5],
-            [paperWidth - inset, (height * (index + 1)) / 5],
+            [width - inset, (height * (index + 1)) / 5],
           ],
           "#8aedd2",
           (200 / 255) * 100,
         ),
         strokeWidth: 4 * unit,
-        customData: paperData,
       })),
       ...labels,
     ];
@@ -953,21 +933,20 @@ export const readSceneInsertions = (
     });
 };
 
-export const growWritingInsertion = (
+export const growWritingInsertionHeight = (
   object: InsertObject,
   cell: number,
-  width: number,
   height: number,
 ): InsertObject => {
   if (object.kind === "fourline") {
-    return { ...object, width, height, alphabetInkWidth: width };
+    return { ...object, height };
   }
   const nodes = mindMapNodes(object);
   return {
     ...object,
     nodePositions: nodes.map(({ x, y }) => ({ x, y })),
     nodeStyles: nodes.map((node, index) => ({
-      width: index === cell ? width : node.width,
+      width: node.width,
       height: index === cell ? height : node.height,
       color: node.color,
       opacity: node.opacity,

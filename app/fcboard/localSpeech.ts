@@ -1,12 +1,7 @@
 import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
-import { isStoredRecordingTrack, recordingTrackArgs } from "./recordingBridge";
-import { prepareRecordingPlayback } from "./recordingExport";
-import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
-
 import type { RecordingPCMSource } from "./nativeRecording";
-import type { RecordingTrack } from "./recordingBridge";
 import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { TranscriptLine } from "./speech";
 
@@ -24,17 +19,6 @@ const engine = registerPlugin<{
     discard?: boolean;
     pause?: boolean;
   }): Promise<{ lines: TranscriptLine[] }>;
-  openRecording(
-    options: { id: string } & (
-      | { storedId: string; size: number; mime: string }
-      | { playbackId: string }
-    ),
-  ): Promise<void>;
-  readRecording(options: { id: string }): Promise<{
-    lines: TranscriptLine[];
-    done: boolean;
-  }>;
-  closeRecording(options: { id: string }): Promise<void>;
 }>("FcboardLocalSpeech");
 
 let preparation: Promise<void> | undefined;
@@ -534,47 +518,4 @@ export const startLocalSpeech = (
     onInterim,
     { pcmPrefix },
   );
-};
-
-export const transcribeLocalRecording = async (
-  track: RecordingTrack,
-): Promise<TranscriptLine[]> => {
-  if (!Capacitor.isNativePlatform()) {
-    throw new Error(
-      t("fcboard.offline_transcription_requires_the_android_app"),
-    );
-  }
-  const id = crypto.randomUUID();
-  const identifySpeaker = createRecordingSpeakerMatcher();
-  const lines: TranscriptLine[] = [];
-  let staged: Awaited<ReturnType<typeof prepareRecordingPlayback>> | undefined;
-  try {
-    if (isStoredRecordingTrack(track)) {
-      await engine.openRecording({
-        id,
-        ...recordingTrackArgs(track),
-        storedId: track.storedId,
-      });
-    } else {
-      staged = await prepareRecordingPlayback(
-        { blob: track },
-        new AbortController().signal,
-      );
-      await engine.openRecording({ id, playbackId: staged.id });
-    }
-    for (;;) {
-      const batch = await engine.readRecording({ id });
-      lines.push(
-        ...batch.lines.map((line) =>
-          recordingSpeakerLine(line, identifySpeaker),
-        ),
-      );
-      if (batch.done) {
-        return lines;
-      }
-    }
-  } finally {
-    await engine.closeRecording({ id }).catch(() => {});
-    await staged?.close().catch(() => {});
-  }
 };

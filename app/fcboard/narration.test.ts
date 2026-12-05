@@ -2,11 +2,11 @@ import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor } from "@capacitor/core";
 
 import { createNarrator, isNarrationEcho } from "./narration";
-import { OfflineTts, narrationChunks } from "./nativeNarration";
+import { SystemTts, narrationChunks } from "./nativeNarration";
 
 vi.mock("./nativeNarration", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./nativeNarration")>()),
-  OfflineTts: { synthesize: vi.fn(), cancel: vi.fn() },
+  SystemTts: { synthesize: vi.fn(), cancel: vi.fn() },
 }));
 
 // Feed owned clips through the existing explicit audio callback, without any custom TTS setting.
@@ -42,10 +42,10 @@ describe("one audible teacher", () => {
     pause.mockClear();
     play.mockClear();
     vi.spyOn(Capacitor, "getPlatform").mockReturnValue("web");
-    vi.mocked(OfflineTts.synthesize).mockResolvedValue({
+    vi.mocked(SystemTts.synthesize).mockResolvedValue({
       path: "file:///data/cache/voice.wav",
     });
-    vi.mocked(OfflineTts.cancel).mockResolvedValue(undefined);
+    vi.mocked(SystemTts.cancel).mockResolvedValue(undefined);
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({
@@ -142,22 +142,26 @@ describe("one audible teacher", () => {
     localStorage.setItem("fcboard-settings", "{}");
     vi.mocked(Capacitor.getPlatform).mockReturnValue("android");
   };
-  it("uses the bundled Android engine without an endpoint or browser speech service", async () => {
+  it("uses the Android system engine without an endpoint or browser speech service", async () => {
     android();
     const narrator = testNarrator();
     const boundary = vi.fn();
-    await narrator.speak("牛顿定律", { onBoundary: boundary });
-    expect(OfflineTts.synthesize).toHaveBeenCalledWith({
+    await narrator.speak("牛顿定律", {
+      onBoundary: boundary,
+      language: "zh-CN",
+    });
+    expect(SystemTts.synthesize).toHaveBeenCalledWith({
       id: expect.any(String),
       text: "牛顿定律",
+      language: "zh-CN",
     });
     expect(fetch).not.toHaveBeenCalled();
     expect(play).toHaveBeenCalledTimes(1);
     players[0].onended?.();
     await narrator.finished;
     expect(boundary).toHaveBeenLastCalledWith(4);
-    expect(OfflineTts.cancel).toHaveBeenCalledWith({
-      id: vi.mocked(OfflineTts.synthesize).mock.calls[0][0].id,
+    expect(SystemTts.cancel).toHaveBeenCalledWith({
+      id: vi.mocked(SystemTts.synthesize).mock.calls[0][0].id,
     });
     narrator.stop();
   });
@@ -186,7 +190,7 @@ describe("one audible teacher", () => {
   it("does not play a cancelled native result after the board or lesson changes", async () => {
     android();
     let resolve!: (value: { path: string }) => void;
-    vi.mocked(OfflineTts.synthesize).mockReturnValue(
+    vi.mocked(SystemTts.synthesize).mockReturnValue(
       new Promise((done) => {
         resolve = done;
       }),
@@ -197,7 +201,7 @@ describe("one audible teacher", () => {
     resolve({ path: "file:///data/cache/late.wav" });
     await pending;
     await narrator.finished;
-    expect(OfflineTts.cancel).toHaveBeenCalledTimes(1);
+    expect(SystemTts.cancel).toHaveBeenCalledTimes(1);
     expect(players).toHaveLength(0);
   });
   it("bounds long mixed-language inference, preserves text, and pauses across chunk preparation", async () => {
@@ -226,7 +230,7 @@ describe("one audible teacher", () => {
   it("reports real native and playback errors so teaching can use paced captions", async () => {
     android();
     const narrator = testNarrator();
-    vi.mocked(OfflineTts.synthesize).mockRejectedValueOnce(
+    vi.mocked(SystemTts.synthesize).mockRejectedValueOnce(
       new Error("model unavailable"),
     );
     await expect(narrator.speak("讲解")).rejects.toThrow("model unavailable");
@@ -246,7 +250,7 @@ describe("one audible teacher", () => {
     await narrator.speak("こんにちは", { language: "ja", audio });
     expect(audio).toHaveBeenCalledWith(expect.any(AbortSignal));
     expect(fetch).not.toHaveBeenCalled();
-    expect(OfflineTts.synthesize).not.toHaveBeenCalled();
+    expect(SystemTts.synthesize).not.toHaveBeenCalled();
     expect(play).toHaveBeenCalledTimes(1);
     narrator.stop();
     expect((audio.mock.calls[0][0] as AbortSignal).aborted).toBe(true);

@@ -5,9 +5,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import org.json.JSONArray;
 import org.junit.Test;
@@ -61,35 +58,5 @@ public class OfflineSpeechTest {
             if (vector != null && vector.length() == 192) return true;
         }
         return false;
-    }
-
-    @Test public void streamsOnlyTheRecordingAudioThroughOfflineSpeechAndDrainsTheTail() throws Exception {
-        android.content.Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        File input = File.createTempFile("offline-recording-", ".mp4", target.getCacheDir());
-        try (InputStream fixture = InstrumentationRegistry.getInstrumentation().getContext()
-                .getAssets().open("chinese-circle-command-48k.mp4")) {
-            Files.copy(fixture, input.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            try (RecordingAudioDecoder decoder = new RecordingAudioDecoder(input);
-                 BilingualSpeech.Model model = new BilingualSpeech.Model(target)) {
-                BilingualSpeech speech = new BilingualSpeech(model);
-                String session = speech.start(true).getString("session");
-                byte[] pcm = new byte[RecordingAudioDecoder.BLOCK_BYTES];
-                StringBuilder transcript = new StringBuilder();
-                int total = 0;
-                try {
-                    for (int count; (count = decoder.read(pcm)) != 0; ) {
-                        assertTrue("Output should be whole 16-bit samples", count % 2 == 0);
-                        total += count;
-                        assertTrue("A four-second mono recording stays bounded", total <= 132000);
-                        transcript.append(speech.push(session,
-                            count == pcm.length ? pcm : Arrays.copyOf(pcm, count), RecordingAudioDecoder.RATE)
-                            .getJSONArray("lines"));
-                    }
-                    transcript.append(speech.stop(session).getJSONArray("lines"));
-                    assertTrue("Nearly four seconds of 16 kHz mono samples must survive the conversion", total >= 124000);
-                    assertTrue(transcript.toString(), transcript.indexOf("画") >= 0 && transcript.indexOf("圆") >= 0);
-                } finally { speech.release(); }
-            }
-        } finally { Files.deleteIfExists(input.toPath()); }
     }
 }

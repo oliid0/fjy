@@ -128,7 +128,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(LocalSpeechPlugin.class);
         registerPlugin(CloudSpeechPlugin.class);
         registerPlugin(DuplexSpeechPlugin.class);
-        registerPlugin(OfflineTtsPlugin.class);
+        registerPlugin(SystemTtsPlugin.class);
         registerPlugin(DigitalInkPlugin.class);
         registerPlugin(TranslationPlugin.class);
         registerPlugin(LocalInferencePlugin.class);

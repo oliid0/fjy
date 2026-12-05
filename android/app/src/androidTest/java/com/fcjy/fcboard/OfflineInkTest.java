@@ -145,6 +145,17 @@ public class OfflineInkTest {
         assertTopRecognition("en-US", ink, "Hi");
     }
 
+    @Test public void recognizesArithmeticWithBundledEnglishThroughTheInkWorker() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        try (DigitalInkEngine engine = new DigitalInkEngine(context, 2, value -> {}, () -> {})) {
+            InkCall call = new InkCall(new JSObject("{\"language\":\"en-US\",\"strokes\":[[[20,20],[20,100]],[[65,60],[105,60]],[[85,40],[85,80]],[[145,20],[145,100]],[[185,50],[225,50]],[[185,70],[225,70]]]}"));
+            engine.recognize(call);
+            assertTrue(call.done.await(30, TimeUnit.SECONDS));
+            assertNull(call.error.get(), call.error.get());
+            assertEquals("1+1=", call.result.get().getJSONArray("candidates").getString(0).replace(" ", ""));
+        }
+    }
+
     private static final class InkCall extends DigitalInkEngine.Call {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<JSObject> result = new AtomicReference<>();

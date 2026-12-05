@@ -11,6 +11,13 @@ public final class VoiceAccessibilityBridge extends Service {
     private final IVoiceAccessibility.Stub commands = new IVoiceAccessibility.Stub() {
         public String inspectWindow() { return VoiceAccessibilityService.inspectWindow(); }
         public boolean execute(String command) { return VoiceAccessibilityService.execute(command); }
+        public boolean leaveApp(String packageName) { return VoiceAccessibilityService.leaveApp(packageName); }
+        public boolean changeBrightness(String settingsPackage, int direction, int amount) {
+            return VoiceAccessibilityService.changeBrightness(settingsPackage, direction, amount);
+        }
+        public boolean setQuickToggle(String id, String packageName, boolean enabled) {
+            return VoiceAccessibilityService.setQuickToggle(id, packageName, enabled);
+        }
         public boolean clickWindow(int windowId, String label) { return VoiceAccessibilityService.clickWindow(windowId, label); }
         public boolean scrollWindow(int windowId, String selector, String direction) {
             return VoiceAccessibilityService.scrollWindow(windowId, selector, direction);

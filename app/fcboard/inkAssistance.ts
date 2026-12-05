@@ -30,7 +30,7 @@ import { languageInkSignature } from "./languageStudy";
 import { LiveTableWriting } from "./liveTableWriting";
 import { shrinkBoardErasure } from "./insertionWritingTables";
 import {
-  growWritingInsertion,
+  growWritingInsertionHeight,
   readSceneInsertions,
   renderInsertion,
 } from "./insertObjects";
@@ -788,7 +788,7 @@ export const observeInkAssistance = (
         stroke.strokeWidth,
       );
       if (hit) {
-        const { target, width, height } = hit;
+        const { target, height } = hit;
         const elements = scene.map((element) =>
           element.id === stroke.id
             ? newElementWith(element, {
@@ -807,7 +807,7 @@ export const observeInkAssistance = (
             : element,
         );
         const object =
-          width > target.width || height > target.height
+          height > target.height
             ? readSceneInsertions(
                 scene.filter(
                   (element) =>
@@ -818,7 +818,7 @@ export const observeInkAssistance = (
         if (object) {
           void renderInsertion(
             api,
-            growWritingInsertion(object, target.index, width, height),
+            growWritingInsertionHeight(object, target.index, height),
             false,
             {
               select: false,

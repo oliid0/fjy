@@ -324,3 +324,37 @@ it("straightens the valid edges of a group without replacing a nearby curve", as
     ],
   });
 });
+
+it("marks an angle from a short straight stroke crossing a triangle corner", () => {
+  const triangle: { id: string; points: [number, number][] } = {
+    id: "triangle",
+    points: [
+      [0, 0],
+      [180, 0],
+      [0, 140],
+      [0, 0],
+    ],
+  };
+  const mark = recognizeAngleMark(
+    [
+      [
+        [27, 4],
+        [5, 25],
+      ],
+    ],
+    [triangle],
+  );
+  expect(mark?.target).toBe("triangle");
+  expect(mark?.shapes).toContainEqual(expect.objectContaining({ text: "90°" }));
+  expect(
+    recognizeAngleMark(
+      [
+        [
+          [27, 4],
+          [30, 8],
+        ],
+      ],
+      [triangle],
+    ),
+  ).toBeUndefined();
+});

@@ -110,7 +110,7 @@ final class SystemVoiceVocabulary {
             ? SystemVoiceActions.Status.COMPLETED : SystemVoiceActions.Status.FAILED;
     }
 
-    private static int percentage(String value) {
+    static int percentage(String value) {
         if (value.matches("[0-9]{1,3}")) return Integer.parseInt(value);
         String digits = "零一二三四五六七八九";
         value = value.replace('两', '二').replace('兩', '二').replace('〇', '零');

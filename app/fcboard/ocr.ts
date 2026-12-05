@@ -8,6 +8,7 @@ import {
   arithmeticInk,
   calculationInk,
   columnInkRows,
+  functionInkSides,
   hasStructuredMathInk,
   inkOnes,
   preservesMathInkStructure,
@@ -131,7 +132,12 @@ export const recognizeHandwriting = async (
       : undefined;
   const columnRows =
     kind === "math" && strokes ? columnInkRows(strokes) : undefined;
+  const functionSides =
+    mathMode === "function" && strokes ? functionInkSides(strokes) : undefined;
   const accepted = (text: string) => {
+    if (functionSides && !/[=＝]/.test(text)) {
+      return false;
+    }
     if (columnRows) {
       const rows = unwrapMathColumn(text)
         .trim()
@@ -277,6 +283,24 @@ export const recognizeHandwriting = async (
     const full = await selectCandidate(await read(strokes, writingArea), true);
     if (full) {
       return full;
+    }
+    if (functionSides) {
+      const [left, right] = await Promise.all(
+        functionSides.map((side) => read(side)),
+      );
+      const definition = left
+        .map((side) => repairMathInk(side, "function", false))
+        .find((side) =>
+          /^(?:[yz]|[fgh]\s*(?:x|\(\s*x(?:\s*,\s*y)?\s*\)))$/i.test(side),
+        );
+      if (definition) {
+        const result = await selectCandidate(
+          right.map((side) => `${definition}=${side}`),
+        );
+        if (result) {
+          return result;
+        }
+      }
     }
     if (
       inline &&

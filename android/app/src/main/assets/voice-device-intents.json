@@ -260,6 +260,8 @@
     { "source": "fcboard", "action": "turn_on", "template": "enable [the] {name}", "pattern": "^enable\\s*(?:the)?\\s*(?<target>[^,，。！？!?]{1,64}?)$" },
     { "source": "fcboard", "action": "turn_off", "template": "(停用|關閉){name}", "pattern": "^(?:停用|關閉)(?<target>[^,，。！？!?]{1,64}?)$" },
     { "source": "fcboard", "action": "turn_off", "template": "disable [the] {name}", "pattern": "^disable\\s*(?:the)?\\s*(?<target>[^,，。！？!?]{1,64}?)$" },
+    { "source": "fcboard", "action": "media_pause", "template": "暂停", "pattern": "^(?:暂停|暫停|pause)$" },
+    { "source": "fcboard", "action": "media_play", "template": "播放", "pattern": "^(?:播放|继续播放|繼續播放|play|resume)$" },
     { "source": "fcboard", "action": "media_pause", "template": "(暂停|暫停)(媒体|媒體|音乐|音樂|视频|影片|播放)", "pattern": "^(?:暂停|暫停)(?:媒体|媒體|音乐|音樂|视频|影片|播放)$" },
     { "source": "fcboard", "action": "media_pause", "template": "pause playback", "pattern": "^pause\\s*playback$" },
     { "source": "fcboard", "action": "media_pause", "template": "stop [the] playback", "pattern": "^stop\\s*(?:the)?\\s*playback$" },

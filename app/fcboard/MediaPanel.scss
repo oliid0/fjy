@@ -313,6 +313,23 @@
 }
 
 .fc-recording-transcript,
+.fc-recording-line-text {
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.fc-recording-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+
+  button {
+    min-width: 34px;
+    padding: 4px;
+  }
+}
+
 .fc-recording-summary {
   background: #fffefa;
   border: 1px solid #ebe7dc;
@@ -397,6 +414,7 @@
 }
 
 .fc-recording-player {
+  position: relative;
   flex: 0 0 auto;
   color: #272923;
   background: #f4f0e6;
@@ -492,6 +510,75 @@
   }
 }
 
+.fc-recording-playback-buttons {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fc-recording-player[data-video-controls] {
+  .fc-recording-transport {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    align-items: end;
+    pointer-events: none;
+    padding: 8px;
+    color: white;
+  }
+
+  .fc-recording-transport input,
+  .fc-recording-transport time,
+  .fc-recording-transport button {
+    pointer-events: auto;
+  }
+
+  .fc-recording-transport time,
+  .fc-recording-transport button {
+    border-radius: 8px;
+    background: #202530d9;
+    color: white;
+  }
+
+  .fc-recording-transport time {
+    padding: 3px 6px;
+  }
+
+  .fc-recording-playback-buttons {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+
+    button {
+      border-radius: 50%;
+      min-width: 36px;
+      min-height: 36px;
+    }
+
+    [data-playback-main] {
+      width: 48px;
+      height: 48px;
+    }
+  }
+
+  .fc-recording-fullscreen {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+  }
+
+  .fc-recording-video-pair .fc-recording-secondary,
+  .fc-recording-video-pair[data-swapped] .fc-recording-primary,
+  .fc-recording-video-pair .fc-recording-swap {
+    bottom: 32px;
+  }
+}
+
+.fc-recording-player[data-video-controls="false"] .fc-recording-transport {
+  visibility: hidden;
+}
+
 .fc-recording-elapsed {
   display: flex;
   gap: 8px;
@@ -505,8 +592,13 @@
   align-self: center;
 }
 
-.fc-recording-note-editor textarea {
+.fc-recording-preview-poster {
+  position: absolute;
+  inset: 0;
   width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 
 .fc-native-recording-player {

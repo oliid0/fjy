@@ -860,7 +860,7 @@ it("selects and drags one courseware mind-map node, undoes once, then keeps ordi
 });
 
 it.each(["fourline", "mindmap"] as const)(
-  "grows the courseware %s with committed pen strokes and undoes the growth with the ink",
+  "preserves the courseware %s width and undoes its new height with the ink",
   async (kind) => {
     const { api, pointer } = await setup();
     await act(async () => {
@@ -878,16 +878,16 @@ it.each(["fourline", "mindmap"] as const)(
     pointer("pointermove", before.x + before.width - 5, before.y + 26);
     pointer(
       "pointermove",
-      before.x + before.width + 12,
+      before.x + before.width - 3,
       before.y + before.height + 6,
     );
     pointer(
       "pointerup",
-      before.x + before.width + 12,
+      before.x + before.width - 3,
       before.y + before.height + 6,
     );
     const after = targets()[0];
-    expect(after.width).toBeGreaterThan(before.width + 10);
+    expect(after.width).toBe(before.width);
     expect(after.height).toBeGreaterThan(before.height + 4);
     expect(
       currentInk().find((stroke) => stroke.fcInk)?.insertion?.inkCell,

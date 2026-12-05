@@ -98,8 +98,14 @@ export const NativeRecordingPlayback = ({
           play: t("fcboard.media_play"),
           pause: t("fcboard.media_pause"),
           seek: t("fcboard.media_seek"),
-          rewind: t("fcboard.recordingRewind"),
-          forward: t("fcboard.recordingForward"),
+          rewind: t(
+            video ? "fcboard.recordingRewind" : "fcboard.recordingRewindAudio",
+          ),
+          forward: t(
+            video
+              ? "fcboard.recordingForward"
+              : "fcboard.recordingForwardAudio",
+          ),
           fullscreen: t("fcboard.fullscreen"),
           exitFullscreen: t("fcboard.media_exit_fullscreen"),
           swap: t("fcboard.swap_recording_views"),
@@ -229,6 +235,13 @@ export const NativeRecordingPlayback = ({
       }`}
       aria-label={t("fcboard.recording_playback")}
     >
+      {!loaded && video && recording.thumbnail && (
+        <img
+          className="fc-recording-preview-poster"
+          src={recording.thumbnail}
+          alt=""
+        />
+      )}
       {!loaded && (
         <button
           type="button"

@@ -89,7 +89,7 @@ final class WebResourceDialog extends VisualDialog {
         call.resolve(response);
     }
 
-    private static String readAsset(Context context, String name) {
+    static String readAsset(Context context, String name) {
         try (InputStream input = context.getAssets().open(name);
             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
@@ -245,6 +245,7 @@ final class WebResourceDialog extends VisualDialog {
                 cancelControls("WEB_PAGE_CHANGED_READ_AGAIN");
                 pageEpoch++;
                 loading = true;
+                if (browserStyle != null) view.setVisibility(android.view.View.INVISIBLE);
                 spinner.setVisibility(android.view.View.VISIBLE);
                 status.setVisibility(android.view.View.GONE);
                 pageFailed = false;
@@ -254,15 +255,23 @@ final class WebResourceDialog extends VisualDialog {
             }
             @Override public void onPageFinished(WebView view, String current) {
                 if (closed || view != web) return;
+                if (!java.util.Objects.equals(current, view.getUrl())) return;
                 if (browserStyle != null) {
-                    if (!java.util.Objects.equals(current, view.getUrl())) return;
                     Uri uri = Uri.parse(current);
                     BrowserTab tab = BrowserTab.from(uri, googleSearch);
                     if (tab != null) {
                         syncBrowserTab(uri, tab);
-                        view.evaluateJavascript("(function(css){if(!document.getElementById('fcboard-browser-style')){var style=document.createElement('style');style.id='fcboard-browser-style';style.textContent=css;document.head.appendChild(style);}})(" + JSONObject.quote(browserStyle) + ")", null);
+                        long epoch = pageEpoch;
+                        SearchPageStyle.apply(view, browserStyle, () -> {
+                            if (!closed && epoch == pageEpoch) finishPage(view);
+                        });
+                        return;
                     }
                 }
+                finishPage(view);
+            }
+            private void finishPage(WebView view) {
+                view.setVisibility(android.view.View.VISIBLE);
                 moveHandle.setText(view.getTitle());
                 loading = false;
                 spinner.setVisibility(android.view.View.GONE);

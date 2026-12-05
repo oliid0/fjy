@@ -82,6 +82,16 @@
     { "action": "android.settings.SYNC_SETTINGS", "minApi": 3, "zh": ["账号同步", "帐户同步", "同步设置", "帐号设置"], "en": ["account sync", "sync settings", "accounts settings"] },
     { "action": "android.settings.ADD_ACCOUNT_SETTINGS", "minApi": 8, "zh": ["添加账号", "添加账户", "新增帐号"], "en": ["add account", "add an account"] },
     { "action": "android.settings.QUICK_ACCESS_WALLET_SETTINGS", "minApi": 30, "zh": ["钱包设置", "快捷钱包设置"], "en": ["wallet settings", "quick access wallet settings"] },
+    {"action": "android.settings.BIOMETRIC_ENROLL", "minApi": 30, "zh": ["指纹设置", "人脸识别设置", "生物识别设置"], "en": ["biometric enrollment", "fingerprint settings", "face unlock settings"]},
+    {"action": "android.settings.SHOW_REGULATORY_INFO", "minApi": 21, "zh": ["监管信息", "认证信息"], "en": ["regulatory information", "device certification"]},
+    {"action": "android.settings.SHOW_WORK_POLICY_INFO", "minApi": 31, "zh": ["工作资料政策", "工作配置政策"], "en": ["work policy information", "work profile policy"]},
+    {"action": "android.settings.SEARCH_SETTINGS", "minApi": 8, "zh": ["搜索设置", "系统搜索设置", "搜尋設定"], "en": ["search settings", "global search settings"]},
+    {"action": "android.settings.action.MANAGE_UNKNOWN_APP_SOURCES", "minApi": 26, "zh": ["未知应用安装权限", "允许安装未知应用"], "en": ["unknown app install settings", "install unknown apps settings"]},
+    {"action": "android.settings.MANAGE_APPLICATIONS_SETTINGS", "minApi": 3, "zh": ["已安装应用", "已安装程序"], "en": ["installed apps", "installed applications"]},
+    {"action": "android.settings.MANAGE_ALL_SIM_PROFILES_SETTINGS", "minApi": 31, "zh": ["SIM卡设置", "SIM卡管理", "双卡设置"], "en": ["SIM settings", "SIM management", "SIM profiles"]},
+    {"action": "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", "minApi": 34, "zh": ["全屏通知权限", "全屏意图权限"], "en": ["full screen notification permissions", "full screen intent settings"]},
+    {"action": "android.settings.FIRST_DAY_OF_WEEK_SETTINGS", "minApi": 34, "zh": ["每周第一天设置", "週起始日設定"], "en": ["first day of the week settings", "week start settings"]},
+    {"action": "android.settings.HOME_TIME_ZONE_SETTINGS", "minApi": 34, "zh": ["主时区设置", "居住地时区设置"], "en": ["home time zone settings"]},
     { "action": "android.settings.WEBVIEW_SETTINGS", "minApi": 24, "zh": ["WebView设置", "系统WebView设置"], "en": ["webview settings", "system webview settings"] }
   ],
   "appPages": [

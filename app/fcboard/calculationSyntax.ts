@@ -4,7 +4,7 @@ import { scientificFunctions } from "./mathFunctions";
 import { calculationNotation } from "./mathNotation";
 
 let calculator: ReturnType<typeof create>;
-export const calculationEngine = () =>
+const calculationEngine = () =>
   (calculator ||= create(all, {
     number: "BigNumber",
     precision: 64,
@@ -12,7 +12,7 @@ export const calculationEngine = () =>
     absTol: 1e-63,
   }));
 
-export const prepareCalculation = (input: string) => {
+export const prepareCalculation = (input: string, allowVariables = false) => {
   const expression = calculationNotation(input);
   if (
     !expression ||
@@ -68,9 +68,11 @@ export const prepareCalculation = (input: string) => {
       const name = (child as import("mathjs").SymbolNode).name;
       if (
         !functions.has(name) &&
-        !(symbolic ? /^(x|y|z|a|b|c|k|n|e|pi|i|Infinity)$/ : /^(e|pi|i)$/).test(
-          name,
-        )
+        !(
+          symbolic || allowVariables
+            ? /^(x|y|z|a|b|c|k|n|e|pi|i|Infinity)$/
+            : /^(e|pi|i)$/
+        ).test(name)
       ) {
         throw new Error("fcboard.this_expression_has_no_available_result");
       }
@@ -122,47 +124,6 @@ export const prepareCalculation = (input: string) => {
       }
     }
   });
-  // Validate every node before evaluating any guard. Check children first so
-  // composed exponents are allowed without evaluating an unchecked huge power.
-  const operations: import("mathjs").MathNode[] = [];
-  node.traverse((child) => operations.push(child));
-  for (const child of operations.reverse()) {
-    if (child.type !== "OperatorNode" && child.type !== "FunctionNode") {
-      continue;
-    }
-    const operation = child as
-      | import("mathjs").OperatorNode
-      | import("mathjs").FunctionNode;
-    const name =
-      typeof operation.fn === "string" ? operation.fn : operation.fn.name;
-    if (
-      ![
-        "pow",
-        "factorial",
-        "gamma",
-        "combinations",
-        "permutations",
-        "combinationsWithRep",
-      ].includes(name) ||
-      (symbolic && name === "pow")
-    ) {
-      continue;
-    }
-    const args = name === "pow" ? operation.args.slice(1, 2) : operation.args;
-    for (const argument of args) {
-      const value = argument.compile().evaluate();
-      const magnitude = Number(calculationEngine().abs(value));
-      if (
-        !Number.isFinite(magnitude) ||
-        magnitude > (name === "pow" ? 1000 : 200)
-      ) {
-        throw new Error(
-          "fcboard.this_expression_contains_unsupported_operations",
-        );
-      }
-    }
-  }
-
   if (symbolic && node.type !== "FunctionNode") {
     throw new Error("Unsupported symbolic expression");
   }
@@ -174,19 +135,4 @@ export const prepareCalculation = (input: string) => {
     throw new Error("Unsupported nonsmooth limit");
   }
   return { expression, symbolic, node };
-};
-
-/** Numerical arithmetic uses the already validated AST without loading the symbolic solver. */
-export const evaluateNumericCalculation = (node: import("mathjs").MathNode) => {
-  const result = calculationEngine().format(node.compile().evaluate(), {
-    precision: 32,
-  });
-  if (
-    !result ||
-    result.length > 4000 ||
-    /NaN|Infinity|undefined/.test(result)
-  ) {
-    throw new Error("fcboard.this_expression_has_no_available_result");
-  }
-  return result;
 };

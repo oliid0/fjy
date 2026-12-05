@@ -11,7 +11,6 @@ import { RecordingActions } from "./RecordingActions";
 import { RecordingPlayback, RecordingThumbnail } from "./RecordingPlayback";
 import { MediaPanel } from "./MediaPanel";
 import { timestamp } from "./recording";
-import { transcriptText } from "./speech";
 
 import type { NativeRecording } from "./nativeRecording";
 import type { Recording, RecordingMode } from "./recording";
@@ -83,10 +82,8 @@ export const RecordingPanel = (props: {
   onRename: (title: string) => void;
   onStop: () => void;
   onPause: () => void;
-  onTranscribe: () => void;
   onSummary: () => void;
   onDelete: (id: string) => void;
-  onNotes: (value: string) => void;
   onRead: () => void;
   onStopRead: () => void;
 }) => {
@@ -95,7 +92,6 @@ export const RecordingPanel = (props: {
   const [sort, setSort] = useState<Sort>("date");
   const [sortOpen, setSortOpen] = useState(false);
   const [title, setTitle] = useState<string>();
-  const [notes, setNotes] = useState<string>();
   const [cue, setCue] = useState<{ time: number }>();
   const playerPosition = useRef<(() => Promise<number>) | undefined>(undefined);
   const latest = useRef<HTMLDivElement>(null);
@@ -116,7 +112,6 @@ export const RecordingPanel = (props: {
   }, [live, lines.length, props.interim]);
   useEffect(() => {
     setCue(undefined);
-    setNotes(undefined);
     setTitle(undefined);
   }, [active?.id]);
 
@@ -234,15 +229,19 @@ export const RecordingPanel = (props: {
       }
       leadingActions={header}
       headerActions={
-        live && (
-          <button
-            type="button"
-            className="fc-floating-chrome"
-            aria-label={t("fcboard.minimize_recording")}
-            onClick={props.onClose}
-          >
-            −
-          </button>
+        active && !live ? (
+          <RecordingActions recording={active} compact />
+        ) : (
+          live && (
+            <button
+              type="button"
+              className="fc-floating-chrome"
+              aria-label={t("fcboard.minimize_recording")}
+              onClick={props.onClose}
+            >
+              −
+            </button>
+          )
         )
       }
       onClose={props.onClose}
@@ -359,7 +358,7 @@ export const RecordingPanel = (props: {
                 {t(
                   live
                     ? "fcboard.listening"
-                    : "fcboard.no_transcript_yet_use_a_custom_speech_service_or_add_notes_manually",
+                    : "fcboard.recording_no_transcript",
                 )}
               </p>
             )}
@@ -371,7 +370,7 @@ export const RecordingPanel = (props: {
                     {timestamp(line.time)}
                     {line.speaker && ` · ${line.speaker}`}
                   </time>
-                  {line.text}
+                  <span className="fc-recording-line-text">{line.text}</span>
                 </>
               );
               return live ? (
@@ -472,29 +471,6 @@ export const RecordingPanel = (props: {
                   seek={(time) => setCue({ time })}
                 />
                 <div className="fc-recording-detail-actions">
-                  <RecordingActions recording={active} />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={props.onTranscribe}
-                  >
-                    {t("fcboard.transcribe_transcribe_again")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setNotes(
-                        lines
-                          .map(
-                            (line) =>
-                              `${timestamp(line.time)} ${transcriptText(line)}`,
-                          )
-                          .join("\n"),
-                      )
-                    }
-                  >
-                    {t("buttons.edit")}
-                  </button>
                   {active.summary && (
                     <>
                       <button type="button" onClick={props.onRead}>
@@ -506,31 +482,6 @@ export const RecordingPanel = (props: {
                     </>
                   )}
                 </div>
-                {notes !== undefined && (
-                  <form
-                    className="fc-recording-note-editor"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      props.onNotes(notes);
-                      setNotes(undefined);
-                    }}
-                  >
-                    <textarea
-                      rows={4}
-                      aria-label={t(
-                        "fcboard.add_transcript_one_paragraph_per_line_optional_00_30_timestamp",
-                      )}
-                      value={notes}
-                      onChange={(event) => setNotes(event.target.value)}
-                    />
-                    <button type="submit" disabled={busy || !notes.trim()}>
-                      {t("fcboard.save_transcript_notes")}
-                    </button>
-                    <button type="button" onClick={() => setNotes(undefined)}>
-                      {t("buttons.cancel")}
-                    </button>
-                  </form>
-                )}
               </>
             )
           )}

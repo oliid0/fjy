@@ -9,14 +9,12 @@ export const VoiceOrb = ({
   state,
   onStop,
   caption,
-  status,
   overlay,
   hidden = false,
 }: {
   state: "listening" | "thinking" | "speaking" | "paused";
   onStop: () => void;
   caption?: string;
-  status?: string;
   hidden?: boolean;
   overlay?: { move(dx: number, dy: number, finished: boolean): void };
 }) => {
@@ -35,10 +33,9 @@ export const VoiceOrb = ({
   const suppressClick = useRef(false);
   return (
     <>
-      {(caption || status) && (
+      {caption && (
         <div className="fc-voice-caption" role="status">
           <span title={caption}>{caption}</span>
-          <small>{status}</small>
         </div>
       )}
       {!hidden && (

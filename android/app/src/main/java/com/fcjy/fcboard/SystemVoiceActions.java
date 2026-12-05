@@ -6,11 +6,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
-import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.provider.CalendarContract;
 import android.provider.MediaStore;
-import android.provider.Settings;
+import android.accessibilityservice.AccessibilityService;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -39,6 +38,12 @@ final class SystemVoiceActions {
     private static final Pattern OPEN_APP = Pattern.compile(
         "^(?:(?:打开|打開|启动|啟動|进入|開啟|开启)(?:应用程序|应用|應用)?\\s*|(?:open|launch|start)(?: up)? (?:the )?(?:app )?)(.+)$",
         IGNORE_CASE);
+    private static final Pattern CLOSE_APP = Pattern.compile(
+        "^(?:退出|关闭|關閉)(.+?)(?:应用|應用)?$|^(?:close|exit|leave) (?:the )?(?:app )?(.+?)(?: app)?$",
+        IGNORE_CASE);
+    private static final Pattern OPEN_LINK = Pattern.compile(
+        "^(?:打开(?:网页|网站|链接)?|访问|瀏覽|(?:open|visit|go to) (?:the (?:web ?page|website|link) )?)\\s*((?:https?://|www\\.)[^\\s]+)$",
+        IGNORE_CASE);
     private static final Pattern COMPOUND = Pattern.compile(
         "然后|接着|随后|并且|之后|並且|并(?:打开|查看|搜索|讲解|插入|写|绘制)|\\b(?:then|afterwards|and (?:open|search|show|explain|write))\\b",
         IGNORE_CASE);
@@ -49,14 +54,24 @@ final class SystemVoiceActions {
             .replaceFirst("(?i)(?:[。！？.!?]+|\\s+please|[吧呀])+$", "").trim()
             .replaceAll("\\s+", " ");
         if (COMPOUND.matcher(text).find()) return Status.UNHANDLED;
-        if (VoiceAccessibilityService.actionFor(text) >= 0) {
-            if (text.equals("返回桌面") || text.equalsIgnoreCase("go home")) {
+        int navigation = VoiceAccessibilityService.actionFor(text);
+        if (navigation >= 0) {
+            if (navigation == AccessibilityService.GLOBAL_ACTION_HOME) {
                 return start(context, new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), Status.OPENED);
             }
             try (WorkerBinding binding = new WorkerBinding(context, VoiceAccessibilityBridge.class)) {
-                return IVoiceAccessibility.Stub.asInterface(binding.await()).execute(text)
-                    ? Status.COMPLETED : Status.FAILED;
+                if (!IVoiceAccessibility.Stub.asInterface(binding.await()).execute(text)) return Status.FAILED;
+                return navigation == AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
+                    ? Status.DISPATCHED : Status.COMPLETED;
             }
+        }
+        Matcher link = OPEN_LINK.matcher(text);
+        if (link.matches()) {
+            String value = link.group(1);
+            if (value.regionMatches(true, 0, "www.", 0, 4)) value = "https://" + value;
+            Uri uri = Uri.parse(value);
+            if (uri.getHost() == null || uri.getUserInfo() != null) return Status.FAILED;
+            return start(context, new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE), Status.OPENED);
         }
         Matcher search = SEARCH.matcher(text);
         boolean chinese = search.matches();
@@ -100,6 +115,17 @@ final class SystemVoiceActions {
         });
         if (setting != Status.UNHANDLED) return setting;
 
+        Matcher close = CLOSE_APP.matcher(text);
+        if (close.matches()) {
+            String requested = close.group(1) != null ? close.group(1) : close.group(2);
+            ResolveInfo app = findApp(context, requested.trim());
+            if (app != null) {
+                try (WorkerBinding binding = new WorkerBinding(context, VoiceAccessibilityBridge.class)) {
+                    return IVoiceAccessibility.Stub.asInterface(binding.await()).leaveApp(app.activityInfo.packageName)
+                        ? Status.CLOSED : Status.FAILED;
+                }
+            }
+        }
         Matcher open = OPEN_APP.matcher(text);
         if (!open.matches()) return Status.UNHANDLED;
         String label = open.group(1).trim().replaceFirst("(?i)(?:应用程序|应用|應用| app)$", "").trim();
@@ -114,26 +140,6 @@ final class SystemVoiceActions {
             default:
                 return launchLabel(context, label, Status.UNHANDLED);
         }
-    }
-
-    static Status toggleWifi(Context context, boolean enabled) {
-        WifiManager wifi = context.getApplicationContext().getSystemService(WifiManager.class);
-        if (wifi != null) {
-            try {
-                if (wifi.isWifiEnabled() == enabled) return enabled ? Status.OPENED : Status.CLOSED;
-                // The radio changes asynchronously. Accepting the request only confirms dispatch.
-                if (wifi.setWifiEnabled(enabled)) return Status.DISPATCHED;
-            } catch (SecurityException restricted) { /* Open the settings panel. */ }
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            Status panel = start(context, new Intent(Settings.Panel.ACTION_WIFI), Status.SETTINGS_OPENED);
-            if (panel != Status.FAILED) return panel;
-        }
-        return openSettings(context, Settings.ACTION_WIFI_SETTINGS);
-    }
-
-    private static Status openSettings(Context context, String action) {
-        return start(context, new Intent(action), Status.SETTINGS_OPENED);
     }
 
     private static Status launchLabel(Context context, String label, Status missing) {

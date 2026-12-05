@@ -1,30 +1,29 @@
 import { t } from "@fcboard/fcboard/i18n";
 
 import { calculationNotation, hasLatexMath } from "./mathNotation";
-import { LOCAL_MODEL_IDLE_MS } from "./localInferenceQueue";
 
 type MathPreparation = "function" | "calculation";
 let standby:
   | {
       worker: Worker;
       prepared: Set<MathPreparation>;
-      expiry: ReturnType<typeof setTimeout>;
     }
   | undefined;
+let releaseGeneration = 0;
 const createMathWorker = () =>
   new Worker(new URL("./math.worker.ts", import.meta.url), { type: "module" });
 
 export const releaseMathWorker = () => {
+  releaseGeneration++;
   if (standby) {
     const current = standby;
     standby = undefined;
-    clearTimeout(current.expiry);
     current.worker.terminate();
   }
 };
 
 const parkMathWorker = (worker: Worker, prepared: Set<MathPreparation>) => {
-  const expire = () => {
+  const retire = () => {
     if (standby?.worker === worker) {
       releaseMathWorker();
     }
@@ -32,13 +31,12 @@ const parkMathWorker = (worker: Worker, prepared: Set<MathPreparation>) => {
   worker.onmessage = null;
   worker.onerror = (event) => {
     event.preventDefault();
-    expire();
+    retire();
   };
-  worker.onmessageerror = expire;
+  worker.onmessageerror = retire;
   standby = {
     worker,
     prepared,
-    expiry: setTimeout(expire, LOCAL_MODEL_IDLE_MS),
   };
   return standby;
 };
@@ -62,30 +60,23 @@ export const calculateAsync = async (
   signal?: AbortSignal,
 ): Promise<string> => {
   signal?.throwIfAborted();
-  const normalized = input
-    .replace(/[÷∕／]|\\div(?![A-Za-z])/g, "/")
-    .replace(/\\(?:times|cdot)(?![A-Za-z])/g, "*")
-    .replace(/\\bmod(?![A-Za-z])/g, "%");
-  const latex =
-    hasLatexMath(normalized) &&
-    !/^\s*\\begin\{(?:array|aligned)\}/.test(normalized)
-      ? input
-          .trim()
-          .replace(/[÷∕／]/g, "\\div ")
-          .replace(/^\$\$?|\$\$?$/g, "")
-          .replace(/\s*[=＝]\s*$/, "")
-      : undefined;
-  const expression =
-    latex === undefined ? calculationNotation(normalized) : undefined;
-  if (expression && /^[\d\s.eE+\-*/%()]+$/.test(expression)) {
-    const { prepareCalculation, evaluateNumericCalculation } = await import(
-      "./calculationSyntax"
-    );
+  if (
+    typeof Worker === "undefined" &&
+    /^[\d\s.eE+\-*/%()]+$/.test(calculationNotation(input))
+  ) {
+    const { calculateLocal } = await import("./mathCalculation");
     signal?.throwIfAborted();
-    return evaluateNumericCalculation(prepareCalculation(normalized).node!);
+    return calculateLocal(input);
   }
+  const latex = hasLatexMath(input)
+    ? input
+        .trim()
+        .replace(/[÷∕／]/g, "\\div ")
+        .replace(/^\$\$?|\$\$?$/g, "")
+        .replace(/\s*[=＝]\s*$/, "")
+    : undefined;
   return requestMathWorker(
-    latex === undefined ? { expression: normalized } : { latex },
+    latex === undefined ? { expression: input } : { latex },
     "answer",
     signal,
   );
@@ -107,22 +98,26 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
     throw new Error(t("fcboard.this_expression_has_no_available_result"));
   }
   return new Promise<MathWorkerResult[K]>((resolve, reject) => {
+    const generation = releaseGeneration;
     const idle = standby;
     const worker = idle?.worker ?? createMathWorker();
     const prepared = idle?.prepared ?? new Set<MathPreparation>();
     if (idle) {
-      clearTimeout(idle.expiry);
       standby = undefined;
     }
     let finished = false;
-    const finish = (answer?: MathWorkerResult[K], failure?: unknown) => {
+    const finish = (
+      answer?: MathWorkerResult[K],
+      failure?: unknown,
+      reusable = false,
+    ) => {
       if (finished) {
         return;
       }
       finished = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
-      if (!failure && answer && !standby) {
+      if (reusable && !standby && generation === releaseGeneration) {
         parkMathWorker(worker, prepared);
       } else {
         worker.terminate();
@@ -155,7 +150,11 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
         result === "answer"
           ? typeof value === "string" && !!value
           : typeof value === "object" && !!value;
-      finish(valid && !event.data.error ? value : undefined);
+      if (typeof event.data.error === "string") {
+        finish(undefined, new Error(event.data.error), true);
+      } else {
+        finish(valid ? value : undefined, undefined, valid);
+      }
     };
     worker.onerror = (event) => {
       event.preventDefault();

@@ -4,6 +4,8 @@ import { all, create } from "mathjs";
 import { sampleCurve } from "./curveSampling";
 
 import { mathNotation } from "./mathNotation";
+import { mathNodeLatex } from "./mathCalculation";
+import { compilePlotLatex } from "./latexCalculation";
 import { allowedFunctions } from "./mathFunctions";
 import { continuousMathRange } from "./mathDomain";
 
@@ -28,7 +30,7 @@ const compiledFunctions = new Map<
   string,
   {
     node: import("mathjs").MathNode;
-    compiled: ReturnType<import("mathjs").MathNode["compile"]>;
+    compiled: ReturnType<typeof compilePlotLatex>;
   }
 >();
 const functionDefinition = (expression: string) => {
@@ -80,7 +82,7 @@ const functionDefinition = (expression: string) => {
       throw new Error(t("fcboard.unknown_variable_supported_x_y_z_a_b_c"));
     }
   });
-  const definition = { node, compiled: node.compile() };
+  const definition = { node, compiled: compilePlotLatex(mathNodeLatex(node)) };
   if (compiledFunctions.size >= 64) {
     compiledFunctions.delete(compiledFunctions.keys().next().value!);
   }

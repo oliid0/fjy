@@ -95,12 +95,25 @@ export const RecordingPlayback = ({
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [full, setFull] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const controlsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const [error, setError] = useState("");
   const url = useMediaUrl(recording?.blob);
   const cameraUrl = useMediaUrl(recording?.cameraBlob);
   const audio = recording?.mode === "audio" || (!recording && !preview);
   const pair = !!(camera || cameraUrl);
   const duration = recording?.duration || 0;
+  const skip = audio ? 15 : 10;
+  const showControls = (running: boolean) => {
+    clearTimeout(controlsTimer.current);
+    setControlsVisible(true);
+    if (recording && !audio && running) {
+      controlsTimer.current = setTimeout(() => setControlsVisible(false), 2800);
+    }
+  };
+  useEffect(() => () => clearTimeout(controlsTimer.current), []);
   const seek = (time: number) => {
     const media = primary.current;
     if (!media || !recording) {
@@ -108,6 +121,7 @@ export const RecordingPlayback = ({
     }
     const next = Math.min(duration, Math.max(0, time));
     try {
+      showControls(playing);
       media.currentTime = next;
       if (secondary.current && cameraUrl) {
         secondary.current.currentTime = next;
@@ -220,20 +234,64 @@ export const RecordingPlayback = ({
         seek(cue.time);
       }
     },
-    onPlaying: () => sync(true),
-    onPause: () => sync(false),
-    onEnded: () => sync(false),
+    onPlaying: () => {
+      sync(true);
+      showControls(true);
+    },
+    onPause: () => {
+      sync(false);
+      showControls(false);
+    },
+    onEnded: () => {
+      sync(false);
+      showControls(false);
+    },
     onWaiting: () => sync(false),
     onSeeked: () => sync(playing, true),
     onTimeUpdate: () => sync(),
     onError: () =>
       setError(t("fcboard.recording_failed_check_storage_and_permissions")),
   };
+  const playbackButtons = (
+    <div className="fc-recording-playback-buttons">
+      <button
+        type="button"
+        onClick={() => seek(position - skip)}
+        aria-label={t(
+          audio ? "fcboard.recordingRewindAudio" : "fcboard.recordingRewind",
+        )}
+      >
+        <span aria-hidden="true">↶</span>
+        {skip}
+      </button>
+      <button
+        type="button"
+        data-playback-main
+        onClick={toggle}
+        aria-label={t(playing ? "fcboard.media_pause" : "fcboard.media_play")}
+      >
+        {playing ? "Ⅱ" : playerPlayIcon}
+      </button>
+      <button
+        type="button"
+        onClick={() => seek(position + skip)}
+        aria-label={t(
+          audio ? "fcboard.recordingForwardAudio" : "fcboard.recordingForward",
+        )}
+      >
+        {skip}
+        <span aria-hidden="true">↷</span>
+      </button>
+    </div>
+  );
   return (
     <div
       ref={panel}
       className="fc-recording-player"
       data-audio={audio || undefined}
+      data-video-controls={
+        recording && !audio ? String(controlsVisible) : undefined
+      }
       data-player-fullscreen={full || undefined}
       onKeyDown={(event) => {
         if (full && event.key === "Escape") {
@@ -256,6 +314,18 @@ export const RecordingPlayback = ({
             muted={!recording}
             autoPlay={!recording}
             playsInline
+            onClick={
+              recording
+                ? () => {
+                    if (playing && controlsVisible) {
+                      clearTimeout(controlsTimer.current);
+                      setControlsVisible(false);
+                    } else {
+                      showControls(playing);
+                    }
+                  }
+                : undefined
+            }
           />
           {pair && (
             <>
@@ -274,7 +344,10 @@ export const RecordingPlayback = ({
                 type="button"
                 className="fc-recording-swap"
                 aria-label={t("fcboard.swap_recording_views")}
-                onClick={() => setSwapped(!swapped)}
+                onClick={() => {
+                  setSwapped(!swapped);
+                  showControls(playing);
+                }}
               />
             </>
           )}
@@ -286,29 +359,22 @@ export const RecordingPlayback = ({
           role="group"
           aria-label={t("fcboard.recording_playback")}
         >
-          <button
-            type="button"
-            onClick={() => seek(position - 10)}
-            aria-label={t("fcboard.recordingRewind")}
-          >
-            −10
-          </button>
-          <button
-            type="button"
-            onClick={toggle}
-            aria-label={t(
-              playing ? "fcboard.media_pause" : "fcboard.media_play",
-            )}
-          >
-            {playing ? "Ⅱ" : playerPlayIcon}
-          </button>
-          <button
-            type="button"
-            onClick={() => seek(position + 10)}
-            aria-label={t("fcboard.recordingForward")}
-          >
-            +10
-          </button>
+          {audio && playbackButtons}
+          {!audio && (
+            <>
+              {playbackButtons}
+              <button
+                className="fc-recording-fullscreen"
+                type="button"
+                aria-label={t(
+                  full ? "fcboard.media_exit_fullscreen" : "fcboard.fullscreen",
+                )}
+                onClick={() => void toggleFullscreen()}
+              >
+                {fullscreenIcon}
+              </button>
+            </>
+          )}
           <input
             aria-label={t("fcboard.media_seek")}
             type="range"
@@ -321,17 +387,6 @@ export const RecordingPlayback = ({
           <time>
             {timestamp(position)} / {timestamp(duration)}
           </time>
-          {!audio && (
-            <button
-              type="button"
-              aria-label={t(
-                full ? "fcboard.media_exit_fullscreen" : "fcboard.fullscreen",
-              )}
-              onClick={() => void toggleFullscreen()}
-            >
-              {fullscreenIcon}
-            </button>
-          )}
         </div>
       ) : (
         <output className="fc-recording-elapsed">

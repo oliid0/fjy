@@ -47,7 +47,27 @@ self.onmessage = async (
       task.source === "en" && task.target === "zh"
         ? `>>cmn_Hans<< ${task.text}`
         : task.text;
-    const result = await translator(input, generation);
+    let result = await translator(input, generation);
+    const invalid = () => {
+      const line = result[0];
+      return (
+        !!line &&
+        "translation_text" in line &&
+        /[\p{Private_Use}\uFFFD]/u.test(line.translation_text)
+      );
+    };
+    if (
+      task.source === "en" &&
+      task.target === "zh" &&
+      invalid() &&
+      /^[a-z][a-z'-]*$/.test(task.text)
+    ) {
+      const word = task.text[0].toUpperCase() + task.text.slice(1);
+      result = await translator(`>>cmn_Hans<< ${word}`, generation);
+    }
+    if (invalid()) {
+      throw new Error("Local translation returned unusable characters");
+    }
     self.postMessage({ id, ok: true, result });
   } catch (error) {
     self.postMessage({

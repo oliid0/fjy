@@ -10,7 +10,6 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
-import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -48,15 +47,6 @@ public class LocalInferencePlugin extends Plugin {
     }
     private final Messenger reply = new Messenger(new Handler(Looper.getMainLooper(), message -> {
         Bundle result = message.getData();
-        if (message.what == LocalInferenceService.INK_PACKS_CHANGED && !closed) {
-            com.getcapacitor.PluginHandle plugin = getBridge().getPlugin("FcboardDigitalInk");
-            try {
-                if (plugin != null) ((DigitalInkPlugin) plugin.getInstance()).packsChanged(new JSObject(result.getString("json", "{}")));
-            } catch (org.json.JSONException error) {
-                android.util.Log.w("FcboardInk", "Invalid pack update", error);
-            }
-            return true;
-        }
         String id = result.getString("id", "");
         Pending request = pending.remove(id);
         if (request == null) return true;
@@ -126,22 +116,19 @@ public class LocalInferencePlugin extends Plugin {
             call.resolve();
         });
     }
-    void submitSdk(String operation, PluginCall call) {
-        String id = call.getString("id", java.util.UUID.randomUUID().toString());
-        if (!id.matches("[a-fA-F0-9-]{36}")) {
-            call.reject("Invalid handwriting request");
+    void submitTranslation(PluginCall call) {
+        String id = call.getString("id", "");
+        String text = call.getString("text", "");
+        if (!id.matches("[a-fA-F0-9-]{36}") || text.trim().isEmpty() || text.length() > 4000) {
+            call.reject("Invalid translation request");
             return;
         }
         Bundle input = new Bundle();
         input.putString("id", id);
-        input.putString("sdk", operation);
-        input.putString("language", call.getString("language", "zh-Hani-CN"));
-        input.putString("tag", call.getString("tag", ""));
-        if (operation.equals("translate")) {
-            input.putString("text", call.getString("text", ""));
-            input.putString("source", call.getString("source", "auto"));
-            input.putString("target", call.getString("target", ""));
-        }
+        input.putBoolean("sdk", true);
+        input.putString("text", text);
+        input.putString("source", call.getString("source", "auto"));
+        input.putString("target", call.getString("target", ""));
         main.post(() -> enqueue(call, input));
     }
     private void enqueue(PluginCall call, Bundle input) {
@@ -153,8 +140,7 @@ public class LocalInferencePlugin extends Plugin {
         Pending request = new Pending(call, input, () -> cancel(id, "Native inference timed out", "NATIVE_INFERENCE_TIMEOUT"));
         main.removeCallbacks(idleDisconnect);
         pending.put(id, request);
-        String operation = input.getString("sdk", "");
-        long timeout = operation.equals("download") ? 660000 : operation.isEmpty() ? 90000 : 125000;
+        long timeout = input.getBoolean("sdk") ? 125000 : 90000;
         main.postDelayed(request.timeout, timeout);
         if (remote != null) send(request);
         else if (connection == null) {
@@ -187,22 +173,10 @@ public class LocalInferencePlugin extends Plugin {
         Connection owner = connection;
         request.outgoing = () -> {
             if (request.cancelled) return;
-            Bundle data = new Bundle(request.input);
             try {
-                if ("recognize".equals(data.getString("sdk"))) {
-                    byte[] payload = request.call.getData().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    if (payload.length > LocalInferenceService.MAX_INK_BYTES) throw new java.io.IOException("Handwriting selection is too large");
-                    if (payload.length > 48 * 1024) {
-                        sendInkFile(destination, data, payload);
-                        return;
-                    }
-                    data.putString("json", new String(payload, java.nio.charset.StandardCharsets.UTF_8));
-                }
-                send(destination, data);
+                send(destination, request.input);
             } catch (RemoteException error) {
                 main.post(owner::lostIfCurrent);
-            } catch (java.io.IOException error) {
-                main.post(() -> cancel(data.getString("id"), error.getMessage(), "HANDWRITING_INFERENCE_FAILED"));
             }
         };
         ipc.execute(request.outgoing);
@@ -212,18 +186,6 @@ public class LocalInferencePlugin extends Plugin {
         message.setData(data);
         message.replyTo = reply;
         destination.send(message);
-    }
-    private void sendInkFile(Messenger destination, Bundle data, byte[] payload) throws java.io.IOException, RemoteException {
-        java.io.File temp = java.io.File.createTempFile("pen-ink-", ".json", getContext().getCacheDir());
-        try {
-            try (java.io.FileOutputStream output = new java.io.FileOutputStream(temp)) {
-                output.write(payload);
-            }
-            try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)) {
-                data.putParcelable("inkFile", descriptor);
-                send(destination, data);
-            }
-        } finally { temp.delete(); }
     }
     @PluginMethod public void cancel(PluginCall call) {
         String id = call.getString("id", "");
@@ -239,7 +201,7 @@ public class LocalInferencePlugin extends Plugin {
             Message cancel = Message.obtain(null, LocalInferenceService.CANCEL);
             Bundle data = new Bundle();
             data.putString("id", id);
-            data.putString("sdk", request.input.getString("sdk"));
+            data.putBoolean("sdk", request.input.getBoolean("sdk"));
             cancel.setData(data);
             ipc.execute(() -> {
                 try { destination.send(cancel); }
@@ -253,7 +215,7 @@ public class LocalInferencePlugin extends Plugin {
         for (Pending request : pending.values()) {
             main.removeCallbacks(request.timeout);
             request.cancelled = true;
-            request.call.reject("Native model process stopped; retry the unchanged ink", "NATIVE_INFERENCE_PROCESS_LOST");
+            request.call.reject("Native translation process stopped", "NATIVE_INFERENCE_PROCESS_LOST");
         }
         pending.clear(); disconnect();
     }

@@ -4638,7 +4638,7 @@
 .fc-voice-caption {
   position: fixed;
   left: 50%;
-  bottom: 112px;
+  bottom: calc(86px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   z-index: 36;
   display: grid;
@@ -4661,13 +4661,6 @@
     overflow-wrap: anywhere;
     line-height: 1.45;
     max-height: 4.35em;
-  }
-  small {
-    color: #596579;
-    font-size: 12px;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
 }
 

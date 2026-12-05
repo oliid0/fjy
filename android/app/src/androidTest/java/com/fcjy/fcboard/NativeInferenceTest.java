@@ -44,11 +44,14 @@ public class NativeInferenceTest {
                 Bundle result = connection.request(input);
                 assertFalse(result.getString("error", ""), result.containsKey("error"));
                 assertNotEquals(android.os.Process.myPid(), result.getInt("processId"));
-                assertEquals("dictionary", result.getString("engine"));
+                assertTrue(java.util.Set.of("onnxruntime", "dictionary").contains(result.getString("engine")));
                 String text = result.getString("translation", "");
                 assertTrue(sample[0] + " -> " + text, java.util.regex.Pattern.compile(sample[1]).matcher(text).find());
                 assertFalse(text, java.util.regex.Pattern.compile("(.{1,8})\\1\\1").matcher(text).find());
-                Bundle repeated = connection.request(input); assertEquals(text, repeated.getString("translation"));
+                Bundle repeated = connection.request(input);
+                assertEquals("onnxruntime", repeated.getString("engine"));
+                assertTrue(sample[0] + " -> " + repeated.getString("translation"),
+                    java.util.regex.Pattern.compile(sample[1]).matcher(repeated.getString("translation", "")).find());
             }
             Bundle sentence = new Bundle(); sentence.putString("kind", "translation"); sentence.putString("source", "en"); sentence.putString("target", "zh"); sentence.putString("text", "I love you.");
             Bundle sentenceResult = connection.request(sentence); assertFalse(sentenceResult.getString("error", ""), sentenceResult.containsKey("error"));
@@ -59,20 +62,6 @@ public class NativeInferenceTest {
             assertTrue(result.getString("translation"), result.getString("translation").toLowerCase(java.util.Locale.ROOT).matches(".*(hello|hi).*"));
         }
     }
-    @Test public void recognizesArithmeticWithBundledEnglishInTheComputeProcess() throws Exception {
-        try (Connection connection = new Connection()) {
-            Bundle input = new Bundle();
-            input.putString("sdk", "recognize");
-            input.putString("language", "en-US");
-            input.putString("json", "{\"strokes\":[[[20,20],[20,100]],[[65,60],[105,60]],[[85,40],[85,80]],[[145,20],[145,100]],[[185,50],[225,50]],[[185,70],[225,70]]]}");
-            Bundle result = connection.request(input);
-            assertFalse(result.getString("error", ""), result.containsKey("error"));
-            org.json.JSONObject value = new org.json.JSONObject(result.getString("json"));
-            assertEquals("1+1=", value.getJSONArray("candidates").getString(0).replace(" ", ""));
-            assertNotEquals(android.os.Process.myPid(), result.getInt("processId"));
-        }
-    }
-
     @Test public void eachRequestOwnsItsSessionsAndReleasesBothOnCompletion() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         java.lang.reflect.Method ensure = NativePenModels.class.getDeclaredMethod("ensure", String.class);

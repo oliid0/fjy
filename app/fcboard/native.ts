@@ -217,6 +217,11 @@ export const Classroom = registerPlugin<{
     event: "voiceWakeStopped",
     listener: () => void,
   ): Promise<PluginListenerHandle>;
+  addListener(
+    event: "modelMemoryPressure",
+    listener: () => void,
+  ): Promise<PluginListenerHandle>;
+  checkModelMemory(): Promise<void>;
   voiceWakeStatus(): Promise<{ enabled: boolean }>;
   setVoiceWake(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   voiceCaptureOwner(options: {

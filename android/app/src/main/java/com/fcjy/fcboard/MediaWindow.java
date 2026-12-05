@@ -50,6 +50,7 @@ final class MediaWindow {
     private Long pendingPosition;
     private final LinearLayout header;
     private final LinearLayout controls;
+    private final LinearLayout recordingTransport;
     private final LinearLayout enhancement;
     private final TextView title;
     private final TextView time;
@@ -80,6 +81,9 @@ final class MediaWindow {
         }
     };
 
+    private final Runnable hideRecordingControls = () -> {
+        if (!seekDragging) setControlsVisible(false);
+    };
     private final java.util.function.Consumer<JSObject> movedWindow;
     private float cssScale = 1;
     private boolean visual;
@@ -129,6 +133,7 @@ final class MediaWindow {
             });
         }
         if (!embedded) bindVideoGestures();
+        else if (camera == null) video.setOnClickListener(this::tapRecordingVideo);
 
         header = row();
         header.setBackgroundColor(0xdd222328);
@@ -189,6 +194,7 @@ final class MediaWindow {
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onStartTrackingTouch(SeekBar bar) {
                 seekDragging = true;
+                if (embedded) root.removeCallbacks(hideRecordingControls);
             }
             @Override public void onProgressChanged(SeekBar bar, int value, boolean user) {
                 if (user && player.getDuration() > 0) {
@@ -200,32 +206,41 @@ final class MediaWindow {
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 seekDragging = false;
                 if (player.getDuration() > 0) seek(player.getDuration() * bar.getProgress() / SEEK_STEPS);
+                scheduleRecordingControls();
             }
         });
 
         HorizontalScrollView scroll = new HorizontalScrollView(activity);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setFillViewport(true);
-        controls.addView(scroll);
+        if (!embedded) controls.addView(scroll);
         LinearLayout buttons = row();
         buttons.setGravity(Gravity.CENTER);
-        scroll.addView(buttons);
+        if (!embedded) scroll.addView(buttons);
+        recordingTransport = embedded ? buttons : null;
         previous = embedded ? button("−10", label("rewind", "Back 10 seconds"),
-            () -> seek(player.getCurrentPosition() - 10000))
+            () -> seek(player.getCurrentPosition() - (visual ? 10000 : 15000)))
             : button("⏮", label("previous", "Previous track"), () -> moveTrack(false));
         play = button("▶", label("play", "Play"), this::togglePlayback);
         next = embedded ? button("+10", label("forward", "Forward 10 seconds"),
-            () -> seek(player.getCurrentPosition() + 10000))
+            () -> seek(player.getCurrentPosition() + (visual ? 10000 : 15000)))
             : button("⏭", label("next", "Next track"), () -> moveTrack(true));
         speed = button("1×", label("speed", "Playback speed"), this::chooseSpeed);
         enhance = button(label("enhance", "Enhance"), label("enhance", "Voice enhancement"), () -> {
             enhancement.setVisibility(enhancement.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         });
         fullscreen = button("⛶", label("fullscreen", "Full screen"), this::toggleFullscreen);
-        for (Button control : embedded ? new Button[]{previous, play, next, fullscreen}
+        for (Button control : embedded ? new Button[]{previous, play, next}
                                        : new Button[]{previous, play, next, speed, enhance, fullscreen}) {
             buttons.addView(control);
         }
+        if (embedded) {
+            FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.RIGHT);
+            position.setMargins(0, dp(8), dp(8), 0);
+            root.addView(fullscreen, position);
+            fullscreen.setMinWidth(0);
+        }
+
         volume = new SeekBar(activity);
         volume.setContentDescription(label("volume", "Volume"));
         volume.setMax(100);
@@ -269,12 +284,6 @@ final class MediaWindow {
             root.setBackground(rounded);
             root.setClipToOutline(true);
         }
-        if (camera != null) {
-            controls.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-                if (b - t != oldB - oldT) placePair();
-            });
-        }
-
         dialog.setContentView(root);
         if (embedded) {
             dialog.setOnKeyListener((dialog, key, event) -> {
@@ -303,17 +312,16 @@ final class MediaWindow {
         if (camera == null) return;
         PlayerView main = swapped ? camera : video;
         PlayerView inset = swapped ? video : camera;
-        int availableHeight = Math.max(1, root.getHeight() - controls.getHeight());
+        int availableHeight = Math.max(1, root.getHeight());
         FrameLayout.LayoutParams mainBounds = new FrameLayout.LayoutParams(-1, availableHeight);
         FrameLayout.LayoutParams insetBounds = new FrameLayout.LayoutParams(
             Math.max(1, Math.round(root.getWidth() * .29f)), Math.max(1, Math.round(availableHeight * .31f)),
             Gravity.BOTTOM | Gravity.RIGHT);
-        insetBounds.bottomMargin = controls.getHeight() + dp(8);
+        insetBounds.bottomMargin = dp(42);
         insetBounds.rightMargin = dp(8);
         main.setLayoutParams(mainBounds);
         inset.setLayoutParams(insetBounds);
-        main.setOnClickListener(null);
-        main.setClickable(false);
+        main.setOnClickListener(this::tapRecordingVideo);
         main.setContentDescription(null);
         inset.setContentDescription(label("swap", "Swap camera and screen"));
         inset.setOnClickListener(view -> {
@@ -322,6 +330,8 @@ final class MediaWindow {
         });
         inset.bringToFront();
         controls.bringToFront();
+        if (recordingTransport != null) recordingTransport.bringToFront();
+        fullscreen.bringToFront();
     }
 
     void syncCamera(boolean seek) {
@@ -344,6 +354,7 @@ final class MediaWindow {
         long time = Math.max(0, Math.min(player.getDuration(), position));
         player.seekTo(time);
         if (cameraPlayer != null) cameraPlayer.seekTo(time);
+        scheduleRecordingControls();
     }
 
     void show() {
@@ -356,6 +367,7 @@ final class MediaWindow {
     void close() {
         board.removeOnLayoutChangeListener(boardLayout);
         root.removeCallbacks(tick);
+        root.removeCallbacks(hideRecordingControls);
         video.setPlayer(null);
         if (camera != null) camera.setPlayer(null);
         dialog.setOnDismissListener(null);
@@ -398,11 +410,29 @@ final class MediaWindow {
         }
         video.setVisibility(visual ? View.VISIBLE : View.GONE);
         fullscreen.setVisibility(visual ? View.VISIBLE : View.GONE);
+        if (embedded) {
+            ViewGroup parent = (ViewGroup) recordingTransport.getParent();
+            ViewGroup nextParent = visual ? root : controls;
+            if (parent != nextParent) {
+                if (parent != null) parent.removeView(recordingTransport);
+                if (visual) {
+                    root.addView(recordingTransport, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+                } else {
+                    controls.addView(recordingTransport);
+                }
+            }
+            previous.setText(visual ? "↶10" : "↶15");
+            next.setText(visual ? "10↷" : "15↷");
+            controls.setBackgroundColor(visual ? 0xbe222328 : 0xfff4f0e6);
+            styleRecordingButton(fullscreen);
+            for (Button control : new Button[]{previous, play, next}) styleRecordingButton(control);
+            if (camera != null) placePair();
+        }
         resize.setVisibility(visual && !embedded && !expanded ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams bounds = (FrameLayout.LayoutParams) controls.getLayoutParams();
         bounds.topMargin = visual || embedded ? 0 : dp(48);
         controls.setLayoutParams(bounds);
-        if (changed || !visual) setControlsVisible(!visual);
+        if (changed || !visual) setControlsVisible(embedded || !visual);
         layout();
     }
 
@@ -420,6 +450,8 @@ final class MediaWindow {
             && player.getPlayerError() == null;
         play.setText(playing ? "Ⅱ" : "▶");
         play.setContentDescription(playing ? label("pause", "Pause") : label("play", "Play"));
+        if (embedded && !playing) setControlsVisible(true);
+        scheduleRecordingControls();
         speed.setText(speedLabel(player.getPlaybackParameters().speed));
         video.setKeepScreenOn(visual && player.isPlaying());
         root.removeCallbacks(tick);
@@ -551,11 +583,43 @@ final class MediaWindow {
         boost.setVisibility(View.GONE);
     }
 
+    private void tapRecordingVideo(View ignored) {
+        setControlsVisible(!player.isPlaying() || !controlsVisible);
+        scheduleRecordingControls();
+    }
+
+    private void scheduleRecordingControls() {
+        if (!embedded) return;
+        root.removeCallbacks(hideRecordingControls);
+        if (visual && controlsVisible && player.isPlaying() && !seekDragging) {
+            root.postDelayed(hideRecordingControls, 2800);
+        }
+    }
+
+    private void styleRecordingButton(Button button) {
+        if (!visual) {
+            button.setBackgroundColor(Color.TRANSPARENT);
+            button.setTextColor(0xff272923);
+            return;
+        }
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(18));
+        background.setColor(0xd1222328);
+        button.setBackground(background);
+        button.setTextColor(Color.WHITE);
+        button.setMinWidth(dp(46));
+        button.setMinimumWidth(dp(46));
+    }
+
     private void setControlsVisible(boolean visible) {
-        controlsVisible = visible || embedded || !visual || error.getVisibility() == View.VISIBLE;
+        controlsVisible = visible || !visual || error.getVisibility() == View.VISIBLE;
         int visibility = controlsVisible ? View.VISIBLE : View.GONE;
         header.setVisibility(embedded ? View.GONE : visibility);
         controls.setVisibility(visibility);
+        if (embedded) {
+            recordingTransport.setVisibility(visibility);
+            fullscreen.setVisibility(visual ? visibility : View.GONE);
+        }
         if (!controlsVisible) enhancement.setVisibility(View.GONE);
     }
 

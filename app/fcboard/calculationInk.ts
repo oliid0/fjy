@@ -33,24 +33,25 @@ const calculationEnd = (bounds: ReturnType<typeof boxes>) => {
     letters.map(height).sort((a, b) => a - b)[Math.floor(letters.length / 2)] ||
     0;
   const horizontal = (box: typeof bounds[number]) =>
-    height(box) <= Math.max(3, typical * 0.16) && width(box) >= typical * 0.22;
+    height(box) <= Math.max(3, width(box) * 0.24) &&
+    width(box) >= typical * 0.2;
   const last = bounds.at(-1);
   const previous = bounds.at(-2);
   if (!last || !typical) {
     return;
   }
   const right = Math.max(...letters.map((box) => box.right));
+  const operandRight = Math.max(
+    ...letters.filter((box) => box !== previous).map((box) => box.right),
+  );
   if (
     previous &&
     horizontal(last) &&
     horizontal(previous) &&
-    letters.length &&
-    last.left >= right - typical * 0.2 &&
-    previous.left >= right - typical * 0.2 &&
-    Math.min(last.right, previous.right) - Math.max(last.left, previous.left) >=
-      Math.max(width(last), width(previous)) * 0.65 &&
-    Math.abs(last.top - previous.top) >= Math.max(2, typical * 0.08) &&
-    Math.abs(last.top - previous.top) <= typical * 0.45
+    Number.isFinite(operandRight) &&
+    last.left >= operandRight - typical * 0.2 &&
+    previous.left >= operandRight - typical * 0.2 &&
+    matchingEqualBars(last, previous, typical)
   ) {
     return "equals";
   }
@@ -164,10 +165,10 @@ const divisionSigns = (bounds: ReturnType<typeof boxes>, typical: number) => {
       (dot) =>
         dot !== bar &&
         !used.has(dot.index) &&
-        width(dot) <= Math.max(4, typical * 0.2) &&
-        height(dot) <= Math.max(4, typical * 0.2) &&
+        width(dot) <= Math.max(4, typical * 0.26) &&
+        height(dot) <= Math.max(4, typical * 0.25) &&
         Math.abs((dot.left + dot.right) / 2 - centerX) <=
-          Math.max(3, width(bar) * 0.25) &&
+          Math.max(3, width(bar) * 0.3) &&
         Math.abs((dot.top + dot.bottom) / 2 - centerY) <= typical * 0.65 + 3,
     );
     const above = dots.filter((dot) => dot.bottom < bar.top - 1);
@@ -225,6 +226,97 @@ const flat = (box: StrokeBox) =>
 
 const vertical = (box: StrokeBox) =>
   height(box) > 4 && width(box) <= height(box) * 0.28;
+
+const matchingEqualBars = (
+  first: StrokeBox,
+  second: StrokeBox,
+  scale: number,
+) => {
+  const overlap =
+    Math.min(first.right, second.right) - Math.max(first.left, second.left);
+  const gap = Math.abs(centerY(first) - centerY(second));
+  return (
+    gap >=
+      Math.max(2, scale * 0.08, height(first) * 0.65, height(second) * 0.65) &&
+    gap <= scale * 0.58 &&
+    overlap >= Math.min(width(first), width(second)) * 0.72 &&
+    overlap >= Math.max(width(first), width(second)) * 0.38
+  );
+};
+
+/** Split a written relation only when there is a distinct definition and body. */
+export const functionInkSides = (ink: InkInput) => {
+  const bounds = boxes(ink);
+  const scale = strokeSize(bounds.filter((box) => !flat(box)));
+  if (!scale || bounds.length < 4 || bounds.length > 96) {
+    return;
+  }
+  const bars = bounds
+    .filter((box) => {
+      const slope = lineSlope(ink[box.index]);
+      return (
+        width(box) >= scale * 0.1 &&
+        width(box) <= scale * 1.4 &&
+        slope !== undefined &&
+        Math.abs(slope) <= 0.35
+      );
+    })
+    .map((box) => ({ ...box, parts: [box] }));
+  // A brief lift within a bar leaves two neighboring pen strokes.
+  for (let index = 1; index < bars.length; index++) {
+    const a = bars[index - 1];
+    const b = bars[index];
+    if (
+      Math.abs(a.index - b.index) === 1 &&
+      Math.abs(centerY(a) - centerY(b)) <= scale * 0.08 &&
+      Math.min(a.right, b.right) >= Math.max(a.left, b.left) - scale * 0.12 &&
+      Math.abs(centerX(a) - centerX(b)) >= Math.max(width(a), width(b)) * 0.46
+    ) {
+      bars[index - 1] = {
+        ...a,
+        left: Math.min(a.left, b.left),
+        right: Math.max(a.right, b.right),
+        top: Math.min(a.top, b.top),
+        bottom: Math.max(a.bottom, b.bottom),
+        parts: [...a.parts, ...b.parts],
+      };
+      bars.splice(index--, 1);
+    }
+  }
+  let sides: [InkInput, InkInput] | undefined;
+  for (const top of bars) {
+    for (const bottom of bars) {
+      if (
+        centerY(bottom) <= centerY(top) ||
+        Math.min(width(top), width(bottom)) < scale * 0.25 ||
+        !matchingEqualBars(top, bottom, scale)
+      ) {
+        continue;
+      }
+      const left = Math.min(top.left, bottom.left);
+      const right = Math.max(top.right, bottom.right);
+      const remaining = bounds.filter(
+        (box) => !top.parts.includes(box) && !bottom.parts.includes(box),
+      );
+      const lhs = remaining.filter((box) => box.right <= left + scale * 0.12);
+      const rhs = remaining.filter((box) => box.left >= right - scale * 0.12);
+      if (
+        lhs.length + rhs.length === remaining.length &&
+        lhs.some((box) => height(box) > 4) &&
+        rhs.some((box) => height(box) > 4)
+      ) {
+        if (sides) {
+          return;
+        }
+        sides = [
+          lhs.map((box) => ink[box.index]),
+          rhs.map((box) => ink[box.index]),
+        ];
+      }
+    }
+  }
+  return sides;
+};
 
 const sameCenter = (a: StrokeBox, b: StrokeBox, limit: number) =>
   Math.abs(centerX(a) - centerX(b)) <= limit &&

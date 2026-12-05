@@ -20,6 +20,11 @@
       "kind": "correction"
     },
     {
+      "patterns": ["^(?:请|帮我)?(?:保存并退出|退出|关闭|關閉|离开|離開)(?:当前)?白板$", "^(?:please)?(?:exit|quit|close)(?:the|this)?whiteboard$"],
+      "compact": true,
+      "command": { "name": "app.exit" }
+    },
+    {
       "patterns": ["^(?:请|帮我)?(?:打开|显示)计时器$", "^(?:please)?(?:open|show)(?:the)?timer$"],
       "compact": true,
       "command": { "name": "tools.timer", "args": { "action": "open" } }

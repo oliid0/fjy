@@ -43,11 +43,33 @@ public final class VoiceAccessibilityService extends AccessibilityService {
 
     static int actionFor(String command) {
         switch (command.toLowerCase(Locale.ROOT)) {
-            case "返回上一级": case "go back": return GLOBAL_ACTION_BACK;
-            case "返回桌面": case "go home": return GLOBAL_ACTION_HOME;
-            case "打开最近任务": case "show recent apps": return GLOBAL_ACTION_RECENTS;
-            case "展开通知栏": case "show notifications": return GLOBAL_ACTION_NOTIFICATIONS;
-            case "打开快捷设置": case "open quick settings": return GLOBAL_ACTION_QUICK_SETTINGS;
+            case "返回": case "返回上一页": case "返回上一頁": case "返回上一级": case "返回上級":
+            case "退回上一页": case "后退": case "返回键": case "关闭": case "關閉": case "关闭当前页面": case "關閉目前頁面":
+            case "关闭当前窗口": case "退出当前页面": case "back": case "go back":
+            case "close this page": case "close this window": case "go back one page":
+                return GLOBAL_ACTION_BACK;
+            case "返回桌面": case "回到桌面": case "回桌面": case "打开桌面": case "返回主屏幕":
+            case "退出": case "退出当前应用": case "关闭当前应用": case "關閉目前應用": case "go home":
+            case "go to home screen": case "close current app": case "exit this app":
+                return GLOBAL_ACTION_HOME;
+            case "打开最近任务": case "最近任务": case "最近应用": case "打开多任务":
+            case "show recent apps": case "open recent apps": case "show app switcher":
+                return GLOBAL_ACTION_RECENTS;
+            case "展开通知栏": case "打开通知栏": case "打开通知中心": case "show notifications":
+            case "open notification shade":
+                return GLOBAL_ACTION_NOTIFICATIONS;
+            case "打开快捷设置": case "展开快捷设置": case "打开控制中心": case "open quick settings":
+                return GLOBAL_ACTION_QUICK_SETTINGS;
+            case "收起通知栏": case "关闭通知栏": case "收起快捷设置": case "关闭控制中心":
+            case "close notifications": case "close quick settings":
+                return GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE;
+            case "截图": case "截屏": case "擷取螢幕": case "屏幕截图": case "截个图":
+            case "截取屏幕": case "take a screenshot": case "take screenshot": case "screenshot":
+            case "capture the screen":
+                return GLOBAL_ACTION_TAKE_SCREENSHOT;
+            case "锁屏": case "锁定屏幕": case "鎖定螢幕": case "lock screen": case "lock the screen":
+                return GLOBAL_ACTION_LOCK_SCREEN;
+            case "打开电源菜单": case "显示电源菜单": case "open power menu": return GLOBAL_ACTION_POWER_DIALOG;
             default: return command.startsWith("点击屏幕上的") ? 0 : -1;
         }
     }
@@ -61,8 +83,142 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             if (label.isEmpty()) throw new IllegalArgumentException("请说出屏幕上的按钮名称");
             return service.clickLabel(label, null);
         }
-        if (!service.performGlobalAction(action)) throw new IllegalStateException("系统未执行此操作");
-        return true;
+        if (action == GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE && Build.VERSION.SDK_INT < 31) return false;
+        if ((action == GLOBAL_ACTION_TAKE_SCREENSHOT || action == GLOBAL_ACTION_LOCK_SCREEN) && Build.VERSION.SDK_INT < 28) return false;
+        return service.performGlobalAction(action);
+    }
+
+    static boolean leaveApp(String packageName) {
+        VoiceAccessibilityService service = requireConnected();
+        AccessibilityNodeInfo root = service.getRootInActiveWindow();
+        if (root == null) return false;
+        try {
+            return packageName.contentEquals(String.valueOf(root.getPackageName())) &&
+                service.performGlobalAction(GLOBAL_ACTION_HOME);
+        } finally { root.recycle(); }
+    }
+
+    static boolean changeBrightness(String settingsPackage, int direction, int amount) {
+        if (direction < -1 || direction > 1 || amount < 0 || amount > 100) return false;
+        VoiceAccessibilityService service = requireConnected();
+        String[] labels = {"Brightness level", "Brightness", "亮度", "亮度级别", "屏幕亮度", "螢幕亮度", "亮度等級"};
+        boolean openedSlider = false;
+        Float expected = null;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 2300;
+        do {
+            AccessibilityNodeInfo root = service.getRootInActiveWindow();
+            if (root != null) {
+                int window = root.getWindowId();
+                boolean sameApp = settingsPackage.contentEquals(String.valueOf(root.getPackageName()));
+                root.recycle();
+                if (!sameApp) {
+                    if (openedSlider || expected != null) return false;
+                } else {
+                    AccessibilityNodeInfo slider = service.brightnessSlider(window, openedSlider, labels);
+                    if (slider != null) {
+                        try {
+                            AccessibilityNodeInfo.RangeInfo range = slider.getRangeInfo();
+                            float span = range.getMax() - range.getMin();
+                            if (span <= 0) return false;
+                            float tolerance = Math.max(range.getType() == AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT ? 1 : .001f, span * .015f);
+                            if (expected == null) {
+                                float step = span * amount / 100f;
+                                expected = direction == 0 ? range.getMin() + step :
+                                    Math.max(range.getMin(), Math.min(range.getMax(), range.getCurrent() + direction * step));
+                                if (Math.abs(range.getCurrent() - expected) <= tolerance) return true;
+                                Bundle args = new Bundle();
+                                args.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, expected);
+                                if (!slider.performAction(ACTION_SET_PROGRESS.getId(), args)) return false;
+                            } else if (Math.abs(range.getCurrent() - expected) <= tolerance) return true;
+                        } finally { slider.recycle(); }
+                    } else if (!openedSlider && expected == null) {
+                        for (String label : labels) {
+                            try {
+                                if (!openedSlider && service.clickLabel(label, window)) { openedSlider = true; break; }
+                            } catch (IllegalStateException | IllegalArgumentException missing) { /* Try another exact label. */ }
+                        }
+                    }
+                }
+            }
+            android.os.SystemClock.sleep(100);
+        } while (android.os.SystemClock.elapsedRealtime() < deadline);
+        return false;
+    }
+
+    private AccessibilityNodeInfo brightnessSlider(int window, boolean dialog, String[] labels) {
+        try {
+            return findWindowControl(window, node -> node.getRangeInfo() != null &&
+                node.getActionList().contains(ACTION_SET_PROGRESS) &&
+                (dialog || String.valueOf(node.getViewIdResourceName()).matches("(?i).+:id/.*brightness.*") ||
+                    Arrays.stream(labels).anyMatch(label -> label.equalsIgnoreCase(String.valueOf(node.getContentDescription())))));
+        } catch (IllegalStateException | IllegalArgumentException missing) { return null; }
+    }
+
+    static boolean setQuickToggle(String id, String packageName, boolean enabled) {
+        VoiceAccessibilityService service = requireConnected();
+        SystemVoiceSettings.QuickToggle toggle = SystemVoiceSettings.QuickToggle.valueOf(id);
+        long deadline = android.os.SystemClock.elapsedRealtime() + 2200;
+        boolean clicked = false;
+        do {
+            if (Boolean.valueOf(enabled).equals(toggle.state(service))) return true;
+            AccessibilityNodeInfo root = service.getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    if (!packageName.contentEquals(String.valueOf(root.getPackageName()))) {
+                        if (clicked) return false;
+                    } else {
+                        AccessibilityNodeInfo control = service.quickToggleControl(root, toggle);
+                        if (control != null) {
+                            try {
+                                if (control.isChecked() == enabled) return true;
+                                if (!clicked && control.isClickable()) clicked = control.performAction(ACTION_CLICK.getId());
+                            } finally { control.recycle(); }
+                        }
+                    }
+                } finally { root.recycle(); }
+            }
+            android.os.SystemClock.sleep(100);
+        } while (android.os.SystemClock.elapsedRealtime() < deadline);
+        return false;
+    }
+
+    private AccessibilityNodeInfo quickToggleControl(AccessibilityNodeInfo root, SystemVoiceSettings.QuickToggle toggle) {
+        int window = root.getWindowId();
+        try {
+            return findWindowControl(window, node -> node.isCheckable() &&
+                (toggle.matches(node.getText()) || toggle.matches(node.getContentDescription()) ||
+                    toggleLabelInRow(node, toggle)));
+        } catch (IllegalStateException | IllegalArgumentException missing) {
+            // The dedicated AOSP setting pages use an unlabeled main switch bar.
+            // Unrelated switches can coexist with several of the catalog labels.
+            if (toggle != SystemVoiceSettings.QuickToggle.WIFI &&
+                toggle != SystemVoiceSettings.QuickToggle.BLUETOOTH &&
+                toggle != SystemVoiceSettings.QuickToggle.LOCATION) return null;
+            try {
+                return findWindowControl(window, node -> node.isCheckable() &&
+                    String.valueOf(node.getViewIdResourceName()).matches(".+:id/(switch_widget|switch_bar|switchWidget)"));
+            } catch (IllegalStateException | IllegalArgumentException ambiguous) { return null; }
+        }
+    }
+
+    private static boolean toggleLabelInRow(AccessibilityNodeInfo node, SystemVoiceSettings.QuickToggle toggle) {
+        AccessibilityNodeInfo row = node.getParent();
+        for (int depth = 0; row != null && depth < 2; depth++) {
+            AccessibilityNodeInfo next = null;
+            try {
+                if (row.isScrollable() || row.getChildCount() > 5) return false;
+                for (int i = 0; i < row.getChildCount(); i++) {
+                    AccessibilityNodeInfo child = row.getChild(i);
+                    if (child == null) continue;
+                    try {
+                        if (toggle.matches(child.getText()) || toggle.matches(child.getContentDescription())) return true;
+                    } finally { child.recycle(); }
+                }
+                if (depth == 0) next = row.getParent();
+            } finally { row.recycle(); }
+            row = next;
+        }
+        return false;
     }
 
     static String inspectWindow() {

@@ -20,7 +20,8 @@ final class SearchBrowser {
     private final WebView web;
     private final ViewGroup parent;
     private final Consumer<JSObject> listener;
-    private boolean loading;
+    private boolean loading, positioned, closed;
+    private long navigation;
     private String error = "";
 
     SearchBrowser(WebView host, String id, Consumer<JSObject> listener) {
@@ -44,6 +45,8 @@ final class SearchBrowser {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 error = "";
                 loading = true;
+                navigation++;
+                reveal();
                 publish();
             }
 
@@ -53,8 +56,19 @@ final class SearchBrowser {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (!Objects.equals(view.getUrl(), url)) return;
-                loading = false;
-                publish();
+                long version = navigation;
+                String style = SearchPageStyle.asset(url);
+                Runnable show = () -> {
+                    if (closed || version != navigation) return;
+                    loading = false;
+                    reveal();
+                    publish();
+                };
+                if (style != null && error.isEmpty()) {
+                    SearchPageStyle.apply(view, WebResourceDialog.readAsset(host.getContext(), style), show);
+                } else {
+                    show.run();
+                }
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError failure) {
@@ -71,7 +85,12 @@ final class SearchBrowser {
     private void reportFailure(String message) {
         error = message;
         loading = false;
+        reveal();
         publish();
+    }
+
+    private void reveal() {
+        web.setVisibility(!positioned ? View.GONE : loading ? View.INVISIBLE : View.VISIBLE);
     }
 
     private void publish() {
@@ -93,9 +112,10 @@ final class SearchBrowser {
                 }
                 web.setX(host.getX() + call.getFloat("x", 0f) * scale);
                 web.setY(host.getY() + call.getFloat("y", 0f) * scale);
-                web.setVisibility(View.VISIBLE);
+                positioned = true;
+                reveal();
                 break;
-            case "hide": web.setVisibility(View.GONE); break;
+            case "hide": positioned = false; reveal(); break;
             case "navigate": web.loadUrl(WebResourceDialog.checkedUrl(call.getString("url"))); break;
             case "back": if (web.canGoBack()) web.goBack(); break;
             case "forward": if (web.canGoForward()) web.goForward(); break;
@@ -105,6 +125,7 @@ final class SearchBrowser {
     }
 
     void close() {
+        closed = true;
         web.setWebViewClient(new WebViewClient());
         web.stopLoading();
         parent.removeView(web);

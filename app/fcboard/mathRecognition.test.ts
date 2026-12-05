@@ -2,7 +2,12 @@ import { calculateLocal as calculate } from "./mathCalculation";
 
 import { compileExpression, samplePlot, sampleInequality } from "./math";
 import { recognizeMath } from "./mathRecognition";
-import { localFunctionResult, validatedPlot } from "./mathPlotNotation";
+import {
+  functionInkPlot,
+  localFunctionResult,
+  validatedPlot,
+} from "./mathPlotNotation";
+import { vegaFunctionSpec } from "./vegaFunctionGraph";
 import { saveSettings, defaults } from "./settings";
 import * as ai from "./ai";
 
@@ -31,7 +36,7 @@ it.each([
   ["log(8,2)", "3"],
   ["65×3+12=", "207"],
   ["0.1+0.2", "0.3"],
-  ["9007199254740993+1", "9.007199254740994e+15"],
+  ["9007199254740993+1", "9007199254740994"],
   ["2**3", "8"],
   ["2^-3", "0.125"],
   ["7 % 3", "1"],
@@ -45,18 +50,15 @@ it.each([
   [String.raw`\log_{2}(8)`, "3"],
   [String.raw`\sin^{-1}(1)`, "1.5707963267948966192313216916398"],
   [String.raw`\lim_{x\to 0} \frac{\sin(x)}{x}`, "1"],
-  [String.raw`\frac{d}{dx}(x^2)`, "2*x"],
+  [String.raw`\frac{d}{dx}(x^2)`, "2x"],
   [String.raw`\int_{0}^{2} x \, dx`, "2"],
-  [String.raw`\int x \, dx`, "(1/2)*x^2 + C"],
+  [String.raw`\int x \, dx`, "1/2 * x^2 + C"],
   [String.raw`\sum_{i=1}^{5} i`, "15"],
   [String.raw`\prod_{i=1}^{5} i`, "120"],
   ["123\n+ 45\n----", "168"],
   ["det([1,2;3,4])", "-2"],
-  ["[1,2;3,4]*[1;2]", "[[5], [11]]"],
-  [
-    String.raw`\begin{bmatrix}1&2\\3&4\end{bmatrix}+[1,1;1,1]`,
-    "[[2, 3], [4, 5]]",
-  ],
+  ["[1,2;3,4]*[1;2]", "[[5],[11]]"],
+  [String.raw`\begin{bmatrix}1&2\\3&4\end{bmatrix}+[1,1;1,1]`, "[[2,3],[4,5]]"],
   ["x^2-4=0", "x = 2, -2"],
   ["x+y=3\nx-y=1", "x = 2, y = 1"],
 ])("locally evaluates %s", (input, expected) =>
@@ -216,3 +218,49 @@ it("does not turn a configured AI key into an implicit math dependency", async (
   ).rejects.toThrow();
   expect(cloud).not.toHaveBeenCalled();
 });
+
+// The expected transcripts come from the supplied sheets at the recognition/engine boundary.
+it.each([
+  ["36×2−1=", "71"],
+  ["1+1=", "2"],
+  ["36×2=", "72"],
+  ["15−6+2=", "11"],
+  ["12\n×6\n----", "72"],
+  ["11\n+2\n----", "13"],
+  ["6÷2=", "3"],
+  [String.raw`\sqrt{4}`, "2"],
+  [String.raw`\log_2 4=`, "2"],
+  ["2²=", "4"],
+  ["3²=", "9"],
+  ["5×6=", "30"],
+  ["1+6−(2+3)=", "2"],
+  ["6×6+7−2=", "41"],
+  ["3×16+7=", "55"],
+  ["35\n÷5\n----", "7"],
+  [String.raw`\sin(30^\circ)=`, "1/2"],
+])(
+  "calculates the photographed arithmetic %s from its verified transcript",
+  (input, expected) => {
+    expect(calculate(input, true)).toBe(expected);
+  },
+);
+
+it.each([
+  ["y=x", (x: number) => x],
+  ["y=x+2", (x: number) => x + 2],
+  [String.raw`y=x^{2}`, (x: number) => x * x],
+] as const)(
+  "builds the measured Vega dataset for handwritten %s",
+  (source, expected) => {
+    const spec = vegaFunctionSpec(functionInkPlot(source));
+    const curves = spec.data?.find((data) => data.name === "curves");
+    expect(curves && "values" in curves).toBe(true);
+    const values = (curves as { values: { x: number; y: number }[] }).values;
+    expect(values.length).toBeGreaterThan(20);
+    const interior = values.filter(({ y }) => Math.abs(y) < 10);
+    expect(interior.length).toBeGreaterThan(20);
+    for (const { x, y } of interior) {
+      expect(y).toBeCloseTo(expected(x), 8);
+    }
+  },
+);

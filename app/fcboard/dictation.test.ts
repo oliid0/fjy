@@ -52,7 +52,14 @@ it("keeps system dictation continuous and exposes explicit stop and cancel", asy
 });
 
 it("flushes a custom recording once, releases capture and suppresses a cancelled late transcription", async () => {
-  saveSettings({ ...defaults, speech: "custom" }, false);
+  saveSettings(
+    {
+      ...defaults,
+      speech: "custom",
+      speechEndpoint: "https://speech.test/audio/transcriptions",
+    },
+    false,
+  );
   const release = vi.fn();
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,

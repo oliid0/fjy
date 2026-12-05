@@ -146,9 +146,6 @@ export default defineConfig(({ mode, command }) => {
             if (id.includes("/node_modules/mathjs/")) {
               return "fcboard-math";
             }
-            if (id.includes("/node_modules/nerdamer/")) {
-              return "fcboard-symbolic";
-            }
             if (
               id.includes("packages/fcboard/locales/") &&
               !(nativeInference && id.includes("/locales/data/")) &&

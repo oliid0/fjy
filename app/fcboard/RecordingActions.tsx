@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { downloadIcon } from "@fcboard/fcboard/components/icons";
 import Button from "@mui/material/Button";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -18,12 +19,31 @@ import {
 
 import type { Recording } from "./recording";
 
+const actionIcon = (path: string) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+    <path
+      d={path}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+const saveAs = actionIcon("M4 5h12l4 4v10H4zM8 5v5h7V5M8 19v-5h8v5");
+const shareCode = actionIcon(
+  "M3 3h6v6H3zm12 0h6v6h-6zM3 15h6v6H3zm12 0h3v3h3v3h-6z",
+);
+
 export const RecordingActions = ({
   recording,
   library = false,
+  compact = false,
 }: {
   recording: Recording;
   library?: boolean;
+  compact?: boolean;
 }) => {
   const native = Capacitor.isNativePlatform();
   const [busy, setBusy] = useState(false);
@@ -125,20 +145,37 @@ export const RecordingActions = ({
   const ready = !!recording.blob.size;
   return (
     <>
-      <div className="fc-actions">
+      <div className={compact ? "fc-recording-header-actions" : "fc-actions"}>
         {!library && (
           <>
-            <Button disabled={busy || !ready} onClick={() => void run("save")}>
-              {t("buttons.saveAs")}
+            <Button
+              aria-label={t("buttons.saveAs")}
+              title={t("buttons.saveAs")}
+              disabled={busy || !ready}
+              onClick={() => void run("save")}
+            >
+              {compact ? saveAs : t("buttons.saveAs")}
             </Button>
-            <Button disabled={busy || !ready} onClick={() => void run("media")}>
-              {t("fcboard.download_recording")}
+            <Button
+              aria-label={t("fcboard.download_recording")}
+              title={t("fcboard.download_recording")}
+              disabled={busy || !ready}
+              onClick={() => void run("media")}
+            >
+              {compact ? downloadIcon : t("fcboard.download_recording")}
             </Button>
           </>
         )}
         {(native || typeof navigator.share === "function") && (
-          <Button disabled={busy || !ready} onClick={() => void run("share")}>
-            {t(native ? "fcboard.qr_share" : "labels.share")}
+          <Button
+            aria-label={t(native ? "fcboard.qr_share" : "labels.share")}
+            title={t(native ? "fcboard.qr_share" : "labels.share")}
+            disabled={busy || !ready}
+            onClick={() => void run("share")}
+          >
+            {compact
+              ? shareCode
+              : t(native ? "fcboard.qr_share" : "labels.share")}
           </Button>
         )}
         {busy && (
@@ -146,7 +183,7 @@ export const RecordingActions = ({
             {t("buttons.cancel")}
           </Button>
         )}
-        {!native && ready && (!library || !navigator.share) && (
+        {!compact && !native && ready && (!library || !navigator.share) && (
           <Button
             aria-haspopup="menu"
             aria-expanded={!!downloadMenu}

@@ -7,14 +7,14 @@ import java.util.Locale;
 import org.json.JSONObject;
 
 /** Exact lookup in the checksum-pinned MIT ECDICT projection; no model weights.
- * Only sourced known terms return here. Unknown terms continue to native OPUS. */
+ * Only sourced known terms return here when a translation is still pending. */
 final class NativeLexicon {
     private final JSONObject entries;
     NativeLexicon(Context context) throws Exception {
         InputStream source;
         try { source = context.getAssets().open("dictionary/en-zh.json"); }
         catch (java.io.FileNotFoundException missing) {
-            // The dictionary is an optional fast path. A missing asset must
+            // The dictionary is an optional fallback. A missing asset must
             // behave like a lookup miss so the service still runs native OPUS.
             entries = new JSONObject();
             return;
@@ -27,10 +27,12 @@ final class NativeLexicon {
             entries = data.getJSONObject("entries");
         }
     }
+    static boolean canLookUp(String text) {
+        return text.trim().toLowerCase(Locale.ROOT).matches("[a-z][a-z'\\-]{0,39}");
+    }
     String lookup(String text) {
+        if (!canLookUp(text)) return null;
         String key = text.trim().toLowerCase(Locale.ROOT);
-        if (key.matches("[\\p{P}\\p{N}\\s]+")) return text;
-        if (key.length() > 100 || !key.matches("[a-z][a-z '\\-]*")) return null;
         String value = entries.optString(key, "");
         return value.isEmpty() ? null : value;
     }

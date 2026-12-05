@@ -1,7 +1,8 @@
+import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { startRealtimeSpeech } from "./realtimeSpeech";
-import { currentSettings } from "./settings";
+import { currentSettings, customSpeechInput } from "./settings";
 import { startSystemSpeech, transcribe } from "./speech";
 
 import type { LocalSpeechHandle } from "./localSpeech";
@@ -11,11 +12,19 @@ export const startDictation = async (
   onText: (text: string) => void,
   onError: (message: string) => void,
 ): Promise<LocalSpeechHandle> => {
-  const provider = currentSettings().speech;
-  if (provider === "cloud" || provider === "local") {
+  const settings = currentSettings();
+  const provider = settings.speech;
+  const useCustomInput = customSpeechInput(settings);
+  if (
+    provider === "cloud" ||
+    provider === "local" ||
+    (provider === "custom" &&
+      !useCustomInput &&
+      Capacitor.getPlatform() === "android")
+  ) {
     return startRealtimeSpeech((line) => onText(line.text), onError);
   }
-  if (provider === "system") {
+  if (!useCustomInput) {
     const stop = await startSystemSpeech(onText, onError, true);
     return {
       stop: async () => stop(),

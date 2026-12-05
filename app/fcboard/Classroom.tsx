@@ -114,6 +114,7 @@ import {
 } from "./recording";
 import {
   currentSettings,
+  customSpeechInput,
   loadSettings,
   saveSettings,
   validateEndpoint,
@@ -125,6 +126,8 @@ import { LanguagePanel } from "./LanguagePanel";
 import { Spotlight } from "./Spotlight";
 import { recognizeHandwriting } from "./ocr";
 import { trimLocalInference } from "./localInferenceQueue";
+import { releaseMathWorker } from "./mathComputation";
+import { systemSpeechEngines } from "./nativeNarration";
 import { boardInk, clipInk } from "./digitalInk";
 import { placePanel, useAnchoredPanel } from "./floating";
 import { startSystemSpeech, transcribe } from "./speech";
@@ -263,22 +266,59 @@ export const Classroom = ({
   const recordingPanelVisible = useRef(false);
   recordingPanelVisible.current = panel === "record";
   useEffect(() => {
-    const hide = () => {
+    const memory = Capacitor.isNativePlatform()
+      ? NativeClassroom.addListener("modelMemoryPressure", releaseMathWorker)
+      : undefined;
+    const visibilityChanged = () => {
       if (document.hidden) {
         trimLocalInference();
+      } else if (memory) {
+        void NativeClassroom.checkModelMemory().catch(() => {});
       }
     };
-    document.addEventListener("visibilitychange", hide);
-    const trimOnPageHide = () => trimLocalInference();
+    document.addEventListener("visibilitychange", visibilityChanged);
+    const trimOnPageHide = () => {
+      trimLocalInference();
+      releaseMathWorker();
+    };
     window.addEventListener("pagehide", trimOnPageHide);
     return () => {
-      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("visibilitychange", visibilityChanged);
       window.removeEventListener("pagehide", trimOnPageHide);
-      trimLocalInference();
+      void memory?.then((handle) => handle?.remove()).catch(() => {});
+      trimOnPageHide();
     };
   }, []);
   const [exitOpen, setExitOpen] = useState(false);
   const [settings, setSettingsState] = useState(currentSettings);
+  const [ttsEngines, setTtsEngines] = useState<
+    Awaited<ReturnType<typeof systemSpeechEngines>>
+  >([]);
+  useEffect(() => {
+    if (settings.speech !== "system" || Capacitor.getPlatform() !== "android") {
+      return;
+    }
+    let active = true;
+    const refresh = () => {
+      void systemSpeechEngines()
+        .then((engines) => {
+          if (active) {
+            setTtsEngines(engines);
+          }
+        })
+        .catch(() => {
+          if (active) {
+            setTtsEngines([]);
+          }
+        });
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [settings.speech]);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("home");
   const [languagePackContainer, setLanguagePackContainer] =
     useState<HTMLDivElement | null>(null);
@@ -391,7 +431,7 @@ export const Classroom = ({
         if (mounted) {
           void onWake
             .current?.(text, toggle)
-            .catch((failure) => setError(errorMessage(failure)));
+            .catch((failure) => setVoiceCaption(errorMessage(failure)));
         }
       },
     );
@@ -406,7 +446,6 @@ export const Classroom = ({
   const [voiceState, setVoiceState] = useState<
     "listening" | "thinking" | "speaking"
   >("listening");
-  const voicePlayback = useRef(0);
   const voiceReplyOrder = useRef({ next: 0, published: 0 });
   const voicePlaying = useRef(false);
   const activeVoice = useRef<AbortSignal | undefined>(undefined);
@@ -445,6 +484,13 @@ export const Classroom = ({
     );
   const transcript = useRef<TranscriptLine[]>([]);
   const [voiceCaption, setVoiceCaption] = useState("");
+  useEffect(() => {
+    if (listening || voicePaused || !voiceCaption) {
+      return;
+    }
+    const expiry = setTimeout(() => setVoiceCaption(""), 6000);
+    return () => clearTimeout(expiry);
+  }, [listening, voicePaused, voiceCaption]);
   const [interimTranscript, setInterimTranscript] =
     useState<TranscriptLine | null>(null);
   const [, refreshTranscript] = useState(0);
@@ -602,7 +648,6 @@ export const Classroom = ({
       duplexListening.current = false;
       voiceGeneration.current++;
       voiceReplyOrder.current.published = ++voiceReplyOrder.current.next;
-      voicePlayback.current++;
       activeVoice.current = undefined;
       voicePlaying.current = false;
       void duplexSpeech.current?.interrupt().catch(() => {});
@@ -654,7 +699,6 @@ export const Classroom = ({
       cancelAssistantRequests();
       voiceTurns.current?.reset();
       assistantGeneration.current++;
-      voicePlayback.current++;
       activeVoice.current = undefined;
       voicePlaying.current = false;
       void duplexSpeech.current?.interrupt().catch(() => {});
@@ -1569,13 +1613,13 @@ export const Classroom = ({
             state === "listening" && activeVoice.current ? "thinking" : state,
           );
         },
-        error: setError,
+        error: setVoiceCaption,
         idle: () => voiceTaskResults.current?.delivery.wake(),
         userStarted: () => {
           lastVoiceInput.current = Date.now();
           voiceTaskResults.current?.delivery.activity();
           void interruptVoice().catch((failure) =>
-            setError(errorMessage(failure)),
+            setVoiceCaption(errorMessage(failure)),
           );
         },
       })
@@ -1588,7 +1632,7 @@ export const Classroom = ({
         })
         .catch((failure) => {
           if (!controller.signal.aborted) {
-            setError(errorMessage(failure));
+            setVoiceCaption(errorMessage(failure));
           }
         })
         .finally(() => {
@@ -1608,11 +1652,10 @@ export const Classroom = ({
     order = ++voiceReplyOrder.current.next,
     claim?: () => boolean,
     waitForPlayback = false,
-    useDuplex = true,
   ) => {
     signal?.throwIfAborted();
     const generation = assistantGeneration.current;
-    const output = useDuplex ? await ensureVoiceOutput() : undefined;
+    const output = await ensureVoiceOutput();
     signal?.throwIfAborted();
     if (
       generation !== assistantGeneration.current ||
@@ -1627,37 +1670,9 @@ export const Classroom = ({
       return;
     }
     setVoiceCaption(text);
-    const playback = ++voicePlayback.current;
-    const stop = () => {
-      if (playback === voicePlayback.current) {
-        narrator.current?.stop();
-      }
-    };
-    signal?.addEventListener("abort", stop, { once: true });
-    voicePlaying.current = true;
-    setVoiceState("speaking");
-    try {
-      const starting = narrator.current!.speak(text);
-      const finished = narrator.current!.finished;
-      await starting;
-      await finished;
-      signal?.throwIfAborted();
-    } finally {
-      signal?.removeEventListener("abort", stop);
-      if (playback === voicePlayback.current) {
-        voicePlaying.current = false;
-        setVoiceState(
-          activeVoice.current && !activeVoice.current.aborted
-            ? "thinking"
-            : "listening",
-        );
-        voiceTaskResults.current?.delivery.wake();
-      }
-    }
   };
   const interruptVoice = async () => {
     assistantGeneration.current++;
-    voicePlayback.current++;
     activeVoice.current = undefined;
     voicePlaying.current = false;
     narrator.current?.stop();
@@ -1723,45 +1738,31 @@ export const Classroom = ({
         }
       }
       if (turn) {
-        await turn.finish({ state, answer, detail }, answer || statusWords);
+        await turn.finish(
+          { state, answer, detail },
+          answer || detail || statusWords,
+        );
       } else if (duplexListening.current && answer) {
         await speakVoice(answer, signal, order);
-      } else {
-        if (answer && statusWords) {
-          setVoiceCaption(answer);
-        }
-        if (statusWords) {
-          if (Capacitor.isNativePlatform() || window.speechSynthesis) {
-            await speakVoice(
-              statusWords,
-              signal,
-              order,
-              undefined,
-              false,
-              false,
-            ).catch((failure) => {
-              if (current()) {
-                setError(errorMessage(failure));
-              }
-            });
-          } else {
-            setVoiceCaption(statusWords);
-          }
-        }
+      } else if (answer || detail || statusWords) {
+        setVoiceCaption(answer || detail || statusWords);
       }
     };
     const complete = (
       result: unknown,
       command: import("./commands").Command,
     ) => {
-      const receipt = result as { state?: string } | undefined;
+      const receipt = result as
+        | { state?: string; awaitingUserChoice?: boolean }
+        | undefined;
       return publish({
-        state:
-          receipt?.state === "running"
-            ? "running"
-            : command.name === "tools.timer" && command.args?.action === "close"
-            ? "closed"
-            : "completed",
+        state: receipt?.awaitingUserChoice
+          ? "dispatched"
+          : receipt?.state === "running"
+          ? "running"
+          : command.name === "tools.timer" && command.args?.action === "close"
+          ? "closed"
+          : "completed",
       });
     };
     try {
@@ -1890,7 +1891,6 @@ export const Classroom = ({
       await publish({ state: "completed", answer: answer || undefined });
     } catch (failure) {
       if (!signal.aborted && (failure as Error)?.name !== "AbortError") {
-        setError(errorMessage(failure));
         await publish({ state: "failed", detail: errorMessage(failure) });
       } else {
         await turn?.finish({ state: "cancelled" });
@@ -1965,6 +1965,13 @@ export const Classroom = ({
               ),
             ),
       speak: async (text, signal, claim) => {
+        if (!duplexListening.current) {
+          signal.throwIfAborted();
+          if (claim()) {
+            setVoiceCaption(text);
+          }
+          return;
+        }
         let claimed = false;
         await speakVoice(
           text,
@@ -1972,7 +1979,6 @@ export const Classroom = ({
           undefined,
           () => (claimed = claim()),
           true,
-          duplexListening.current,
         );
         if (claimed && !signal.aborted) {
           voiceConversation.current = [
@@ -1987,7 +1993,7 @@ export const Classroom = ({
     const turns = createVoiceTurns(
       (text, signal, turn) =>
         executeVoiceRequest(text, signal, taskScope.signal, turn),
-      (failure) => setError(errorMessage(failure)),
+      (failure) => setVoiceCaption(errorMessage(failure)),
       turnDelay,
       {
         interrupt: false,
@@ -2179,9 +2185,16 @@ export const Classroom = ({
       );
     }
     const speech = currentSettings();
+    const customInput = customSpeechInput(speech);
+    const useLocalInput =
+      speech.speech === "local" ||
+      (speech.speech === "custom" &&
+        !customInput &&
+        Capacitor.getPlatform() === "android");
+    setVoiceCaption("");
     if (
       Capacitor.getPlatform() === "android" &&
-      (speech.speech === "local" ||
+      (useLocalInput ||
         (speech.speech === "cloud" &&
           (offline || !speech.speechKey.trim() || navigator.onLine === false)))
     ) {
@@ -2189,10 +2202,7 @@ export const Classroom = ({
     }
     await voiceRelease.current;
     const { pcmPrefix } = (await claimWakeMicrophone()) || {};
-    if (
-      pcmPrefix?.length ||
-      ["local", "cloud"].includes(currentSettings().speech)
-    ) {
+    if (pcmPrefix?.length || speech.speech === "cloud" || useLocalInput) {
       const generation = ++voiceGeneration.current;
       const turns =
         resumeExisting === true && voiceTurns.current
@@ -2203,11 +2213,6 @@ export const Classroom = ({
         !offline &&
         currentSettings().speech === "cloud" &&
         !!currentSettings().speechKey.trim();
-      setStatus(
-        cloud
-          ? t("fcboard.connecting_to_doubao_speech")
-          : t("fcboard.preparing_offline_chinese_speech"),
-      );
       try {
         let utterance = false;
         let fromWake = !!pcmPrefix?.length;
@@ -2232,7 +2237,7 @@ export const Classroom = ({
           }
           if (!duplexListening.current && !utterance && text) {
             void interruptVoice().catch((failure) =>
-              setError(errorMessage(failure)),
+              setVoiceCaption(errorMessage(failure)),
             );
           }
           utterance = !final;
@@ -2250,7 +2255,7 @@ export const Classroom = ({
             invalidateVoice();
             localSpeech.current = null;
             setListening(false);
-            setError(message);
+            setVoiceCaption(message);
           }
         };
         const useDuplex =
@@ -2335,17 +2340,15 @@ export const Classroom = ({
         }
         localSpeech.current = handle;
         voiceTaskResults.current?.delivery.wake();
-        setStatus(
-          t("fcboard.listening_pause_to_run_your_command_or_tap_again_to_stop"),
-        );
       } catch (failure) {
         if (generation === voiceGeneration.current) {
           invalidateVoice();
           setListening(false);
+          setVoiceCaption(errorMessage(failure));
           throw failure;
         }
       }
-    } else if (currentSettings().speech === "custom") {
+    } else if (customInput) {
       const generation = ++voiceGeneration.current;
       setListening(true);
       let stream: MediaStream;
@@ -2391,14 +2394,11 @@ export const Classroom = ({
       recordingVoice.onerror = () => {
         stream.getTracks().forEach((track) => track.stop());
         setListening(false);
-        setError(t("fcboard.speech_input_failed_please_try_again"));
+        setVoiceCaption(t("fcboard.speech_input_failed_please_try_again"));
       };
       voiceRecorder.current = recordingVoice;
       recordingVoice.start();
       setListening(true);
-      setStatus(
-        t("fcboard.listening_say_your_command_then_tap_the_microphone_again"),
-      );
     } else {
       const generation = ++voiceGeneration.current;
       const turns =
@@ -2425,7 +2425,7 @@ export const Classroom = ({
             invalidateVoice();
             stopSpeech.current?.();
             stopSpeech.current = null;
-            setError(message);
+            setVoiceCaption(message);
           },
           true,
         );
@@ -2439,6 +2439,7 @@ export const Classroom = ({
         if (generation === voiceGeneration.current) {
           invalidateVoice();
           setListening(false);
+          setVoiceCaption(errorMessage(failure));
           throw failure;
         }
       }
@@ -2987,7 +2988,7 @@ export const Classroom = ({
         );
       }
       recorder.current = null;
-      if (currentSettings().speech === "custom") {
+      if (customSpeechInput()) {
         try {
           item = {
             ...item,
@@ -3131,59 +3132,12 @@ export const Classroom = ({
   };
   const recordingFailure = (failure: unknown) =>
     setError(errorMessage(failure));
-  const updateRecordingNotes = (value: string) => {
-    if (!active) {
-      return;
-    }
-    const existingSpeakers = new Set(
-      active.transcript.map((line) => line.speaker),
-    );
-    const lines = value
-      .split("\n")
-      .filter((line) => line.trim())
-      .map((line) => {
-        const match = line.match(/^(\d+):(\d{2})\s+(.+)$/);
-        const content = match ? match[3] : line;
-        const speaker = content.match(/^\[([^\]]+)\] (.+)$/);
-        const labeled = speaker && existingSpeakers.has(speaker[1]);
-        return {
-          time: match ? Number(match[1]) * 60 + Number(match[2]) : 0,
-          text: labeled ? speaker[2] : content,
-          ...(labeled ? { speaker: speaker[1] } : {}),
-        };
-      });
-    void persistRecords(
-      recordsRef.current.map((item) =>
-        item.id === active.id
-          ? { ...item, transcript: lines, summary: "" }
-          : item,
-      ),
-    );
-  };
-  const regenerateRecording = async (transcription: boolean) => {
-    if (!active) {
-      return;
-    }
-    let updated = active;
-    if (transcription) {
-      updated = {
-        ...active,
-        transcript: await transcribe(active.blob),
-        summary: "",
-      };
+  const regenerateRecordingSummary = async () => {
+    if (active?.transcript.length && currentSettings().apiKey.trim()) {
+      const summary = await summaryFor(active);
       await persistRecords(
         recordsRef.current.map((item) =>
-          item.id === active.id
-            ? { ...item, transcript: updated.transcript, summary: "" }
-            : item,
-        ),
-      );
-    }
-    if (updated.transcript.length && currentSettings().apiKey.trim()) {
-      const summary = await summaryFor(updated);
-      await persistRecords(
-        recordsRef.current.map((item) =>
-          item.id === updated.id && item.transcript === updated.transcript
+          item.id === active.id && item.transcript === active.transcript
             ? { ...item, summary }
             : item,
         ),
@@ -3634,7 +3588,9 @@ export const Classroom = ({
       <TeachingTools api={api} />
       <Spotlight />
       <TransientMessage
-        message={listening ? "" : error || status}
+        message={
+          listening || voicePaused || voiceCaption ? "" : error || status
+        }
         role={error ? "alert" : "status"}
         className={`fc-notice ${error ? "fc-error" : ""}`}
       />
@@ -3675,15 +3631,14 @@ export const Classroom = ({
           }}
         />
       )}
-      {(listening || voicePaused) && (
+      {(listening || voicePaused || voiceCaption) && (
         <VoiceOrb
-          hidden={wakeEnabled}
+          hidden={wakeEnabled || (!listening && !voicePaused)}
           state={voicePaused ? "paused" : voiceState}
           caption={voiceCaption}
-          status={error}
           onStop={() => {
             void toggleVoice().catch((failure) =>
-              setError(errorMessage(failure)),
+              setVoiceCaption(errorMessage(failure)),
             );
           }}
         />
@@ -3776,11 +3731,8 @@ export const Classroom = ({
             onPause={() => {
               void toggleRecordingPause()?.catch(recordingFailure);
             }}
-            onTranscribe={() => {
-              void run(() => regenerateRecording(true));
-            }}
             onSummary={() => {
-              void run(() => regenerateRecording(false));
+              void run(regenerateRecordingSummary);
             }}
             onDelete={(id = activeId) => {
               const removed = recordsRef.current.find((item) => item.id === id);
@@ -3800,7 +3752,6 @@ export const Classroom = ({
                 }
               });
             }}
-            onNotes={updateRecordingNotes}
             onRead={() => {
               if (active) {
                 void run(() => narrator.current!.speak(active.summary));
@@ -4048,13 +3999,29 @@ export const Classroom = ({
                       {t("fcboard.speech_service")}
                       <MaterialSelect
                         aria-label={t("fcboard.speech_service")}
-                        value={settings.speech}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            speech: event.target.value as Settings["speech"],
-                          })
+                        value={
+                          settings.speech === "local"
+                            ? "cloud"
+                            : settings.speech
                         }
+                        onChange={async (event) => {
+                          const speech = event.target
+                            .value as Settings["speech"];
+                          if (
+                            speech === "system" &&
+                            Capacitor.getPlatform() === "android"
+                          ) {
+                            const engines = await systemSpeechEngines().catch(
+                              () => [],
+                            );
+                            if (!engines.length) {
+                              setError(t("fcboard.install_system_tts"));
+                              return;
+                            }
+                            setTtsEngines(engines);
+                          }
+                          setSettings({ ...currentSettings(), speech });
+                        }}
                       >
                         <option
                           value="cloud"
@@ -4064,9 +4031,6 @@ export const Classroom = ({
                             "fcboard.doubao_cloud_streaming_speech_recommended",
                           )}
                         </option>
-                        <option value="local">
-                          {t("fcboard.built_in_offline_chinese_speech_android")}
-                        </option>
                         <option value="system">
                           {t("fcboard.android_browser_speech_recognition")}
                         </option>
@@ -4075,7 +4039,19 @@ export const Classroom = ({
                         </option>
                       </MaterialSelect>
                     </label>
-                    {(Capacitor.isNativePlatform() ||
+                    {settings.speech === "system" &&
+                      Capacitor.getPlatform() === "android" &&
+                      (ttsEngines.length ? (
+                        <ul aria-label={t("fcboard.system_tts_engines")}>
+                          {ttsEngines.map(({ id, label }) => (
+                            <li key={id}>{label}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p role="status">{t("fcboard.install_system_tts")}</p>
+                      ))}
+                    {(settings.speech === "cloud" ||
+                      settings.speech === "local" ||
                       settings.speech === "custom") && (
                       <label className="fc-settings-input">
                         {t("fcboard.speech_api_key")}
@@ -4092,7 +4068,8 @@ export const Classroom = ({
                         />
                       </label>
                     )}
-                    {settings.speech === "cloud" && (
+                    {(settings.speech === "cloud" ||
+                      settings.speech === "local") && (
                       <>
                         <label className="fc-settings-input">
                           {t("fcboard.speech_voice")}
@@ -4204,7 +4181,7 @@ export const Classroom = ({
                   <SettingsSection id="voice">
                     {Capacitor.getPlatform() === "android" && (
                       <label>
-                        {t("fcboard.voice_wake")} · 嘿，小方 / Hey Whiteboard
+                        {t("fcboard.voice_wake")}
                         <Switch
                           checked={wakeEnabled}
                           disabled={wakePending}

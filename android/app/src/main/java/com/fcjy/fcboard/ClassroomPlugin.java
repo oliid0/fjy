@@ -110,7 +110,21 @@ public class ClassroomPlugin extends Plugin {
         getActivity().runOnUiThread(() -> { VoiceWakeService.update(call.getString("state", "hidden")); call.resolve(); });
     }
 
+    private final android.content.ComponentCallbacks2 modelMemory = new android.content.ComponentCallbacks2() {
+        @Override public void onConfigurationChanged(android.content.res.Configuration configuration) { }
+        @Override public void onLowMemory() { notifyListeners("modelMemoryPressure", new JSObject()); }
+        @Override public void onTrimMemory(int level) {
+            if (level >= TRIM_MEMORY_RUNNING_LOW && level != TRIM_MEMORY_UI_HIDDEN) onLowMemory();
+        }
+    };
+
+    @PluginMethod public void checkModelMemory(PluginCall call) {
+        if (FcboardApplication.lowModelMemory(getContext())) modelMemory.onLowMemory();
+        call.resolve();
+    }
+
     @Override public void load() {
+        getContext().getApplicationContext().registerComponentCallbacks(modelMemory);
         VoiceWakeService.stopped = () -> notifyListeners("voiceWakeStopped", new JSObject());
         deliverVoiceCommand(getActivity().getIntent());
     }
@@ -823,6 +837,7 @@ public class ClassroomPlugin extends Plugin {
 
     @Override
     protected synchronized void handleOnDestroy() {
+        getContext().getApplicationContext().unregisterComponentCallbacks(modelMemory);
         getActivity().runOnUiThread(() -> {
             if (searchBrowser != null) searchBrowser.close();
             searchBrowser = null;

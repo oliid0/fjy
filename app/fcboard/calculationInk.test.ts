@@ -1,5 +1,6 @@
 import {
   calculationInk,
+  functionInkSides,
   columnInkRows,
   hasStructuredMathInk,
   mathInkLayout,
@@ -328,3 +329,112 @@ it.each([3, 5, 12])(
     expect(arithmeticInk(strokes.slice(0, -1))?.groups).toHaveLength(count - 1);
   },
 );
+
+// Traced from the supplied screenshots. The bitmap contains no timing metadata.
+it("completes the skewed and unequal equals after the supplied handwritten 1+1", () => {
+  const sum: InkInput = [
+    [
+      [261, 264],
+      [254, 350],
+      [253, 384],
+      [260, 397],
+    ],
+    [
+      [321, 318],
+      [376, 322],
+      [453, 322],
+    ],
+    [
+      [378, 272],
+      [373, 350],
+      [370, 394],
+      [375, 413],
+    ],
+    [
+      [495, 279],
+      [489, 341],
+      [492, 382],
+    ],
+    [
+      [575, 326],
+      [633, 318],
+      [690, 315],
+      [703, 319],
+    ],
+    [
+      [594, 378],
+      [625, 374],
+      [651, 371],
+    ],
+  ];
+  expect(calculationInk(sum).complete).toBe(true);
+  const terms = arithmeticInk(sum.slice(0, -2));
+  expect(terms?.groups.map(inkOnes)).toEqual(["1", "1"]);
+  expect(terms?.operators).toEqual(["+"]);
+});
+
+it("separates the handwritten y=x² at an equals sign drawn in three strokes", () => {
+  const left: InkInput = [
+    [
+      [283, 477],
+      [302, 523],
+      [316, 543],
+      [335, 529],
+      [350, 491],
+      [358, 442],
+    ],
+    [
+      [358, 442],
+      [360, 517],
+      [366, 580],
+      [358, 629],
+      [355, 638],
+      [288, 574],
+    ],
+  ];
+  const right: InkInput = [
+    [
+      [549, 430],
+      [578, 456],
+      [617, 522],
+      [660, 597],
+      [679, 614],
+      [693, 595],
+    ],
+    [
+      [677, 432],
+      [631, 490],
+      [566, 567],
+      [513, 635],
+    ],
+    [
+      [679, 383],
+      [708, 396],
+      [724, 418],
+      [722, 444],
+      [728, 458],
+      [773, 456],
+      [807, 447],
+    ],
+  ];
+  const ink: InkInput = [
+    ...left,
+    [
+      [420, 507],
+      [483, 501],
+      [526, 497],
+    ],
+    [
+      [414, 580],
+      [442, 572],
+    ],
+    [
+      [436, 581],
+      [464, 578],
+      [493, 573],
+    ],
+    ...right,
+  ];
+  expect(functionInkSides(ink)).toEqual([left, right]);
+  expect(hasStructuredMathInk(right)).toBe(true);
+});

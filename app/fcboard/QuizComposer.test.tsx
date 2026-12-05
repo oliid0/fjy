@@ -16,8 +16,9 @@ it("submits the selected grade, actual quiz type, difficulty and supplementary r
     screen.getByRole("combobox", { name: t("fcboard.quizForm.type") }),
     { target: { value: "calculation" } },
   );
-  fireEvent.click(
-    screen.getByRole("radio", { name: t("fcboard.quizForm.hard") }),
+  fireEvent.change(
+    screen.getByRole("combobox", { name: t("fcboard.quizForm.difficulty") }),
+    { target: { value: "hard" } },
   );
   fireEvent.change(
     screen.getByRole("textbox", { name: t("fcboard.quizForm.supplement") }),
@@ -58,7 +59,7 @@ it("preserves editable choices across close/reopen and never submits on cancella
     screen.getByRole("textbox", { name: t("fcboard.quizForm.supplement") }),
     { target: { value: "Knowledge from the board" } },
   );
-  fireEvent.click(screen.getByRole("button", { name: t("buttons.cancel") }));
+  fireEvent.click(screen.getByRole("button", { name: t("buttons.close") }));
   expect(close).toHaveBeenCalledTimes(1);
   expect(submit).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

@@ -1,6 +1,6 @@
 import { t } from "@fcboard/fcboard/i18n";
 
-import { calculationNotation } from "./mathNotation";
+import { calculationNotation, hasLatexMath } from "./mathNotation";
 
 /** A symbolic solver can loop on valid syntax. Cancellation/timeout terminates its worker. */
 export const calculateAsync = async (
@@ -11,10 +11,9 @@ export const calculateAsync = async (
   const normalized = input
     .replace(/[÷∕／]|\\div(?![A-Za-z])/g, "/")
     .replace(/\\(?:times|cdot)(?![A-Za-z])/g, "*")
-    .replace(/\\%/g, "%")
     .replace(/\\bmod(?![A-Za-z])/g, "%");
   const latex =
-    /\\[A-Za-z]+/.test(normalized) &&
+    hasLatexMath(normalized) &&
     !/^\s*\\begin\{(?:array|aligned)\}/.test(normalized)
       ? input
           .trim()

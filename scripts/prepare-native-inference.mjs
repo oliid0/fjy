@@ -5,6 +5,8 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
+import { nativeTranslationFiles } from "./native-translation-files.mjs";
+
 const source = new URL("../public/local-models/", import.meta.url);
 const target = new URL(
   "../android/app/src/main/assets/inference/",
@@ -13,9 +15,7 @@ const target = new URL(
 const manifest = JSON.parse(
   await readFile(new URL("./local-models.json", import.meta.url), "utf8"),
 );
-const nativeFiles = manifest.files.filter(({ name }) =>
-  /(?:\.onnx|\/tokenizer\.json)$/.test(name),
-);
+const nativeFiles = nativeTranslationFiles(manifest);
 await rm(target, { recursive: true, force: true });
 const modelSizes = {};
 for (const file of nativeFiles) {

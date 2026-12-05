@@ -96,33 +96,11 @@ export const startSystemSpeech = async (
 
 export const transcribe = async (
   track: RecordingTrack,
-  duration?: number,
 ): Promise<TranscriptLine[]> => {
   const settings = currentSettings();
   if (settings.speech === "local") {
-    if (duration && duration > 1800) {
-      throw new Error(
-        t(
-          "fcboard.for_recordings_over_30_minutes_use_the_live_transcript_or_a_custom_transcription_service",
-        ),
-      );
-    }
     const { transcribeLocalRecording } = await import("./localSpeech");
-    if (!isStoredRecordingTrack(track)) {
-      return transcribeLocalRecording(track);
-    }
-    const { uri } = await recordingBridge.storedUri({
-      storedId: track.storedId,
-      size: track.size,
-      mime: track.type,
-    });
-    const input = await fetch(Capacitor.convertFileSrc(uri));
-    if (!input.ok) {
-      throw new Error(
-        t("fcboard.recording_failed_check_storage_and_permissions"),
-      );
-    }
-    return transcribeLocalRecording(await input.blob());
+    return transcribeLocalRecording(track);
   }
   if (!settings.speechEndpoint) {
     throw new Error(

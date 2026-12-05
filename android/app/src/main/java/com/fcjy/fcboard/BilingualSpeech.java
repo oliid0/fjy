@@ -19,6 +19,7 @@ final class BilingualSpeech {
     private double elapsed;
     private double segmentStart;
     private int sampleRate;
+    private RecordingSpeakerDiarization speakers;
 
     static final class Model implements AutoCloseable {
         private final Context context;
@@ -84,7 +85,7 @@ final class BilingualSpeech {
         }
     }
 
-    JSObject start() {
+    JSObject start(boolean separateSpeakers) {
         synchronized (model) {
             if (stream != null) throw new IllegalStateException("Speech session already active");
             if (model.eviction != null) model.eviction.cancel(false);
@@ -94,6 +95,7 @@ final class BilingualSpeech {
         elapsed = segmentStart = 0;
         sampleRate = 16000;
         session = UUID.randomUUID().toString();
+        if (separateSpeakers) speakers = new RecordingSpeakerDiarization(model.context.getAssets());
         return new JSObject().put("session", session);
     }
 
@@ -110,37 +112,39 @@ final class BilingualSpeech {
         for (int i = 0; i < samples.length; i++) samples[i] = input.getShort() / 32768f;
         sampleRate = rate;
         elapsed += samples.length / (double) rate;
-        synchronized (model) {
-            stream.acceptWaveform(samples, rate);
-            return decode(model.prepare(), false);
-        }
+        if (speakers != null) speakers.accept(samples, rate);
+        return decode(samples, rate, false);
     }
 
-    private JSObject decode(OnlineRecognizer recognizer, boolean flush) {
-        while (recognizer.isReady(stream)) recognizer.decode(stream);
-        boolean end = flush || recognizer.isEndpoint(stream);
-        OnlineRecognizerResult result = recognizer.getResult(stream);
-        String text = result.getText().trim();
-        JSArray lines = new JSArray();
-        JSObject line = new JSObject().put("time", segmentStart).put("text", text);
-        if (end && !text.isEmpty()) lines.put(line);
-        if (end && !flush) {
-            recognizer.reset(stream);
-            segmentStart = elapsed;
+    private JSObject decode(float[] samples, int rate, boolean flush) {
+        double start = segmentStart;
+        boolean end;
+        OnlineRecognizerResult result;
+        synchronized (model) {
+            OnlineRecognizer recognizer = model.prepare();
+            stream.acceptWaveform(samples, rate);
+            if (flush) stream.inputFinished();
+            while (recognizer.isReady(stream)) recognizer.decode(stream);
+            end = flush || recognizer.isEndpoint(stream);
+            result = recognizer.getResult(stream);
+            if (end && !flush) {
+                recognizer.reset(stream);
+                segmentStart = elapsed;
+            }
         }
+        String text = result.getText().trim();
+        JSObject line = new JSObject().put("time", start).put("text", text);
+        // Speaker inference may take longer, especially on the last utterance. The shared recognizer remains available.
+        JSArray lines = end && speakers != null ? speakers.finish(result, text, start) : new JSArray();
+        if (end && speakers == null && !text.isEmpty()) lines.put(line);
         return new JSObject().put("lines", lines).put("activity", !text.isEmpty())
             .put("interim", end || text.isEmpty() ? org.json.JSONObject.NULL : line);
     }
 
     JSObject stop(String id) {
         requireSession(id);
-        synchronized (model) {
-            try {
-                stream.acceptWaveform(new float[sampleRate], sampleRate);
-                stream.inputFinished();
-                return decode(model.prepare(), true);
-            } finally { release(); }
-        }
+        try { return decode(new float[sampleRate], sampleRate, true); }
+        finally { release(); }
     }
 
     void release() {
@@ -153,5 +157,6 @@ final class BilingualSpeech {
             stream = null;
             session = null;
         }
+        if (speakers != null) { speakers.close(); speakers = null; }
     }
 }

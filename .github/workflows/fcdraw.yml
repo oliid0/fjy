@@ -102,11 +102,9 @@ jobs:
           }
           GRADLE
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Package web application
-        # Models and runtime are shipped with the app; no first-use CDN download.
+      - name: Prepare native translation and dictionary assets
         run: |
-          node scripts/fetch-ocr-models.mjs
-          node scripts/fetch-local-models.mjs
+          node scripts/fetch-local-models.mjs --native
           python3 scripts/fetch-dictionary.py
       - name: Package Android visual interaction assets without browser inference
         timeout-minutes: 8
@@ -126,8 +124,9 @@ jobs:
           path: |
             android/app/src/main/assets/speech/zh-en
             android/app/src/main/assets/speech/vad
+            android/app/src/main/assets/speech/speakers
           key: fcboard-speech-${{ hashFiles('scripts/speech-models.json') }}
-      - name: Bundle bilingual offline speech model
+      - name: Bundle offline speech and speaker models
         run: node scripts/fetch-speech-models.mjs
       - uses: actions/cache@v4
         with:

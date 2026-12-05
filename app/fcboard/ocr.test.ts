@@ -1,3 +1,4 @@
+import { AIRequestTimeoutError } from "./aiTransport";
 import { recognizeHandwriting } from "./ocr";
 import { defaults, saveSettings } from "./settings";
 
@@ -194,6 +195,61 @@ describe("explicit handwriting actions", () => {
       expect.stringContaining("Read the ink again"),
       "selected-ink",
     ]);
+  });
+  it.each([
+    [String.raw`{"latex":"50\%+2="}`, String.raw`50\%+2=`],
+    [
+      String.raw`{"latex":"\frac{1}{2}\,\times 8"}`,
+      String.raw`\frac{1}{2}\,\times 8`,
+    ],
+    [
+      String.raw`{"latex":"\lim_{x\to0}\frac{\sin(x)}{x}"}`,
+      String.raw`\lim_{x\to0}\frac{\sin(x)}{x}`,
+    ],
+    ...[
+      String.raw`\begin{aligned}y=x^2\\y=\theta x\end{aligned}`,
+      "1\n+2\n----",
+      "y=\u03b1x",
+    ].map((latex) => [JSON.stringify({ latex }), latex]),
+    [String.raw`{"latex":"y=\u03b1x"}`, "y=\u03b1x"],
+  ])(
+    "recovers or preserves the JSON encoding of handwritten math %s",
+    async (raw, latex) => {
+      saveSettings(
+        { ...defaults, apiKey: "test-key", mathRecognition: "cloud" },
+        false,
+      );
+      backend.cloud.mockResolvedValue(raw);
+      await expect(
+        recognizeHandwriting(
+          "selected-ink",
+          new AbortController().signal,
+          vi.fn(),
+          "math",
+        ),
+      ).resolves.toBe(latex);
+      expect(backend.cloud).toHaveBeenCalledTimes(1);
+    },
+  );
+  it("retries a timed-out vision request once without recapturing the handwriting", async () => {
+    saveSettings(
+      { ...defaults, apiKey: "test-key", mathRecognition: "cloud" },
+      false,
+    );
+    backend.cloud
+      .mockRejectedValueOnce(new AIRequestTimeoutError())
+      .mockResolvedValueOnce(JSON.stringify({ latex: "16-7=" }));
+    const capture = vi.fn().mockResolvedValue("selected-ink");
+    const { calculateAsync } = await import("./mathComputation");
+    const input = await recognizeHandwriting(
+      capture,
+      new AbortController().signal,
+      vi.fn(),
+      "math",
+    );
+    await expect(calculateAsync(input)).resolves.toBe("9");
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(backend.cloud).toHaveBeenCalledTimes(2);
   });
   it("keeps division dots out of the text recognizer's plausible minus shortcut", async () => {
     backend.nativeAvailable = true;

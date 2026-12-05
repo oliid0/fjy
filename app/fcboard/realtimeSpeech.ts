@@ -8,6 +8,7 @@ import { currentSettings } from "./settings";
 import { startSystemSpeech } from "./speech";
 
 import type { LocalSpeechHandle, SpeechInput } from "./localSpeech";
+import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { TranscriptLine } from "./speech";
 
 /** A failed cloud session is released before the offline engine takes the microphone. */
@@ -19,6 +20,7 @@ export const startRealtimeSpeech = async (
   onInterim?: (line: TranscriptLine | null) => void,
   onNotice?: (message: string) => void,
   separateSpeakers = false,
+  identifyLocalSpeaker?: RecordingSpeakerMatcher,
 ): Promise<LocalSpeechHandle> => {
   type Attempt = {
     cloud: boolean;
@@ -138,7 +140,14 @@ export const startRealtimeSpeech = async (
             interim,
             separateSpeakers,
           )
-        : startLocalSpeech(deliver, fail, stream, activity, interim);
+        : startLocalSpeech(
+            deliver,
+            fail,
+            stream,
+            activity,
+            interim,
+            identifyLocalSpeaker,
+          );
     });
     return attempt.opening.then(async (handle) => {
       await handle.ready;

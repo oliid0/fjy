@@ -1,13 +1,18 @@
 import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { blobToArrayBuffer } from "@fcboard/fcboard/data/blob";
+
+import { isStoredRecordingTrack, recordingTrackArgs } from "./recordingBridge";
+import { prepareRecordingPlayback } from "./recordingExport";
+import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
 
 import type { RecordingPCMSource } from "./nativeRecording";
+import type { RecordingTrack } from "./recordingBridge";
+import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { TranscriptLine } from "./speech";
 
 const engine = registerPlugin<{
   prepare(): Promise<void>;
-  start(): Promise<{ session: string }>;
+  start(options?: { separateSpeakers: boolean }): Promise<{ session: string }>;
   push(options: {
     session: string;
     pcm: string;
@@ -17,6 +22,17 @@ const engine = registerPlugin<{
     session: string;
     discard?: boolean;
   }): Promise<{ lines: TranscriptLine[] }>;
+  openRecording(
+    options: { id: string } & (
+      | { storedId: string; size: number; mime: string }
+      | { playbackId: string }
+    ),
+  ): Promise<void>;
+  readRecording(options: { id: string }): Promise<{
+    lines: TranscriptLine[];
+    done: boolean;
+  }>;
+  closeRecording(options: { id: string }): Promise<void>;
 }>("FcboardLocalSpeech");
 
 let preparation: Promise<void> | undefined;
@@ -457,75 +473,82 @@ export const startPCMSpeech = async (
   }
 };
 
+const recordingSpeakerLine = (
+  {
+    speakerEmbedding,
+    ...line
+  }: TranscriptLine & { speakerEmbedding?: unknown },
+  identify?: RecordingSpeakerMatcher,
+): TranscriptLine => {
+  const speaker = identify?.(speakerEmbedding);
+  return speaker ? { ...line, speaker } : line;
+};
+
 export const startLocalSpeech = (
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
   stream?: SpeechInput,
   onActivity?: () => void,
   onInterim?: (line: TranscriptLine | null) => void,
-) =>
-  startPCMSpeech(engine, onLine, onError, stream, false, onActivity, onInterim);
+  identifySpeaker?: RecordingSpeakerMatcher,
+) => {
+  const transport = identifySpeaker
+    ? {
+        start: () => engine.start({ separateSpeakers: true }),
+        push: engine.push,
+        stop: engine.stop,
+      }
+    : engine;
+  return startPCMSpeech(
+    transport,
+    (line) => onLine(recordingSpeakerLine(line, identifySpeaker)),
+    onError,
+    stream,
+    false,
+    onActivity,
+    onInterim,
+  );
+};
 
 export const transcribeLocalRecording = async (
-  blob: Blob,
+  track: RecordingTrack,
 ): Promise<TranscriptLine[]> => {
   if (!Capacitor.isNativePlatform()) {
     throw new Error(
       t("fcboard.offline_transcription_requires_the_android_app"),
     );
   }
-  const audio = new AudioContext();
-  let session: string | undefined;
+  const id = crypto.randomUUID();
+  const identifySpeaker = createRecordingSpeakerMatcher();
+  const lines: TranscriptLine[] = [];
+  let staged: Awaited<ReturnType<typeof prepareRecordingPlayback>> | undefined;
   try {
-    const buffer = await audio.decodeAudioData(await blobToArrayBuffer(blob));
-    if (buffer.duration > 1800) {
-      throw new Error(
-        t(
-          "fcboard.for_recordings_over_30_minutes_use_the_live_transcript_or_a_custom_transcription_service",
-        ),
+    if (isStoredRecordingTrack(track)) {
+      await engine.openRecording({
+        id,
+        ...recordingTrackArgs(track),
+        storedId: track.storedId,
+      });
+    } else {
+      staged = await prepareRecordingPlayback(
+        { blob: track },
+        new AbortController().signal,
       );
+      await engine.openRecording({ id, playbackId: staged.id });
     }
-    await prepareLocalSpeech();
-    session = (await engine.start()).session;
-    const lines: TranscriptLine[] = [];
-    const channels = Array.from(
-      { length: buffer.numberOfChannels },
-      (_, index) => buffer.getChannelData(index),
-    );
-    const block = Math.round(buffer.sampleRate / 2);
-    for (let offset = 0; offset < buffer.length; offset += block) {
-      const samples = new Float32Array(Math.min(block, buffer.length - offset));
-      for (let i = 0; i < samples.length; i++) {
-        samples[i] =
-          channels.reduce((total, channel) => total + channel[offset + i], 0) /
-          channels.length;
-      }
+    for (;;) {
+      const batch = await engine.readRecording({ id });
       lines.push(
-        ...(
-          await engine.push({
-            session,
-            pcm: encodePCM(samples),
-            sampleRate: buffer.sampleRate,
-          })
-        ).lines,
-      );
-    }
-    lines.push(...(await engine.stop({ session })).lines);
-    session = undefined;
-    return lines;
-  } catch (error) {
-    if (error instanceof DOMException) {
-      throw new Error(
-        t(
-          "fcboard.this_device_cannot_decode_the_recording_s_audio_use_the_live_transcript_or_a_custom",
+        ...batch.lines.map((line) =>
+          recordingSpeakerLine(line, identifySpeaker),
         ),
       );
+      if (batch.done) {
+        return lines;
+      }
     }
-    throw error;
   } finally {
-    if (session) {
-      await engine.stop({ session }).catch(() => {});
-    }
-    await audio.close().catch(() => {});
+    await engine.closeRecording({ id }).catch(() => {});
+    await staged?.close().catch(() => {});
   }
 };

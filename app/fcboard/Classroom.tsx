@@ -88,6 +88,7 @@ import { validatedPlot } from "./mathPlotNotation";
 import { Classroom as NativeClassroom } from "./native";
 import { createNarrator, isNarrationEcho } from "./narration";
 import { startRealtimeSpeech } from "./realtimeSpeech";
+import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
 import { startDuplexSpeech } from "./duplexSpeech";
 
 import { VoiceOrb } from "./VoiceOrb";
@@ -144,6 +145,7 @@ import type { Upload } from "./native";
 import type { Recording, RecordingMode } from "./recording";
 import type { TranscriptLine } from "./speech";
 import type { LocalSpeechHandle } from "./localSpeech";
+import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { Settings } from "./settings";
 import type { VoiceTurns } from "./voiceTurns";
 import type { RecordingPhase } from "./RecordingPanel";
@@ -307,6 +309,9 @@ export const Classroom = ({
   const localSpeech = useRef<LocalSpeechHandle | null>(null);
   const cloudRecordingSpeech = useRef<LocalSpeechHandle | null>(null);
   const recordingSpeakers = useRef(new Map<string, string>());
+  const offlineRecordingSpeakers = useRef(
+    new WeakMap<BoardRecorder, RecordingSpeakerMatcher>(),
+  );
   const recordUsesCloud = useRef(false);
   const executedVoiceCalls = useRef(new WeakMap<AbortSignal, Set<string>>());
   const duplexListening = useRef(false);
@@ -2557,6 +2562,9 @@ export const Classroom = ({
           },
           cloudRecording ? (message) => setError(message) : undefined,
           cloudRecording,
+          instance.native
+            ? offlineRecordingSpeakers.current.get(instance)
+            : undefined,
         );
         const ownedHandle = tap
           ? {
@@ -2678,6 +2686,10 @@ export const Classroom = ({
     setInterimTranscript(null);
     setElapsed(0);
     const instance = new BoardRecorder();
+    offlineRecordingSpeakers.current.set(
+      instance,
+      createRecordingSpeakerMatcher(),
+    );
     recorder.current = instance;
     setRecordPhase("starting");
     try {
@@ -2743,6 +2755,7 @@ export const Classroom = ({
       const stopped = instance.stop();
       void stopped.catch(() => {});
       const finishTranscript = async () => {
+        await recordControlTask.current?.catch(recordingFailure);
         try {
           if (cloudRecording) {
             await recordSpeechTask.current;
@@ -2769,11 +2782,13 @@ export const Classroom = ({
         stopSpeech.current?.();
         stopSpeech.current = null;
       };
-      if (!cloudRecording) {
-        await recordControlTask.current?.catch(recordingFailure);
+      if (!cloudRecording && !instance.native) {
         await finishTranscript();
       }
-      const result = await stopped;
+      // Native capture delivers queued microphone audio before its finished event.
+      const result = await (!cloudRecording && instance.native
+        ? stopped.finally(finishTranscript)
+        : stopped);
       setRecording(false);
       const recordedLines = () => {
         const lines = [...transcript.current];
@@ -2809,7 +2824,6 @@ export const Classroom = ({
         await exportRecording();
       }
       if (cloudRecording) {
-        await recordControlTask.current?.catch(recordingFailure);
         await finishTranscript();
         item = { ...item, transcript: recordedLines() };
         await persistRecords(
@@ -2825,7 +2839,7 @@ export const Classroom = ({
         try {
           item = {
             ...item,
-            transcript: await transcribe(item.blob, item.duration),
+            transcript: await transcribe(item.blob),
           };
           await persistRecords(
             recordsRef.current.map((value) =>
@@ -2996,7 +3010,7 @@ export const Classroom = ({
     if (transcription) {
       updated = {
         ...active,
-        transcript: await transcribe(active.blob, active.duration),
+        transcript: await transcribe(active.blob),
         summary: "",
       };
       await persistRecords(

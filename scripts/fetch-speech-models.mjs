@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 // Download pinned, verified model assets for the APK; no compilation happens here.
 import {
   mkdir,
@@ -30,6 +31,18 @@ export const verifyModel = (bytes, file) =>
     ? createHash("sha256").update(bytes).digest("hex") === file.sha256
     : crc32c(bytes) === file.crc32c);
 
+const downloadModel = async (url, file) => {
+  const response = await fetch(url, { signal: AbortSignal.timeout(180000) });
+  if (!response.ok) {
+    throw new Error(`Model download failed: ${file.name} (${response.status})`);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!verifyModel(bytes, file)) {
+    throw new Error(`Model checksum mismatch: ${file.name}`);
+  }
+  return bytes;
+};
+
 export const fetchSpeechModels = async () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const manifest = JSON.parse(
@@ -39,6 +52,7 @@ export const fetchSpeechModels = async () => {
   for (const [language, model] of Object.entries(manifest.models)) {
     const target = path.join(speechAssets, language);
     await mkdir(target, { recursive: true });
+    let archive;
     for (const file of model.files) {
       const output = path.join(target, file.name);
       try {
@@ -48,15 +62,19 @@ export const fetchSpeechModels = async () => {
       } catch {
         /* Not downloaded yet. */
       }
-      const response = await fetch(new URL(file.name, model.baseUrl), {
-        signal: AbortSignal.timeout(180000),
-      });
-      if (!response.ok) {
-        throw new Error(
-          `Model download failed: ${file.name} (${response.status})`,
+      let bytes;
+      if (file.archiveEntry) {
+        archive ??= await downloadModel(model.archive.url, model.archive);
+        bytes = execFileSync("tar", ["-xOjf", "-", file.archiveEntry], {
+          input: archive,
+          maxBuffer: file.size + 1024,
+        });
+      } else {
+        bytes = await downloadModel(
+          file.url || new URL(file.name, model.baseUrl),
+          file,
         );
       }
-      const bytes = Buffer.from(await response.arrayBuffer());
       if (!verifyModel(bytes, file)) {
         throw new Error(`Model checksum mismatch: ${file.name}`);
       }

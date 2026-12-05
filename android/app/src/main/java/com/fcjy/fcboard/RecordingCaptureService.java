@@ -53,8 +53,7 @@ public final class RecordingCaptureService extends Service {
     private int cameraConfiguration;
     private File soundFile, screenFile, cameraFile, joinedFile;
     private long began, pausedAt, pausedFor;
-    private volatile boolean finished;
-    private volatile boolean pcmPending;
+    private final RecordingPcmQueue pcm = new RecordingPcmQueue();
     private final Runnable startDeadline = () -> fail(new IOException("Recording capture did not start"));
     private final Runnable storageCheck = this::checkStorage;
     private final Runnable previewUpdate = () -> {
@@ -289,13 +288,7 @@ public final class RecordingCaptureService extends Service {
             if (screen != null) screen.start();
             if (camera != null) camera.start();
             sound = new RecordingAudio(soundFile, bytes -> {
-                // Limit unacknowledged audio to one block if the WebView is busy.
-                if (!pcmPending && !finished) {
-                    pcmPending = true;
-                    Bundle packet = new Bundle();
-                    packet.putByteArray("pcm", bytes);
-                    event(PCM, packet);
-                }
+                if (pcm.offer(bytes)) capture.post(this::sendNextPcm);
             }, failure -> capture.post(() -> fail(failure)));
             if (screen == null && camera == null) began = sound.startedAt;
             started = true;
@@ -303,6 +296,17 @@ public final class RecordingCaptureService extends Service {
             capture.postDelayed(storageCheck, 15000);
             event(READY, new Bundle());
         } catch (IOException | RuntimeException failure) { fail(failure); }
+    }
+
+    private void sendNextPcm() {
+        byte[] bytes = pcm.next();
+        if (bytes != null && !sendPcm(bytes)) pcm.close(false);
+    }
+
+    private boolean sendPcm(byte[] bytes) {
+        Bundle packet = new Bundle();
+        packet.putByteArray("pcm", bytes);
+        return event(PCM, packet);
     }
 
     private void checkStorage() {
@@ -317,7 +321,7 @@ public final class RecordingCaptureService extends Service {
         if (!java.util.Objects.equals(id, data.getString("id"))) return true;
         try {
             switch (message.what) {
-                case PCM: pcmPending = false; break;
+                case PCM: sendNextPcm(); break;
                 case STOP: finish(false); break;
                 case DISCARD: finish(true); break;
                 case PREVIEW:
@@ -360,7 +364,6 @@ public final class RecordingCaptureService extends Service {
 
     private void shutdown(boolean discard, Throwable failure) {
         finishing = true;
-        finished = true;
         capture.removeCallbacks(startDeadline);
         capture.removeCallbacks(storageCheck);
         capture.removeCallbacks(previewUpdate);
@@ -371,6 +374,9 @@ public final class RecordingCaptureService extends Service {
             long end = pausedAt == 0 ? SystemClock.elapsedRealtime() : pausedAt;
             boolean keep = started && !discard && failure == null;
             if (sound != null) sound.close();
+            for (byte[] bytes : pcm.close(keep)) {
+                if (!sendPcm(bytes)) break;
+            }
             try {
                 if (keep && screen != null) screen.stop();
             } finally {
@@ -412,6 +418,7 @@ public final class RecordingCaptureService extends Service {
             }
         } catch (IOException | RuntimeException failureWhileSaving) { sendFailure(failureWhileSaving); }
         finally {
+            pcm.close(false);
             releaseVideo();
             for (File file : new File[]{soundFile, screenFile, cameraFile, joinedFile}) {
                 if (file != null) file.delete();

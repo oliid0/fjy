@@ -222,6 +222,7 @@ export const MarkdownOfficeView = ({
           theme: callbacks.current.dark ? "dark" : "classic",
           preview: {
             markdown: { sanitize: true },
+            math: { engine: "KaTeX" },
             theme: { current: callbacks.current.dark ? "dark" : "light" },
           },
           upload: {

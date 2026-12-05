@@ -1,4 +1,4 @@
-import { mathNotation } from "./mathNotation";
+import { hasLatexMath, mathNotation } from "./mathNotation";
 import { calculateAsync, requestMathWorker } from "./mathComputation";
 import { functionInkPlot } from "./mathPlotNotation";
 
@@ -29,9 +29,7 @@ export const recognizeMath = async (
     signal.throwIfAborted();
     return { kind: mode, plot };
   }
-  const expression = /\\[A-Za-z]+/.test(text)
-    ? text.trim()
-    : mathNotation(text);
+  const expression = hasLatexMath(text) ? text.trim() : mathNotation(text);
   return {
     kind: mode,
     expression,

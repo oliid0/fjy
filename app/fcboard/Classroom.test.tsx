@@ -37,6 +37,7 @@ import * as recordingExport from "./recordingExport";
 import * as localSpeech from "./localSpeech";
 import * as cloudSpeech from "./cloudSpeech";
 import { classroomCommands } from "./commands";
+import { NativeRecording } from "./nativeRecording";
 import { BoardRecorder, loadRecordings, saveRecordings } from "./recording";
 import {
   currentSettings,
@@ -3530,6 +3531,69 @@ describe("selection-driven classroom controls", () => {
         ),
       );
       expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      await saveRecordings([]);
+    }
+  });
+
+  it("drains Android microphone audio queued before native capture finishes", async () => {
+    await saveRecordings([]);
+    saveSettings({ ...defaults, apiKey: "", speech: "local" }, false);
+    vi.spyOn(BoardRecorder.prototype, "start").mockImplementation(
+      async function (this: BoardRecorder, mode) {
+        this.native = new NativeRecording(mode);
+      },
+    );
+    let mediaFinished!: () => void;
+    const stop = vi.spyOn(BoardRecorder.prototype, "stop").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          mediaFinished = () =>
+            resolve({
+              blob: new Blob(["media"], { type: "audio/mp4" }),
+              duration: 2,
+            });
+        }),
+    );
+    const stopSpeech = vi.fn().mockResolvedValue(undefined);
+    let deliverFinalWords!: () => void;
+    vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
+      async (onLine) => {
+        deliverFinalWords = () =>
+          onLine({ time: 1, text: "Final native audio" });
+        return {
+          stop: stopSpeech,
+          cancel: vi.fn().mockResolvedValue(undefined),
+        };
+      },
+    );
+    vi.spyOn(recordingExport, "autoSaveRecording").mockResolvedValue({
+      saved: true,
+    });
+    const view = render(<Classroom api={api} />);
+    try {
+      await act(async () => {
+        await classroomCommands.execute({
+          name: "record.start",
+          args: { mode: "audio" },
+        });
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("fcboard.stop_recording") }),
+      );
+      await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+      expect(stopSpeech).not.toHaveBeenCalled();
+      await act(async () => {
+        deliverFinalWords();
+        mediaFinished();
+      });
+      await waitFor(async () =>
+        expect((await loadRecordings())[0]?.transcript).toContainEqual(
+          expect.objectContaining({ text: "Final native audio" }),
+        ),
+      );
+      expect(stopSpeech).toHaveBeenCalledTimes(1);
     } finally {
       view.unmount();
       await saveRecordings([]);

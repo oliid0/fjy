@@ -2,6 +2,7 @@ import { startRealtimeSpeech } from "./realtimeSpeech";
 import { defaults, saveSettings } from "./settings";
 import * as cloud from "./cloudSpeech";
 import * as local from "./localSpeech";
+import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
 
 const platform = vi.hoisted(() => ({ native: true }));
 vi.mock("@capacitor/core", async (original) => ({
@@ -60,6 +61,29 @@ it("falls back after an unavailable cloud start without reporting a spurious fai
   expect(error).not.toHaveBeenCalled();
   await handle.cancel();
   expect(localHandle.cancel).toHaveBeenCalledTimes(1);
+});
+
+it("carries the recording's anonymous speaker matcher to local fallback without changing the cloud request", async () => {
+  const start = vi
+    .spyOn(cloud, "startCloudSpeech")
+    .mockRejectedValue(new Error("Unauthorized"));
+  const offline = vi
+    .spyOn(local, "startLocalSpeech")
+    .mockResolvedValue(capture());
+  const identify = createRecordingSpeakerMatcher();
+  const handle = await startRealtimeSpeech(
+    vi.fn(),
+    vi.fn(),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    true,
+    identify,
+  );
+  expect(start.mock.calls[0][5]).toBe(true);
+  expect(offline.mock.calls[0][5]).toBe(identify);
+  await handle.stop();
 });
 
 it("releases a broken cloud session before one local restart, retaining the recording stream and time origin", async () => {

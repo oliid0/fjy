@@ -1,4 +1,5 @@
 import { calculateAsync } from "./mathComputation";
+import { recognizeMath } from "./mathRecognition";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -58,6 +59,27 @@ it.each(["12÷3=", "12/3=", "12∕3=", String.raw`12\div3=`])(
     const { create } = worker();
     await expect(calculateAsync(input)).resolves.toBe("4");
     expect(create).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  [String.raw`50\%+2`, "2.5"],
+  [String.raw`100+10\%`, "100.1"],
+])(
+  "keeps the LaTeX percentage in %s distinct from modulo",
+  async (formula, expected) => {
+    const { instance } = worker();
+    const { calculateLatex } = await import("./latexCalculation");
+    const result = recognizeMath(
+      `${formula}=`,
+      "calculation",
+      new AbortController().signal,
+    );
+    expect(instance.postMessage).toHaveBeenCalledWith({ latex: formula });
+    instance.onmessage?.({
+      data: { answer: calculateLatex(formula) },
+    } as MessageEvent);
+    await expect(result).resolves.toMatchObject({ answer: expected });
   },
 );
 

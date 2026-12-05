@@ -213,7 +213,7 @@ public final class VoiceWakeService extends Service {
                         if (preRoll.size() == 8) preRoll.removeFirst();
                         preRoll.addLast(frame.clone());
                         if (!engine.wakeSpeech(frame)) continue;
-                        id = new JSONObject(engine.start()).getString("session");
+                        id = new JSONObject(engine.start(false)).getString("session");
                         java.io.ByteArrayOutputStream prefix = new java.io.ByteArrayOutputStream();
                         for (byte[] part : preRoll) prefix.write(part, 0, part.length);
                         frame = prefix.toByteArray();

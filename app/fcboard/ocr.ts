@@ -1,6 +1,7 @@
 import { t } from "@fcboard/fcboard/i18n";
 
 import { chat, parseJSON, visualMessage } from "./ai";
+import { AIRequestTimeoutError } from "./aiTransport";
 import { mathNotation, repairMathInk, unwrapMathColumn } from "./mathNotation";
 import { currentSettings } from "./settings";
 import {
@@ -71,9 +72,21 @@ Distinguish Latin variables and parameters a,b,c,x,y from digits and Greek lette
   );
   signal.throwIfAborted();
   try {
+    // A single backslash in a model response can be a LaTeX command or a
+    // valid JSON escape. Preserve escaped commands, actual newlines and Unicode.
+    const latexWithJsonEscape =
+      /^(?:begin|beta|binom|bmod|frac|floor|nabla|ne|neq|not|notin|nu|rho|right|rightarrow|rvert|tan|tanh|text|tfrac|theta|times|to)$/;
     const escaped = response.replace(
-      /(?<!\\)\\(?=(?:frac|dfrac|tfrac|sqrt|times|div|cdot|left|right|sin|cos|tan|log|ln|exp|begin|end|geq|leq|bmod|pmod|pi|circ|theta|alpha|beta|mathrm)(?![A-Za-z]))/g,
-      "\\\\",
+      /(\\+)([A-Za-z]+|[^\\])/g,
+      (match, slashes: string, token: string) => {
+        if (
+          slashes.length % 2 === 1 &&
+          (!/["/bfnrtu]/.test(token[0]) || latexWithJsonEscape.test(token))
+        ) {
+          return `${slashes}\\${token}`;
+        }
+        return match;
+      },
     );
     const result = parseJSON(escaped);
     if (
@@ -186,7 +199,16 @@ export const recognizeHandwriting = async (
     progress(t("fcboard.recognizing_handwriting"));
     const image = await capture();
     for (const retry of [false, true]) {
-      const text = await recognizeMathImage(image, signal, mathMode, retry);
+      let text: string | undefined;
+      try {
+        text = await recognizeMathImage(image, signal, mathMode, retry);
+      } catch (failure) {
+        signal.throwIfAborted();
+        if (retry || !(failure instanceof AIRequestTimeoutError)) {
+          throw failure;
+        }
+        continue;
+      }
       const candidate = text && (await selectCandidate([text], true));
       if (candidate) {
         return candidate;

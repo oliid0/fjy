@@ -53,19 +53,16 @@ export const recordingFiles = (recording: Recording) => {
 };
 
 const uploadRecording = async (
-  recording: Recording,
+  recording: Pick<Recording, "blob" | "cameraBlob">,
   signal: AbortSignal,
-  playback = false,
+  documents?: { transcript: string; summary: string },
 ) => {
   signal.throwIfAborted();
+  const playback = !documents;
   const { id } = await engine.begin({
     ...recordingTrackArgs(recording.blob),
-    transcript: playback
-      ? ""
-      : recording.transcript
-          .map((line) => `[${timestamp(line.time)}] ${transcriptText(line)}`)
-          .join("\n"),
-    summary: playback ? "" : recording.summary,
+    transcript: documents?.transcript || "",
+    summary: documents?.summary || "",
     ...(recording.cameraBlob && {
       camera: recordingTrackArgs(recording.cameraBlob),
     }),
@@ -115,14 +112,20 @@ export const prepareRecordingPackage = async (
   const { save, saveDownloads, share, close } = await uploadRecording(
     recording,
     signal,
+    {
+      transcript: recording.transcript
+        .map((line) => `[${timestamp(line.time)}] ${transcriptText(line)}`)
+        .join("\n"),
+      summary: recording.summary,
+    },
   );
   return { save, saveDownloads, share, close };
 };
 
 export const prepareRecordingPlayback = (
-  recording: Recording,
+  recording: Pick<Recording, "blob" | "cameraBlob">,
   signal: AbortSignal,
-) => uploadRecording(recording, signal, true);
+) => uploadRecording(recording, signal);
 
 /** A single directory choice writes all three files; other browsers retain real download links. */
 export const saveRecordingFiles = async (recording: Recording) => {

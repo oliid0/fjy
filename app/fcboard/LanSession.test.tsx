@@ -393,11 +393,15 @@ it("opens the original cloud/local chooser, autoretains cloud configuration and 
     const toggle = await screen.findByRole("switch");
     expect(toggle).not.toBeChecked();
     expect(Network.startCollaboration).not.toHaveBeenCalled();
-    const context = classroomCommands.read("network") as {
-      mode: string;
-      urls: string[];
-    };
-    expect(context.mode).toBe("cloud");
+    const context = await waitFor(() => {
+      const value = classroomCommands.read("network") as {
+        mode?: string;
+        urls: string[];
+      };
+      expect(value.mode).toBe("cloud");
+      expect(value.urls).toHaveLength(1);
+      return value;
+    });
     const room = new URL(context.urls[0]).hash.slice("#lan=".length);
     let sharedPage: unknown;
     const ownerMessage = (kind: string, id?: string) =>

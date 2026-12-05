@@ -198,10 +198,14 @@ export default defineConfig(({ mode, command }) => {
         async writeBundle(options) {
           if (options.dir) {
             const target = path.join(options.dir, "vditor/dist");
+            const unusedMathEngine = path.join(markdownAssets, "js", "mathjax");
             await Promise.all(
               ["css", "images", "js", "index.css", "index.min.js"].map((name) =>
                 cp(path.join(markdownAssets, name), path.join(target, name), {
                   recursive: true,
+                  // The Markdown editor uses KaTeX. Quiz and board MathJax are separate imports.
+                  filter: (source) =>
+                    !nativeInference || source !== unusedMathEngine,
                 }),
               ),
             );

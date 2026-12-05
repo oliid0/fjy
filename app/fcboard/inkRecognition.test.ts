@@ -301,7 +301,7 @@ it("evaluates the cloud LaTeX locally and rejects a generated answer", async () 
   const model = vi
     .spyOn(ai, "chat")
     .mockResolvedValueOnce('{"latex":"1+2-(2-1)="}')
-    .mockResolvedValueOnce('{"answer":"9"}');
+    .mockResolvedValue('{"answer":"9"}');
   const capture = async () => "data:image/png;base64,calculation";
   const signal = new AbortController().signal;
   await expect(
@@ -313,6 +313,7 @@ it("evaluates the cloud LaTeX locally and rejects a generated answer", async () 
   await expect(
     recognizeInkContent("calculation", capture, [], signal),
   ).rejects.toThrow();
+  expect(model).toHaveBeenCalledTimes(3);
   expect(model.mock.calls[0][0][0].content).toContain("handwritten arithmetic");
 });
 

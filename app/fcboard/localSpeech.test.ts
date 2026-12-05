@@ -1,4 +1,5 @@
 import { encodePCM, startLocalSpeech, startPCMSpeech } from "./localSpeech";
+import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
 
 const engine = vi.hoisted(() => ({
   prepare: vi.fn(),
@@ -98,6 +99,64 @@ describe("built-in speech audio lifecycle", () => {
     await handle.ready;
     expect(ready).toHaveBeenCalledTimes(1);
     await handle.cancel();
+  });
+
+  it("keeps offline speaker labels across recorder pauses and only emits transcript text and labels", async () => {
+    const identify = createRecordingSpeakerMatcher();
+    const first = Array.from({ length: 192 }, (_, index) =>
+      Number(index === 0),
+    );
+    const second = Array.from({ length: 192 }, (_, index) =>
+      Number(index === 1),
+    );
+    const lines = vi.fn();
+    engine.stop.mockResolvedValueOnce({
+      lines: [
+        { time: 1, text: "第一位说话人", speakerEmbedding: first },
+        { time: 2, text: "Second speaker", speakerEmbedding: second },
+      ],
+    });
+    const initial = await startLocalSpeech(
+      lines,
+      vi.fn(),
+      stream,
+      undefined,
+      undefined,
+      identify,
+    );
+    await initial.stop();
+    engine.stop.mockResolvedValueOnce({
+      lines: [
+        { time: 0.2, text: "同一位继续说", speakerEmbedding: first },
+        {
+          time: 1,
+          text: "重叠的声音保留原文",
+          speakerEmbedding: first.map(
+            (value, index) =>
+              0.55 * value + (index === 2 ? Math.sqrt(1 - 0.55 ** 2) : 0),
+          ),
+        },
+      ],
+    });
+    const resumed = await startLocalSpeech(
+      lines,
+      vi.fn(),
+      stream,
+      undefined,
+      undefined,
+      identify,
+    );
+    await resumed.stop();
+    expect(engine.start).toHaveBeenLastCalledWith({ separateSpeakers: true });
+    expect(lines.mock.calls).toEqual([
+      [{ time: 1, text: "第一位说话人", speaker: "A" }],
+      [{ time: 2, text: "Second speaker", speaker: "B" }],
+      [{ time: 0.2, text: "同一位继续说", speaker: "A" }],
+      [{ time: 1, text: "重叠的声音保留原文" }],
+    ]);
+    const ordinary = await startLocalSpeech(vi.fn(), vi.fn(), stream);
+    expect(engine.start).toHaveBeenLastCalledWith();
+    await ordinary.cancel();
   });
 
   it("recovers a worklet with no samples using real fallback PCM and exact 16k cloud resampling", async () => {

@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
 
+import { nativeTranslationFiles } from "./native-translation-files.mjs";
+
 const root = new URL("../public/local-models/", import.meta.url);
 const manifest = JSON.parse(
   await readFile(new URL("./local-models.json", import.meta.url), "utf8"),
@@ -18,7 +20,10 @@ const valid = (bytes, file) =>
         .update(bytes)
         .digest("hex") === file.gitBlobSha1);
 await mkdir(root, { recursive: true });
-for (const file of manifest.files) {
+const nativeOnly = process.argv.includes("--native");
+for (const file of nativeOnly
+  ? nativeTranslationFiles(manifest)
+  : manifest.files) {
   const output = new URL(file.name, root);
   await mkdir(dirname(fileURLToPath(output)), { recursive: true });
   try {
@@ -57,27 +62,29 @@ for (const file of manifest.files) {
     });
   }
 }
-const require = createRequire(import.meta.url);
-const transformerRequire = createRequire(
-  require.resolve("@huggingface/transformers"),
-);
-const distribution = dirname(transformerRequire.resolve("onnxruntime-web"));
-const sdk = JSON.parse(
-  await readFile(join(distribution, "../package.json"), "utf8"),
-);
-if (sdk.version !== manifest.runtimes.translation) {
-  throw new Error("ORT version mismatch: translation");
-}
-const directory = new URL("runtime/translation/", root);
-await mkdir(directory, { recursive: true });
-for (const name of [
-  "ort-wasm-simd-threaded.jsep.mjs",
-  "ort-wasm-simd-threaded.jsep.wasm",
-]) {
-  await writeFile(
-    new URL(name, directory),
-    await readFile(join(distribution, name)),
+if (!nativeOnly) {
+  const require = createRequire(import.meta.url);
+  const transformerRequire = createRequire(
+    require.resolve("@huggingface/transformers"),
   );
+  const distribution = dirname(transformerRequire.resolve("onnxruntime-web"));
+  const sdk = JSON.parse(
+    await readFile(join(distribution, "../package.json"), "utf8"),
+  );
+  if (sdk.version !== manifest.runtimes.translation) {
+    throw new Error("ORT version mismatch: translation");
+  }
+  const directory = new URL("runtime/translation/", root);
+  await mkdir(directory, { recursive: true });
+  for (const name of [
+    "ort-wasm-simd-threaded.jsep.mjs",
+    "ort-wasm-simd-threaded.jsep.wasm",
+  ]) {
+    await writeFile(
+      new URL(name, directory),
+      await readFile(join(distribution, name)),
+    );
+  }
 }
 await writeFile(
   new URL("LICENSES.txt", root),

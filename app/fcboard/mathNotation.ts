@@ -1,6 +1,8 @@
 import { recognitionPattern } from "./recognitionVocabulary";
 import { scientificNotation } from "./scientificNotation";
 
+export const hasLatexMath = (input: string) => /\\(?:[A-Za-z]+|%)/.test(input);
+
 export const unwrapMathColumn = (input: string) => {
   const column = input
     .trim()
@@ -65,7 +67,8 @@ export const mathNotation = (input: string): string => {
     .replace(/\\(?:left|right)\b/g, "")
     .replace(/\\(?:cdot|times)\b/g, "*")
     .replace(/\\div(?![A-Za-z])/g, "/")
-    .replace(/\\%/g, "%")
+    // An explicit LaTeX percentage is a fraction. A bare % keeps calculator syntax.
+    .replace(/(\d+(?:\.\d*)?|\.\d+)\\%/g, "($1/100)")
     .replace(/\\pi\b/g, "pi")
     .replace(/\\(?:,|;|!|quad\b|qquad\b)/g, " ")
     .replace(

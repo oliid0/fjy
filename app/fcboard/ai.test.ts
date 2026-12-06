@@ -318,12 +318,9 @@ vi.mock("@capacitor/core", async (original) => ({
   CapacitorHttp: { post: vi.fn() },
 }));
 
-it.each([
-  ["local", "cloud"],
-  ["system", "system"],
-] as const)(
-  "resolves native %s speech to %s with a configured speech key",
-  (speech, expected) => {
+it.each(["local", "system", "custom", "cloud"] as const)(
+  "keeps the chosen native %s provider with a configured speech key",
+  (speech) => {
     const platform = vi
       .spyOn(Capacitor, "isNativePlatform")
       .mockReturnValue(true);
@@ -332,9 +329,9 @@ it.each([
         "fcboard-settings",
         JSON.stringify({ speech, speechKey: "speech-test" }),
       );
-      expect(currentSettings().speech).toBe(expected);
+      expect(currentSettings().speech).toBe(speech);
       saveSettings({ ...defaults, speech, speechKey: "speech-test" }, false);
-      expect(currentSettings().speech).toBe(expected);
+      expect(currentSettings().speech).toBe(speech);
     } finally {
       platform.mockRestore();
       localStorage.clear();

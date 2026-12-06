@@ -21,8 +21,8 @@ beforeEach(() => {
   mocks.native = true;
 });
 
-it("uses cloud by default on Android and keeps the speech credential separate from Ark", async () => {
-  expect(loadSettings().speech).toBe("cloud");
+it("uses local recognition by default on native devices and keeps the cloud speech credential separate from Ark", async () => {
+  expect(loadSettings().speech).toBe("local");
   expect(loadSettings().imageModel).toBe("doubao-seedream-5-5-261028");
   saveSettings(
     {

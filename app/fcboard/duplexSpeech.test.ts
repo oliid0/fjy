@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => true },
+  Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios" },
   registerPlugin: () => mocks.engine,
 }));
 let receive: (message: {

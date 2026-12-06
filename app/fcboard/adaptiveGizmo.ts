@@ -60,7 +60,11 @@ export const compactGizmoControl = (
       top + (24 + (index % 3) * 48) * unit,
     ];
   }
-  return [((index + 0.5) * width) / actions.length, body.height + 30 * unit];
+  const spacing = Math.max(width / actions.length, 48 * unit);
+  return [
+    width / 2 + (index - (actions.length - 1) / 2) * spacing,
+    body.height + 30 * unit,
+  ];
 };
 
 export const gizmoBounds = (widget: Widget): ContentRect => {

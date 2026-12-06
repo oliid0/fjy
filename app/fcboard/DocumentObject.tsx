@@ -14,7 +14,6 @@ import { t } from "@fcboard/fcboard/i18n";
 import type { InteractiveResourceFrameProps } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
 import { classroomCommands } from "./commands";
-import { OfficeControlIcon } from "./office/OfficeControlIcon";
 import { OfficeWindowHeader } from "./office/OfficeWindowHeader";
 
 import {
@@ -138,9 +137,6 @@ export const DocumentObject = ({
         {...window}
         title={resource.title}
         onClose={() => (closeRequest.current ?? close)()}
-        closeLabel={t("fcboard.close_document")}
-        dragToClose
-        dragIcon={<OfficeControlIcon name="close" />}
       >
         {(drag) =>
           error ? (

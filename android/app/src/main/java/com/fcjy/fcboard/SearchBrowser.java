@@ -36,6 +36,7 @@ final class SearchBrowser {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setSupportMultipleWindows(false);
+        SearchPageStyle.install(host.getContext(), web);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 try { WebResourceDialog.checkedUrl(request.getUrl().toString()); return false; }
@@ -45,21 +46,30 @@ final class SearchBrowser {
             @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
                 error = "";
                 loading = true;
-                navigation++;
+                long version = ++navigation;
                 reveal();
                 publish();
+                web.postDelayed(() -> {
+                    if (!closed && loading && version == navigation) {
+                        reportFailure(host.getContext().getString(R.string.web_load_failed));
+                    }
+                }, 15000);
             }
 
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 publish();
             }
 
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                onPageFinished(view, url);
+            }
+
             @Override public void onPageFinished(WebView view, String url) {
-                if (!Objects.equals(view.getUrl(), url)) return;
+                if (!loading || !Objects.equals(view.getUrl(), url)) return;
                 long version = navigation;
                 String style = SearchPageStyle.asset(url);
                 Runnable show = () -> {
-                    if (closed || version != navigation) return;
+                    if (closed || !loading || version != navigation) return;
                     loading = false;
                     reveal();
                     publish();
@@ -90,7 +100,8 @@ final class SearchBrowser {
     }
 
     private void reveal() {
-        web.setVisibility(!positioned ? View.GONE : loading ? View.INVISIBLE : View.VISIBLE);
+        web.setVisibility(positioned ? View.VISIBLE : View.GONE);
+        web.setAlpha(loading ? 0f : 1f);
     }
 
     private void publish() {

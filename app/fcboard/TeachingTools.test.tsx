@@ -218,7 +218,7 @@ it.each(["ltr", "rtl"])(
       "recording",
       "ai_summary",
       "voice_commands",
-      "file_transfer",
+      "visualizer.title",
     ] as const) {
       expect(
         screen.getByRole("button", { name: t(`fcboard.${label}`) }),
@@ -261,7 +261,7 @@ it("keeps every built-in tool available without OEM packages and places curtain 
   ).toBeTruthy();
 });
 
-it("uses one internal transfer entry even when a factory transfer application is available", async () => {
+it("replaces the toolbox transfer shortcut with one document camera entry", async () => {
   vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
   const invoke = vi.fn();
   const release = classroomCommands.register("ui.invoke", "@internal", invoke);
@@ -274,15 +274,15 @@ it("uses one internal transfer entry even when a factory transfer application is
   );
   expect(
     screen.queryByRole("button", {
-      name: t("fcboard.open_name", { name: t("fcboard.file_transfer") }),
+      name: t("fcboard.file_transfer"),
     }),
   ).toBeNull();
   fireEvent.click(
-    screen.getByRole("button", { name: t("fcboard.file_transfer") }),
+    screen.getByRole("button", { name: t("fcboard.visualizer.title") }),
   );
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith({
-      command: "files.open",
+      command: "visualizer.open",
       origin: "tools",
     }),
   );
@@ -294,7 +294,7 @@ it("uses one internal transfer entry even when a factory transfer application is
 it.each([
   ["ai_summary", "canvas.summary"],
   ["recording", "record.open"],
-  ["file_transfer", "files.open"],
+  ["visualizer.title", "visualizer.open"],
   ["quizForm.title", "assistant.open"],
 ] as const)(
   "runs %s from the toolbox through the existing UI command route",

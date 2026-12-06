@@ -10,7 +10,7 @@ import type { Board } from "./boards";
 import type { BzdAssetLoader } from "./bzd";
 import type { WorkbookExtension } from "./officeSheets";
 
-type OfficeExtension = "docx" | "dotx" | "md" | "markdown" | WorkbookExtension;
+type OfficeExtension = "docx" | "dotx" | WorkbookExtension;
 
 const engine = registerPlugin<{
   begin(options: {
@@ -316,8 +316,6 @@ export const saveOfficeDocument = async (
     xls: "application/vnd.ms-excel",
     ods: "application/vnd.oasis.opendocument.spreadsheet",
     csv: "text/csv",
-    md: "text/markdown",
-    markdown: "text/markdown",
   };
   return saveBrowserFile(content, name, extension, mime[extension]);
 };

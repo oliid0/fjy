@@ -250,9 +250,9 @@
       "template": "set [the] media volume to {volume:volume_level}[%| percent]",
       "pattern": "^set\\s*(?:the)?\\s*media\\s*volume\\s*to\\s*(?<percent>[0-9]{1,3}|[零〇一二两兩三四五六七八九十百]{1,4})(?:%|\\s*percent)?$"
     },
-    { "source": "fcboard", "action": "volume_up", "template": "(调高|提高|增大)音量", "pattern": "^(?:调高|提高|增大)音量$" },
+    { "source": "fcboard", "action": "volume_up", "template": "调高 (媒体音量)", "pattern": "^(?:把|将)?(?:调高|调大|調高|調大|扬大|提高|增大)(?:\\s*(?:媒体|媒體)?(?:音量|声音|聲音))?(?:一点|一點|一些)?$" },
+    { "source": "fcboard", "action": "volume_down", "template": "调低 (媒体音量)", "pattern": "^(?:把|将)?(?:调低|调小|調低|調小|降低|减小|減小)(?:\\s*(?:媒体|媒體)?(?:音量|声音|聲音))?(?:一点|一點|一些)?$" },
     { "source": "fcboard", "action": "volume_up", "template": "raise [the] volume", "pattern": "^raise\\s*(?:the)?\\s*volume$" },
-    { "source": "fcboard", "action": "volume_down", "template": "(调低|降低|减小)音量", "pattern": "^(?:调低|降低|减小)音量$" },
     { "source": "fcboard", "action": "volume_down", "template": "lower [the] volume", "pattern": "^lower\\s*(?:the)?\\s*volume$" },
     { "source": "fcboard", "action": "weather", "template": "(查看|打开|查询)天气", "pattern": "^(?:查看|打开|查询)天气$" },
     { "source": "fcboard", "action": "weather", "template": "(check|show|open) [the] weather", "pattern": "^(?:check|show|open)\\s*(?:the)?\\s*weather$" },

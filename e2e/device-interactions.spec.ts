@@ -120,12 +120,12 @@ for (const width of [390, 1920]) {
     await page.goto("/");
     await page.getByRole("button", { name: "工具箱", exact: true }).click();
     const menu = page.getByRole("dialog", { name: "工具箱", exact: true });
-    const transfer = await menu
-      .getByRole("button", { name: "快传", exact: true })
+    const visualizer = await menu
+      .getByRole("button", { name: "展台", exact: true })
       .boundingBox();
     const from = {
-      x: transfer!.x + transfer!.width / 2,
-      y: transfer!.y + transfer!.height / 2,
+      x: visualizer!.x + visualizer!.width / 2,
+      y: visualizer!.y + visualizer!.height / 2,
     };
     await dragTouch(page, from, { x: from.x - 70, y: from.y + 2 });
     await expect(menu).toBeVisible();

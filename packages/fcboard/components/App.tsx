@@ -13974,6 +13974,7 @@ class App extends React.Component<AppProps, AppState> {
       // actionFinalize after all state values have been updated
       this.actionManager.executeAction(actionFinalize);
     });
+    return positioned;
   };
 
   private handleAppOnDrop = async (event: React.DragEvent<HTMLDivElement>) => {

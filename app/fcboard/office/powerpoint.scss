@@ -1,0 +1,94 @@
+// Presentation sidebar and slide cards from Office Viewer PowerPoint.css.
+.fc-ppt-viewer {
+  --viewer-bg: #e8e8e8;
+  --viewer-border: #d9d9d9;
+  --viewer-sider-bg: #f5f5f5;
+  --viewer-accent: #1677ff;
+  --viewer-placeholder: #e8e8e8;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--viewer-bg);
+
+  &[data-thumbnails] {
+    grid-template-columns: clamp(78px, 30%, 220px) minmax(0, 1fr);
+  }
+
+  .fc-ppt-main {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    background: #fff;
+  }
+}
+
+.fc-ppt-thumbnails {
+  border-right: 1px solid var(--viewer-border);
+  background: var(--viewer-sider-bg);
+  overflow: hidden;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.fc-ppt-thumbnails-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.fc-ppt-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  background: #fff;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.fc-ppt-thumb:hover {
+  border-color: var(--viewer-border);
+}
+
+.fc-ppt-thumb[aria-current="true"] {
+  border-color: var(--viewer-accent);
+  box-shadow: 0 0 0 1px var(--viewer-accent);
+}
+
+.fc-ppt-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+}
+
+.fc-ppt-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  background: var(--viewer-placeholder);
+  border-radius: 2px;
+}
+
+.fc-ppt-thumb-num {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  min-width: 18px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+  border-radius: 2px;
+}

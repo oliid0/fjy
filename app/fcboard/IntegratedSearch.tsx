@@ -11,7 +11,12 @@ import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import { classroomCommands } from "./commands";
 import { Classroom } from "./native";
-import { searchBaidu, searchPublicIndex } from "./searchService";
+import {
+  browserSearchEngine,
+  browserSearchUrl,
+  searchBaidu,
+  searchPublicIndex,
+} from "./searchService";
 import switchIcon from "./factory-search-icons/switch.svg";
 import hideIcon from "./factory-search-icons/hide.svg";
 import closeIcon from "./factory-search-icons/close.svg";
@@ -45,7 +50,9 @@ const SearchWindow = ({
   onClose: () => void;
   onHide: () => void;
 }) => {
-  useI18n();
+  const { langCode } = useI18n();
+  const provider = browserSearchEngine(langCode);
+  const [category, setCategory] = useState<SearchKind>("web");
   const [sessionId] = useState(() => crypto.randomUUID());
   const [query, setQuery] = useState(request.keyword);
   const [submitted, setSubmitted] = useState(request.keyword.trim());
@@ -53,13 +60,17 @@ const SearchWindow = ({
   const [results, setResults] = useState<
     Partial<Record<SearchKind, SearchHit[] | Error>>
   >({});
-  const [navigation, setNavigation] = useState({ url: "", version: 0 });
-  const [detail, setDetail] = useState(false);
-  const id = navigation.url ? `${sessionId}-${navigation.version}` : "";
+  const [navigation, setNavigation] = useState(() => ({
+    url:
+      native() && submitted ? browserSearchUrl("web", submitted, provider) : "",
+    version: 0,
+  }));
+  const [detail, setDetail] = useState(!!navigation.url);
+  const id = navigation.url ? sessionId : "";
   const address = detail ? navigation.url : "";
   useEffect(() => {
     setResults({});
-    if (!submitted) {
+    if (!submitted || native()) {
       return;
     }
     const controller = new AbortController();
@@ -195,12 +206,19 @@ const SearchWindow = ({
       window.removeEventListener("resize", place);
     };
   }, [ready, hidden, side, id, address, state.error, state.loading, report]);
-  const navigate = useCallback((value: string) => {
-    setSubmitted(value.trim());
-    setDetail(false);
-    setNavigation({ url: "", version: 0 });
-    refresh((n) => n + 1);
-  }, []);
+  const navigate = useCallback(
+    (value: string, kind: SearchKind = "web") => {
+      const keyword = value.trim();
+      setSubmitted(keyword);
+      setCategory(kind);
+      const url =
+        native() && keyword ? browserSearchUrl(kind, keyword, provider) : "";
+      setDetail(!!url);
+      setNavigation((previous) => ({ url, version: previous.version + 1 }));
+      refresh((n) => n + 1);
+    },
+    [provider],
+  );
   const open = (url: string) => {
     setDetail(true);
     setNavigation((previous) => ({ url, version: previous.version + 1 }));
@@ -273,7 +291,7 @@ const SearchWindow = ({
             aria-label={t(`fcboard.search_${action}`)}
             disabled={
               action === "back"
-                ? !detail
+                ? !detail || (native() && !state.back)
                 : action === "forward"
                 ? detail
                   ? !native() || !state.forward
@@ -323,6 +341,25 @@ const SearchWindow = ({
             <img src={searchIcon} alt="" />
           </button>
         </form>
+        {native() && detail && (
+          <div
+            className="fc-search-tabs"
+            role="group"
+            aria-label={t("fcboard.search")}
+          >
+            {(Object.keys(kinds) as SearchKind[]).map((kind) => (
+              <button
+                key={kind}
+                type="button"
+                aria-pressed={kind === category}
+                onClick={() => navigate(submitted, kind)}
+              >
+                <img src={kinds[kind][1]} alt="" />
+                {t(kinds[kind][0])}
+              </button>
+            ))}
+          </div>
+        )}
         {detail && state.error && <span role="alert">{state.error}</span>}
         {detail && state.loading && (
           <span role="status">{t("fcboard.search_loading")}</span>

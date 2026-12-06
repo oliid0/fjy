@@ -51,6 +51,7 @@ public final class RecordingCaptureService extends Service {
     private Surface preview;
     private Range<Integer> frameRate;
     private int cameraConfiguration;
+    private Size cameraPreviewSize;
     private File soundFile, screenFile, cameraFile, joinedFile;
     private long began, pausedAt, pausedFor;
     private final RecordingPcmQueue pcm = new RecordingPcmQueue();
@@ -215,6 +216,14 @@ public final class RecordingCaptureService extends Service {
             .filter(value -> Math.max(value.getWidth(), value.getHeight()) <= maxSide)
             .max(Comparator.comparingLong(value -> (long) value.getWidth() * value.getHeight())).orElse(null);
         if (size == null) throw new IOException("No supported recording camera size");
+        Size[] previews = map.getOutputSizes(android.view.SurfaceHolder.class);
+        final double aspect = (double) size.getWidth() / size.getHeight();
+        cameraPreviewSize = previews == null ? size : Arrays.stream(previews)
+            .filter(value -> value.getWidth() >= 240 && value.getWidth() <= size.getWidth() &&
+                value.getHeight() <= size.getHeight())
+            .min(Comparator.comparingDouble((Size value) ->
+                Math.abs((double)value.getWidth() / value.getHeight() - aspect))
+                .thenComparingLong(value -> (long)value.getWidth() * value.getHeight())).orElse(size);
         int wanted = lowRam || hasScreen() ? 15 : 24;
         Range<Integer>[] rates = specs.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
         frameRate = rates == null ? null : Arrays.stream(rates).min(Comparator.comparingInt(
@@ -294,7 +303,12 @@ public final class RecordingCaptureService extends Service {
             started = true;
             capture.removeCallbacks(startDeadline);
             capture.postDelayed(storageCheck, 15000);
-            event(READY, new Bundle());
+            Bundle ready = new Bundle();
+            if (cameraPreviewSize != null) {
+                ready.putInt("previewWidth", cameraPreviewSize.getWidth());
+                ready.putInt("previewHeight", cameraPreviewSize.getHeight());
+            }
+            event(READY, ready);
         } catch (IOException | RuntimeException failure) { fail(failure); }
     }
 

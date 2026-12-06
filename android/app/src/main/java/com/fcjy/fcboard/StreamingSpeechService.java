@@ -44,11 +44,13 @@ public final class StreamingSpeechService extends Service {
                 if (data.getBoolean("duplex")) {
                     if (duplex == null) {
                         Messenger listener = message.replyTo;
-                        duplex = new DuplexSpeech(getAssets(), event -> deliver(listener, "", event, null));
+                        duplex = new DuplexSpeech(this, event -> deliver(listener, "", event, null));
                     }
                     switch (operation) {
                         case "start": duplex.start(call); break;
                         case "send": duplex.send(call); break;
+                        case "startMicrophone": duplex.microphone(call, true); break;
+                        case "stopMicrophone": duplex.microphone(call, false); break;
                         case "interruptAudio": duplex.interruptAudio(call); break;
                         case "stop": duplex.stop(call); break;
                         default: call.reject("Unknown duplex operation");

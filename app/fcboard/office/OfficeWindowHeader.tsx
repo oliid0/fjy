@@ -26,6 +26,9 @@ export const OfficeWindowHeader = ({
   const dismiss = t("fcboard.close_document");
   return (
     <header className="fc-office-window-header">
+      {!fullscreen && drag && (
+        <div className="fc-office-title-drag">{drag}</div>
+      )}
       <strong title={name}>{name}</strong>
       <div className="fc-office-window-actions">
         {annotations}
@@ -39,16 +42,14 @@ export const OfficeWindowHeader = ({
         >
           {fullscreenIcon}
         </button>
-        {(!fullscreen && drag) || (
-          <button
-            type="button"
-            title={dismiss}
-            aria-label={dismiss}
-            onClick={close}
-          >
-            <OfficeControlIcon name="close" />
-          </button>
-        )}
+        <button
+          type="button"
+          title={dismiss}
+          aria-label={dismiss}
+          onClick={close}
+        >
+          <OfficeControlIcon name="close" />
+        </button>
       </div>
     </header>
   );

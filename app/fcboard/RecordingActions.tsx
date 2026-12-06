@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { downloadIcon } from "@fcboard/fcboard/components/icons";
 import Button from "@mui/material/Button";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
@@ -32,6 +31,7 @@ const actionIcon = (path: string) => (
   </svg>
 );
 const saveAs = actionIcon("M4 5h12l4 4v10H4zM8 5v5h7V5M8 19v-5h8v5");
+const download = actionIcon("M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5");
 const shareCode = actionIcon(
   "M3 3h6v6H3zm12 0h6v6h-6zM3 15h6v6H3zm12 0h3v3h3v3h-6z",
 );
@@ -162,7 +162,7 @@ export const RecordingActions = ({
               disabled={busy || !ready}
               onClick={() => void run("media")}
             >
-              {compact ? downloadIcon : t("fcboard.download_recording")}
+              {compact ? download : t("fcboard.download_recording")}
             </Button>
           </>
         )}

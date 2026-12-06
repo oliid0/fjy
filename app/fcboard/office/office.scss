@@ -1,3 +1,6 @@
+@use "./powerpoint";
+@use "./word";
+
 .fc-document-window-view {
   position: relative;
   display: flex;
@@ -9,6 +12,7 @@
   overflow: hidden;
   background: #fff;
   color: #17243c;
+  text-size-adjust: 100%;
   isolation: isolate;
 
   &:fullscreen {
@@ -34,7 +38,7 @@
     > .fc-resource-window-resize {
       z-index: 6;
       opacity: 0.52;
-      padding: calc(6 * var(--resource-unit, 1px));
+      padding: calc(7 * var(--resource-unit, 1px));
     }
   }
   .fc-resource-window-content {
@@ -132,6 +136,7 @@
   touch-action: none;
 }
 .fc-document-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -160,43 +165,6 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.fc-document-navigation[data-slide-deck="true"] {
-  flex-basis: clamp(78px, 30%, 220px);
-  background: #f3f3f3;
-  border-color: #d9d9d9;
-
-  .fc-document-navigation-item {
-    padding-inline: 7px;
-  }
-  .fc-document-thumbnail {
-    position: relative;
-    overflow: hidden;
-    box-sizing: border-box;
-    height: 100%;
-    padding: 4px;
-    border: 2px solid transparent;
-    background: #fff;
-
-    img {
-      width: 100%;
-      height: 100%;
-    }
-    > span {
-      position: absolute;
-      inset: auto auto 6px 6px;
-      min-width: 18px;
-      padding: 2px 4px;
-      border-radius: 2px;
-      background: #212121a8;
-      color: #fff;
-      text-align: center;
-    }
-    &[aria-current="true"] {
-      border-color: #1677ff;
-      box-shadow: 0 0 0 1px #1677ff;
-    }
-  }
-}
 .fc-document-navigation-tabs {
   display: flex;
   flex: none;
@@ -221,6 +189,12 @@
   button[aria-pressed="true"] {
     background: #5685cf33;
   }
+}
+.fc-pdf-sidebar-toolbar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  background: #f5f6f7;
 }
 .fc-pdf-navigation-tabs.fc-document-navigation-tabs {
   align-self: center;
@@ -392,11 +366,15 @@
     transform: rotate(90deg);
   }
 }
-.fc-document-navigation-item {
-  position: absolute;
-  inset-inline: 0;
-  padding: 5px 7px;
-  box-sizing: border-box;
+.fc-office-preview-strip {
+  position: relative;
+
+  > div {
+    position: absolute;
+    inset-inline: 0;
+    padding: 5px 7px;
+    box-sizing: border-box;
+  }
 }
 .fc-document-thumbnail,
 .fc-document-outline {
@@ -432,11 +410,17 @@
 }
 .fc-document-window-view[data-pdf] {
   .fc-document-navigation {
-    flex-basis: clamp(88px, 37%, 270px);
+    flex-basis: 270px;
+    background: #f5f6f7;
   }
-  .fc-document-navigation-scroll[data-thumbnails] {
-    background: #48484a;
-    color: #fff;
+  .fc-pdf-thumbnails {
+    background: #f5f6f7;
+  }
+  .fc-document-outline {
+    padding-block: 5px;
+    line-height: 1.45;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .fc-document-thumbnail {
     box-sizing: border-box;
@@ -453,7 +437,7 @@
     }
   }
   .fc-document-thumbnail[aria-current="true"] {
-    color: #66b3ff;
+    color: #0a84ff;
     background: transparent;
     font-weight: 600;
 
@@ -461,6 +445,24 @@
     .fc-document-thumbnail-placeholder {
       outline: 2px solid #418bde;
       outline-offset: 3px;
+    }
+  }
+}
+@container (max-width: 840px) {
+  .fc-document-window-view[data-pdf] .fc-document-navigation {
+    position: absolute;
+    z-index: 3;
+    inset: 0 auto 0 0;
+    width: min(270px, calc(100% - 42px));
+    background: transparent;
+
+    .fc-pdf-thumbnails {
+      color: #fff;
+      background: rgb(0 0 0 / 70%);
+    }
+
+    .fc-document-navigation-scroll:not(.fc-pdf-thumbnails) {
+      background: #f5f6f7;
     }
   }
 }
@@ -479,19 +481,17 @@
   white-space: nowrap;
   font-size: 12px;
 }
+// PDF.js viewer.css toolbar groups and viewer_adjust.css rounded controls.
 .fc-document-window-view > .fc-document-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
   flex: none;
-  gap: 3px;
+  gap: 4px;
   min-height: 32px;
-  padding: 1px 5px;
-  overflow: auto hidden;
-  overscroll-behavior-x: contain;
+  padding: 1px 3px;
   background: #f6f6f7;
   border-bottom: 1px solid #c8c8ca;
-  scrollbar-width: thin;
+  font: 12px Arial, sans-serif;
 }
 .fc-document-toolbar button {
   display: inline-flex;
@@ -499,8 +499,8 @@
   justify-content: center;
   flex: 0 0 auto;
   min-width: 28px;
-  min-height: 28px;
-  padding: 0 3px;
+  height: 28px;
+  padding: 0;
   white-space: nowrap;
   border: 0;
   border-radius: 6px;
@@ -508,9 +508,10 @@
   background: transparent;
   cursor: pointer;
 }
-.fc-document-toolbar-leading,
+.fc-pdf-toolbar-navigation,
 .fc-pdf-toolbar-scale,
-.fc-pdf-toolbar-trailing {
+.fc-pdf-toolbar-trailing,
+.fc-pdf-toolbar-pair {
   display: flex;
   flex: none;
   align-items: center;
@@ -521,13 +522,27 @@
   margin-inline-start: auto;
 }
 @container (min-width: 570px) {
-  .fc-document-window-view[data-pdf] > .fc-document-toolbar {
+  .fc-document-window-view > .fc-pdf-toolbar {
     display: grid;
     grid-template-columns: 1fr auto 1fr;
   }
 }
-.fc-pdf-toolbar-scale,
-.fc-document-window-view[data-pdf] .fc-document-page-field {
+.fc-pdf-toolbar-pair {
+  gap: 0;
+
+  button + button {
+    position: relative;
+
+    &::before {
+      position: absolute;
+      inset: 5px auto 5px 0;
+      width: 1px;
+      background: #8885;
+      content: "";
+    }
+  }
+}
+.fc-pdf-toolbar .fc-document-page-field {
   border-inline-start: 1px solid #8885;
   padding-inline-start: 5px;
 }
@@ -539,6 +554,9 @@
   background: #e0eaff;
   color: #2155af;
 }
+.fc-pdf-toolbar-navigation button[aria-expanded="true"] {
+  background: #8883;
+}
 .fc-document-toolbar button:not(:disabled):hover {
   background: #e9eef6;
 }
@@ -549,16 +567,39 @@
 .fc-document-toolbar button.fc-pdf-zoom-trigger {
   display: inline-flex;
   flex: 0 0 auto;
-  min-width: 126px;
-  min-height: 28px;
+  min-width: 130px;
+  height: 26px;
   justify-content: space-between;
   gap: 8px;
   padding: 0 8px;
   border: 1px solid #b9b9bb;
   border-radius: 6px;
-  background: #e6e6e8;
+  background: #d6d6d8;
   font-size: 12px;
   white-space: nowrap;
+}
+@container (max-width: 569px) {
+  .fc-pdf-toolbar-scale {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .fc-document-toolbar button.fc-pdf-zoom-trigger {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .fc-pdf-zoom-trigger > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container (max-width: 350px) {
+  .fc-document-window-view > .fc-pdf-toolbar {
+    flex-wrap: wrap;
+  }
+  .fc-pdf-toolbar-scale {
+    min-width: 78px;
+  }
 }
 .fc-pdf-zoom-arrow {
   border: 4px solid transparent;
@@ -641,19 +682,22 @@
   mask-size: contain;
 }
 .fc-office-window-header {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex: none;
   min-width: 0;
-  min-height: 36px;
+  height: 36px;
   gap: 6px;
-  padding-inline: 12px 3px;
+  padding-inline: 12px 4px;
   border-bottom: 1px solid #cfd3de;
   color: #222634;
   background: linear-gradient(105deg, #e5e7f8, #eee8f4);
 
   strong {
+    position: relative;
+    pointer-events: none;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -666,32 +710,12 @@
   border-color: #464955;
   color: #eceef1;
 }
-.fc-document-annotation-save {
-  position: absolute;
-  z-index: 4;
-  inset: auto 28px 4px auto;
-  button {
-    display: grid;
-    place-items: center;
-    width: 30px;
-    height: 30px;
-    border: 1px solid #d1d3d5;
-    border-radius: 5px;
-    color: #333;
-    background: #fffffff0;
-    cursor: pointer;
-  }
-  button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-}
 .fc-office-window-actions,
 .fc-office-segments {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 3px;
+  gap: 0;
   color: inherit;
   button,
   .fc-resource-window-drag {
@@ -700,7 +724,8 @@
     place-items: center;
     width: 34px;
     height: 34px;
-    padding: 6px;
+    min-height: 0;
+    padding: 0;
     border: 0;
     border-radius: 6px;
     color: inherit;
@@ -718,10 +743,21 @@
 }
 .fc-office-window-header button:hover,
 .fc-office-window-header button[aria-pressed="true"] {
-  background: #67728a20;
+  color: #1677ff;
 }
-.fc-office-window-header .fc-resource-window-drag {
-  cursor: move;
+.fc-office-title-drag {
+  position: absolute;
+  inset: 0;
+
+  > .fc-resource-window-drag {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    color: transparent;
+  }
+}
+.fc-office-window-actions {
+  position: relative;
 }
 .fc-office-segments {
   justify-content: center;
@@ -784,8 +820,11 @@
 .fc-office-sheet-menu {
   position: absolute;
   z-index: 8;
-  inset: calc(100% + 2px) 0 auto auto;
-  min-width: 150px;
+  inset: auto 0 calc(100% + 4px) auto;
+  min-width: 160px;
+  max-width: min(280px, 78vw);
+  max-height: min(280px, 55vh);
+  overflow: auto;
   display: grid;
   gap: 3px;
   padding: 5px;
@@ -1014,8 +1053,8 @@
     }
   }
   .fc-pdf-zoom-menu {
-    inset: 70px 4px auto auto;
-    max-height: calc(100% - 74px);
+    inset: var(--fc-pdf-reading-menu-top, 70px) 4px auto auto;
+    max-height: calc(100% - var(--fc-pdf-reading-menu-top, 70px) - 4px);
     max-width: calc(100% - 8px);
     min-width: min(230px, calc(100% - 8px));
     display: grid;
@@ -1074,10 +1113,15 @@
   .fc-document-current-page {
     padding-block: 0;
   }
-  .fc-document-page-field input,
-  button.fc-pdf-zoom-trigger {
-    min-height: 20px;
-    padding-block: 0;
+  .fc-document-page-field input {
+    width: 55px;
+    height: 26px;
+    min-height: 0;
+    padding: 0 6px;
+    border: 1px solid #b6b6b6;
+    border-radius: 2px;
+    background: #fff;
+    font: inherit;
   }
 }
 
@@ -1092,107 +1136,6 @@
   height: 100%;
 }
 
-.fc-word-office {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  [data-testid="editor-toolbar"],
-  .docx-responsive-toolbar {
-    zoom: 0.97;
-  }
-  [data-testid="formatting-bar"] > [role="separator"] {
-    margin-inline: 6px !important;
-  }
-  [data-testid="formatting-bar"] > .ep-toolbar-toggle {
-    margin-inline-start: 2px;
-  }
-  .docx-editor__scroll-container + div {
-    max-width: 100%;
-  }
-  display: flex;
-  flex-direction: column;
-  > .fc-word-editor {
-    flex: 1;
-    min-height: 0;
-  }
-  .docx-editor__scroll-container {
-    overflow: auto;
-    overscroll-behavior: contain;
-    touch-action: pan-x pan-y;
-  }
-  [data-testid="title-bar"] {
-    align-items: center;
-    padding-block: 1px;
-    min-height: 32px;
-    border-bottom: 1px solid var(--doc-border);
-
-    [role="menubar"] {
-      gap: 2px;
-      > div > button {
-        display: grid;
-        place-items: center;
-        min-width: 28px;
-        min-height: 28px;
-        font-size: 0 !important;
-        &::before {
-          width: 16px;
-          height: 16px;
-          background: currentColor;
-          -webkit-mask: var(--menu-icon) center / contain no-repeat;
-          mask: var(--menu-icon) center / contain no-repeat;
-          content: "";
-        }
-      }
-      > div:nth-child(1) {
-        --menu-icon: url("./office-icons/editor/save.svg");
-      }
-      > div:nth-child(2) {
-        --menu-icon: url("./office-icons/editor/bold.svg");
-      }
-      > div:nth-child(3) {
-        --menu-icon: url("./office-icons/editor/insert.svg");
-      }
-    }
-    .fc-office-theme-toggle {
-      display: grid;
-      place-items: center;
-      width: 29px;
-      height: 29px;
-      color: var(--doc-text);
-      border: 1px solid var(--doc-border);
-      border-radius: 6px;
-      background: transparent;
-      cursor: pointer;
-    }
-  }
-  [data-testid="editor-toolbar"] button[title$="(Ctrl+Shift+E)"] {
-    display: none !important;
-  }
-}
-.fc-word-mode {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 29px;
-  border-radius: 5px;
-
-  img {
-    width: 18px;
-    height: 18px;
-  }
-  select {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    opacity: 0;
-    cursor: pointer;
-  }
-  &:focus-within,
-  &:hover {
-    background: #67728a20;
-  }
-}
 .fc-document-window-view[data-pdf] > .fc-document-find {
   position: absolute;
   z-index: 8;
@@ -1202,4 +1145,27 @@
   border: 1px solid #c9c9cd;
   border-radius: 5px;
   box-shadow: 0 3px 10px #0002;
+}
+
+.fc-office-document-content {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fc-document-window-view[data-pdf] .fc-document-body {
+  isolation: isolate;
+  .fc-preview-content {
+    position: relative;
+    z-index: 0;
+  }
+  .fc-document-navigation {
+    position: relative;
+    z-index: 1;
+    flex-basis: clamp(92px, 30%, 270px);
+    width: auto;
+  }
 }

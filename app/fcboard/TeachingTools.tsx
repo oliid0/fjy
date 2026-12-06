@@ -5,6 +5,7 @@ import { ToolbarExtras, convertToFcboardElements } from "@fcboard/fcboard";
 import { getCommonBounds } from "@fcboard/element";
 import {
   CloseIcon,
+  ImageIcon,
   playerPlayIcon,
   TextIcon,
   microphoneIcon,
@@ -37,6 +38,7 @@ import { Curtain } from "./Curtain";
 import { SplitBoard } from "./SplitBoard";
 import { Voting } from "./Voting";
 import { ToolMedia } from "./ToolMedia";
+import { openToolWindow, visualizerResourceId } from "./toolWindows";
 
 import "./BuiltinTools.scss";
 import {
@@ -59,7 +61,6 @@ import type { Widget, WidgetKind } from "./widgets";
 import type { FactoryTool } from "./native";
 
 const factoryTools = {
-  transfer: { label: "file_transfer", icon: <FactoryIcon name="transfer" /> },
   split: { label: "split_screen", icon: <FactoryIcon name="split" /> },
   vote: { label: "vote", icon: <FactoryIcon name="vote" /> },
   calculator: { label: "calculator", icon: <FactoryIcon name="calculator" /> },
@@ -598,6 +599,16 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
   useEffect(() => {
     const registrations = [
       classroomCommands.register(
+        "visualizer.open",
+        "Open the document camera and its capture history.",
+        () =>
+          openToolWindow({
+            id: visualizerResourceId,
+            title: t("fcboard.visualizer.title"),
+            html: "",
+          }),
+      ),
+      classroomCommands.register(
         "tools.open",
         "Open the current toolbox.",
         () => {
@@ -857,7 +868,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
           ? "record"
           : command === "voice.toggle"
           ? "voice"
-          : command === "files.open"
+          : command === "visualizer.open"
           ? "files"
           : command === "assistant.open"
           ? "questions"
@@ -866,7 +877,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       type="button"
       style={{
         order:
-          command === "files.open"
+          command === "visualizer.open"
             ? 0
             : command === "tools.spotlight"
             ? 8
@@ -890,7 +901,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
     factoryGizmoKinds.has(kind as WidgetKind),
   ) as [WidgetKind, string][];
   const actions = [
-    [t("fcboard.file_transfer"), "files.open", <FactoryIcon name="transfer" />],
+    [t("fcboard.visualizer.title"), "visualizer.open", ImageIcon],
     [t("fcboard.ai_summary"), "canvas.summary", TextIcon],
     [t("fcboard.recording"), "record.open", microphoneIcon],
     [t("fcboard.voice_commands"), "voice.toggle", microphoneIcon],
@@ -901,7 +912,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
     ],
   ] as const;
   const actionIds = {
-    "files.open": "files",
+    "visualizer.open": "files",
     "canvas.summary": "summary",
     "record.open": "record",
     "assistant.open": "questions",

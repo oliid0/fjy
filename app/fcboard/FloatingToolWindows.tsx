@@ -6,6 +6,7 @@ import type { ResourceWindowBounds } from "@fcboard/fcboard/components/ResourceW
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { StickyNote } from "./StickyNote";
+import { Visualizer } from "./Visualizer";
 import { ProjectionPlayback } from "./ProjectionPlayback";
 import { classroomCommands } from "./commands";
 import {
@@ -13,7 +14,9 @@ import {
   closeToolWindow,
   focusToolWindow,
   toolWindows,
+  toolWindowViewport,
   updateToolWindow,
+  visualizerResourceId,
   watchWindows,
 } from "./toolWindows";
 
@@ -43,7 +46,7 @@ export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
       {mounted.map(({ id, bounds, resource, rank, projection }) => {
         const frame = {
           bounds,
-          viewport: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+          viewport: toolWindowViewport(resource.id),
           onCommit: (bounds: ResourceWindowBounds) =>
             updateToolWindow(id, { bounds }),
           onClose: () => closeToolWindow(id),
@@ -72,6 +75,8 @@ export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
               />
             ) : resource.id === stickyNoteResourceId ? (
               <StickyNote api={api} title={resource.title} frame={frame} />
+            ) : resource.id === visualizerResourceId ? (
+              <Visualizer api={api} title={resource.title} frame={frame} />
             ) : (
               <InteractiveResourceFrame
                 objectId={id}

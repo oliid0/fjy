@@ -75,6 +75,7 @@ export const RecordingPanel = (props: {
   manualStart: boolean;
   onStart: (mode: RecordingMode) => void;
   nativeCapture?: NativeRecording;
+  boardPreview?: () => Promise<Blob>;
   preview?: MediaStream;
   camera?: MediaStream;
   hasKey: boolean;
@@ -395,14 +396,24 @@ export const RecordingPanel = (props: {
             })}
           </div>
           {live &&
+          props.recording &&
           props.nativeCapture &&
-          (props.mode === "camera" || props.mode === "combined") ? (
+          props.mode !== "audio" ? (
             <NativeRecordingPreview
               id={props.nativeCapture.id}
+              camera={props.mode === "camera" || props.mode === "combined"}
+              screen={
+                props.mode === "screen" || props.mode === "combined"
+                  ? props.boardPreview
+                  : undefined
+              }
               elapsed={props.elapsed}
               paused={props.paused}
             />
-          ) : !live && active && Capacitor.isNativePlatform() ? (
+          ) : !live &&
+            active &&
+            active.mode !== "audio" &&
+            Capacitor.isNativePlatform() ? (
             <NativeRecordingPlayback
               key={active.id}
               recording={active}

@@ -325,8 +325,18 @@
   gap: 2px;
 
   button {
-    min-width: 34px;
-    padding: 4px;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    min-width: 0;
+    padding: 0;
+    color: inherit;
+
+    svg {
+      width: 20px;
+      height: 20px;
+    }
   }
 }
 
@@ -346,6 +356,8 @@
   gap: 8px;
   flex: 0 0 45%;
   min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .fc-recording-detail[data-video] .fc-recording-transcript {
@@ -362,7 +374,9 @@
   gap: 3px;
   width: fit-content;
   max-width: 86%;
-  min-height: 0;
+  height: auto;
+  flex: 0 0 auto;
+  min-height: max-content;
   margin: 0;
   padding: 6px 11px;
   border: 0;
@@ -393,6 +407,14 @@
   }
   &[data-speaker="5"] {
     background: #ffe7ee;
+  }
+
+  > * {
+    flex: 0 0 auto;
+  }
+
+  .fc-recording-line-text {
+    line-height: 1.45;
   }
 
   time {
@@ -495,14 +517,29 @@
 .fc-recording-transport {
   display: flex;
   align-items: center;
-  gap: 3px;
-  padding: 4px;
+  gap: 6px;
+  padding: 6px;
   font-size: 0.8rem;
+}
 
-  input {
-    flex: 1;
+.fc-recording-timeline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+
+  input[type="range"],
+  progress {
+    flex: 1 1 0;
     width: 0;
-    accent-color: #887756;
+    min-height: 22px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    accent-color: currentColor;
   }
 
   time {
@@ -513,35 +550,90 @@
 .fc-recording-playback-buttons {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: center;
+  gap: clamp(12px, 4vw, 54px);
+
+  button {
+    justify-content: center;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 4px;
+  }
+
+  button svg {
+    width: 26px;
+    height: 26px;
+  }
+
+  [data-playback-main] {
+    width: 48px;
+    height: 48px;
+  }
+
+  [data-playback-main] svg {
+    width: 32px;
+    height: 32px;
+  }
 }
 
-.fc-recording-player[data-video-controls] {
+.fc-recording-player[data-audio] {
+  color: #121212;
+  background: #fff;
+  border-radius: 0;
+  border-bottom: 1px solid #dedede;
+
   .fc-recording-transport {
+    flex-direction: column;
+    padding: 8px 12px;
+  }
+
+  .fc-recording-timeline {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    color: #656565;
+
+    input[type="range"] {
+      grid-area: 1 / 1 / 2 / -1;
+      width: 100%;
+    }
+
+    time:last-child {
+      justify-self: end;
+    }
+  }
+}
+
+.fc-recording-player[data-video-controls],
+.fc-recording-native-placeholder {
+  .fc-recording-transport,
+  &.fc-recording-native-placeholder {
     position: absolute;
     inset: 0;
     z-index: 3;
+    display: flex;
     align-items: end;
-    pointer-events: none;
     padding: 8px;
     color: white;
+    pointer-events: none;
   }
 
-  .fc-recording-transport input,
-  .fc-recording-transport time,
-  .fc-recording-transport button {
+  input,
+  button {
     pointer-events: auto;
   }
 
-  .fc-recording-transport time,
-  .fc-recording-transport button {
-    border-radius: 8px;
-    background: #202530d9;
+  .fc-recording-timeline,
+  .fc-recording-playback-buttons button,
+  .fc-recording-fullscreen {
+    border: 1px solid #ffffff36;
+    border-radius: 24px;
+    background: #252a33a8;
     color: white;
   }
 
-  .fc-recording-transport time {
-    padding: 3px 6px;
+  .fc-recording-timeline {
+    padding: 0 10px;
   }
 
   .fc-recording-playback-buttons {
@@ -549,17 +641,6 @@
     left: 50%;
     top: 50%;
     transform: translate(-50%, -50%);
-
-    button {
-      border-radius: 50%;
-      min-width: 36px;
-      min-height: 36px;
-    }
-
-    [data-playback-main] {
-      width: 48px;
-      height: 48px;
-    }
   }
 
   .fc-recording-fullscreen {
@@ -571,7 +652,7 @@
   .fc-recording-video-pair .fc-recording-secondary,
   .fc-recording-video-pair[data-swapped] .fc-recording-primary,
   .fc-recording-video-pair .fc-recording-swap {
-    bottom: 32px;
+    bottom: 34px;
   }
 }
 
@@ -677,12 +758,29 @@
 }
 
 .fc-recording-live-camera {
-  align-self: center;
-  width: min(100%, 360px);
+  align-self: stretch;
   text-align: center;
 
   .fc-recording-live-camera-view {
-    aspect-ratio: 16 / 9;
+    position: relative;
+  }
+
+  .fc-recording-live-screen,
+  .fc-recording-live-native-surface {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  [data-combined]:not([data-swapped]) .fc-recording-live-native-surface,
+  [data-combined][data-swapped] .fc-recording-live-screen {
+    inset: auto 2% 4% auto;
+    width: 30%;
+    height: 35%;
+    border-radius: 8px;
+    z-index: 1;
   }
 
   time {

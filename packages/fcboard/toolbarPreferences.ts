@@ -26,7 +26,7 @@ export const toolbarItems = {
   spotlight: { label: "spotlight", icon: "spotlight" },
   timer: { label: "timer", icon: "timer" },
   curtain: { label: "curtain", icon: "toolbox" },
-  files: { label: "file_transfer", icon: "transfer" },
+  files: { label: "visualizer.title", icon: "media" },
   summary: { label: "ai_summary", icon: "document" },
   record: { label: "recording", icon: "media" },
   questions: { label: "ai_questions", icon: "resources" },

@@ -76,6 +76,7 @@ for (const viewport of [
         return {
           x: (body.x + body.width / 2 + (state.scrollX || 0)) * zoom,
           y: (body.y + body.height / 2 + (state.scrollY || 0)) * zoom,
+          strokeWidth: Math.min(38, body.width * zoom * 0.35),
         };
       }, kind);
       if (kind === "mindmap") {
@@ -94,8 +95,12 @@ for (const viewport of [
       ).toBe(true);
       await page.mouse.move(point.x, point.y);
       await page.mouse.down();
-      await page.mouse.move(point.x + 20, point.y + 12, { steps: 6 });
-      await page.mouse.move(point.x + 38, point.y + 5, { steps: 6 });
+      await page.mouse.move(point.x + point.strokeWidth / 2, point.y + 12, {
+        steps: 6,
+      });
+      await page.mouse.move(point.x + point.strokeWidth, point.y + 5, {
+        steps: 6,
+      });
       await page.mouse.up();
       await expect
         .poll(() =>

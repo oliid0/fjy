@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
 import { chevronRight } from "@fcboard/fcboard/components/icons";
 
 import { EpubReadingTools } from "../EpubReadingTools";
 
 import { OfficeControlIcon } from "./OfficeControlIcon";
+import { PreviewStrip, usePreviewImage } from "./PreviewStrip";
 
 import type { EpubAppearance } from "../EpubReadingTools";
 import type {
@@ -25,52 +26,17 @@ export type DocumentNavigationMode =
 const Thumbnail = ({
   reader,
   page,
-  width,
   selected,
+  displayed,
   onClick,
 }: {
   reader: DocumentReader;
   page: DocumentPage;
-  width: number;
   selected: boolean;
+  displayed?: string;
   onClick: () => void;
 }) => {
-  const [image, setImage] = useState("");
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!reader.showThumbnails) {
-      return;
-    }
-    const request = new AbortController();
-    let url: string | undefined;
-    const scheduled = setTimeout(() => {
-      void reader
-        .render(page.index, width, request.signal)
-        .then((frame) => {
-          if (request.signal.aborted) {
-            return;
-          }
-          if (frame.image) {
-            url = URL.createObjectURL(frame.image);
-            setImage(url);
-          } else {
-            setFailed(true);
-          }
-        })
-        .catch(() => {
-          if (!request.signal.aborted) {
-            setFailed(true);
-          }
-        });
-    }, 120);
-    return () => {
-      request.abort();
-      clearTimeout(scheduled);
-      if (url) {
-        URL.revokeObjectURL(url);
-      }
-    };
-  }, [reader, page.index, width]);
+  const { image, failed } = usePreviewImage(reader, page.index, 160, displayed);
   return (
     <button
       type="button"
@@ -148,18 +114,18 @@ export const DocumentNavigator = ({
   reader,
   selected,
   mode,
+  ratio,
+  displayed,
   onMode,
-  slideDeck,
-  slideRatio,
   navigate,
   epub,
 }: {
   reader: DocumentReader;
   selected: number;
   mode: DocumentNavigationMode;
+  ratio?: number;
+  displayed?: string;
   onMode: (mode: DocumentNavigationMode) => void;
-  slideDeck: boolean;
-  slideRatio: number;
   navigate: (index: number) => void;
   epub?: {
     locations?: EpubLocations;
@@ -169,10 +135,6 @@ export const DocumentNavigator = ({
     anchor: (index: number, anchor: string) => void;
   };
 }) => {
-  const content = useRef<HTMLDivElement>(null);
-  const [top, setTop] = useState(0);
-  const [height, setHeight] = useState(300);
-  const [width, setWidth] = useState(160);
   const [outline, setOutline] = useState<DocumentOutline[]>();
   const [failed, setFailed] = useState(false);
   const epubMode =
@@ -180,39 +142,6 @@ export const DocumentNavigator = ({
     (mode === "search" || mode === "book" || mode === "appearance")
       ? mode
       : undefined;
-  const rowHeight = slideDeck
-    ? Math.ceil(Math.max(1, width - 28) / (slideRatio || 16 / 9)) + 22
-    : Math.ceil(Math.min(width * 0.72, 132) / 0.75) + 33;
-  const start = Math.floor(top / rowHeight);
-  const end = Math.ceil((top + height) / rowHeight);
-  useEffect(() => {
-    if (!content.current) {
-      return;
-    }
-    const resize = new ResizeObserver(([entry]) => {
-      setHeight(entry.contentRect.height);
-      setWidth(entry.contentRect.width);
-    });
-    resize.observe(content.current);
-    return () => resize.disconnect();
-  }, [mode]);
-  useEffect(() => {
-    setTop(0);
-  }, [mode]);
-  useEffect(() => {
-    const scroll = content.current;
-    if (!scroll || mode !== "pages") {
-      return;
-    }
-    const position = selected * rowHeight;
-    const viewportHeight = scroll.clientHeight || height;
-    if (position < scroll.scrollTop) {
-      scroll.scrollTop = position;
-    } else if (position + rowHeight > scroll.scrollTop + viewportHeight) {
-      scroll.scrollTop = position + Math.min(0, rowHeight - viewportHeight);
-    }
-    setTop(scroll.scrollTop);
-  }, [height, mode, selected, rowHeight]);
   useEffect(() => {
     if (mode !== "outline" || outline || failed || !reader.outline) {
       return;
@@ -238,33 +167,34 @@ export const DocumentNavigator = ({
   return (
     <aside
       className="fc-document-navigation"
-      data-slide-deck={slideDeck || undefined}
       aria-label={t("fcboard.document_navigation")}
     >
       {reader.showThumbnails && reader.outline && (
-        <div
-          className="fc-document-navigation-tabs fc-pdf-navigation-tabs"
-          role="group"
-          aria-label={t("fcboard.document_navigation")}
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "pages"}
-            aria-label={t("fcboard.document_thumbnails")}
-            title={t("fcboard.document_thumbnails")}
-            onClick={() => onMode("pages")}
+        <div className="fc-pdf-sidebar-toolbar">
+          <div
+            className="fc-document-navigation-tabs fc-pdf-navigation-tabs"
+            role="group"
+            aria-label={t("fcboard.document_navigation")}
           >
-            <OfficeControlIcon name="thumbnails" />
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode === "outline"}
-            aria-label={t("fcboard.document_outline")}
-            title={t("fcboard.document_outline")}
-            onClick={() => onMode("outline")}
-          >
-            <OfficeControlIcon name="outline" />
-          </button>
+            <button
+              type="button"
+              aria-pressed={mode === "pages"}
+              aria-label={t("fcboard.document_thumbnails")}
+              title={t("fcboard.document_thumbnails")}
+              onClick={() => onMode("pages")}
+            >
+              <OfficeControlIcon name="thumbnails" />
+            </button>
+            <button
+              type="button"
+              aria-pressed={mode === "outline"}
+              aria-label={t("fcboard.document_outline")}
+              title={t("fcboard.document_outline")}
+              onClick={() => onMode("outline")}
+            >
+              <OfficeControlIcon name="outline" />
+            </button>
+          </div>
         </div>
       )}
       {reader.epub && (
@@ -294,73 +224,61 @@ export const DocumentNavigator = ({
           ))}
         </div>
       )}
-      <div
-        key={reader.epub ? "epub" : mode}
-        ref={content}
-        className="fc-document-navigation-scroll"
-        data-thumbnails={mode === "pages" || undefined}
-        onScroll={(event) => setTop(event.currentTarget.scrollTop)}
-      >
-        {reader.epub && epub && (
-          <EpubReadingTools book={reader.epub} mode={epubMode} {...epub} />
-        )}
-        {epubMode ? null : mode === "outline" ? (
-          outline?.length ? (
-            <OutlineItems
-              entries={outline}
-              selected={reader.pages[selected]?.index}
-              navigate={(index, anchor) => {
-                const target = reader.pages.findIndex(
-                  (page) => page.index === index,
-                );
-                if (target >= 0) {
-                  if (epub && anchor !== undefined) {
-                    epub.anchor(target, anchor);
-                  } else {
-                    navigate(target);
-                  }
-                }
-              }}
+      {mode === "pages" ? (
+        <PreviewStrip
+          className="fc-document-navigation-scroll fc-pdf-thumbnails"
+          pages={reader.pages}
+          selected={selected}
+          rowHeight={(width) =>
+            Math.ceil(Math.min(width * 0.72, 132) / (ratio || 0.75)) + 33
+          }
+          renderPage={(page, index) => (
+            <Thumbnail
+              reader={reader}
+              page={page}
+              selected={index === selected}
+              displayed={index === selected ? displayed : undefined}
+              onClick={() => navigate(index)}
             />
-          ) : (
-            <p role={failed ? "alert" : "status"}>
-              {t(
-                failed
-                  ? "alerts.couldNotLoadInvalidFile"
-                  : outline
-                  ? "fcboard.document_no_outline"
-                  : "fcboard.processing",
-              )}
-            </p>
-          )
-        ) : (
-          <div
-            style={{
-              height: reader.pages.length * rowHeight,
-              position: "relative",
-            }}
-          >
-            {reader.pages.slice(start, end).map((page, slot) => {
-              const index = start + slot;
-              return (
-                <div
-                  key={page.index}
-                  className="fc-document-navigation-item"
-                  style={{ top: index * rowHeight, height: rowHeight }}
-                >
-                  <Thumbnail
-                    reader={reader}
-                    page={page}
-                    width={slideDeck ? 192 : 160}
-                    selected={index === selected}
-                    onClick={() => navigate(index)}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+          )}
+        />
+      ) : (
+        <div className="fc-document-navigation-scroll">
+          {reader.epub && epub && (
+            <EpubReadingTools book={reader.epub} mode={epubMode} {...epub} />
+          )}
+          {!epubMode &&
+            mode === "outline" &&
+            (outline?.length ? (
+              <OutlineItems
+                entries={outline}
+                selected={reader.pages[selected]?.index}
+                navigate={(index, anchor) => {
+                  const target = reader.pages.findIndex(
+                    (page) => page.index === index,
+                  );
+                  if (target >= 0) {
+                    if (epub && anchor !== undefined) {
+                      epub.anchor(target, anchor);
+                    } else {
+                      navigate(target);
+                    }
+                  }
+                }}
+              />
+            ) : (
+              <p role={failed ? "alert" : "status"}>
+                {t(
+                  failed
+                    ? "alerts.couldNotLoadInvalidFile"
+                    : outline
+                    ? "fcboard.document_no_outline"
+                    : "fcboard.processing",
+                )}
+              </p>
+            ))}
+        </div>
+      )}
     </aside>
   );
 };

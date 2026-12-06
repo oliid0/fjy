@@ -1,20 +1,65 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import { t } from "@fcboard/fcboard/i18n";
 
 import { nativeRecording } from "./nativeRecording";
 import { timestamp } from "./recording";
 
 export const NativeRecordingPreview = ({
   id,
+  camera,
+  screen,
   elapsed,
   paused,
 }: {
   id: string;
+  camera: boolean;
+  screen?: () => Promise<Blob>;
   elapsed: number;
   paused: boolean;
 }) => {
   const frame = useRef<HTMLDivElement>(null);
+  const [image, setImage] = useState<string>();
+  const [swapped, setSwapped] = useState(false);
   useEffect(() => {
-    const view = frame.current!;
+    if (!screen) {
+      return;
+    }
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let url = "";
+    const update = async () => {
+      try {
+        if (!document.hidden) {
+          const blob = await screen();
+          if (!closed) {
+            if (url) {
+              URL.revokeObjectURL(url);
+            }
+            url = URL.createObjectURL(blob);
+            setImage(url);
+          }
+        }
+      } finally {
+        if (!closed) {
+          timer = setTimeout(() => void update().catch(() => {}), 550);
+        }
+      }
+    };
+    void update().catch(() => {});
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+      if (url) {
+        URL.revokeObjectURL(url);
+      }
+    };
+  }, [screen]);
+  useEffect(() => {
+    const view = frame.current;
+    if (!camera || !view) {
+      return;
+    }
     let raf = 0;
     let last = "";
     const position = () => {
@@ -26,6 +71,8 @@ export const NativeRecordingPreview = ({
           ?.getBoundingClientRect();
         const visible =
           owner &&
+          rect.height > 0 &&
+          rect.width > 0 &&
           rect.top >= owner.top - 1 &&
           rect.bottom <= owner.bottom + 1 &&
           rect.left >= 0 &&
@@ -55,9 +102,13 @@ export const NativeRecordingPreview = ({
     window.addEventListener("scroll", position, true);
     // Dragging a tool window changes its position without changing its size.
     const windowObserver = new MutationObserver(position);
-    const owner = view.closest(".fc-media-panel");
+    const owner = view.closest(".fc-recordings");
     if (owner) {
       windowObserver.observe(owner, { attributes: true });
+    }
+    const pair = view.parentElement;
+    if (pair) {
+      windowObserver.observe(pair, { attributeFilter: ["data-swapped"] });
     }
     position();
     return () => {
@@ -68,11 +119,30 @@ export const NativeRecordingPreview = ({
       window.removeEventListener("scroll", position, true);
       void nativeRecording.preview({ id }).catch(() => {});
     };
-  }, [id]);
+  }, [camera, id]);
 
   return (
     <div className="fc-recording-player fc-recording-live-camera">
-      <div ref={frame} className="fc-recording-live-camera-view" />
+      <div
+        className="fc-recording-video-pair fc-recording-live-camera-view"
+        data-swapped={swapped || undefined}
+        data-combined={!!(screen && camera) || undefined}
+      >
+        {screen && image && (
+          <img className="fc-recording-live-screen" src={image} alt="" />
+        )}
+        {camera && (
+          <div className="fc-recording-live-native-surface" ref={frame} />
+        )}
+        {screen && camera && (
+          <button
+            type="button"
+            className="fc-recording-swap"
+            aria-label={t("fcboard.swap_recording_views")}
+            onClick={() => setSwapped(!swapped)}
+          />
+        )}
+      </div>
       <time data-paused={paused}>{timestamp(elapsed)}</time>
     </div>
   );

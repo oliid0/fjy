@@ -44,7 +44,7 @@ final class SystemVoiceVocabulary {
         return rules;
     }
 
-    static SystemVoiceActions.Status execute(Context context, String transcript) throws Exception {
+    static SystemVoiceActions.Status execute(Context context, String transcript, boolean deviceOnly) throws Exception {
         for (Rule rule : rules(context)) {
             Matcher match = rule.pattern.matcher(transcript);
             if (!match.matches()) continue;
@@ -58,6 +58,7 @@ final class SystemVoiceVocabulary {
                 return media(context, rule.action);
             }
             if ("weather".equals(rule.action)) {
+                if (deviceOnly) return SystemVoiceActions.Status.UNHANDLED;
                 return SystemVoiceActions.start(context, new Intent(Intent.ACTION_VIEW,
                     Uri.parse("https://www.weather.com.cn/")), SystemVoiceActions.Status.OPENED);
             }
@@ -92,17 +93,12 @@ final class SystemVoiceVocabulary {
         AudioManager audio = context.getSystemService(AudioManager.class);
         if (audio == null || audio.isVolumeFixed()) return SystemVoiceActions.Status.FAILED;
         int stream = AudioManager.STREAM_MUSIC;
-        if (percent == null) {
-            audio.adjustStreamVolume(stream, direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                AudioManager.FLAG_SHOW_UI);
-            return SystemVoiceActions.Status.COMPLETED;
-        }
-        int amount = percentage(percent);
+        int amount = percent == null ? 0 : percentage(percent);
         if (amount < 0 || amount > 100) return SystemVoiceActions.Status.FAILED;
         int min = Build.VERSION.SDK_INT >= 28 ? audio.getStreamMinVolume(stream) : 0;
         int max = audio.getStreamMaxVolume(stream);
         int step = Math.round((max - min) * amount / 100.0f);
-        if (direction != 0 && amount > 0) step = Math.max(step, 1);
+        if (direction != 0 && (amount > 0 || percent == null)) step = Math.max(step, 1);
         int target = direction == 0 ? min + step
             : Math.max(min, Math.min(max, audio.getStreamVolume(stream) + direction * step));
         audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);

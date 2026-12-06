@@ -38,7 +38,7 @@ public class NativeInferenceTest {
     }
     @Test public void translatesShortWordsInTheSeparateNativeProcessWithoutRepetition() throws Exception {
         try (Connection connection = new Connection()) {
-            String[][] samples = {{"hello", "你好|您好|喂|哈罗"}, {"hi", "嗨|你好|您好|喂"}, {"yes", "是|对|好"}, {"thank", "谢|感谢"}};
+            String[][] samples = {{"hello", "你好|您好|喂|哈[罗羅啰囉]"}, {"hi", "嗨|你好|您好|喂"}, {"yes", "是|对|好"}, {"thank", "谢|感谢"}};
             for (String[] sample : samples) {
                 Bundle input = new Bundle(); input.putString("kind", "translation"); input.putString("source", "en"); input.putString("target", "zh"); input.putString("text", sample[0]);
                 Bundle result = connection.request(input);

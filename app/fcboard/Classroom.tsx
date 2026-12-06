@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { CaptureUpdateAction, getCommonBounds } from "@fcboard/element";
+import { exportToBlob } from "@fcboard/fcboard";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
@@ -48,6 +49,7 @@ import {
   objectSelection,
   updateFunctionGraph,
 } from "./board";
+import { boardCanvasSize, boardPageExportOptions } from "./boardExport";
 import { BoardSwitcher } from "./BoardSwitcher";
 import { BottomBarActions } from "./BottomBarActions";
 import { NativeInkInteraction } from "./NativeInkInteraction";
@@ -482,6 +484,18 @@ export const Classroom = ({
         recordPausedMs.current) /
         1000,
     );
+  const recordingBoardPreview = useCallback(() => {
+    const view = api.getAppState();
+    return exportToBlob({
+      ...boardPageExportOptions(
+        { elements: api.getSceneElements(), files: api.getFiles(), view },
+        boardCanvasSize(view),
+        640,
+      ),
+      mimeType: "image/jpeg",
+      quality: 0.7,
+    });
+  }, [api]);
   const transcript = useRef<TranscriptLine[]>([]);
   const [voiceCaption, setVoiceCaption] = useState("");
   useEffect(() => {
@@ -1789,15 +1803,18 @@ export const Classroom = ({
         }
         return;
       }
-      if (!canPlan) {
-        if (Capacitor.getPlatform() === "android") {
-          const { status } = await NativeClassroom.systemVoiceAction({ text });
-          signal.throwIfAborted();
-          if (status && status !== "unhandled") {
-            await publish({ state: status });
-            return;
-          }
+      if (Capacitor.getPlatform() === "android") {
+        const result = await NativeClassroom.systemVoiceAction({
+          text,
+          ...(canPlan ? { deviceOnly: true } : {}),
+        });
+        signal.throwIfAborted();
+        if (result?.status && result.status !== "unhandled") {
+          await publish({ state: result.status });
+          return;
         }
+      }
+      if (!canPlan) {
         const math = recognitionPattern("Classroom_2").test(text)
           ? null
           : localMathIntent(text);
@@ -3700,6 +3717,7 @@ export const Classroom = ({
             elapsed={elapsed}
             onClose={() => close(false)}
             nativeCapture={recorder.current?.native}
+            boardPreview={recordingBoardPreview}
             preview={recorder.current?.previewStream}
             camera={recorder.current?.cameraStream}
             mode={mode}

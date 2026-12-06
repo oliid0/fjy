@@ -1,6 +1,8 @@
 package com.fcjy.fcboard;
 
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
 import android.util.Log;
@@ -13,6 +15,7 @@ import java.util.function.Consumer;
 
 /** Output-only native PCM speaker, independent of ASR and recording microphone ownership. */
 final class NativeVoiceAudio implements AutoCloseable {
+    private final AudioManager routing;
     private final Consumer<Boolean> speaking;
     private final Consumer<String> failure;
     private final ScheduledThreadPoolExecutor output = new ScheduledThreadPoolExecutor(1);
@@ -23,7 +26,11 @@ final class NativeVoiceAudio implements AutoCloseable {
     private long writtenFrames;
     private Byte carry;
 
-    NativeVoiceAudio(Consumer<Boolean> speaking, Consumer<String> failure) { this.speaking = speaking; this.failure = failure; }
+    NativeVoiceAudio(AudioManager routing, Consumer<Boolean> speaking, Consumer<String> failure) {
+        this.routing = routing;
+        this.speaking = speaking;
+        this.failure = failure;
+    }
 
     void play(byte[] pcm) {
         if (closed || pcm.length == 0) return;
@@ -56,6 +63,15 @@ final class NativeVoiceAudio implements AutoCloseable {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                         .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(minimum, 4800)).build();
                     if (track.getState() != AudioTrack.STATE_INITIALIZED) { track.release(); throw new IOException("Native speaker initialization failed"); }
+                    if (routing != null) {
+                        for (AudioDeviceInfo device : routing.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                            if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+                                track.setPreferredDevice(device);
+                                break;
+                            }
+                        }
+                    }
+                    track.setVolume(AudioTrack.getMaxVolume());
                     synchronized (this) {
                         if (closed) { track.release(); return; }
                         speaker = track;

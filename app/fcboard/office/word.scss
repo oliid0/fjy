@@ -1,0 +1,124 @@
+// Light-mode host sizing from Office Viewer Word.css.
+.fc-word-office {
+  --word-toolbar-zoom: 0.97;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  [data-testid="editor-toolbar"] {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
+    touch-action: pan-x;
+    scrollbar-width: thin;
+    zoom: var(--word-toolbar-zoom);
+
+    > * {
+      flex: none;
+      width: max-content;
+    }
+
+    [data-testid="formatting-bar"],
+    .docx-responsive-toolbar {
+      max-width: none;
+      overflow: visible;
+    }
+  }
+  [data-testid="formatting-bar"] > [role="separator"] {
+    margin-inline: 6px !important;
+  }
+  [data-testid="formatting-bar"] > .ep-toolbar-toggle {
+    margin-inline-start: 2px;
+  }
+  .docx-editor__scroll-container + div {
+    max-width: 100%;
+  }
+  > .fc-word-editor {
+    flex: 1;
+    min-height: 0;
+  }
+  .docx-editor__scroll-container {
+    overflow: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+  }
+  [data-testid="title-bar"] {
+    align-items: center;
+    padding-block: 0;
+    height: 32px;
+
+    > div {
+      padding-block: 0;
+    }
+    border-bottom: 1px solid var(--doc-border);
+
+    [role="menubar"] {
+      gap: 2px;
+      > div > button {
+        display: grid;
+        place-items: center;
+        min-width: 28px;
+        min-height: 28px;
+        font-size: 0 !important;
+        &::before {
+          width: 16px;
+          height: 16px;
+          background: currentColor;
+          -webkit-mask: var(--menu-icon) center / contain no-repeat;
+          mask: var(--menu-icon) center / contain no-repeat;
+          content: "";
+        }
+      }
+      > div:nth-child(1) {
+        --menu-icon: url("./office-icons/editor/save.svg");
+      }
+      > div:nth-child(2) {
+        --menu-icon: url("./office-icons/editor/bold.svg");
+      }
+      > div:nth-child(3) {
+        --menu-icon: url("./office-icons/editor/insert.svg");
+      }
+    }
+    .fc-office-theme-toggle {
+      display: grid;
+      place-items: center;
+      width: 29px;
+      height: 29px;
+      color: var(--doc-text);
+      padding: 0;
+      border: 1px solid var(--doc-border);
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
+    }
+  }
+}
+.fc-word-mode {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  min-height: 29px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+
+  img {
+    width: 18px;
+    height: 18px;
+  }
+  &:focus-visible,
+  &:hover,
+  &[aria-pressed="true"] {
+    background: #67728a20;
+  }
+}

@@ -192,6 +192,7 @@ jobs:
           node scripts/fetch-ocr-models.mjs
           node scripts/fetch-local-models.mjs
       - name: Package whiteboard web assets
+        id: web-package
         timeout-minutes: 8
         run: pnpm --dir app exec vite build
         env:
@@ -202,6 +203,7 @@ jobs:
         if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
         run: python3 scripts/apk-size-report.py >> "$GITHUB_STEP_SUMMARY"
       - name: Verify Android unit tests and lint
+        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
         working-directory: android
         run: ./gradlew ":app:test${FCBOARD_EDITION^}DebugUnitTest" ":app:lint${FCBOARD_EDITION^}Debug" :projection:lintDebug --no-daemon
       - name: Enable emulator acceleration
@@ -249,10 +251,10 @@ jobs:
             android/app/build/outputs/connected_android_test_additional_output
           if-no-files-found: warn
       - name: Install browser for layout and interaction checks
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.web-package.outcome == 'success' }}
         run: pnpm exec playwright install --with-deps chromium
       - name: Verify production whiteboard interactions
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.web-package.outcome == 'success' }}
         run: |
           node scripts/fetch-courseware-fixtures.mjs
           pnpm exec playwright test --config config/playwright.config.ts

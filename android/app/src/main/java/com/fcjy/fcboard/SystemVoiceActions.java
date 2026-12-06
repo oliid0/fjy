@@ -49,11 +49,16 @@ final class SystemVoiceActions {
         IGNORE_CASE);
 
     static Status execute(Context context, String transcript) throws Exception {
+        return execute(context, transcript, false);
+    }
+
+    static Status execute(Context context, String transcript, boolean deviceOnly) throws Exception {
         String text = Normalizer.normalize(transcript, Normalizer.Form.NFKC).trim()
             .replaceFirst("(?i)^(?:(?:请|帮我|给我|麻烦你?|麻煩你?|please |(?:could|can|would) you )\\s*)+", "")
             .replaceFirst("(?i)(?:[。！？.!?]+|\\s+please|[吧呀])+$", "").trim()
             .replaceAll("\\s+", " ");
         if (COMPOUND.matcher(text).find()) return Status.UNHANDLED;
+        if (deviceOnly) return SystemVoiceVocabulary.execute(context, text, true);
         int navigation = VoiceAccessibilityService.actionFor(text);
         if (navigation >= 0) {
             if (navigation == AccessibilityService.GLOBAL_ACTION_HOME) {
@@ -94,7 +99,7 @@ final class SystemVoiceActions {
             return start(context, searchIntent, Status.OPENED);
         }
         String lower = text.toLowerCase(Locale.ROOT);
-        Status device = SystemVoiceVocabulary.execute(context, text);
+        Status device = SystemVoiceVocabulary.execute(context, text, false);
         if (device != Status.UNHANDLED) return device;
 
         if (lower.matches("(?:(?:look(?: at)?|check|show|open) (?:my |the )?(?:e-?mail|mail|inbox)|(?:打开|查看)(?:我的)?(?:邮件|邮箱))"))

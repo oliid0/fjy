@@ -103,6 +103,18 @@ export function PdfReadingTools(props: {
       <details
         ref={menu}
         className="fc-pdf-more"
+        onToggle={(event) => {
+          const details = event.currentTarget;
+          const host = details.closest<HTMLElement>(".fc-document-window-view");
+          const trigger = details.querySelector("summary");
+          if (!details.open || !host || !trigger) {
+            return;
+          }
+          const bounds = host.getBoundingClientRect();
+          const scale = bounds.height / host.offsetHeight || 1;
+          const top = (trigger.getBoundingClientRect().bottom - bounds.top) / scale;
+          details.style.setProperty("--fc-pdf-reading-menu-top", `${top + 4}px`);
+        }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && menu.current) {
             menu.current.open = false;

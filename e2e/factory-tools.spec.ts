@@ -14,10 +14,10 @@ for (const width of [390, 800, 1920]) {
     await expect(
       page
         .getByRole("dialog", { name: "工具箱", exact: true })
-        .getByRole("button", { name: "快传", exact: true }),
+        .getByRole("button", { name: "展台", exact: true }),
     ).toBeVisible();
     await expect(
-      group.getByRole("button", { name: "打开快传", exact: true }),
+      group.getByRole("button", { name: "打开展台", exact: true }),
     ).toHaveCount(0);
     // All original controls share the merged toolbox grid.
     const { box, controls } = await group.evaluate((element) => {

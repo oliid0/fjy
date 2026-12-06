@@ -53,6 +53,9 @@ for (const name of [
     await page.goto("/");
     await openFile(page, name);
     const document = page.locator(".fc-document-window-view");
+    const close = document.getByRole("button", { name: "关闭课件" });
+    await expect(close).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(close).toHaveCSS("border-top-width", "0px");
     const board = page.getByRole("toolbar", { name: "白板工具栏" });
     if (/\.(?:pptx?|pdf)$/.test(name)) {
       const image = document.locator(".fc-document-surface > img");
@@ -67,8 +70,19 @@ for (const name of [
         await expect(
           document.getByRole("button", { name: "板书开关" }),
         ).toBeEnabled();
-        const previews = document.locator(".fc-document-thumbnail");
-        await expect(previews.first().locator("img")).toBeVisible();
+        const previews = document.locator(".fc-ppt-thumb");
+        const thumbnail = previews.first().locator("img");
+        await expect(thumbnail).toBeVisible();
+        await expect
+          .poll(() =>
+            thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth),
+          )
+          .toBeGreaterThan(0);
+        const sidebar = await document
+          .locator(".fc-ppt-thumbnails")
+          .boundingBox();
+        const slide = await document.locator(".fc-ppt-main").boundingBox();
+        expect(sidebar!.x + sidebar!.width).toBeLessThanOrEqual(slide!.x + 1);
         if ((await previews.count()) > 1) {
           const before = await image.getAttribute("src");
           await previews.nth(1).click();
@@ -123,8 +137,15 @@ for (const name of [
         document.locator(".docx-editor__scroll-container"),
       ).not.toBeEmpty();
       const wordTitle = document.getByTestId("title-bar");
-      const mode = wordTitle.getByRole("combobox", { name: "查看模式" });
-      await expect(mode).toHaveValue("viewing");
+      const mode = wordTitle.locator(".fc-word-mode");
+      await expect(mode).toHaveAttribute("aria-pressed", "false");
+      await mode.click();
+      await expect(mode).toHaveAttribute("aria-pressed", "true");
+      await expect(
+        document
+          .locator(".docx-editor__scroll-container [contenteditable=true]")
+          .first(),
+      ).toBeVisible();
       const menus = wordTitle.getByRole("menubar").locator("button");
       await expect(menus).toHaveCount(3);
       expect((await menus.first().boundingBox())!.x).toBeGreaterThan(
@@ -149,6 +170,9 @@ for (const name of [
         name: "单元格内容或公式",
       });
       await expect(cell).toBeEnabled();
+      await expect(formula).toHaveAttribute("readonly", "");
+      await grid.locator(".fc-sheet-tools button[aria-pressed]").click();
+      await expect(formula).toBeEditable();
       const canvas = grid.locator(".x-spreadsheet canvas");
       const ribbon = grid.locator(".x-spreadsheet-toolbar");
       for (const style of ["font-bold", "font-italic", "underline", "strike"]) {

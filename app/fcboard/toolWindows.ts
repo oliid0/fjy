@@ -12,12 +12,15 @@ import type { SceneProjection } from "@fcboard/fcboard/scene/types";
 
 import { resourcePlacement } from "./resourcePlacement";
 
+export const visualizerResourceId = "builtin-visualizer";
+
 const kinds = new Map<string, Parameters<typeof resourcePlacement>[2]>([
   [calculatorResourceId, "calculator"],
   [documentResourceId, "document"],
   [mediaResourceId, "video"],
   [stickyNoteResourceId, "note"],
   [timerResourceId, "timer"],
+  [visualizerResourceId, "lesson"],
 ]);
 export const projectionResourceId = "builtin-live-projection";
 export type ProjectionWindow = {
@@ -56,6 +59,22 @@ export const updateToolWindow = (
   publish(
     windows.map((item) => (item.id === id ? { ...item, ...changes } : item)),
   );
+export const toolWindowViewport = (resourceId: string) => {
+  const toolbar =
+    resourceId === documentResourceId || resourceId === visualizerResourceId
+      ? document.querySelector(".fc-unified-toolbar")?.getBoundingClientRect()
+      : undefined;
+  return {
+    left: 0,
+    top: 0,
+    right: innerWidth,
+    bottom:
+      toolbar && toolbar.top > 0 && toolbar.height
+        ? Math.min(innerHeight, toolbar.top)
+        : innerHeight,
+  };
+};
+
 export const openToolWindow = (
   resource: InteractiveResource,
   placement?: Pick<ToolWindow, "bounds" | "projection">,
@@ -72,7 +91,7 @@ export const openToolWindow = (
   const bounds =
     placement?.bounds ??
     resourcePlacement(
-      { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
+      toolWindowViewport(resource.id),
       1,
       resource.media && !resource.media.video
         ? "audio"

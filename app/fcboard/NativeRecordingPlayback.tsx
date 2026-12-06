@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
-import { playerPlayIcon } from "@fcboard/fcboard/components/icons";
 
 import { Media } from "./builtinNative";
 import { prepareRecordingPlayback } from "./recordingExport";
+import { RecordingPlayIcon, RecordingSkipIcon } from "./RecordingPlayback";
 import { timestamp } from "./recording";
 
 import type { Recording } from "./recording";
@@ -137,6 +137,9 @@ export const NativeRecordingPlayback = ({
     }
   };
 
+  const openLatest = useRef(open);
+  openLatest.current = open;
+
   useEffect(() => {
     if (!cue) {
       return;
@@ -178,15 +181,21 @@ export const NativeRecordingPlayback = ({
     let raf = 0;
     let last = "";
     const schedule = () => {
-      if (!active.current || raf) {
+      if (raf) {
         return;
       }
       raf = requestAnimationFrame(() => {
         raf = 0;
-        if (!active.current || !frame.current) {
+        if (!frame.current) {
           return;
         }
         const box = bounds();
+        if (!active.current) {
+          if (box.width && box.height) {
+            void openLatest.current(false);
+          }
+          return;
+        }
         const signature = JSON.stringify(box);
         if (signature !== last) {
           last = signature;
@@ -208,6 +217,7 @@ export const NativeRecordingPlayback = ({
     }
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
+    schedule();
     return () => {
       const inFlight = request.current;
       request.current = undefined;
@@ -243,16 +253,39 @@ export const NativeRecordingPlayback = ({
         />
       )}
       {!loaded && (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void open(true)}
-          aria-label={t("fcboard.media_play")}
-        >
-          {busy ? t("fcboard.processing") : playerPlayIcon}
-        </button>
+        <div className="fc-recording-native-placeholder">
+          <div className="fc-recording-playback-buttons">
+            <button
+              type="button"
+              disabled
+              aria-label={t("fcboard.recordingRewind")}
+            >
+              <RecordingSkipIcon seconds={10} back />
+            </button>
+            <button
+              type="button"
+              data-playback-main
+              disabled={busy}
+              onClick={() => void open(true)}
+              aria-label={t("fcboard.media_play")}
+            >
+              <RecordingPlayIcon />
+            </button>
+            <button
+              type="button"
+              disabled
+              aria-label={t("fcboard.recordingForward")}
+            >
+              <RecordingSkipIcon seconds={10} />
+            </button>
+          </div>
+          <div className="fc-recording-timeline">
+            <time>{timestamp(0)}</time>
+            <progress max={recording.duration || 1} value={0} />
+            <time>−{timestamp(recording.duration)}</time>
+          </div>
+        </div>
       )}
-      {!loaded && !busy && <time>{timestamp(recording.duration)}</time>}
       {error && <p role="alert">{error}</p>}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { usePreviewImage } from "./PreviewStrip";
 
 import type { CSSProperties } from "react";
 import type { DocumentReader } from "../documentReader";
@@ -14,29 +14,7 @@ export const DocumentPageImage = ({
   style: CSSProperties;
   onSelect: () => void;
 }) => {
-  const [image, setImage] = useState("");
-  useEffect(() => {
-    const request = new AbortController();
-    let url: string | undefined;
-    const timer = setTimeout(() => {
-      void reader
-        .render(index, 320, request.signal)
-        .then((frame) => {
-          if (frame.image && !request.signal.aborted) {
-            url = URL.createObjectURL(frame.image);
-            setImage(url);
-          }
-        })
-        .catch(() => {});
-    }, 80);
-    return () => {
-      request.abort();
-      clearTimeout(timer);
-      if (url) {
-        URL.revokeObjectURL(url);
-      }
-    };
-  }, [reader, index]);
+  const { image } = usePreviewImage(reader, index, 320);
   return (
     <button
       type="button"

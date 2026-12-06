@@ -41,6 +41,7 @@ public final class RecordingCapturePlugin extends Plugin {
     private PluginCall changing;
     private boolean paused;
     private SurfaceView monitor;
+    private int previewWidth, previewHeight;
     private final Runnable expired = () -> {
         fail("Recording service did not respond");
         getContext().stopService(new Intent(getContext(), RecordingCaptureService.class));
@@ -169,7 +170,9 @@ public final class RecordingCapturePlugin extends Plugin {
             if (monitor == null) {
                 monitor = new SurfaceView(getActivity());
                 monitor.setZOrderOnTop(true);
-                monitor.getHolder().setFixedSize(320, 180);
+                if (previewWidth > 0 && previewHeight > 0) {
+                    monitor.getHolder().setFixedSize(previewWidth, previewHeight);
+                }
                 monitor.getHolder().addCallback(new SurfaceHolder.Callback() {
                     public void surfaceCreated(SurfaceHolder holder) { setPreview(holder.getSurface()); }
                     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
@@ -209,6 +212,8 @@ public final class RecordingCapturePlugin extends Plugin {
         if (id == null || !id.equals(data.getString("id"))) return true;
         switch (event.what) {
             case RecordingCaptureService.READY:
+                previewWidth = data.getInt("previewWidth");
+                previewHeight = data.getInt("previewHeight");
                 service = event.replyTo;
                 main.removeCallbacks(expired);
                 IBinder binder = service.getBinder();

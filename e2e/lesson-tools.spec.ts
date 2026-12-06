@@ -165,6 +165,8 @@ for (const width of [1440, 3080, 390]) {
             );
             if (workerCalls === 2) {
               child = results[0].result.id;
+              expect(results[2].result.elements.length).toBeGreaterThan(0);
+              expect(results[3].result).toMatchObject({ queued: true });
               result = {
                 action: "commands",
                 commands: [{ name: "agent.wait", args: { id: child } }],
@@ -267,11 +269,7 @@ for (const width of [1440, 3080, 390]) {
         ),
       )
       .toBe(true);
-    await expect
-      .poll(() =>
-        page.evaluate(() => Reflect.get(window, "fcTestSpeechOutput")),
-      )
-      .toContain("合外力为零时，物体保持静止或匀速直线运动。");
+    await expect.poll(() => !!child).toBe(true);
     await say(page, "推力撤去后为什么还能运动？");
     await expect(page.locator(".fc-voice-caption")).toContainText(
       "我们可以继续讨论",

@@ -48,7 +48,7 @@ export const compactGizmoControl = (
   const body = gizmoLayout(widget.kind, widget.params.stretchX);
   const width =
     widget.kind === "compass"
-      ? Math.max(192 * unit, compassGeometry(widget).radius + 50 * unit)
+      ? Math.max(64 * unit, compassGeometry(widget).radius + 12 * unit)
       : body.width;
   if (layout === "side") {
     const top =

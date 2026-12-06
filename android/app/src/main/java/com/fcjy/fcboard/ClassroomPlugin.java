@@ -250,7 +250,8 @@ public class ClassroomPlugin extends Plugin {
 
     @PluginMethod public void systemVoiceAction(PluginCall call) {
         try {
-            SystemVoiceActions.Status status = SystemVoiceActions.execute(getActivity(), call.getString("text", ""));
+            SystemVoiceActions.Status status = SystemVoiceActions.execute(getActivity(), call.getString("text", ""),
+                Boolean.TRUE.equals(call.getBoolean("deviceOnly")));
             call.resolve(new JSObject().put("status", status.name().toLowerCase(java.util.Locale.ROOT)));
         } catch (Exception error) { call.reject(error.toString()); }
     }

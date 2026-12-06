@@ -1,7 +1,14 @@
 package com.fcjy.fcboard;
 
 import android.app.Activity;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.GestureDetector;
@@ -422,8 +429,9 @@ final class MediaWindow {
                     controls.addView(recordingTransport);
                 }
             }
-            previous.setText(visual ? "↶10" : "↶15");
-            next.setText(visual ? "10↷" : "15↷");
+            setRecordingGlyph(previous, 0);
+            setRecordingGlyph(next, 1);
+            setRecordingGlyph(fullscreen, 4);
             controls.setBackgroundColor(visual ? 0xbe222328 : 0xfff4f0e6);
             styleRecordingButton(fullscreen);
             for (Button control : new Button[]{previous, play, next}) styleRecordingButton(control);
@@ -449,7 +457,8 @@ final class MediaWindow {
         next.setEnabled(embedded ? player.isCurrentMediaItemSeekable() : player.hasNextMediaItem());
         boolean playing = player.getPlayWhenReady() && player.getPlaybackState() != Player.STATE_ENDED
             && player.getPlayerError() == null;
-        play.setText(playing ? "Ⅱ" : "▶");
+        if (embedded) setRecordingGlyph(play, playing ? 3 : 2);
+        else play.setText(playing ? "Ⅱ" : "▶");
         play.setContentDescription(playing ? label("pause", "Pause") : label("play", "Play"));
         if (embedded && !playing) setControlsVisible(true);
         scheduleRecordingControls();
@@ -498,7 +507,9 @@ final class MediaWindow {
     }
 
     private void showTime(long position) {
-        time.setText(clock(position) + " / " + clock(player.getDuration()));
+        long duration = player.getDuration();
+        time.setText(embedded ? clock(position) + "    −" + clock(Math.max(0, duration - position))
+            : clock(position) + " / " + clock(duration));
     }
 
     private static String clock(long millis) {
@@ -597,6 +608,69 @@ final class MediaWindow {
         }
     }
 
+    private void setRecordingGlyph(Button button, int kind) {
+        int color = visual ? Color.WHITE : 0xff181818;
+        int seconds = visual ? 10 : 15;
+        if (button.getForeground() instanceof RecordingGlyph existing &&
+                existing.kind == kind && existing.color == color && existing.seconds == seconds) return;
+        button.setText("");
+        button.setForeground(new RecordingGlyph(kind, color, seconds, dp(kind >= 2 && kind <= 3 ? 32 : 26)));
+    }
+
+    private static final class RecordingGlyph extends Drawable {
+        private final int kind, color, seconds, size;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path shape = new Path();
+        RecordingGlyph(int kind, int color, int seconds, int size) {
+            this.kind = kind; this.color = color; this.seconds = seconds; this.size = size;
+            paint.setColor(color);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+        @Override public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            canvas.save();
+            canvas.translate(bounds.exactCenterX() - size / 2f, bounds.exactCenterY() - size / 2f);
+            canvas.scale(size / 32f, size / 32f);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.4f);
+            shape.reset();
+            if (kind <= 1) {
+                canvas.save();
+                if (kind == 0) { canvas.translate(32, 0); canvas.scale(-1, 1); }
+                canvas.drawArc(5, 5, 27, 27, -48, 318, false, paint);
+                shape.moveTo(16, 1.5f); shape.lineTo(21, 5); shape.lineTo(16, 8.5f);
+                canvas.drawPath(shape, paint);
+                canvas.restore();
+                paint.setStyle(Paint.Style.FILL);
+                paint.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                paint.setTextAlign(Paint.Align.CENTER);
+                paint.setTextSize(10);
+                canvas.drawText(Integer.toString(seconds), 16, 21, paint);
+            } else if (kind == 2) {
+                paint.setStyle(Paint.Style.FILL);
+                shape.moveTo(9, 6); shape.quadTo(9, 3, 12, 4.5f); shape.lineTo(28, 14.5f);
+                shape.quadTo(30.5f, 16, 28, 17.5f); shape.lineTo(12, 27.5f);
+                shape.quadTo(9, 29, 9, 26); shape.close();
+                canvas.drawPath(shape, paint);
+            } else if (kind == 3) {
+                paint.setStrokeWidth(5);
+                canvas.drawLine(11, 7, 11, 25, paint);
+                canvas.drawLine(21, 7, 21, 25, paint);
+            } else {
+                shape.moveTo(5, 12); shape.lineTo(5, 5); shape.lineTo(12, 5);
+                shape.moveTo(20, 5); shape.lineTo(27, 5); shape.lineTo(27, 12);
+                shape.moveTo(27, 20); shape.lineTo(27, 27); shape.lineTo(20, 27);
+                shape.moveTo(12, 27); shape.lineTo(5, 27); shape.lineTo(5, 20);
+                canvas.drawPath(shape, paint);
+            }
+            canvas.restore();
+        }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
     private void styleRecordingButton(Button button) {
         if (!visual) {
             button.setBackgroundColor(Color.TRANSPARENT);
@@ -604,8 +678,10 @@ final class MediaWindow {
             return;
         }
         GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(18));
-        background.setColor(0xd1222328);
+        background.setCornerRadius(dp(32));
+        background.setStroke(dp(1), 0x55ffffff);
+        background.setColor(0xaa252a33);
+        button.setBackgroundTintList(null);
         button.setBackground(background);
         button.setTextColor(Color.WHITE);
         button.setMinWidth(dp(46));

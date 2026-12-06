@@ -1,0 +1,323 @@
+html,
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html,
+body,
+body > div {
+  height: 100%;
+}
+.x-spreadsheet {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.x-spreadsheet-overlayer {
+  touch-action: none;
+}
+
+/* Light toolbar rules from Office Viewer Excel.less. */
+.x-spreadsheet-toolbar {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid #e1e4e8;
+  flex: none;
+  background: #f8f9fa;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.x-spreadsheet-toolbar-btns {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+.x-spreadsheet-toolbar .x-spreadsheet-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.x-spreadsheet-toolbar .x-spreadsheet-icon-img {
+  filter: brightness(0) opacity(0.58);
+  opacity: 1;
+}
+.x-spreadsheet-toolbar-btn:is(:hover, .active) .x-spreadsheet-icon-img {
+  filter: brightness(0) opacity(0.82);
+}
+.x-spreadsheet-toolbar .x-spreadsheet-toolbar-btn[data-office-save] {
+  margin-top: 0;
+}
+.x-spreadsheet-toolbar .x-spreadsheet-toolbar-divider {
+  align-self: center;
+}
+.x-spreadsheet-selector .x-spreadsheet-selector-area {
+  border: 2px solid rgb(33, 186, 69);
+  background: rgba(33, 186, 69, 0.1);
+}
+.x-spreadsheet-selector .x-spreadsheet-selector-corner {
+  background: rgb(33, 186, 69);
+}
+.fc-sheet-tools {
+  display: flex;
+  flex: none;
+  margin-inline-start: auto;
+  gap: 4px;
+  padding-inline-end: 5px;
+}
+.fc-sheet-tools button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  border: 1px solid #d3d4d5;
+  border-radius: 6px;
+  background: white;
+  color: #4a5568;
+  cursor: pointer;
+}
+.fc-sheet-tools button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.fc-sheet-tools .fc-office-control-icon {
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: contain;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+}
+.fc-sheet-formula-host {
+  flex: 0 0 36px;
+  min-width: 0;
+}
+.fc-sheet-formula {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  height: 36px;
+  padding: 5px 8px;
+  gap: 6px;
+  background: #f2f3f5;
+  border-bottom: 1px solid #e1e4e8;
+  color: #1a202c;
+  font: 13px system-ui, sans-serif;
+}
+.fc-sheet-formula input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid #e0e2e4;
+  border-radius: 6px;
+  outline: 0;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+.fc-sheet-formula input:focus {
+  background: #057c5209;
+  border-color: #057c52a6;
+  box-shadow: inset 0 0 0 1px #057c522e;
+}
+.fc-sheet-formula input:first-child {
+  flex: 0 0 72px;
+  padding: 0 6px;
+  text-align: center;
+  font-weight: 500;
+}
+.fc-sheet-formula input:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.x-spreadsheet-toolbar-btn[data-office-save] {
+  border: 0;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  color: #696b6e;
+  background: transparent;
+}
+.x-spreadsheet-toolbar-btn[data-office-save]:hover {
+  background: #e1e3e5;
+}
+.x-spreadsheet-toolbar-btn[data-office-save] span {
+  width: 16px;
+  height: 16px;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  background: currentColor;
+}
+.x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format, .fc-sheet-style-font, .fc-sheet-style-size) {
+  height: 26px;
+  border: 1px solid #d3d4d5;
+  border-radius: 7px;
+  background: transparent;
+  color: #292929;
+}
+.x-spreadsheet-toolbar-btn.fc-sheet-style-format {
+  width: clamp(62px, 12vw, 92px);
+}
+.x-spreadsheet-toolbar-btn.fc-sheet-style-font {
+  width: clamp(78px, 16vw, 120px);
+}
+.x-spreadsheet-toolbar-btn.fc-sheet-style-size {
+  width: 46px;
+}
+.x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format, .fc-sheet-style-font, .fc-sheet-style-size)
+  .x-spreadsheet-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px;
+}
+.x-spreadsheet-toolbar-btn.fc-sheet-style-font .x-spreadsheet-dropdown-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.x-spreadsheet-toolbar-btn.fc-sheet-style-font {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+  margin-inline-end: 0;
+}
+.x-spreadsheet-toolbar-btn.fc-sheet-style-size {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 0;
+  margin-inline-start: 0;
+}
+.x-spreadsheet-contextmenu {
+  min-width: 210px;
+  width: max-content;
+  max-width: calc(100vw - 8px);
+}
+.x-spreadsheet-contextmenu [role="menuitem"] {
+  position: relative;
+  padding-inline-start: 31px;
+  min-height: 28px;
+  box-sizing: border-box;
+}
+.x-spreadsheet-contextmenu [role="menuitem"]:focus-visible {
+  outline-offset: -2px;
+}
+.x-spreadsheet-contextmenu .label {
+  padding-inline-start: 12px;
+}
+.fc-sheet-menu-icon {
+  position: absolute;
+  inset-inline-start: 9px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translateY(-50%);
+  -webkit-mask-size: contain;
+  -webkit-mask-position: center;
+  -webkit-mask-repeat: no-repeat;
+  mask-size: contain;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  background: currentColor;
+}
+.x-spreadsheet-contextmenu [data-fc-hyperlink] {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+}
+.fc-sheet-media {
+  position: absolute;
+  z-index: 11;
+  overflow: hidden;
+  pointer-events: none;
+}
+.fc-sheet-picture {
+  position: absolute;
+  box-sizing: border-box;
+}
+.fc-sheet-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+.fc-sheet-picture[data-editable] {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: move;
+}
+.fc-sheet-picture[data-selected] {
+  outline: 2px solid #1677ff;
+  z-index: 1;
+}
+.fc-sheet-picture [data-resize] {
+  display: none;
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border: 1px solid #1677ff;
+  background: white;
+}
+.fc-sheet-picture[data-selected] [data-resize] {
+  display: block;
+}
+.fc-sheet-picture
+  :is([data-resize="nw"], [data-resize="n"], [data-resize="ne"]) {
+  top: 0;
+}
+.fc-sheet-picture
+  :is([data-resize="sw"], [data-resize="s"], [data-resize="se"]) {
+  bottom: 0;
+}
+.fc-sheet-picture
+  :is([data-resize="nw"], [data-resize="w"], [data-resize="sw"]) {
+  left: 0;
+}
+.fc-sheet-picture
+  :is([data-resize="ne"], [data-resize="e"], [data-resize="se"]) {
+  right: 0;
+}
+.fc-sheet-picture :is([data-resize="w"], [data-resize="e"]) {
+  top: calc(50% - 4px);
+  cursor: ew-resize;
+}
+.fc-sheet-picture :is([data-resize="n"], [data-resize="s"]) {
+  left: calc(50% - 4px);
+  cursor: ns-resize;
+}
+.fc-sheet-picture :is([data-resize="nw"], [data-resize="se"]) {
+  cursor: nwse-resize;
+}
+.fc-sheet-picture :is([data-resize="ne"], [data-resize="sw"]) {
+  cursor: nesw-resize;
+}
+.x-spreadsheet-toolbar
+  .x-spreadsheet-dropdown
+  > .x-spreadsheet-dropdown-content {
+  bottom: auto;
+  top: calc(100% + 4px);
+  max-width: calc(100vw - 16px);
+}
+[data-dark] {
+  filter: invert(0.9) hue-rotate(180deg);
+  background: #fff;
+}

@@ -235,6 +235,7 @@ final class WebResourceDialog extends VisualDialog {
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
+        if (browserStyle != null) SearchPageStyle.install(activity, web);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 try { checkedUrl(request.getUrl().toString()); return false; }
@@ -245,7 +246,18 @@ final class WebResourceDialog extends VisualDialog {
                 cancelControls("WEB_PAGE_CHANGED_READ_AGAIN");
                 pageEpoch++;
                 loading = true;
-                if (browserStyle != null) view.setVisibility(android.view.View.INVISIBLE);
+                if (browserStyle != null) {
+                    view.setAlpha(0f);
+                    long epoch = pageEpoch;
+                    controlTimer.postDelayed(() -> {
+                        if (!closed && loading && epoch == pageEpoch) {
+                            pageFailed = true;
+                            status.setVisibility(android.view.View.VISIBLE);
+                            status.setText(text.getString(R.string.web_load_failed));
+                            finishPage(view);
+                        }
+                    }, 15000);
+                }
                 spinner.setVisibility(android.view.View.VISIBLE);
                 status.setVisibility(android.view.View.GONE);
                 pageFailed = false;
@@ -253,17 +265,22 @@ final class WebResourceDialog extends VisualDialog {
                 back.setEnabled(view.canGoBack());
                 forward.setEnabled(view.canGoForward());
             }
+            @Override public void onPageCommitVisible(WebView view, String current) {
+                if (browserStyle != null) onPageFinished(view, current);
+            }
+
             @Override public void onPageFinished(WebView view, String current) {
-                if (closed || view != web) return;
-                if (!java.util.Objects.equals(current, view.getUrl())) return;
+                if (closed || view != web || !loading) return;
                 if (browserStyle != null) {
+                    if (!java.util.Objects.equals(current, view.getUrl())) return;
                     Uri uri = Uri.parse(current);
+                    String asset = SearchPageStyle.asset(current);
                     BrowserTab tab = BrowserTab.from(uri, googleSearch);
-                    if (tab != null) {
-                        syncBrowserTab(uri, tab);
+                    if (tab != null) syncBrowserTab(uri, tab);
+                    if (asset != null) {
                         long epoch = pageEpoch;
-                        SearchPageStyle.apply(view, browserStyle, () -> {
-                            if (!closed && epoch == pageEpoch) finishPage(view);
+                        SearchPageStyle.apply(view, readAsset(activity, asset), () -> {
+                            if (!closed && loading && epoch == pageEpoch) finishPage(view);
                         });
                         return;
                     }
@@ -271,6 +288,7 @@ final class WebResourceDialog extends VisualDialog {
                 finishPage(view);
             }
             private void finishPage(WebView view) {
+                view.setAlpha(1f);
                 view.setVisibility(android.view.View.VISIBLE);
                 moveHandle.setText(view.getTitle());
                 loading = false;
@@ -289,6 +307,7 @@ final class WebResourceDialog extends VisualDialog {
                     spinner.setVisibility(android.view.View.GONE);
                     status.setVisibility(android.view.View.VISIBLE);
                     status.setText(text.getString(R.string.web_load_failed));
+                    finishPage(view);
                 }
             }
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {

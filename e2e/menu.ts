@@ -9,14 +9,11 @@ export const selectMenu = async (page: Page, label: string) => {
     await page.keyboard.press("Control+Shift+e");
     return;
   }
-  if (
-    ["课堂录制", "课件 / 局域网快传", "总结白板", "语音指令"].includes(label)
-  ) {
+  if (["课堂录制", "总结白板", "语音指令"].includes(label)) {
     await openToolbox(page);
     const names: Record<string, string> = {
       课堂录制: "录制",
       总结白板: "AI 总结",
-      "课件 / 局域网快传": "快传",
     };
     await page
       .getByRole("button", { name: names[label] || label, exact: true })

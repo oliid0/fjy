@@ -42,12 +42,17 @@ final class DuplexSpeech {
         volatile String error;
         volatile WebSocket socket;
         volatile NativeVoiceAudio audio;
+        RecordingAudio microphone;
         Session(String id) { this.id = id; }
     }
     private final java.util.function.Consumer<JSObject> listener;
     private final AssetManager assets;
-    DuplexSpeech(AssetManager assets, java.util.function.Consumer<JSObject> listener) {
-        this.assets = assets;
+    private final android.content.Context context;
+    private final android.media.AudioManager routing;
+    DuplexSpeech(android.content.Context context, java.util.function.Consumer<JSObject> listener) {
+        this.context = context.getApplicationContext();
+        this.assets = context.getAssets();
+        this.routing = context.getSystemService(android.media.AudioManager.class);
         this.listener = listener;
     }
     private void emit(Session session, JSONObject event) {
@@ -62,6 +67,7 @@ final class DuplexSpeech {
         session.ready.countDown();
         if (session.socket != null) session.socket.cancel();
         if (session.audio != null) session.audio.close();
+        closeMicrophone(session);
     }
     public void start(StreamingSpeechService.Call call) {
         String id = call.input.getString("session", "");
@@ -87,6 +93,7 @@ final class DuplexSpeech {
             }
             try {
                 NativeVoiceAudio nativeAudio = new NativeVoiceAudio(
+                    routing,
                     (playing) -> {
                         session.playing = playing;
                         emit(session, new JSObject().put("type", "audio.playing").put("playing", playing));
@@ -291,6 +298,46 @@ final class DuplexSpeech {
         if (session.socket.queueSize() > 320000 || !session.socket.send(event.toString())) throw new IOException("Live speech upload is too slow");
         if ("input_audio_buffer.append".equals(type)) detectSpeech(session, event.optString("audio"));
     }
+    void microphone(StreamingSpeechService.Call call, boolean enabled) {
+        worker.execute(() -> {
+            Session session = active;
+            if (session == null || !session.id.equals(call.input.getString("session"))) {
+                if (enabled) call.reject("The live speech session ended"); else call.resolve();
+                return;
+            }
+            try {
+                if (enabled) {
+                    synchronized (session) {
+                        if (session.closed || session.error != null) throw new IOException("The live speech session ended");
+                        if (session.microphone == null) {
+                            session.microphone = new RecordingAudio(context, null, bytes -> {
+                                if (session.closed || session.error != null) return;
+                                try {
+                                    send(session, new JSObject().put("type", "input_audio_buffer.append")
+                                        .put("audio", Base64.encodeToString(bytes, Base64.NO_WRAP)));
+                                } catch (IOException | RuntimeException failure) {
+                                    worker.execute(() -> fail(session, failure.toString()));
+                                }
+                            }, failure -> worker.execute(() -> fail(session, failure.toString())));
+                        }
+                    }
+                } else {
+                    closeMicrophone(session);
+                }
+                call.resolve();
+            } catch (IOException | RuntimeException error) { call.reject(error.toString()); }
+        });
+    }
+
+    private static void closeMicrophone(Session session) {
+        RecordingAudio input;
+        synchronized (session) {
+            input = session.microphone;
+            session.microphone = null;
+        }
+        if (input != null) input.close();
+    }
+
     private synchronized void release(Session session) {
         if (session.closed) return;
         synchronized (session) {
@@ -298,6 +345,7 @@ final class DuplexSpeech {
             if (session.vad != null) { session.vad.release(); session.vad = null; }
         }
         session.ready.countDown();
+        closeMicrophone(session);
         if (session.audio != null) session.audio.close();
         if (session.socket != null) session.socket.cancel();
         if (active == session) active = null;

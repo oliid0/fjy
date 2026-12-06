@@ -46,7 +46,7 @@ final class RecordingAudio implements AutoCloseable {
         worker = new Thread(() -> {
             try { Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT); }
             catch (SecurityException ignored) { }
-            try { encode(file, audio); }
+            try { if (file == null) listen(audio); else encode(file, audio); }
             catch (IOException | RuntimeException failure) {
                 this.failure = failure;
                 if (!closed) error.accept(failure);
@@ -56,6 +56,16 @@ final class RecordingAudio implements AutoCloseable {
     }
 
     void pause(boolean value) { paused = value; }
+
+    /** Native voice input uses the same recognition source without creating a recording. */
+    private void listen(Consumer<byte[]> audio) throws IOException {
+        byte[] pcm = new byte[640];
+        while (!closed) {
+            int bytes = microphone.read(pcm, 0, pcm.length);
+            if (bytes < 0 && !closed) throw new IOException("Microphone read failed: " + bytes);
+            if (bytes > 0 && !closed) audio.accept(java.util.Arrays.copyOf(pcm, bytes));
+        }
+    }
 
     private void encode(File file, Consumer<byte[]> audio) throws IOException {
         MediaCodec codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);

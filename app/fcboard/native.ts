@@ -40,7 +40,6 @@ export const captureRegion = (
   }
 };
 export type FactoryTool =
-  | "transfer"
   | "vote"
   | "calculator"
   | "spotlight"
@@ -258,7 +257,7 @@ export const Classroom = registerPlugin<{
   searchLaunchableApps(options: {
     query: string;
   }): Promise<{ matches: { label: string; packageName: string }[] }>;
-  systemVoiceAction(options: { text: string }): Promise<{
+  systemVoiceAction(options: { text: string; deviceOnly?: boolean }): Promise<{
     status:
       | "unhandled"
       | "opened"

@@ -135,6 +135,9 @@ export default defineConfig(({ mode, command }) => {
             if (id.includes("/node_modules/mathjs/")) {
               return "fcboard-math";
             }
+            if (id.includes("/node_modules/@cortex-js/compute-engine/")) {
+              return "fcboard-compute-engine";
+            }
             if (
               id.includes("packages/fcboard/locales/") &&
               !(nativeInference && id.includes("/locales/data/")) &&
@@ -328,8 +331,7 @@ export default defineConfig(({ mode, command }) => {
               },
             },
           ],
-          // Precache the measured 6.32 MB UI bundle (including first-paint SVGs)
-          // and the 5.15 MB Office engine. Model/worker exclusions stay above.
+          // Precache the UI, its math engines and the Office renderer as separate assets.
           maximumFileSizeToCacheInBytes: 8 * 1024 ** 2,
         },
         manifest: {

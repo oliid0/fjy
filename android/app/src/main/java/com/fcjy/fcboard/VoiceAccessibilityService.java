@@ -170,8 +170,11 @@ public final class VoiceAccessibilityService extends AccessibilityService {
                         AccessibilityNodeInfo control = service.quickToggleControl(root, toggle);
                         if (control != null) {
                             try {
-                                if (control.isChecked() == enabled) return true;
-                                if (!clicked && control.isClickable()) clicked = control.performAction(ACTION_CLICK.getId());
+                                if (control.isChecked() == enabled) {
+                                    if (toggle.state(service) == null) return true;
+                                } else if (!clicked) {
+                                    clicked = clickToggleRow(control);
+                                }
                             } finally { control.recycle(); }
                         }
                     }
@@ -179,6 +182,22 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             }
             android.os.SystemClock.sleep(100);
         } while (android.os.SystemClock.elapsedRealtime() < deadline);
+        return false;
+    }
+
+    // OEMs often expose the checkable switch and its clickable row separately.
+    private static boolean clickToggleRow(AccessibilityNodeInfo control) {
+        if (control.isClickable() && control.isEnabled() && control.performAction(ACTION_CLICK.getId())) return true;
+        AccessibilityNodeInfo row = control.getParent();
+        for (int depth = 0; row != null && depth < 2; depth++) {
+            AccessibilityNodeInfo parent = null;
+            try {
+                if (row.getWindowId() != control.getWindowId() || !row.isVisibleToUser()) return false;
+                if (row.isClickable() && row.isEnabled() && row.performAction(ACTION_CLICK.getId())) return true;
+                if (depth == 0) parent = row.getParent();
+            } finally { row.recycle(); }
+            row = parent;
+        }
         return false;
     }
 

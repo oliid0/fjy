@@ -146,6 +146,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MailPlugin.class);
         registerPlugin(SkizzePenPlugin.class);
         super.onCreate(savedInstanceState);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         boardInput().start();
         // Retain the actual launch view while the board renders underneath;
         // a keep-on-screen pre-draw predicate would prevent that rendering.

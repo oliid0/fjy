@@ -1,11 +1,6 @@
 import { t } from "@fcboard/fcboard/i18n";
 
-import { documentBlob, documentCanvasBlob } from "./documentReader";
-import { inkBitmap } from "./documents";
-
-import type { DocumentReader } from "./documentReader";
-import type { DocumentInput } from "./documentInput";
-import type { DocumentInk } from "./documents";
+import { documentCanvasBlob } from "./documentReader";
 
 export const renderDocumentMarkup = async (html: string) => {
   const measuring = document.createElement("iframe");
@@ -60,78 +55,21 @@ export const renderDocumentMarkup = async (html: string) => {
   }
 };
 
-export const annotatedPdf = async (
-  source: DocumentInput,
-  reader: DocumentReader,
-  ink: DocumentInk,
-  signal: AbortSignal,
-) => {
-  const { PDFDocument, degrees } = await import("pdf-lib");
+export const documentImagePdf = async (image: Blob, signal: AbortSignal) => {
+  const { PDFDocument } = await import("pdf-lib");
   signal.throwIfAborted();
-  const preserve = /\.pdf$/i.test(source.name);
-  const pdf = preserve
-    ? await PDFDocument.load(await (await documentBlob(source)).arrayBuffer())
-    : await PDFDocument.create();
-  if (preserve) {
-    const pages = pdf.getPages();
-    for (const [index, strokes] of Object.entries(ink)) {
-      signal.throwIfAborted();
-      const page = pages[Number(index)];
-      if (!page || !strokes.length) {
-        continue;
-      }
-      const { x, y, width, height } = page.getCropBox();
-      const angle = ((page.getRotation().angle % 360) + 360) % 360;
-      const rotated = angle === 90 || angle === 270;
-      const displayWidth = rotated ? height : width;
-      const displayHeight = rotated ? width : height;
-      const image = await inkBitmap(
-        strokes,
-        (1000 * displayHeight) / displayWidth,
-        undefined,
-        0,
-        {
-          transparent: true,
-          uncropped: true,
-        },
-      );
-      page.drawImage(await pdf.embedPng(await image.arrayBuffer()), {
-        x: x + (angle === 90 || angle === 180 ? width : 0),
-        y: y + (angle === 180 || angle === 270 ? height : 0),
-        width: displayWidth,
-        height: displayHeight,
-        rotate: degrees(angle),
-      });
-    }
-  } else {
-    for (const [index, page] of reader.pages.entries()) {
-      signal.throwIfAborted();
-      const frame = await reader.render(page.index, 1400, signal);
-      const background = frame.html
-        ? await renderDocumentMarkup(frame.html)
-        : { height: 1000 / (frame.ratio || 16 / 9), image: frame.image };
-      if (!background.image) {
-        throw new Error(t("fcboard.could_not_capture_document"));
-      }
-      const annotated = await inkBitmap(
-        ink[index] || [],
-        background.height,
-        background.image,
-        0,
-        {
-          uncropped: true,
-          jpegQuality: 0.94,
-        },
-      );
-      const image = await pdf.embedJpg(await annotated.arrayBuffer());
-      pdf.addPage([image.width, image.height]).drawImage(image, {
-        x: 0,
-        y: 0,
-        width: image.width,
-        height: image.height,
-      });
-    }
-  }
+  const pdf = await PDFDocument.create();
+  const bytes = await image.arrayBuffer();
+  const frame =
+    image.type === "image/png"
+      ? await pdf.embedPng(bytes)
+      : await pdf.embedJpg(bytes);
+  pdf.addPage([frame.width, frame.height]).drawImage(frame, {
+    x: 0,
+    y: 0,
+    width: frame.width,
+    height: frame.height,
+  });
   signal.throwIfAborted();
   return new Blob([Uint8Array.from(await pdf.save())], {
     type: "application/pdf",

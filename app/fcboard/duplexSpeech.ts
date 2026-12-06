@@ -25,6 +25,8 @@ const engine = registerPlugin<{
   send(options: { session: string; event: Event }): Promise<void>;
   stop(options: { session: string }): Promise<void>;
   interruptAudio(options: { session: string }): Promise<void>;
+  startMicrophone(options: { session: string }): Promise<void>;
+  stopMicrophone(options: { session: string }): Promise<void>;
 }>("FcboardDuplexSpeech");
 
 export type SpeechReply = {
@@ -806,6 +808,34 @@ export const startDuplexSpeech = async (options: {
       return { lines: [] };
     };
     try {
+      if (Capacitor.getPlatform() === "android") {
+        await ensure();
+        if (closed || input !== owner) {
+          throw new DOMException("Speech closed", "AbortError");
+        }
+        await send({ type: "input_audio_unmute.commit" });
+        for (const pcm of pcmPrefix ?? []) {
+          await send({ type: "input_audio_buffer.append", audio: pcm });
+        }
+        await engine.startMicrophone({ session });
+        const stop = async () => {
+          await engine.stopMicrophone({ session }).catch(() => {});
+          await mute();
+        };
+        const handle: LocalSpeechHandle = {
+          ready: Promise.resolve(),
+          stop,
+          cancel: async () => {
+            await stop();
+          },
+        };
+        if (closed || input !== owner) {
+          await handle.cancel();
+          throw new DOMException("Speech closed", "AbortError");
+        }
+        capture = handle;
+        return handle;
+      }
       const handle = await startPCMSpeech(
         {
           start: async () => {

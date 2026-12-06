@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { SSF } from "xlsx";
+import { SSF, utils } from "xlsx";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import spreadsheetScript from "x-data-spreadsheet/dist/xspreadsheet.js?url";
@@ -11,6 +11,7 @@ import { cellRange } from "../officeSheetLayout";
 import { mountSheetMedia } from "../sheetMediaLayer";
 import { workbookFormat, workbookSaveFormats } from "../officeSheets";
 
+import officeSheetCss from "./spreadsheet.css?inline";
 import linkIcon from "./office-icons/spreadsheet/link.svg?url";
 import saveIcon from "./office-icons/editor/save.svg?url";
 import saveAsIcon from "./office-icons/editor/save-as.svg?url";
@@ -55,6 +56,16 @@ type SheetEngine = ReturnType<Window["x_spreadsheet"]> & {
     selector: { set: (row: number, column: number, update: boolean) => void };
     toolbar: {
       reset: () => void;
+      isHide: boolean;
+      el: SpreadsheetToolbarItem;
+      moreEl: SpreadsheetToolbarAction & {
+        dd: {
+          moreBtns: SpreadsheetToolbarItem;
+          contentEl: SpreadsheetToolbarItem;
+        };
+        show: () => void;
+        hide: () => void;
+      };
       btns: SpreadsheetToolbarItem;
       items: (SpreadsheetToolbarItem | SpreadsheetToolbarAction[])[];
       clearformatEl: SpreadsheetToolbarAction;
@@ -76,6 +87,7 @@ type SheetEngine = ReturnType<Window["x_spreadsheet"]> & {
     horizontalScrollbar: { move: (position: { left: number }) => void };
     data: {
       selector: { ri: number; ci: number };
+      settings: { showToolbar: boolean; mode: "read" | "edit" };
       cols: { len: number };
       getSelectedCell: () => { text?: string } | null;
       getCell: (row: number, column: number) => { text?: string } | null;
@@ -296,67 +308,6 @@ const iconStyles = Object.entries(iconFiles)
   })
   .join("\n");
 
-const layout = `
-  html,body { margin:0; overflow:hidden; overscroll-behavior:none; }
-  html,body { height:100%; }
-  .x-spreadsheet { display:flex; flex-direction:column; height:100%; }
-  .x-spreadsheet-overlayer { touch-action:none; }
-
-  .x-spreadsheet-toolbar {
-    display:flex; align-items:center; min-width:0;
-    max-width:100vw; margin:0; padding-inline-start:6px; background:#f8f9fa;
-  }
-  .x-spreadsheet-toolbar-btns { display:flex; align-items:center; min-width:0; }
-  .x-spreadsheet-toolbar { box-sizing:border-box; width:100% !important; border-bottom:1px solid #dfe1e5; flex:none; }
-  .fc-sheet-tools { display:flex; flex:none; margin-inline-start:auto; gap:4px; padding-inline-end:5px; }
-  .fc-sheet-tools button { display:grid; place-items:center; width:26px; height:26px; padding:4px; border:1px solid #d3d4d5; border-radius:6px; background:white; color:#4a5568; cursor:pointer; }
-  .fc-sheet-tools button:disabled { opacity:.4; cursor:default; }
-  .fc-sheet-tools .fc-office-control-icon { width:16px; height:16px; background-color:currentColor; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; -webkit-mask-size:contain; mask-position:center; mask-repeat:no-repeat; mask-size:contain; }
-  .fc-sheet-formula-host { flex:0 0 37px; min-width:0; }
-  .fc-sheet-formula { box-sizing:border-box; display:flex; align-items:center; gap:6px; height:37px; padding:4px 6px; border-bottom:1px solid #e1e4e8; background:#f2f3f5; color:#1a202c; }
-  .fc-sheet-formula form:first-child { flex:0 0 clamp(52px, 10%, 74px); }
-  .fc-sheet-formula form + form { flex:1; min-width:0; }
-  .fc-sheet-formula input { box-sizing:border-box; width:100%; height:27px; padding:4px 8px; border:1px solid #dfe1e5; border-radius:6px; background:white; color:inherit; font:13px system-ui,sans-serif; }
-  .fc-sheet-formula form:first-child input { text-align:center; }
-  .x-spreadsheet-toolbar-btn:has(.x-spreadsheet-icon-img.print) { display:none; }
-  .x-spreadsheet-toolbar-btn[data-office-save] { border:0; padding:0; display:inline-grid; place-items:center; color:#696b6e; background:transparent; }
-  .x-spreadsheet-toolbar-btn[data-office-save]:hover { background:#e1e3e5; }
-  .x-spreadsheet-toolbar-btn[data-office-save] span { width:16px; height:16px; -webkit-mask-size:contain; -webkit-mask-repeat:no-repeat; -webkit-mask-position:center; mask-size:contain; mask-repeat:no-repeat; mask-position:center; background:currentColor; }
-  .x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format,.fc-sheet-style-font,.fc-sheet-style-size) { height:26px; border:1px solid #d3d4d5; border-radius:7px; background:transparent; color:#292929; }
-  .x-spreadsheet-toolbar-btn.fc-sheet-style-format { width:clamp(62px, 12vw, 92px); }
-  .x-spreadsheet-toolbar-btn.fc-sheet-style-font { width:clamp(78px, 16vw, 120px); }
-  .x-spreadsheet-toolbar-btn.fc-sheet-style-size { width:46px; }
-  .x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format,.fc-sheet-style-font,.fc-sheet-style-size) .x-spreadsheet-dropdown-header { display:flex; align-items:center; justify-content:space-between; gap:3px; }
-  .x-spreadsheet-toolbar-btn.fc-sheet-style-font .x-spreadsheet-dropdown-title { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .x-spreadsheet-toolbar-btn.fc-sheet-style-font { border-start-end-radius:0; border-end-end-radius:0; margin-inline-end:0; }
-  .x-spreadsheet-toolbar-btn.fc-sheet-style-size { border-start-start-radius:0; border-end-start-radius:0; border-inline-start:0; margin-inline-start:0; }
-  .x-spreadsheet-contextmenu { min-width:210px; width:max-content; max-width:calc(100vw - 8px); }
-  .x-spreadsheet-contextmenu [role="menuitem"] { position:relative; padding-inline-start:31px; min-height:28px; box-sizing:border-box; }
-  .x-spreadsheet-contextmenu [role="menuitem"]:focus-visible { outline-offset:-2px; }
-  .x-spreadsheet-contextmenu .label { padding-inline-start:12px; }
-  .fc-sheet-menu-icon { position:absolute; inset-inline-start:9px; top:50%; width:14px; height:14px; transform:translateY(-50%); -webkit-mask-size:contain; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; mask-size:contain; mask-position:center; mask-repeat:no-repeat; background:currentColor; }
-  .x-spreadsheet-contextmenu [data-fc-hyperlink] { display:block; width:100%; border:0; background:transparent; color:inherit; text-align:start; font:inherit; }
-  .fc-sheet-media { position:absolute; z-index:11; overflow:hidden; pointer-events:none; }
-  .fc-sheet-picture { position:absolute; box-sizing:border-box; }
-  .fc-sheet-picture img { width:100%; height:100%; object-fit:contain; display:block; pointer-events:none; }
-  .fc-sheet-picture[data-editable] { pointer-events:auto; touch-action:none; cursor:move; }
-  .fc-sheet-picture[data-selected] { outline:2px solid #1677ff; z-index:1; }
-  .fc-sheet-picture [data-resize] { display:none; position:absolute; width:9px; height:9px; border:1px solid #1677ff; background:white; }
-  .fc-sheet-picture[data-selected] [data-resize] { display:block; }
-  .fc-sheet-picture :is([data-resize="nw"],[data-resize="n"],[data-resize="ne"]) { top:0; }
-  .fc-sheet-picture :is([data-resize="sw"],[data-resize="s"],[data-resize="se"]) { bottom:0; }
-  .fc-sheet-picture :is([data-resize="nw"],[data-resize="w"],[data-resize="sw"]) { left:0; }
-  .fc-sheet-picture :is([data-resize="ne"],[data-resize="e"],[data-resize="se"]) { right:0; }
-  .fc-sheet-picture :is([data-resize="w"],[data-resize="e"]) { top:calc(50% - 4px); cursor:ew-resize; }
-  .fc-sheet-picture :is([data-resize="n"],[data-resize="s"]) { left:calc(50% - 4px); cursor:ns-resize; }
-  .fc-sheet-picture :is([data-resize="nw"],[data-resize="se"]) { cursor:nwse-resize; }
-  .fc-sheet-picture :is([data-resize="ne"],[data-resize="sw"]) { cursor:nesw-resize; }
-  .x-spreadsheet-toolbar .x-spreadsheet-dropdown > .x-spreadsheet-dropdown-content {
-    bottom:auto; top:calc(100% + 4px); max-width:calc(100vw - 16px);
-  }
-  [data-dark] { filter:invert(.9) hue-rotate(180deg); background:#fff; }
-`;
-
 const sheetContextMenu = (root: HTMLElement) => {
   const menu = root.querySelector(".x-spreadsheet-contextmenu");
   const items = menu?.querySelectorAll<HTMLElement>(".x-spreadsheet-item");
@@ -445,6 +396,13 @@ const mountSaveCommands = (
     (item): item is SpreadsheetToolbarAction[] =>
       Array.isArray(item) && item.includes(tool.clearformatEl),
   );
+  const print = group?.findIndex(({ el }) =>
+    el.el.querySelector(".x-spreadsheet-icon-img.print"),
+  );
+  if (group && print !== undefined && print >= 0) {
+    const [removed] = group.splice(print, 1);
+    removed.el.el.remove();
+  }
   group?.splice(
     group.indexOf(tool.clearformatEl) + 1,
     0,
@@ -460,6 +418,55 @@ const mountSaveCommands = (
       .closest(".x-spreadsheet-toolbar-btn")
       ?.classList.add(`fc-sheet-style-${name}`);
   }
+};
+
+// Office Viewer x-spreadsheet toolbar/index.js: measure the leading group,
+// keep More in the ribbon, and move the remaining controls into its dropdown.
+const layoutToolbar = (toolbar: SheetEngine["sheet"]["toolbar"]) => {
+  const { btns, moreEl, items } = toolbar;
+  const ribbon = toolbar.el.el;
+  const { moreBtns, contentEl } = moreEl.dd;
+  const controls = items.flatMap((item) =>
+    Array.isArray(item) ? item.map(({ el }) => el.el) : item.el,
+  );
+  // Measure before any controls have moved into the hidden dropdown.
+  const widths = controls.map((control) => {
+    const style = ribbon.ownerDocument.defaultView!.getComputedStyle(control);
+    return (
+      control.getBoundingClientRect().width +
+      (parseFloat(style.marginLeft) || 0) +
+      (parseFloat(style.marginRight) || 0)
+    );
+  });
+  const resize = () => {
+    let used = 60;
+    let overflowWidth = 12;
+    const available = ribbon.clientWidth;
+    const visible: HTMLElement[] = [];
+    const overflow: HTMLElement[] = [];
+    for (const [index, control] of controls.entries()) {
+      const width = widths[index];
+      used += width;
+      if (control === moreEl.el.el || used < available) {
+        visible.push(control);
+      } else {
+        overflow.push(control);
+        overflowWidth += width;
+      }
+    }
+    btns.el.replaceChildren(...visible);
+    moreBtns.el.replaceChildren(...overflow);
+    contentEl.el.style.width = `${overflowWidth}px`;
+    if (overflow.length) {
+      moreEl.show();
+    } else {
+      moreEl.hide();
+    }
+  };
+  resize();
+  const observer = new ResizeObserver(resize);
+  observer.observe(ribbon);
+  return () => observer.disconnect();
 };
 
 export const SheetOfficeView = ({
@@ -498,6 +505,9 @@ export const SheetOfficeView = ({
   const engine = useRef<SheetEngine | undefined>(undefined);
   const draft = useRef<EditableSheetData | undefined>(undefined);
   const [ready, setReady] = useState(false);
+  const [frameDocument, setFrameDocument] = useState<Document>();
+  const [editing, setEditing] = useState(false);
+  const canEdit = !page.protected || !!page.unlocked?.length;
   const [failed, setFailed] = useState(false);
   const [formulaHost, setFormulaHost] = useState<HTMLDivElement>();
   const [toolsHost, setToolsHost] = useState<HTMLDivElement>();
@@ -587,12 +597,59 @@ export const SheetOfficeView = ({
       root.toggleAttribute("data-dark", dark);
     }
   }, [dark]);
-  const onBarKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+  const navigateAddress = () => {
+    const pane = engine.current;
+    const cell = parseCell(address);
+    if (!pane || !cell) {
+      setAddress(cellName(activeCell));
+      return;
+    }
+    if (cell.row === activeCell.row && cell.column === activeCell.column) {
+      setAddress(cellName(activeCell));
+      return;
+    }
+    if (
+      cell.row < page.start ||
+      cell.row > page.end ||
+      cell.column >= pane.sheet.data.cols.len
+    ) {
+      onNavigateCell(cell);
+      setAddress(cellName(activeCell));
+      return;
+    }
+    selectSheetCell(
+      pane,
+      displayedRow(pane, cell.row - page.start),
+      cell.column,
+    );
+    syncCell(pane);
+  };
+  const commitFormula = () => {
+    const pane = engine.current;
+    if (
+      !pane ||
+      !editing ||
+      !formulaEditable ||
+      formula === (pane.sheet.data.getSelectedCell()?.text || "")
+    ) {
+      return;
+    }
+    const data = pane.sheet.data;
+    data.history.add(data.getData());
+    data.setSelectedCellText(formula, "input");
+    pane.sheet.toolbar.reset();
+    pane.reRender();
+    syncCell(pane);
+  };
+  const onBarKeyDown = (
+    event: ReactKeyboardEvent<HTMLInputElement>,
+    apply: () => void,
+  ) => {
     event.stopPropagation();
     const key = event.key.toLowerCase();
     if (key === "enter") {
       event.preventDefault();
-      event.currentTarget.form?.requestSubmit();
+      apply();
     } else if (
       (event.ctrlKey || event.metaKey) &&
       (key === "f" || key === "h")
@@ -607,15 +664,16 @@ export const SheetOfficeView = ({
     setFormulaHost(undefined);
     setToolsHost(undefined);
     const node = frame.current;
-    if (!node) {
+    if (!node || !frameDocument || node.contentDocument !== frameDocument) {
       return;
     }
-    const doc = node.contentDocument;
+    const doc = frameDocument;
     const win = node.contentWindow;
     if (!doc || !win) {
       return;
     }
     let disposed = false;
+    let stopToolbar: (() => void) | undefined;
     const script = (url: string) =>
       new Promise<void>((resolve, reject) => {
         const tag = doc.createElement("script");
@@ -626,7 +684,7 @@ export const SheetOfficeView = ({
         doc.head.append(tag);
       });
     const style = doc.createElement("style");
-    style.textContent = spreadsheetCss + layout + iconStyles;
+    style.textContent = spreadsheetCss + officeSheetCss + iconStyles;
     doc.head.replaceChildren(style);
     const root = doc.createElement("div");
     doc.body.replaceChildren(root);
@@ -677,7 +735,9 @@ export const SheetOfficeView = ({
         }
       } else if (key === "f" || key === "h") {
         event.preventDefault();
-        callbacks.current.onFind(key === "h");
+        callbacks.current.onFind(
+          key === "h" && engine.current?.sheet.data.settings.mode === "edit",
+        );
       }
     };
     doc.addEventListener("pointerdown", focus, true);
@@ -702,26 +762,42 @@ export const SheetOfficeView = ({
       }
       const { data, start, end, visuals } = callbacks.current.page;
       const requested = callbacks.current.requestedCell;
-      const columns = Object.values(data.rows || {}).flatMap((row) =>
+      const loaded = structuredClone(draft.current ?? data);
+      // The Office Viewer grid stores the span both in the range list and on
+      // its anchor cell. The upstream canvas uses the latter to size the cell.
+      const rows = (loaded.rows ??= {});
+      for (const row of Object.values(rows)) {
+        for (const cell of Object.values(row?.cells ?? {})) {
+          delete cell.merge;
+        }
+      }
+      const mergedColumns = (loaded.merges ?? []).map((ref) => {
+        const { s, e } = utils.decode_range(ref);
+        const row = (rows[s.r] ??= { cells: {} });
+        const cell = (row.cells[s.c] ??= { text: "" });
+        cell.merge = [e.r - s.r, e.c - s.c];
+        return e.c;
+      });
+      const columns = Object.values(rows).flatMap((row) =>
         Object.keys(row?.cells || {}).map(Number),
       );
       const count = [
         ...columns,
+        ...mergedColumns,
         ...(visuals?.pictures.map(({ anchor }) =>
           "to" in anchor
             ? Math.max(anchor.from.column, anchor.to.column)
             : anchor.from.column,
         ) || []),
-        ...Object.keys(data.cols || {})
+        ...Object.keys(loaded.cols || {})
           .filter((key) => /^\d+$/.test(key))
           .map(Number),
       ].reduce((length, column) => Math.max(length, column + 1), 26);
       const len = Math.max(
         count,
-        data.cols?.len || 0,
+        loaded.cols?.len || 0,
         (requested?.column ?? 0) + 1,
       );
-      const loaded = structuredClone(draft.current ?? data);
       const current = callbacks.current.page;
       const unlocked = new Set(
         current.unlocked?.map(
@@ -738,16 +814,20 @@ export const SheetOfficeView = ({
       loaded.cols = { ...loaded.cols, len };
       const pane = win.x_spreadsheet(root, {
         showBottomBar: false,
-        showToolbar: true,
+        // The reference ribbon owns overflow. Skip the bundled ribbon layout.
+        showToolbar: false,
         showContextmenu: true,
-        mode: current.protected && !unlocked.size ? "read" : "edit",
+        mode: "read",
         row: { len: Math.max(26, end - start + 1), height: 25 },
         col: { len, width: 100, indexWidth: 60, minWidth: 60 },
         view: {
-          height: () => Math.max(1, win.innerHeight - 37),
+          height: () => Math.max(1, win.innerHeight - 36),
           width: () => win.innerWidth,
         },
       }) as SheetEngine;
+      pane.sheet.data.settings.showToolbar = true;
+      pane.sheet.toolbar.isHide = false;
+      pane.sheet.toolbar.el.el.style.display = "";
       mountSaveCommands(
         pane.sheet.toolbar,
         () => callbacks.current.onSave(),
@@ -763,6 +843,7 @@ export const SheetOfficeView = ({
         toolsMount.className = "fc-sheet-tools";
         toolbar.append(toolsMount);
         setToolsHost(toolsMount);
+        stopToolbar = layoutToolbar(pane.sheet.toolbar);
       }
       engine.current = pane;
       const grid = root.querySelector(".x-spreadsheet-overlayer");
@@ -829,49 +910,93 @@ export const SheetOfficeView = ({
         },
         { capture: true, passive: false },
       );
-      let touchEdge:
-        | { y: number; x: number; top: boolean; bottom: boolean }
+      let touch:
+        | {
+            x: number;
+            y: number;
+            top: boolean;
+            bottom: boolean;
+            lastX: number;
+            lastY: number;
+            moved: boolean;
+          }
         | undefined;
       grid?.addEventListener(
         "touchstart",
         (event) => {
-          const touches = (event as TouchEvent).touches;
-          touchEdge =
-            touches.length === 1
-              ? {
-                  y: touches[0].clientY,
-                  x: touches[0].clientX,
-                  top: atEdge(-1),
-                  bottom: atEdge(1),
-                }
-              : undefined;
-        },
-        { passive: true },
-      );
-      grid?.addEventListener(
-        "touchend",
-        (event) => {
-          const start = touchEdge;
-          touchEdge = undefined;
-          const end = (event as TouchEvent).changedTouches[0];
-          if (!start || !end) {
+          const points = (event as TouchEvent).touches;
+          if (
+            points.length !== 1 ||
+            (event.target as Element)?.closest(
+              "input,textarea,[contenteditable]",
+            )
+          ) {
+            touch = undefined;
             return;
           }
-          const distance = start.y - end.clientY;
+          const { clientX: x, clientY: y } = points[0];
+          touch = {
+            x,
+            y,
+            lastX: x,
+            lastY: y,
+            top: atEdge(-1),
+            bottom: atEdge(1),
+            moved: false,
+          };
+        },
+        { capture: true, passive: true },
+      );
+      grid?.addEventListener(
+        "touchmove",
+        (event) => {
+          const points = (event as TouchEvent).touches;
+          if (!touch || points.length !== 1) {
+            return;
+          }
+          event.stopImmediatePropagation();
+          const { clientX, clientY } = points[0];
           if (
-            Math.abs(distance) < 32 ||
-            Math.abs(distance) <= Math.abs(start.x - end.clientX)
+            !touch.moved &&
+            Math.hypot(clientX - touch.x, clientY - touch.y) < 5
           ) {
             return;
           }
-          if ((distance < 0 && start.top) || (distance > 0 && start.bottom)) {
+          touch.moved = true;
+          event.preventDefault();
+          pane.sheet.horizontalScrollbar.move({
+            left: (horizontal?.scrollLeft ?? 0) + touch.lastX - clientX,
+          });
+          pane.sheet.verticalScrollbar.move({
+            top: (vertical?.scrollTop ?? 0) + touch.lastY - clientY,
+          });
+          touch.lastX = clientX;
+          touch.lastY = clientY;
+          activity();
+        },
+        { capture: true, passive: false },
+      );
+      grid?.addEventListener(
+        "touchend",
+        () => {
+          const gesture = touch;
+          touch = undefined;
+          if (!gesture?.moved) {
+            return;
+          }
+          const distance = gesture.y - gesture.lastY;
+          if (
+            Math.abs(distance) >= 32 &&
+            Math.abs(distance) > Math.abs(gesture.x - gesture.lastX) &&
+            (distance < 0 ? gesture.top : gesture.bottom)
+          ) {
             nextSection(distance < 0 ? -1 : 1);
           }
         },
         { passive: true },
       );
       grid?.addEventListener("touchcancel", () => {
-        touchEdge = undefined;
+        touch = undefined;
       });
       if (start) {
         const draw = pane.sheet.table.draw;
@@ -945,6 +1070,14 @@ export const SheetOfficeView = ({
       pane.reRender();
       let committed = structuredClone(pane.sheet.data.getData());
       const change = (updated: SheetData) => {
+        if (proxy.settings.mode === "read") {
+          const { ri, ci } = proxy.selector;
+          pane.sheet.loadData(structuredClone(committed));
+          if (ri >= 0 && ci >= 0) {
+            selectSheetCell(pane, ri, ci);
+          }
+          return;
+        }
         const next = structuredClone(updated) as EditableSheetData;
         if (current.protected) {
           const allowed = structuredClone(committed);
@@ -1022,7 +1155,8 @@ export const SheetOfficeView = ({
             return;
           }
           const { ref, link, text } = selectedLink(pane, start);
-          if (current.protected && !link) {
+          const editable = !current.protected && proxy.settings.mode === "edit";
+          if (!editable && !link) {
             return;
           }
           pane.sheet.contextMenu.hide();
@@ -1032,7 +1166,7 @@ export const SheetOfficeView = ({
             text,
             target: link?.target || "",
             tooltip: link?.tooltip || "",
-            editable: !current.protected,
+            editable,
           });
         };
         const item = doc.createElement("button");
@@ -1053,7 +1187,7 @@ export const SheetOfficeView = ({
           });
         }
         commitLink.current = (ref, link, text) => {
-          if (current.protected) {
+          if (current.protected || proxy.settings.mode !== "edit") {
             return;
           }
           proxy.history.add(proxy.getData());
@@ -1094,6 +1228,7 @@ export const SheetOfficeView = ({
     });
     return () => {
       disposed = true;
+      stopToolbar?.();
       engine.current = undefined;
       commitLink.current = undefined;
       doc.removeEventListener("pointerdown", focus, true);
@@ -1101,7 +1236,14 @@ export const SheetOfficeView = ({
       doc.removeEventListener("keydown", keys, true);
       doc.removeEventListener("click", keepMenusVisible);
     };
-  }, [langCode, supportsLinks, syncCell]);
+  }, [frameDocument, langCode, supportsLinks, syncCell]);
+  useEffect(() => {
+    const pane = engine.current;
+    if (pane && ready) {
+      pane.sheet.data.settings.mode = editing && canEdit ? "edit" : "read";
+      pane.sheet.toolbar.reset();
+    }
+  }, [canEdit, editing, ready]);
   return (
     <div className="fc-sheet-office">
       {saveFormat && (
@@ -1272,72 +1414,42 @@ export const SheetOfficeView = ({
             role="group"
             aria-label={t("fcboard.office_formula_bar")}
           >
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                const pane = engine.current;
-                const cell = parseCell(address);
-                if (!pane || !cell) {
+            <input
+              aria-label={t("fcboard.office_cell_address")}
+              value={address}
+              disabled={!ready}
+              spellCheck={false}
+              autoComplete="off"
+              onFocus={(event) => event.currentTarget.select()}
+              onChange={(event) => setAddress(event.target.value)}
+              onBlur={navigateAddress}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
                   setAddress(cellName(activeCell));
-                  return;
-                }
-                if (
-                  cell.row < page.start ||
-                  cell.row > page.end ||
-                  cell.column >= pane.sheet.data.cols.len
-                ) {
-                  onNavigateCell(cell);
-                  setAddress(cellName(activeCell));
-                  return;
-                }
-                selectSheetCell(
-                  pane,
-                  displayedRow(pane, cell.row - page.start),
-                  cell.column,
-                );
-                syncCell(pane);
-              }}
-            >
-              <input
-                aria-label={t("fcboard.office_cell_address")}
-                value={address}
-                disabled={!ready}
-                onChange={(event) => setAddress(event.target.value)}
-                onKeyDown={onBarKeyDown}
-              />
-            </form>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                const pane = engine.current;
-                if (
-                  pane &&
-                  formulaEditable &&
-                  formula !== (pane.sheet.data.getSelectedCell()?.text || "")
-                ) {
-                  const data = pane.sheet.data;
-                  data.history.add(data.getData());
-                  data.setSelectedCellText(formula, "input");
-                  pane.sheet.toolbar.reset();
-                  pane.reRender();
-                  syncCell(pane);
+                } else {
+                  onBarKeyDown(event, navigateAddress);
                 }
               }}
-            >
-              <input
-                aria-label={t("fcboard.office_cell_formula")}
-                value={formula}
-                disabled={!ready || !formulaEditable}
-                onChange={(event) => setFormula(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && engine.current) {
-                    syncCell(engine.current);
-                  } else {
-                    onBarKeyDown(event);
-                  }
-                }}
-              />
-            </form>
+            />
+            <input
+              aria-label={t("fcboard.office_cell_formula")}
+              value={formula}
+              readOnly={!editing || !formulaEditable}
+              disabled={!ready}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => setFormula(event.target.value)}
+              onBlur={commitFormula}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && engine.current) {
+                  event.stopPropagation();
+                  syncCell(engine.current);
+                } else {
+                  onBarKeyDown(event, commitFormula);
+                }
+              }}
+            />
           </div>,
           formulaHost,
         )}
@@ -1352,10 +1464,24 @@ export const SheetOfficeView = ({
           ref={frame}
           title={page.name}
           sandbox="allow-same-origin allow-scripts"
+          srcDoc="<!doctype html><html><head><meta charset='utf-8'></head><body></body></html>"
+          onLoad={(event) => {
+            setFrameDocument(event.currentTarget.contentDocument ?? undefined);
+          }}
         />
         {toolsHost &&
           createPortal(
             <>
+              <button
+                type="button"
+                disabled={!ready || !canEdit}
+                aria-label={t("buttons.edit")}
+                aria-pressed={editing && canEdit}
+                title={t(editing ? "labels.viewMode" : "buttons.edit")}
+                onClick={() => setEditing(!editing)}
+              >
+                <OfficeControlIcon name="annotate" />
+              </button>
               <button
                 type="button"
                 disabled={!ready}

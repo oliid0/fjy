@@ -101,8 +101,6 @@ export const WordOfficeView = ({
   file,
   dark,
   themeButton,
-  commentsOpen,
-  onCommentsChange,
   onSave,
   registerDraft,
   onError,
@@ -111,8 +109,6 @@ export const WordOfficeView = ({
   file: Blob;
   dark: boolean;
   themeButton: ReactNode;
-  commentsOpen: boolean;
-  onCommentsChange: (open: boolean) => void;
   onSave: (value: Blob) => void;
   registerDraft: (flush?: () => Promise<Blob | undefined>) => void;
   onError: (error: Error) => void;
@@ -156,33 +152,26 @@ export const WordOfficeView = ({
         mode={mode}
         onModeChange={setMode}
         renderLogo={() => (
-          <label className="fc-word-mode">
+          <button
+            type="button"
+            className="fc-word-mode"
+            aria-label={t("buttons.edit")}
+            aria-pressed={mode !== "viewing"}
+            title={t(mode === "viewing" ? "buttons.edit" : "labels.viewMode")}
+            onClick={() => setMode(mode === "viewing" ? "editing" : "viewing")}
+          >
             {mode === "viewing" ? (
               <img src={officeEditorIcon("eye-closed")} alt="" />
             ) : (
               <OfficeControlIcon name="annotate" />
             )}
-            <select
-              aria-label={t("labels.viewMode")}
-              title={
-                mode === "viewing" ? t("labels.viewMode") : t("buttons.edit")
-              }
-              value={mode}
-              onChange={(event) => setMode(event.target.value as typeof mode)}
-            >
-              <option value="viewing">{t("labels.viewMode")}</option>
-              <option value="editing">{t("buttons.edit")}</option>
-              <option value="suggesting">
-                {t("fcboard.office_word_suggesting")}
-              </option>
-            </select>
-          </label>
+            {t(mode === "viewing" ? "labels.viewMode" : "buttons.edit")}
+          </button>
         )}
-        commentsSidebarOpen={commentsOpen}
-        onCommentsSidebarOpenChange={onCommentsChange}
         showFileOpen={false}
         showHelpMenu={false}
-        showOutlineButton={false}
+        showOutline
+        showOutlineButton
         colorMode={dark ? "dark" : "light"}
         renderTitleBarRight={() => themeButton}
         onEditorViewReady={onActivity}

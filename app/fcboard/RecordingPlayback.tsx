@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
-import {
-  fullscreenIcon,
-  playerPlayIcon,
-} from "@fcboard/fcboard/components/icons";
+import { fullscreenIcon } from "@fcboard/fcboard/components/icons";
 
 import { timestamp } from "./recording";
 import { isStoredRecordingTrack, recordingBridge } from "./recordingBridge";
@@ -61,6 +58,59 @@ export function RecordingThumbnail({ recording }: { recording: Recording }) {
     </span>
   );
 }
+
+export const RecordingSkipIcon = ({
+  seconds,
+  back = false,
+}: {
+  seconds: number;
+  back?: boolean;
+}) => (
+  <svg viewBox="0 0 32 32" aria-hidden="true">
+    <g
+      transform={back ? "translate(32) scale(-1 1)" : undefined}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M16 5a11 11 0 1 0 8 3.45M16 1.5l5 3.5-5 3.5" />
+    </g>
+    <text
+      x="16"
+      y="21"
+      textAnchor="middle"
+      fill="currentColor"
+      fontSize="10"
+      fontWeight="700"
+    >
+      {seconds}
+    </text>
+  </svg>
+);
+export const RecordingPlayIcon = ({
+  playing = false,
+}: {
+  playing?: boolean;
+}) => (
+  <svg viewBox="0 0 32 32" aria-hidden="true">
+    {playing ? (
+      <path
+        d="M12 7v18m8-18v18"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="5"
+        strokeLinecap="round"
+      />
+    ) : (
+      <path
+        d="M9 6a2 2 0 0 1 3-1.7l16 10a2 2 0 0 1 0 3.4l-16 10A2 2 0 0 1 9 26Z"
+        fill="currentColor"
+      />
+    )}
+  </svg>
+);
 
 export const RecordingPlayback = ({
   recording,
@@ -261,8 +311,7 @@ export const RecordingPlayback = ({
           audio ? "fcboard.recordingRewindAudio" : "fcboard.recordingRewind",
         )}
       >
-        <span aria-hidden="true">↶</span>
-        {skip}
+        <RecordingSkipIcon seconds={skip} back />
       </button>
       <button
         type="button"
@@ -270,7 +319,7 @@ export const RecordingPlayback = ({
         onClick={toggle}
         aria-label={t(playing ? "fcboard.media_pause" : "fcboard.media_play")}
       >
-        {playing ? "Ⅱ" : playerPlayIcon}
+        <RecordingPlayIcon playing={playing} />
       </button>
       <button
         type="button"
@@ -279,8 +328,7 @@ export const RecordingPlayback = ({
           audio ? "fcboard.recordingForwardAudio" : "fcboard.recordingForward",
         )}
       >
-        {skip}
-        <span aria-hidden="true">↷</span>
+        <RecordingSkipIcon seconds={skip} />
       </button>
     </div>
   );
@@ -311,6 +359,7 @@ export const RecordingPlayback = ({
           <video
             className="fc-recording-primary"
             {...attributes}
+            poster={recording?.thumbnail}
             muted={!recording}
             autoPlay={!recording}
             playsInline
@@ -359,7 +408,6 @@ export const RecordingPlayback = ({
           role="group"
           aria-label={t("fcboard.recording_playback")}
         >
-          {audio && playbackButtons}
           {!audio && (
             <>
               {playbackButtons}
@@ -375,18 +423,20 @@ export const RecordingPlayback = ({
               </button>
             </>
           )}
-          <input
-            aria-label={t("fcboard.media_seek")}
-            type="range"
-            min={0}
-            max={duration}
-            step="0.1"
-            value={Math.min(position, duration)}
-            onChange={(event) => seek(Number(event.target.value))}
-          />
-          <time>
-            {timestamp(position)} / {timestamp(duration)}
-          </time>
+          <div className="fc-recording-timeline">
+            <time>{timestamp(position)}</time>
+            <input
+              aria-label={t("fcboard.media_seek")}
+              type="range"
+              min={0}
+              max={duration}
+              step="0.1"
+              value={Math.min(position, duration)}
+              onChange={(event) => seek(Number(event.target.value))}
+            />
+            <time>−{timestamp(Math.max(0, duration - position))}</time>
+          </div>
+          {audio && playbackButtons}
         </div>
       ) : (
         <output className="fc-recording-elapsed">

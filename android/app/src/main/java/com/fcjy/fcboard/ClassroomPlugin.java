@@ -643,7 +643,7 @@ public class ClassroomPlugin extends Plugin {
                         data.put("image", "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP));
                         call.resolve(data);
                     } catch (OutOfMemoryError error) { call.reject("Insufficient device memory; try a smaller capture area"); }
-                    catch (RuntimeException error) { call.reject("Screen capture failed", error); }
+                    catch (RuntimeException error) { call.reject("Screen capture failed"); }
                     finally { bitmap.recycle(); }
                 });
             } catch (java.util.concurrent.RejectedExecutionException closed) {

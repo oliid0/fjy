@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.Message;
 import android.os.Messenger;
 import android.webkit.WebView;
 import com.getcapacitor.JSObject;
@@ -70,7 +71,9 @@ final class BrowserProcessClient implements AutoCloseable {
         this.searchState = searchState;
     }
 
-    private final Messenger receiver = new Messenger(new Handler(Looper.getMainLooper(), message -> {
+    private final Messenger receiver = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
+
+    private boolean receive(Message message) {
         Bundle data = message.getData();
         Window window = opening.get(data.getString("window"));
         if (window == null) return true;
@@ -112,7 +115,7 @@ final class BrowserProcessClient implements AutoCloseable {
             lost(window, error.getMessage());
         }
         return true;
-    }));
+    }
 
     void open(String kind, PluginCall call) {
         Window current = windows.get(kind);

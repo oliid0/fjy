@@ -37,7 +37,7 @@ final class CoursewareSource {
         return new File(context.getFilesDir(), "courseware");
     }
 
-    static JSObject importSource(Context context, Uri document, boolean allowEmpty) throws Exception {
+    static JSObject importSource(Context context, Uri document) throws Exception {
         File root = directory(context);
         if (!root.isDirectory() && !root.mkdirs()) {
             throw new IOException("Cannot create document storage");
@@ -57,7 +57,7 @@ final class CoursewareSource {
                     fingerprint.update(buffer, 0, count);
                 }
             }
-            if ((!allowEmpty && pending.length() == 0) || !pending.renameTo(saved)) {
+            if (pending.length() == 0 || !pending.renameTo(saved)) {
                 throw new IOException("Cannot store selected document");
             }
             StringBuilder digest = new StringBuilder();

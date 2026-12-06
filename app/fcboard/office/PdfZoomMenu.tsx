@@ -76,9 +76,12 @@ export const PdfZoomMenu = ({
           host.clientWidth - width - 4,
         ),
       )}px`;
-      const top = (trigger.top - outer.top) / sy;
-      popup.style.bottom = `${host.clientHeight - top + 4}px`;
-      popup.style.maxHeight = `${Math.max(38, Math.min(300, top - 8))}px`;
+      const top = (trigger.bottom - outer.top) / sy + 4;
+      popup.style.top = `${top}px`;
+      popup.style.maxHeight = `${Math.max(
+        38,
+        Math.min(300, host.clientHeight - top - 4),
+      )}px`;
     };
     update();
     (

@@ -62,15 +62,15 @@ import {
 } from "./documentSelection";
 import { alignmentOffset, resizeAnchor } from "./canvasTransform";
 import { documentSharing } from "./documentSharing";
-import { DocumentPageImage } from "./DocumentPageImage";
-import { OfficeControlIcon } from "./OfficeControlIcon";
+import { DocumentPageImage } from "./office/DocumentPageImage";
+import { OfficeControlIcon } from "./office/OfficeControlIcon";
 import { handwritingImage } from "./handwritingImage";
-import { PdfReadingTools, PdfText } from "./PdfReadingTools";
+import { PdfReadingTools, PdfText } from "./office/PdfReadingTools";
 import { pdfLayout } from "./pdfLayout";
 
-import { PdfZoomMenu } from "./PdfZoomMenu";
-import { OfficeWindowActions } from "./OfficeWindowActions";
-import { DocumentNavigator } from "./DocumentNavigator";
+import { PdfZoomMenu } from "./office/PdfZoomMenu";
+import { OfficeWindowHeader } from "./office/OfficeWindowHeader";
+import { DocumentNavigator } from "./office/DocumentNavigator";
 import {
   epubDisplay,
   loadEpubAppearance,
@@ -78,8 +78,8 @@ import {
   saveEpubAppearance,
   saveEpubResume,
 } from "./EpubReadingTools";
-import { WorkbookFind } from "./WorkbookFind";
-import { WorksheetTabs } from "./WorksheetTabs";
+import { WorkbookFind } from "./office/WorkbookFind";
+import { WorksheetTabs } from "./office/WorksheetTabs";
 import {
   newWorksheetName,
   validWorksheetName,
@@ -126,7 +126,6 @@ import { annotatedPdf, renderDocumentMarkup } from "./documentExport";
 import {
   focusDocument,
   officeDraft,
-  openDocumentWindow,
   persistOfficeDraft,
 } from "./documentWindows";
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
@@ -187,11 +186,11 @@ import { insertionLabelParts } from "./insertionLabels";
 
 import type { PdfScroll, PdfSpread } from "./pdfLayout";
 
-import type { WorksheetAction } from "./WorksheetTabs";
+import type { WorksheetAction } from "./office/WorksheetTabs";
 import type { WorkbookSheet } from "./workbookStructure";
 
-import type { SheetCell } from "./SheetOfficeView";
-import type { DocumentNavigationMode } from "./DocumentNavigator";
+import type { SheetCell } from "./office/SheetOfficeView";
+import type { DocumentNavigationMode } from "./office/DocumentNavigator";
 import type { EpubResume } from "./EpubReadingTools";
 
 import type { DocumentInput } from "./documentInput";
@@ -304,25 +303,19 @@ const visibleDocumentArea = (
 };
 
 const WordOfficeView = lazy(() =>
-  import("./WordOfficeView").then((module) => ({
+  import("./office/WordOfficeView").then((module) => ({
     default: module.WordOfficeView,
   })),
 );
 
 const SheetOfficeView = lazy(() =>
-  import("./SheetOfficeView").then((module) => ({
+  import("./office/SheetOfficeView").then((module) => ({
     default: module.SheetOfficeView,
   })),
 );
 
-const MarkdownOfficeView = lazy(() =>
-  import("./MarkdownOfficeView").then((module) => ({
-    default: module.MarkdownOfficeView,
-  })),
-);
-
 const OdfOfficeView = lazy(() =>
-  import("./OdfOfficeView").then((module) => ({
+  import("./office/OdfOfficeView").then((module) => ({
     default: module.OdfOfficeView,
   })),
 );
@@ -333,6 +326,7 @@ export const FilePreview = ({
   objectId,
   active = true,
   dragHandle,
+  closeRequest,
   onClose,
   onReady,
 }: {
@@ -341,6 +335,7 @@ export const FilePreview = ({
   objectId?: string;
   active?: boolean;
   dragHandle?: ReactNode;
+  closeRequest?: React.RefObject<(() => void) | undefined>;
   onClose: (advance?: boolean, source?: AbortSignal) => void;
   onReady?: (error?: string) => void;
 }) => {
@@ -424,9 +419,6 @@ export const FilePreview = ({
         setFullscreen(full);
       }
       wasFullscreen = full;
-      if (full) {
-        setNavigationMode(null);
-      }
     };
     document.addEventListener("fullscreenchange", update);
     return () => document.removeEventListener("fullscreenchange", update);
@@ -437,18 +429,7 @@ export const FilePreview = ({
   const reader = useRef<DocumentReader | undefined>(undefined);
   const [pageImage, setPageImage] = useState<Blob>();
   const [wordPage, setWordPage] = useState<Blob>();
-  const [markdownPage, setMarkdownPage] = useState<string>();
-  const markdownEdit = useRef<string | undefined>(undefined);
-  const markdownDraft = useRef<(() => string | undefined) | undefined>(
-    undefined,
-  );
-  const registerMarkdownDraft = useCallback(
-    (read?: () => string | undefined) => {
-      markdownDraft.current = read;
-    },
-    [],
-  );
-  const [sheetEditing, setSheetEditing] = useState(false);
+  const [wordComments, setWordComments] = useState(false);
   const [sheetPage, setSheetPage] = useState<OfficeSheet>();
   const [sheetSearch, setSheetSearch] = useState<"find" | "replace" | null>(
     null,
@@ -467,10 +448,7 @@ export const FilePreview = ({
     (structure = workbook) => {
       if (
         !fingerprintRef.current ||
-        (!wordEdits.current.size &&
-          !sheetEdits.current.size &&
-          !structure &&
-          markdownEdit.current === undefined)
+        (!wordEdits.current.size && !sheetEdits.current.size && !structure)
       ) {
         return;
       }
@@ -478,7 +456,6 @@ export const FilePreview = ({
         fingerprintRef.current,
         wordEdits.current,
         sheetEdits.current,
-        markdownEdit.current,
         structure,
       );
     },
@@ -662,7 +639,6 @@ export const FilePreview = ({
   const [currentText, setCurrentText] = useState("");
   const currentTextRef = useRef("");
   const [ready, setReady] = useState(false);
-  const [pageVisualVersion, setPageVisualVersion] = useState(0);
   const [navigationMode, setNavigationMode] =
     useState<DocumentNavigationMode | null>(
       /\.(?:pdf|ppt[xm]?|ppsx?)$/i.test(file.name) ? "pages" : null,
@@ -810,14 +786,8 @@ export const FilePreview = ({
   const showFrame = useCallback(
     (value: DocumentFrame, index: number, id = index) => {
       pageRef.current = index;
-      const markdown =
-        value.markdown === undefined
-          ? undefined
-          : markdownEdit.current ?? value.markdown;
-      const text = markdown ?? value.text;
-      currentTextRef.current = text;
-      setCurrentText(text);
-      setMarkdownPage(markdown);
+      currentTextRef.current = value.text;
+      setCurrentText(value.text);
       setPage(index);
       setRatio(value.ratio);
       setNaturalWidth(value.naturalWidth);
@@ -893,17 +863,15 @@ export const FilePreview = ({
       try {
         const fingerprint = native ? file.fingerprint : await documentKey(file);
         const saved = await loadInk(fingerprint);
-        const editable =
-          /\.(?:docx?|dotx|xlsx?|xlsm|ods|csv|tsv|md|markdown)$/i.test(
-            file.name,
-          );
+        const editable = /\.(?:docx?|dotx|xlsx?|xlsm|ods|csv|tsv)$/i.test(
+          file.name,
+        );
         const drafts = editable
           ? await officeDraft(fingerprint).catch(() => undefined)
           : undefined;
         if (drafts) {
           wordEdits.current = drafts.word;
           sheetEdits.current = drafts.sheets;
-          markdownEdit.current = drafts.markdown;
         }
         fingerprintRef.current = fingerprint;
         if (cancelled) {
@@ -1219,10 +1187,6 @@ export const FilePreview = ({
     async (source?: AbortSignal) => {
       source?.throwIfAborted();
       await flushWord();
-      const editedMarkdown = markdownDraft.current?.();
-      if (editedMarkdown !== undefined) {
-        markdownEdit.current = editedMarkdown;
-      }
       await saveDrafts();
       await saveQueue.current.catch(() => {});
       if (key && ready) {
@@ -4460,26 +4424,31 @@ export const FilePreview = ({
       }
     } else {
       setFullscreen(true);
-      setNavigationMode(null);
       void view.requestFullscreen?.().catch(() => {});
     }
   };
-  const closeWindow = () => {
+  const closeWindow = useCallback(() => {
     void close(true, classroomCommands.interactionSource).catch(() => {});
-  };
-  const officeActions = (
-    <OfficeWindowActions
-      dark={documentDark}
-      fullscreen={fullscreen}
-      toggleTheme={
-        markdownPage === undefined
-          ? () => setDocumentDark(!documentDark)
-          : undefined
-      }
-      toggleFullscreen={changeFullscreen}
-      close={closeWindow}
-      drag={dragHandle}
-    />
+  }, [close]);
+  useEffect(() => {
+    if (closeRequest) {
+      closeRequest.current = closeWindow;
+      return () => {
+        closeRequest.current = undefined;
+      };
+    }
+  }, [closeRequest, closeWindow]);
+  const themeLabel = t(documentDark ? "buttons.lightMode" : "buttons.darkMode");
+  const themeButton = (
+    <button
+      type="button"
+      className="fc-office-theme-toggle"
+      title={themeLabel}
+      aria-label={themeLabel}
+      onClick={() => setDocumentDark(!documentDark)}
+    >
+      <OfficeControlIcon name={documentDark ? "bulb" : "moon"} />
+    </button>
   );
   const saveWord = (data: Blob) => {
     if (exportRequest.current) {
@@ -4532,29 +4501,6 @@ export const FilePreview = ({
       .catch((failure) => {
         setNotice(String(failure));
       })
-      .finally(() => {
-        if (exportRequest.current === request) {
-          exportRequest.current = undefined;
-        }
-      });
-  };
-  const saveMarkdown = (content: string) => {
-    if (exportRequest.current) {
-      return;
-    }
-    const request = new AbortController();
-    exportRequest.current = request;
-    const extension = /\.markdown$/i.test(file.name) ? "markdown" : "md";
-    markdownEdit.current = content;
-    currentTextRef.current = content;
-    void saveDrafts()?.catch((failure) => setNotice(String(failure)));
-    void saveOfficeDocument(
-      Promise.resolve(new Blob([content], { type: "text/markdown" })),
-      file.name.replace(/\.[^.]+$/, ""),
-      extension,
-      request.signal,
-    )
-      .catch((failure) => setNotice(String(failure)))
       .finally(() => {
         if (exportRequest.current === request) {
           exportRequest.current = undefined;
@@ -4772,6 +4718,7 @@ export const FilePreview = ({
       aria-busy={loading}
       data-document-dark={documentDark || undefined}
       data-slide-deck={isDeck || undefined}
+      data-pdf={isPdf || undefined}
       onWheel={(event) => event.stopPropagation()}
       aria-label={t("fcboard.preview_name", { name: file.name })}
       onKeyDown={(event) => {
@@ -4827,7 +4774,11 @@ export const FilePreview = ({
           go(event.key === "Home" ? 0 : pages.length - 1);
           return;
         }
-        if (event.key === "ArrowRight" || event.key === "PageDown") {
+        if (
+          event.key === "ArrowRight" ||
+          event.key === "PageDown" ||
+          (isDeck && event.key === "ArrowDown")
+        ) {
           event.preventDefault();
           if (epubReady && !following) {
             turnEpubPage(1);
@@ -4837,7 +4788,11 @@ export const FilePreview = ({
             );
           }
         }
-        if (event.key === "ArrowLeft" || event.key === "PageUp") {
+        if (
+          event.key === "ArrowLeft" ||
+          event.key === "PageUp" ||
+          (isDeck && event.key === "ArrowUp")
+        ) {
           event.preventDefault();
           if (epubReady && !following) {
             turnEpubPage(-1);
@@ -4849,6 +4804,269 @@ export const FilePreview = ({
         }
       }}
     >
+      <OfficeWindowHeader
+        name={file.name}
+        fullscreen={fullscreen}
+        toggleFullscreen={changeFullscreen}
+        close={closeWindow}
+        drag={dragHandle}
+        annotations={
+          wordPage ? (
+            <button
+              type="button"
+              aria-label={t("fcboard.toggle_annotations")}
+              title={t("fcboard.annotate_document")}
+              aria-pressed={wordComments}
+              onClick={() => setWordComments(!wordComments)}
+            >
+              <OfficeControlIcon name="annotate" />
+            </button>
+          ) : (
+            supportsInk && (
+              <button
+                type="button"
+                aria-label={t("fcboard.toggle_annotations")}
+                title={t("fcboard.annotate_document")}
+                aria-pressed={inkOn}
+                disabled={!ready || loading || !!error}
+                onClick={() => {
+                  setInkOn(!inkOn);
+                  setErase(false);
+                  setSelecting(false);
+                }}
+              >
+                <OfficeControlIcon name="annotate" />
+              </button>
+            )
+          )
+        }
+      />
+      {(isPdf ||
+        epubReady ||
+        (!wordPage &&
+          !sheetPage &&
+          !odfPage &&
+          !isDeck &&
+          pages.length > 1)) && (
+        <div
+          className="fc-document-toolbar"
+          role="toolbar"
+          aria-label={t("fcboard.document_toolbar")}
+        >
+          {(reader.current?.showThumbnails || reader.current?.outline) && (
+            <button
+              type="button"
+              aria-label={t("fcboard.document_navigation")}
+              title={t("fcboard.document_navigation")}
+              aria-expanded={navigationMode !== null}
+              onClick={() =>
+                setNavigationMode(
+                  navigationMode
+                    ? null
+                    : reader.current?.showThumbnails
+                    ? "pages"
+                    : "outline",
+                )
+              }
+            >
+              <OfficeControlIcon name="sidebar" />
+            </button>
+          )}
+          {isPdf && (
+            <button
+              type="button"
+              aria-label={t("fcboard.search")}
+              title={t("fcboard.search")}
+              aria-expanded={findOpen}
+              disabled={!ready}
+              onClick={() => {
+                setFindOpen(!findOpen);
+                if (findOpen) {
+                  clearFind();
+                }
+              }}
+            >
+              <OfficeControlIcon name="search" />
+            </button>
+          )}
+          {(isPdf || epubReady || pages.length > 1) && (
+            <>
+              <button
+                type="button"
+                aria-label={t("fcboard.previous_page")}
+                title={t("fcboard.previous_page")}
+                disabled={
+                  following ||
+                  loading ||
+                  (page === 0 && (!epubReady || epubLocation.index === 0))
+                }
+                onClick={() => (epubReady ? turnEpubPage(-1) : go(page - 1))}
+              >
+                <OfficeControlIcon name="previous" />
+              </button>
+              <button
+                type="button"
+                aria-label={t("fcboard.next_page")}
+                title={t("fcboard.next_page")}
+                disabled={
+                  following ||
+                  loading ||
+                  (page >= pages.length - 1 &&
+                    (!epubReady ||
+                      epubLocation.index >= epubLocation.total - 1))
+                }
+                onClick={() => (epubReady ? turnEpubPage(1) : go(page + 1))}
+              >
+                <OfficeControlIcon name="next" />
+              </button>
+            </>
+          )}
+          {epubReady &&
+            (epubLocations && epubPosition ? (
+              <form
+                className="fc-document-page-field fc-epub-location"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  jumpToEpubPosition();
+                }}
+              >
+                <input
+                  aria-label={t("fcboard.document_book_location")}
+                  inputMode="numeric"
+                  value={epubJump}
+                  onChange={(event) => setEpubJump(event.target.value)}
+                  onBlur={jumpToEpubPosition}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                  disabled={following || loading}
+                />
+                <span>/ {epubLocations.total}</span>
+              </form>
+            ) : (
+              <output className="fc-document-current-page" aria-live="polite">
+                {pages[page]?.name} · {epubLocation.index + 1} /{" "}
+                {epubLocation.total}
+              </output>
+            ))}
+          {isPdf && (
+            <form
+              className="fc-document-page-field"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const target = Number(jump);
+                if (
+                  Number.isInteger(target) &&
+                  target >= 1 &&
+                  target <= pages.length
+                ) {
+                  go(target - 1);
+                } else {
+                  setJump(String(page + 1));
+                }
+              }}
+            >
+              <input
+                aria-label={t("fcboard.document_page")}
+                inputMode="numeric"
+                value={jump}
+                onChange={(event) => setJump(event.target.value)}
+                onBlur={() => setJump(String(page + 1))}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                disabled={following || !ready}
+              />
+              <span aria-hidden="true">/ {pages.length}</span>
+            </form>
+          )}
+          {isPdf && (
+            <>
+              <button
+                type="button"
+                aria-label={t("fcboard.zoom_out_document")}
+                title={t("fcboard.zoom_out_document")}
+                disabled={zoom <= 0.5}
+                onClick={() => {
+                  setZoomPreset("custom");
+                  changeZoom(zoom - 0.25);
+                }}
+              >
+                <OfficeControlIcon name="zoomOut" />
+              </button>
+              <button
+                type="button"
+                aria-label={t("fcboard.zoom_in_document")}
+                title={t("fcboard.zoom_in_document")}
+                disabled={zoom >= 4}
+                onClick={() => {
+                  setZoomPreset("custom");
+                  changeZoom(zoom + 0.25);
+                }}
+              >
+                <OfficeControlIcon name="zoomIn" />
+              </button>
+              <PdfZoomMenu
+                value={zoomPreset}
+                percentage={Math.round(
+                  zoom * 100 * (naturalWidth ? size.width / naturalWidth : 1),
+                )}
+                select={(value) => {
+                  setZoomPreset(value);
+                  changeZoom(Number(value) || 1);
+                }}
+              />
+            </>
+          )}
+          {isPdf && (
+            <>
+              <span className="fc-pdf-toolbar-spacer" />
+              {themeButton}
+              <PdfReadingTools
+                page={page}
+                pages={pages.length}
+                name={file.name}
+                bytes={file.size}
+                disabled={following || !ready || loading}
+                go={go}
+                rotate={(by) => {
+                  setInkOn(false);
+                  setPdfRotation((r) => (r + by + 360) % 360);
+                }}
+                hand={pdfHand}
+                setHand={(hand) => {
+                  setPdfHand(hand);
+                  setInkOn(false);
+                }}
+                scroll={pdfScroll}
+                setScroll={setPdfScroll}
+                spread={pdfSpread}
+                setSpread={setPdfSpread}
+              />
+            </>
+          )}
+        </div>
+      )}
+      {supportsInk && inkOn && (
+        <div className="fc-document-annotation-save">
+          <button
+            type="button"
+            aria-label={t("buttons.save")}
+            title={t("buttons.save")}
+            disabled={!ready || loading || exporting}
+            aria-busy={exporting}
+            onClick={() => void saveAnnotations()}
+          >
+            <OfficeControlIcon name="save" />
+          </button>
+        </div>
+      )}
       {sheetPage && (
         <div className="fc-office-sheet-nav">
           <WorksheetTabs
@@ -4895,9 +5113,10 @@ export const FilePreview = ({
           <WordOfficeView
             key={page}
             file={wordPage}
-            name={file.name}
             dark={documentDark}
-            actions={officeActions}
+            themeButton={themeButton}
+            commentsOpen={wordComments}
+            onCommentsChange={setWordComments}
             registerDraft={registerDraft}
             onSave={saveWord}
             onActivity={() => screenRevision.current++}
@@ -4913,10 +5132,8 @@ export const FilePreview = ({
               sheetTarget?.page === page ? sheetTarget.request : 0
             }`}
             page={sheetPage}
-            editing={sheetEditing}
-            onEditingChange={setSheetEditing}
             dark={documentDark}
-            actions={officeActions}
+            themeButton={themeButton}
             requestedCell={sheetTarget?.page === page ? sheetTarget : undefined}
             supportsLinks={!/\.(csv|tsv)$/i.test(file.name)}
             onSheetEdge={(direction, column) => {
@@ -4977,25 +5194,6 @@ export const FilePreview = ({
             onError={(failure) => setNotice(String(failure))}
           />
         </Suspense>
-      ) : markdownPage !== undefined ? (
-        <Suspense fallback={<div role="status">{t("fcboard.processing")}</div>}>
-          <MarkdownOfficeView
-            name={file.name}
-            value={markdownPage}
-            dark={documentDark}
-            toggleTheme={() => setDocumentDark(!documentDark)}
-            actions={officeActions}
-            onChange={(content) => {
-              markdownEdit.current = content;
-              currentTextRef.current = content;
-            }}
-            onSave={saveMarkdown}
-            registerDraft={registerMarkdownDraft}
-            onFocus={() => focusDocument(objectId)}
-            onActivity={() => screenRevision.current++}
-            onError={(failure) => setNotice(failure.message)}
-          />
-        </Suspense>
       ) : odfPage ? (
         <Suspense fallback={<div role="status">{t("fcboard.processing")}</div>}>
           <OdfOfficeView
@@ -5010,31 +5208,11 @@ export const FilePreview = ({
           {navigationMode && reader.current && !error && (
             <DocumentNavigator
               reader={reader.current}
-              visualVersion={pageVisualVersion}
               selected={page}
               mode={navigationMode}
               onMode={setNavigationMode}
               slideDeck={isDeck}
               slideRatio={ratio}
-              changeLayer={async (id, visible) => {
-                const source = classroomCommands.interactionSource;
-                const activeReader = reader.current;
-                if (!activeReader?.setLayer || following) {
-                  throw new Error(t("fcboard.syncing_live"));
-                }
-                source?.throwIfAborted();
-                await activeReader.setLayer(id, visible);
-                if (reader.current === activeReader) {
-                  setPageVisualVersion((version) => version + 1);
-                  await navigate(pageRef.current, source, false, true);
-                }
-              }}
-              openAttachment={async (attachment) => {
-                await openDocumentWindow(
-                  attachment,
-                  classroomCommands.interactionSource,
-                );
-              }}
               navigate={go}
               epub={
                 reader.current.epub
@@ -5193,8 +5371,8 @@ export const FilePreview = ({
               {isPdf &&
                 reader.current &&
                 Array.from(
-                  { length: pdfGrid.columns * 3 },
-                  (_, i) => virtualPage - pdfGrid.columns + i,
+                  { length: 2 },
+                  (_, i) => virtualPage + (i === 0 ? 1 : -1),
                 )
                   .filter(
                     (index) =>
@@ -5202,7 +5380,7 @@ export const FilePreview = ({
                   )
                   .map((index) => (
                     <DocumentPageImage
-                      key={`${index}:${pageVisualVersion}`}
+                      key={index}
                       reader={reader.current!}
                       index={pages[index].index}
                       style={{
@@ -6385,279 +6563,6 @@ export const FilePreview = ({
             )}
           </div>
         </form>
-      )}
-      {!wordPage && !sheetPage && markdownPage === undefined && (
-        <footer
-          className="fc-document-toolbar"
-          role="toolbar"
-          aria-label={t("fcboard.document_toolbar")}
-        >
-          {(reader.current?.showThumbnails || reader.current?.outline) && (
-            <button
-              type="button"
-              aria-label={t("fcboard.document_navigation")}
-              title={t("fcboard.document_navigation")}
-              aria-expanded={navigationMode !== null}
-              onClick={() =>
-                setNavigationMode(
-                  navigationMode
-                    ? null
-                    : reader.current?.showThumbnails
-                    ? "pages"
-                    : "outline",
-                )
-              }
-            >
-              <OfficeControlIcon name="sidebar" />
-            </button>
-          )}
-          {isPdf && (
-            <button
-              type="button"
-              aria-label={t("fcboard.search")}
-              title={t("fcboard.search")}
-              aria-expanded={findOpen}
-              disabled={!ready}
-              onClick={() => {
-                setFindOpen(!findOpen);
-                if (findOpen) {
-                  clearFind();
-                }
-              }}
-            >
-              <OfficeControlIcon name="search" />
-            </button>
-          )}
-          {(isPdf || isDeck || epubReady || pages.length > 1) && (
-            <>
-              <button
-                type="button"
-                aria-label={t("fcboard.previous_page")}
-                title={t("fcboard.previous_page")}
-                disabled={
-                  following ||
-                  loading ||
-                  (page === 0 && (!epubReady || epubLocation.index === 0))
-                }
-                onClick={() => (epubReady ? turnEpubPage(-1) : go(page - 1))}
-              >
-                <OfficeControlIcon name={isPdf ? "previous" : "left"} />
-                {isDeck && !fullscreen && (
-                  <span>{t("fcboard.previous_page")}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                aria-label={t("fcboard.next_page")}
-                title={t("fcboard.next_page")}
-                disabled={
-                  following ||
-                  loading ||
-                  (page >= pages.length - 1 &&
-                    (!epubReady ||
-                      epubLocation.index >= epubLocation.total - 1))
-                }
-                onClick={() => (epubReady ? turnEpubPage(1) : go(page + 1))}
-              >
-                <OfficeControlIcon name={isPdf ? "next" : "right"} />
-                {isDeck && !fullscreen && <span>{t("fcboard.next_page")}</span>}
-              </button>
-            </>
-          )}
-          {isDeck && (
-            <output className="fc-document-current-page" aria-live="polite">
-              {t("fcboard.office_slide_position", {
-                current: page + 1,
-                total: pages.length,
-              })}
-            </output>
-          )}
-          {epubReady &&
-            (epubLocations && epubPosition ? (
-              <form
-                className="fc-document-page-field fc-epub-location"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  jumpToEpubPosition();
-                }}
-              >
-                <input
-                  aria-label={t("fcboard.document_book_location")}
-                  inputMode="numeric"
-                  value={epubJump}
-                  onChange={(event) => setEpubJump(event.target.value)}
-                  onBlur={jumpToEpubPosition}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      event.preventDefault();
-                      event.currentTarget.blur();
-                    }
-                  }}
-                  disabled={following || loading}
-                />
-                <span>/ {epubLocations.total}</span>
-              </form>
-            ) : (
-              <output className="fc-document-current-page" aria-live="polite">
-                {pages[page]?.name} · {epubLocation.index + 1} /{" "}
-                {epubLocation.total}
-              </output>
-            ))}
-          {isPdf && (
-            <form
-              className="fc-document-page-field"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const target = Number(jump);
-                if (
-                  Number.isInteger(target) &&
-                  target >= 1 &&
-                  target <= pages.length
-                ) {
-                  go(target - 1);
-                } else {
-                  setJump(String(page + 1));
-                }
-              }}
-            >
-              <input
-                aria-label={t("fcboard.document_page")}
-                inputMode="numeric"
-                value={jump}
-                onChange={(event) => setJump(event.target.value)}
-                onBlur={() => setJump(String(page + 1))}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                disabled={following || !ready}
-              />
-              <span aria-hidden="true">/ {pages.length}</span>
-            </form>
-          )}
-          {isPdf && (
-            <>
-              <button
-                type="button"
-                aria-label={t("fcboard.zoom_out_document")}
-                title={t("fcboard.zoom_out_document")}
-                disabled={zoom <= 0.5}
-                onClick={() => {
-                  setZoomPreset("custom");
-                  changeZoom(zoom - 0.25);
-                }}
-              >
-                <OfficeControlIcon name="zoomOut" />
-              </button>
-              <button
-                type="button"
-                aria-label={t("fcboard.zoom_in_document")}
-                title={t("fcboard.zoom_in_document")}
-                disabled={zoom >= 4}
-                onClick={() => {
-                  setZoomPreset("custom");
-                  changeZoom(zoom + 0.25);
-                }}
-              >
-                <OfficeControlIcon name="zoomIn" />
-              </button>
-              <PdfZoomMenu
-                value={zoomPreset}
-                percentage={Math.round(
-                  zoom * 100 * (naturalWidth ? size.width / naturalWidth : 1),
-                )}
-                select={(value) => {
-                  setZoomPreset(value);
-                  changeZoom(Number(value) || 1);
-                }}
-              />
-            </>
-          )}
-          {isPdf && (
-            <PdfReadingTools
-              page={page}
-              pages={pages.length}
-              name={file.name}
-              bytes={file.size}
-              disabled={following || !ready || loading}
-              go={go}
-              open={() => {
-                void classroomCommands
-                  .execute({ name: "files.open" })
-                  .catch((e) => setNotice(String(e)));
-              }}
-              rotate={(by) => {
-                setInkOn(false);
-                setPdfRotation((r) => (r + by + 360) % 360);
-              }}
-              hand={pdfHand}
-              setHand={(hand) => {
-                setPdfHand(hand);
-                setInkOn(false);
-              }}
-              scroll={pdfScroll}
-              setScroll={setPdfScroll}
-              spread={pdfSpread}
-              setSpread={setPdfSpread}
-            />
-          )}
-          {supportsInk && (
-            <>
-              <button
-                type="button"
-                aria-label={t("fcboard.toggle_annotations")}
-                title={t("fcboard.annotate_document")}
-                aria-pressed={inkOn}
-                disabled={!ready || loading || !!error}
-                onClick={() => {
-                  setInkOn(!inkOn);
-                  setErase(false);
-                  setSelecting(false);
-                }}
-              >
-                <OfficeControlIcon name="annotate" />
-              </button>
-              <button
-                type="button"
-                aria-label={t("buttons.save")}
-                title={t("buttons.save")}
-                disabled={!ready || loading || exporting}
-                aria-busy={exporting}
-                onClick={() => void saveAnnotations()}
-              >
-                <OfficeControlIcon name="save" />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            aria-label={t(
-              fullscreen
-                ? "fcboard.media_exit_fullscreen"
-                : "fcboard.fullscreen",
-            )}
-            title={t(
-              fullscreen
-                ? "fcboard.media_exit_fullscreen"
-                : "fcboard.fullscreen",
-            )}
-            aria-pressed={fullscreen}
-            onClick={changeFullscreen}
-          >
-            <OfficeControlIcon name="fullscreen" />
-          </button>
-          <button
-            type="button"
-            aria-label={t("fcboard.close_document")}
-            title={t("fcboard.close_document")}
-            onClick={closeWindow}
-          >
-            <OfficeControlIcon name="close" />
-          </button>
-          {!fullscreen && dragHandle}
-        </footer>
       )}
     </section>
   );

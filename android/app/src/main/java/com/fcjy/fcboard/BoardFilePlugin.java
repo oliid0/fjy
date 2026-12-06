@@ -47,7 +47,7 @@ public class BoardFilePlugin extends Plugin {
             FactoryPageExport.Kind format=FactoryPageExport.Kind.read(call.getString("kind","bzd"));
             long size=call.getData().optLong("size",0L);
             long maximum=format==FactoryPageExport.Kind.BOARD || format.rasterPages() ? MAX_SIZE : MAX_DOCUMENT_SIZE;
-            if(size<(format.markdown() ? 0 : 1) || size>maximum)throw new IOException("Selected export exceeds the supported file size");
+            if(size<1 || size>maximum)throw new IOException("Selected export exceeds the supported file size");
             if(size>getContext().getCacheDir().getUsableSpace())throw new IOException("Insufficient storage for the exported file");
             clear();kind=format;
             if(kind.rasterPages())exportPages=FactoryPageExport.manifest(call.getArray("pages"),size);
@@ -99,7 +99,7 @@ public class BoardFilePlugin extends Plugin {
                     if(!"%PDF-".equals(new String(header,StandardCharsets.US_ASCII))) throw new IOException("Invalid PDF");
                 }
             }
-            else if(kind!=FactoryPageExport.Kind.CSV && !kind.markdown()) {
+            else if(kind!=FactoryPageExport.Kind.CSV) {
                 try(java.util.zip.ZipFile office=new java.util.zip.ZipFile(staged)) {
                     String required = (kind==FactoryPageExport.Kind.WORD || kind==FactoryPageExport.Kind.WORD_TEMPLATE) ? "word/document.xml"
                         : kind==FactoryPageExport.Kind.OPEN_SHEET ? "content.xml" : "xl/workbook.xml";

@@ -9,12 +9,13 @@ import {
 } from "react";
 import { useFcboardAPI } from "@fcboard/fcboard";
 import { ResourceWindow } from "@fcboard/fcboard/components/ResourceWindow";
-import { CloseIcon } from "@fcboard/fcboard/components/icons";
 import { t } from "@fcboard/fcboard/i18n";
 
 import type { InteractiveResourceFrameProps } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
 import { classroomCommands } from "./commands";
+import { OfficeControlIcon } from "./office/OfficeControlIcon";
+import { OfficeWindowHeader } from "./office/OfficeWindowHeader";
 
 import {
   documentSource,
@@ -48,6 +49,7 @@ export const DocumentObject = ({
   const file = source?.key === key ? source.file : undefined;
   const error = source?.key === key ? source.error : undefined;
   const root = useRef<HTMLDivElement>(null);
+  const closeRequest = useRef<(() => void) | undefined>(undefined);
   const windowRef = useRef(window);
   windowRef.current = window;
   const close = useCallback(
@@ -115,19 +117,14 @@ export const DocumentObject = ({
     drag: ReactNode,
   ) => (
     <section className="fc-document-window-view">
+      <OfficeWindowHeader
+        name={resource.title}
+        close={() => close()}
+        drag={drag}
+      />
       <div className="fc-document-object-status" role={role}>
         {message}
       </div>
-      <footer className="fc-document-toolbar">
-        <button
-          type="button"
-          aria-label={t("fcboard.close_document")}
-          onClick={() => close()}
-        >
-          {CloseIcon}
-        </button>
-        {drag}
-      </footer>
     </section>
   );
   return (
@@ -140,18 +137,10 @@ export const DocumentObject = ({
       <ResourceWindow
         {...window}
         title={resource.title}
-        onClose={close}
-        dragIcon={
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            aria-hidden="true"
-          >
-            <path d="M12 3v18M3 12h18m-12-6 3-3 3 3m-6 12 3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3" />
-          </svg>
-        }
+        onClose={() => (closeRequest.current ?? close)()}
+        closeLabel={t("fcboard.close_document")}
+        dragToClose
+        dragIcon={<OfficeControlIcon name="close" />}
       >
         {(drag) =>
           error ? (
@@ -167,6 +156,7 @@ export const DocumentObject = ({
                 objectId={objectId}
                 active={active === objectId}
                 dragHandle={drag}
+                closeRequest={closeRequest}
                 onReady={report}
                 onClose={close}
               />

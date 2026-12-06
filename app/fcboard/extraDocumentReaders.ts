@@ -314,19 +314,3 @@ export const readParquet = async (
     close() {},
   };
 };
-
-export const readMarkdown = async (
-  source: DocumentInput,
-): Promise<DocumentReader> => {
-  const text = await (await documentBlob(source)).text();
-  return {
-    pages: [{ index: 0, name: source.name }],
-    showThumbnails: false,
-    render: async () => ({
-      ratio: 0,
-      markdown: text,
-      text,
-    }),
-    close() {},
-  };
-};

@@ -81,9 +81,6 @@ final class MediaWindow {
         }
     };
 
-    private final Runnable hideRecordingControls = () -> {
-        if (!seekDragging) setControlsVisible(false);
-    };
     private final java.util.function.Consumer<JSObject> movedWindow;
     private float cssScale = 1;
     private boolean visual;
@@ -99,6 +96,10 @@ final class MediaWindow {
     private int top;
     private int width;
     private int height;
+
+    private final Runnable hideRecordingControls = () -> {
+        if (!seekDragging) setControlsVisible(false);
+    };
 
     MediaWindow(Activity activity, Player player, VoiceEnhancementProcessor processor,
                 JSObject labels, Runnable close, java.util.function.Consumer<JSObject> movedWindow,

@@ -44,8 +44,6 @@ const documents = [
   "rtf",
   "txt",
   "epub",
-  "md",
-  "markdown",
   "parquet",
 ];
 

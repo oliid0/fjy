@@ -197,6 +197,9 @@ importers:
       chart.js:
         specifier: 4.5.1
         version: 4.5.1
+      dompurify:
+        specifier: 3.4.18
+        version: 3.4.18
       epubjs:
         specifier: 0.3.93
         version: 0.3.93
@@ -224,6 +227,9 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
+      marked:
+        specifier: 16.4.2
+        version: 16.4.2
       mathjax-full:
         specifier: 3.2.2
         version: 3.2.2
@@ -260,9 +266,6 @@ importers:
       uqr:
         specifier: 0.1.2
         version: 0.1.2
-      vditor:
-        specifier: 3.11.2
-        version: 3.11.2
       vite-plugin-html:
         specifier: 3.2.2
         version: 3.2.2(vite@5.0.12(@types/node@20.19.43)(sass@1.51.0)(terser@5.51.2))
@@ -4874,9 +4877,6 @@ packages:
   devtools-protocol@0.0.981744:
     resolution: {integrity: sha512-0cuGS8+jhR67Fy7qG3i3Pc7Aw494sb9yG9QgpG97SFVWwolgYjlhJg7n+UaHxOQT30d1TYu/EYe9k01ivLErIg==}
 
-  diff-match-patch@1.0.5:
-    resolution: {integrity: sha512-IayShXAgj/QMXgB0IWmKx+rOPuGMhqm5w6jvFxmVenXKIzRqTAAsbBPT3kWQeGANj3jGgvcvv4yK6SxqYmikgw==}
-
   diff-sequences@27.5.1:
     resolution: {integrity: sha512-k1gCAXAsNgLwEL+Y8Wvl+M6oEFj5bgazfZULpS5CneoPPXRaCCW7dm+q21Ky2VEE5X+VeRDBVg1Pcvvsr4TtNQ==}
     engines: {node: ^10.13.0 || ^12.13.0 || ^14.15.0 || >=15.0.0}
@@ -7908,9 +7908,6 @@ packages:
 
   v8-compile-cache@2.4.0:
     resolution: {integrity: sha512-ocyWc3bAHBB/guyqJQVI5o4BZkPhznPYUG2ea80Gond/BgNWpap8TOmLSeeQG7bnh2KMISxskdADG59j7zruhw==}
-
-  vditor@3.11.2:
-    resolution: {integrity: sha512-8QguQQUPWbBFocnfQmWjz4jiykQnvsmCuhOomGIVVK7vc+dQq2h8w9qQQuEjUTZpnZT5fEdYbj4aLr1NGdAZaA==}
 
   vega-canvas@2.0.0:
     resolution: {integrity: sha512-9x+4TTw/USYST5nx4yN272sy9WcqSRjAR0tkQYZJ4cQIeon7uVsnohvoPQK1JZu7K1QXGUqzj08z0u/UegBVMA==}
@@ -13230,8 +13227,6 @@ snapshots:
 
   devtools-protocol@0.0.981744: {}
 
-  diff-match-patch@1.0.5: {}
-
   diff-sequences@27.5.1: {}
 
   diff-sequences@29.6.3: {}
@@ -16745,10 +16740,6 @@ snapshots:
   uuid@14.0.3: {}
 
   v8-compile-cache@2.4.0: {}
-
-  vditor@3.11.2:
-    dependencies:
-      diff-match-patch: 1.0.5
 
   vega-canvas@2.0.0: {}
 

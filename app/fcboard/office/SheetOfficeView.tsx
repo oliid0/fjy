@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { SSF } from "xlsx";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
@@ -6,16 +7,16 @@ import spreadsheetScript from "x-data-spreadsheet/dist/xspreadsheet.js?url";
 import spreadsheetZh from "x-data-spreadsheet/dist/locale/zh-cn.js?url";
 import spreadsheetCss from "x-data-spreadsheet/dist/xspreadsheet.css?inline";
 
+import { cellRange } from "../officeSheetLayout";
+import { mountSheetMedia } from "../sheetMediaLayer";
+import { workbookFormat, workbookSaveFormats } from "../officeSheets";
+
 import linkIcon from "./office-icons/spreadsheet/link.svg?url";
 import saveIcon from "./office-icons/editor/save.svg?url";
 import saveAsIcon from "./office-icons/editor/save-as.svg?url";
 
 import { OfficeControlIcon } from "./OfficeControlIcon";
-
 import { officeEditorIcon } from "./officeEditorIcons";
-import { cellRange } from "./officeSheetLayout";
-import { mountSheetMedia } from "./sheetMediaLayer";
-import { workbookFormat, workbookSaveFormats } from "./officeSheets";
 
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { SheetData } from "x-data-spreadsheet";
@@ -24,12 +25,12 @@ import type {
   EditableSheetData,
   SheetLink,
   WorksheetFilter,
-} from "./officeSheetLayout";
+} from "../officeSheetLayout";
 import type {
   OfficeCellStyle,
   OfficeSheet,
   WorkbookSaveFormat,
-} from "./officeSheets";
+} from "../officeSheets";
 
 export type SheetCell = { row: number; column: number };
 type SpreadsheetToolbarItem = {
@@ -306,6 +307,17 @@ const layout = `
     max-width:100vw; margin:0; padding-inline-start:6px; background:#f8f9fa;
   }
   .x-spreadsheet-toolbar-btns { display:flex; align-items:center; }
+  .x-spreadsheet-toolbar { box-sizing:border-box; width:100% !important; border-bottom:1px solid #e1e4e8; flex:none; }
+  .fc-sheet-tools { display:flex; margin-inline-start:auto; gap:4px; padding-inline-end:5px; }
+  .fc-sheet-tools button { display:grid; place-items:center; width:26px; height:26px; padding:4px; border:1px solid #d3d4d5; border-radius:6px; background:white; color:#4a5568; cursor:pointer; }
+  .fc-sheet-tools button:disabled { opacity:.4; cursor:default; }
+  .fc-sheet-tools .fc-office-control-icon { width:16px; height:16px; background-color:currentColor; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; -webkit-mask-size:contain; mask-position:center; mask-repeat:no-repeat; mask-size:contain; }
+  .fc-sheet-formula-host { flex:0 0 37px; min-width:0; }
+  .fc-sheet-formula { box-sizing:border-box; display:flex; align-items:center; gap:6px; height:37px; padding:4px 6px; border-bottom:1px solid #e1e4e8; background:#f2f3f5; color:#1a202c; }
+  .fc-sheet-formula form:first-child { flex:0 0 clamp(52px, 10%, 74px); }
+  .fc-sheet-formula form + form { flex:1; min-width:0; }
+  .fc-sheet-formula input { box-sizing:border-box; width:100%; height:27px; padding:4px 8px; border:1px solid #dfe1e5; border-radius:6px; background:white; color:inherit; font:13px system-ui,sans-serif; }
+  .fc-sheet-formula form:first-child input { text-align:center; }
   .x-spreadsheet-toolbar-btn:has(.x-spreadsheet-icon-img.print) { display:none; }
   .x-spreadsheet-toolbar-btn[data-office-save] { border:0; padding:0; display:inline-grid; place-items:center; color:#696b6e; background:transparent; }
   .x-spreadsheet-toolbar-btn[data-office-save]:hover { background:#e1e3e5; }
@@ -434,22 +446,6 @@ const mountSaveCommands = (
     ...buttons.map((el) => ({ el })),
   );
   tool.clearformatEl.el.el.after(...buttons.map(({ el }) => el));
-  const textStyles = [
-    tool.boldEl,
-    tool.italicEl,
-    tool.underlineEl,
-    tool.strikeEl,
-  ];
-  const styleGroup = tool.items.find(
-    (item): item is SpreadsheetToolbarAction[] =>
-      Array.isArray(item) && textStyles.every((style) => item.includes(style)),
-  );
-  if (styleGroup) {
-    // The spreadsheet moves later groups into More when the window narrows.
-    styleGroup.splice(0, textStyles.length);
-    tool.items.unshift(textStyles);
-    tool.btns.el.prepend(...textStyles.map(({ el }) => el.el));
-  }
   for (const [drop, name] of [
     [tool.formatEl, "format"],
     [tool.fontEl, "font"],
@@ -464,10 +460,8 @@ const mountSaveCommands = (
 export const SheetOfficeView = ({
   page,
   dark,
-  actions,
+  themeButton,
   requestedCell,
-  editing,
-  onEditingChange,
   supportsLinks,
   onNavigateCell,
   onSheetEdge,
@@ -481,10 +475,8 @@ export const SheetOfficeView = ({
 }: {
   page: OfficeSheet;
   dark: boolean;
-  actions: ReactNode;
+  themeButton: ReactNode;
   requestedCell?: SheetCell;
-  editing: boolean;
-  onEditingChange: (editing: boolean) => void;
   supportsLinks: boolean;
   onSheetEdge: (direction: -1 | 1, column: number) => void;
   onNavigateCell: (cell: SheetCell, sheet?: string) => void;
@@ -501,6 +493,9 @@ export const SheetOfficeView = ({
   const engine = useRef<SheetEngine | undefined>(undefined);
   const draft = useRef<EditableSheetData | undefined>(undefined);
   const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [formulaHost, setFormulaHost] = useState<HTMLDivElement>();
+  const [toolsHost, setToolsHost] = useState<HTMLDivElement>();
   const [address, setAddress] = useState(
     cellName({ row: page.start, column: 0 }),
   );
@@ -588,6 +583,7 @@ export const SheetOfficeView = ({
     }
   }, [dark]);
   const onBarKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    event.stopPropagation();
     const key = event.key.toLowerCase();
     if (key === "enter") {
       event.preventDefault();
@@ -602,6 +598,9 @@ export const SheetOfficeView = ({
   };
   useEffect(() => {
     setReady(false);
+    setFailed(false);
+    setFormulaHost(undefined);
+    setToolsHost(undefined);
     const node = frame.current;
     if (!node) {
       return;
@@ -734,14 +733,13 @@ export const SheetOfficeView = ({
       loaded.cols = { ...loaded.cols, len };
       const pane = win.x_spreadsheet(root, {
         showBottomBar: false,
-        showToolbar: editing,
-        showContextmenu: editing,
-        mode:
-          !editing || (current.protected && !unlocked.size) ? "read" : "edit",
+        showToolbar: true,
+        showContextmenu: true,
+        mode: current.protected && !unlocked.size ? "read" : "edit",
         row: { len: Math.max(26, end - start + 1), height: 25 },
         col: { len, width: 100, indexWidth: 60, minWidth: 60 },
         view: {
-          height: () => win.innerHeight,
+          height: () => Math.max(1, win.innerHeight - 37),
           width: () => win.innerWidth,
         },
       }) as SheetEngine;
@@ -750,6 +748,17 @@ export const SheetOfficeView = ({
         () => callbacks.current.onSave(),
         () => setSaveFormat("xlsx"),
       );
+      const toolbar = root.querySelector(".x-spreadsheet-toolbar");
+      if (toolbar) {
+        const formulaMount = doc.createElement("div");
+        formulaMount.className = "fc-sheet-formula-host";
+        toolbar.after(formulaMount);
+        setFormulaHost(formulaMount);
+        const toolsMount = doc.createElement("div");
+        toolsMount.className = "fc-sheet-tools";
+        toolbar.append(toolsMount);
+        setToolsHost(toolsMount);
+      }
       engine.current = pane;
       const grid = root.querySelector(".x-spreadsheet-overlayer");
       const vertical = root.querySelector<HTMLElement>(
@@ -801,12 +810,7 @@ export const SheetOfficeView = ({
           const now = performance.now();
           const fresh = now - lastWheel > 200;
           lastWheel = now;
-          if (
-            !editing &&
-            fresh &&
-            Math.abs(y) > Math.abs(x) &&
-            atEdge(y < 0 ? -1 : 1)
-          ) {
+          if (fresh && Math.abs(y) > Math.abs(x) && atEdge(y < 0 ? -1 : 1)) {
             nextSection(y < 0 ? -1 : 1);
             return;
           }
@@ -828,7 +832,7 @@ export const SheetOfficeView = ({
         (event) => {
           const touches = (event as TouchEvent).touches;
           touchEdge =
-            !editing && touches.length === 1
+            touches.length === 1
               ? {
                   y: touches[0].clientY,
                   x: touches[0].clientX,
@@ -979,17 +983,16 @@ export const SheetOfficeView = ({
             proxy.getRect({ sri: row, eri: row, sci: column, eci: column }),
           viewport: () => pane.sheet.getTableOffset(),
           anchor: (id) => proxy.pictureAnchors?.[id],
-          commit:
-            !editing || current.protected
-              ? undefined
-              : (id, anchor) => {
-                  proxy.history.add(proxy.getData());
-                  proxy.pictureAnchors = {
-                    ...proxy.pictureAnchors,
-                    [id]: anchor,
-                  };
-                  change(proxy.getData());
-                },
+          commit: current.protected
+            ? undefined
+            : (id, anchor) => {
+                proxy.history.add(proxy.getData());
+                proxy.pictureAnchors = {
+                  ...proxy.pictureAnchors,
+                  [id]: anchor,
+                };
+                change(proxy.getData());
+              },
         });
       }
       const filter = proxy.setAutoFilter.bind(proxy);
@@ -1080,6 +1083,7 @@ export const SheetOfficeView = ({
       activity();
     })().catch((error) => {
       if (!disposed) {
+        setFailed(true);
         callbacks.current.onError(error);
       }
     });
@@ -1092,7 +1096,7 @@ export const SheetOfficeView = ({
       doc.removeEventListener("keydown", keys, true);
       doc.removeEventListener("click", keepMenusVisible);
     };
-  }, [editing, langCode, supportsLinks, syncCell]);
+  }, [langCode, supportsLinks, syncCell]);
   return (
     <div className="fc-sheet-office">
       {saveFormat && (
@@ -1256,106 +1260,110 @@ export const SheetOfficeView = ({
           </div>
         </form>
       )}
-      {editing && (
-        <div
-          className="fc-sheet-formula"
-          role="group"
-          aria-label={t("fcboard.office_formula_bar")}
-        >
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const pane = engine.current;
-              const cell = parseCell(address);
-              if (!pane || !cell) {
-                setAddress(cellName(activeCell));
-                return;
-              }
-              if (
-                cell.row < page.start ||
-                cell.row > page.end ||
-                cell.column >= pane.sheet.data.cols.len
-              ) {
-                onNavigateCell(cell);
-                setAddress(cellName(activeCell));
-                return;
-              }
-              selectSheetCell(
-                pane,
-                displayedRow(pane, cell.row - page.start),
-                cell.column,
-              );
-              syncCell(pane);
-            }}
+      {formulaHost &&
+        createPortal(
+          <div
+            className="fc-sheet-formula"
+            role="group"
+            aria-label={t("fcboard.office_formula_bar")}
           >
-            <input
-              aria-label={t("fcboard.office_cell_address")}
-              value={address}
-              disabled={!ready}
-              onChange={(event) => setAddress(event.target.value)}
-              onKeyDown={onBarKeyDown}
-            />
-          </form>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const pane = engine.current;
-              if (
-                pane &&
-                formulaEditable &&
-                formula !== (pane.sheet.data.getSelectedCell()?.text || "")
-              ) {
-                const data = pane.sheet.data;
-                data.history.add(data.getData());
-                data.setSelectedCellText(formula, "input");
-                pane.sheet.toolbar.reset();
-                pane.reRender();
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const pane = engine.current;
+                const cell = parseCell(address);
+                if (!pane || !cell) {
+                  setAddress(cellName(activeCell));
+                  return;
+                }
+                if (
+                  cell.row < page.start ||
+                  cell.row > page.end ||
+                  cell.column >= pane.sheet.data.cols.len
+                ) {
+                  onNavigateCell(cell);
+                  setAddress(cellName(activeCell));
+                  return;
+                }
+                selectSheetCell(
+                  pane,
+                  displayedRow(pane, cell.row - page.start),
+                  cell.column,
+                );
                 syncCell(pane);
-              }
-            }}
-          >
-            <input
-              aria-label={t("fcboard.office_cell_formula")}
-              value={formula}
-              disabled={!ready || !formulaEditable}
-              onChange={(event) => setFormula(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && engine.current) {
-                  syncCell(engine.current);
-                } else {
-                  onBarKeyDown(event);
+              }}
+            >
+              <input
+                aria-label={t("fcboard.office_cell_address")}
+                value={address}
+                disabled={!ready}
+                onChange={(event) => setAddress(event.target.value)}
+                onKeyDown={onBarKeyDown}
+              />
+            </form>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const pane = engine.current;
+                if (
+                  pane &&
+                  formulaEditable &&
+                  formula !== (pane.sheet.data.getSelectedCell()?.text || "")
+                ) {
+                  const data = pane.sheet.data;
+                  data.history.add(data.getData());
+                  data.setSelectedCellText(formula, "input");
+                  pane.sheet.toolbar.reset();
+                  pane.reRender();
+                  syncCell(pane);
                 }
               }}
-            />
-          </form>
-        </div>
-      )}
-      <div className="fc-sheet-office-pane">
+            >
+              <input
+                aria-label={t("fcboard.office_cell_formula")}
+                value={formula}
+                disabled={!ready || !formulaEditable}
+                onChange={(event) => setFormula(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && engine.current) {
+                    syncCell(engine.current);
+                  } else {
+                    onBarKeyDown(event);
+                  }
+                }}
+              />
+            </form>
+          </div>,
+          formulaHost,
+        )}
+      <div className="fc-sheet-office-pane" aria-busy={!ready && !failed}>
+        {!ready && !failed && (
+          <span className="fc-sheet-loading" role="status">
+            {t("fcboard.processing")}
+          </span>
+        )}
         <iframe
-          key={String(editing)}
+          key={langCode}
           ref={frame}
           title={page.name}
           sandbox="allow-same-origin allow-scripts"
         />
-        <div className="fc-sheet-office-actions">
-          <button
-            type="button"
-            className="fc-sheet-find-launch"
-            disabled={!ready}
-            aria-label={t("fcboard.office_find_replace")}
-            onClick={() => onFind(false)}
-          >
-            <OfficeControlIcon name="search" />
-          </button>
-          <button
-            type="button"
-            aria-pressed={editing}
-            onClick={() => onEditingChange(!editing)}
-          >
-            {t(editing ? "labels.viewMode" : "buttons.edit")}
-          </button>
-          {actions}
-        </div>
+        {toolsHost &&
+          createPortal(
+            <>
+              <button
+                type="button"
+                disabled={!ready}
+                aria-label={t("fcboard.office_find_replace")}
+                title={t("fcboard.office_find_replace")}
+                onClick={() => onFind(false)}
+              >
+                <OfficeControlIcon name="search" />
+              </button>
+              {themeButton}
+            </>,
+            toolsHost,
+          )}
       </div>
     </div>
   );

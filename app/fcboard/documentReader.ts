@@ -21,8 +21,6 @@ export type DocumentSearchOptions = {
   wholeWords?: boolean;
 };
 export type DocumentSearchHit = DocumentMatch[];
-export type DocumentAttachment = { id: string; file: File };
-export type DocumentLayer = { id: string; title: string; visible: boolean };
 export type DocumentOutline = {
   title: string;
   index?: number;
@@ -36,7 +34,6 @@ export type DocumentFrame = {
   image?: Blob;
   html?: string;
   word?: Blob;
-  markdown?: string;
   sheet?: OfficeSheet;
   openDocument?: Blob;
 };
@@ -66,9 +63,6 @@ export type DocumentReader = {
   showThumbnails: boolean;
   epub?: EpubBook;
   outline?: () => Promise<DocumentOutline[]>;
-  attachments?: () => Promise<DocumentAttachment[]>;
-  layers?: () => Promise<DocumentLayer[]>;
-  setLayer?: (id: string, visible: boolean) => Promise<void>;
   find?: (
     index: number,
     query: string,
@@ -259,43 +253,6 @@ const readPdf = async (source: DocumentInput): Promise<DocumentReader> => {
         }
       },
       text,
-      attachments: async () => {
-        const attachments = (await document.getAttachments()) as Record<
-          string,
-          {
-            filename: string;
-            content: Uint8Array;
-          }
-        > | null;
-        return Object.entries(attachments || {}).map(
-          ([id, { filename, content }]) => ({
-            id,
-            file: new File(
-              [Uint8Array.from(content)],
-              filename.split(/[\\/]/).pop() || id,
-            ),
-          }),
-        );
-      },
-      layers: async () => {
-        const config = await optionalContent;
-        const groups = (config.getGroups() || {}) as Record<
-          string,
-          { name?: string; visible: boolean }
-        >;
-        return Object.entries(groups).map(([id, group]) => ({
-          id,
-          title: group.name || id,
-          visible: group.visible,
-        }));
-      },
-      setLayer: async (id, visible) => {
-        const config = await optionalContent;
-        if (!config.getGroup(id)) {
-          throw unavailable();
-        }
-        config.setVisibility(id, visible);
-      },
       find: async (index, query, signal, options = {}) => {
         signal.throwIfAborted();
         const page = await document.getPage(index + 1);
@@ -540,6 +497,9 @@ const readSlides = async (source: DocumentInput): Promise<DocumentReader> => {
         }
         const viewer = deck ?? new PPTXViewer(viewerOptions);
         const canvas = canvasFor(width, width / ratio);
+        // The slide renderer reads CSS pixel dimensions even off the DOM.
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${width / ratio}px`;
         try {
           let contents = presentation;
           if (native) {
@@ -684,14 +644,22 @@ export const documentMarkup = (content: string, styles = "") =>
   `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; font-src data:; script-src 'unsafe-inline'"><style>html,body{margin:0;background:white;color:#222;font:16px system-ui,sans-serif}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:4px 8px}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style>${styles}</head><body>${content}</body></html>`;
 
 const readWord = async (source: DocumentInput): Promise<DocumentReader> => {
-  const [{ wordText }, word] = await Promise.all([
-    import("./officeWord"),
-    documentBlob(source),
-  ]);
+  let opened: Promise<Blob> | undefined;
+  const word = () => (opened ??= documentBlob(source));
+  let extracted: Promise<string> | undefined;
   return {
     pages: pagesOf(1),
     showThumbnails: false,
-    render: async () => ({ ratio: 0, text: await wordText(word), word }),
+    text: () =>
+      (extracted ??= Promise.all([word(), import("./officeWord")]).then(
+        ([file, { wordText }]) => wordText(file),
+      )),
+    render: async (_index, _width, signal) => {
+      signal?.throwIfAborted();
+      const file = await word();
+      signal?.throwIfAborted();
+      return { ratio: 0, text: "", word: file };
+    },
     close() {},
   };
 };
@@ -866,9 +834,6 @@ export const openDocumentReader = async (
       return (await import("./extraDocumentReaders")).readEpub(source);
     case "parquet":
       return (await import("./extraDocumentReaders")).readParquet(source);
-    case "md":
-    case "markdown":
-      return (await import("./extraDocumentReaders")).readMarkdown(source);
     case "pptx":
     case "ppsx":
     case "pptm":

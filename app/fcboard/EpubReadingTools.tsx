@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
 
-import { OfficeControlIcon } from "./OfficeControlIcon";
+import { OfficeControlIcon } from "./office/OfficeControlIcon";
 
 import type { EpubBook, EpubHit, EpubLocations } from "./documentReader";
 

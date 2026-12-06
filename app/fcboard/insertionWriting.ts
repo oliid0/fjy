@@ -294,7 +294,7 @@ export const insertionWritingText = (
     },
     [],
     { x: left, y: top },
-    Math.max(1, fontSize),
+    1,
     { mode: "replace" },
   );
   if (!layout) {

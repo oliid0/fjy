@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { CSSProperties } from "react";
-import type { DocumentReader } from "./documentReader";
+import type { DocumentReader } from "../documentReader";
 
 export const DocumentPageImage = ({
   reader,

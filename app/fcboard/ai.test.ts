@@ -318,22 +318,30 @@ vi.mock("@capacitor/core", async (original) => ({
   CapacitorHttp: { post: vi.fn() },
 }));
 
-it("migrates the old native system default to WSS when a speech key was configured, including newly saved keys", () => {
-  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
-  localStorage.setItem(
-    "fcboard-settings",
-    JSON.stringify({ speech: "system", speechKey: "speech-test" }),
-  );
-  expect(currentSettings().speech).toBe("cloud");
-  saveSettings(
-    { ...defaults, speech: "system", speechKey: "speech-test" },
-    false,
-  );
-  expect(currentSettings().speech).toBe("cloud");
-  vi.restoreAllMocks();
-  localStorage.clear();
-  sessionStorage.clear();
-});
+it.each([
+  ["local", "cloud"],
+  ["system", "system"],
+] as const)(
+  "resolves native %s speech to %s with a configured speech key",
+  (speech, expected) => {
+    const platform = vi
+      .spyOn(Capacitor, "isNativePlatform")
+      .mockReturnValue(true);
+    try {
+      localStorage.setItem(
+        "fcboard-settings",
+        JSON.stringify({ speech, speechKey: "speech-test" }),
+      );
+      expect(currentSettings().speech).toBe(expected);
+      saveSettings({ ...defaults, speech, speechKey: "speech-test" }, false);
+      expect(currentSettings().speech).toBe(expected);
+    } finally {
+      platform.mockRestore();
+      localStorage.clear();
+      sessionStorage.clear();
+    }
+  },
+);
 
 it.each(["chat/completions", "responses"])(
   "sends Spanish UI output policy while preserving multilingual source on %s, and lets voice follow input",

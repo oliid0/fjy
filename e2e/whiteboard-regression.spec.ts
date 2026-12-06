@@ -169,11 +169,7 @@ test("AI style commands update selected text and the next insertion through orig
   ).toBeEnabled();
   let verified = false;
   await routeModelResponses(page, voiceEndpoint, ({ request, system }) => {
-    if (
-      system.startsWith(
-        "You are a continuously conversational whiteboard assistant",
-      )
-    ) {
+    if (system.startsWith("Understand the complete request")) {
       return request.previous_response_id
         ? { action: "done" }
         : {

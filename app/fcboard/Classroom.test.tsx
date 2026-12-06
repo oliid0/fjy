@@ -3429,7 +3429,9 @@ describe("selection-driven classroom controls", () => {
       expect(
         within(detail).getByRole("button", { name: /Second speaker/ }),
       ).toHaveAttribute("data-speaker", "1");
-      const header = detail.querySelector(".fc-floating-actions")!;
+      const header = detail.querySelector<HTMLDivElement>(
+        ".fc-floating-actions",
+      )!;
       const controls = within(header);
       const fullscreen = controls.getByRole("button", {
         name: t("fcboard.fullscreen"),

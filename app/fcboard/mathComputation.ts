@@ -1,6 +1,10 @@
 import { t } from "@fcboard/fcboard/i18n";
 
-import { calculationNotation, hasLatexMath } from "./mathNotation";
+import {
+  calculationNotation,
+  hasLatexMath,
+  unwrapMathColumn,
+} from "./mathNotation";
 
 type MathPreparation = "function" | "calculation";
 let standby:
@@ -68,15 +72,13 @@ export const calculateAsync = async (
     signal?.throwIfAborted();
     return calculateLocal(input);
   }
-  const latex = hasLatexMath(input)
-    ? input
-        .trim()
-        .replace(/[÷∕／]/g, "\\div ")
-        .replace(/^\$\$?|\$\$?$/g, "")
-        .replace(/\s*[=＝]\s*$/, "")
-    : undefined;
+  const notation = input.trim().replace(/^\$\$?|\$\$?$/g, "");
+  const latex =
+    hasLatexMath(notation) && unwrapMathColumn(notation) === notation
+      ? notation.replace(/[÷∕／]/g, "\\div ").replace(/\s*[=＝]\s*$/, "")
+      : undefined;
   return requestMathWorker(
-    latex === undefined ? { expression: input } : { latex },
+    latex === undefined ? { expression: notation } : { latex },
     "answer",
     signal,
   );

@@ -2,26 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
 import { chevronRight } from "@fcboard/fcboard/components/icons";
 
-import { EpubReadingTools } from "./EpubReadingTools";
-import { boardFileKind } from "./fileTypes";
+import { EpubReadingTools } from "../EpubReadingTools";
+
 import { OfficeControlIcon } from "./OfficeControlIcon";
 
-import type { EpubAppearance } from "./EpubReadingTools";
+import type { CSSProperties } from "react";
+import type { EpubAppearance } from "../EpubReadingTools";
 import type {
   EpubHit,
   EpubLocations,
-  DocumentAttachment,
-  DocumentLayer,
   DocumentOutline,
   DocumentPage,
   DocumentReader,
-} from "./documentReader";
+} from "../documentReader";
 
 export type DocumentNavigationMode =
   | "pages"
   | "outline"
-  | "layers"
-  | "attachments"
   | "search"
   | "book"
   | "appearance";
@@ -38,6 +35,7 @@ const Thumbnail = ({
   onClick: () => void;
 }) => {
   const [image, setImage] = useState("");
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!reader.showThumbnails) {
       return;
@@ -48,12 +46,21 @@ const Thumbnail = ({
       void reader
         .render(page.index, 160, request.signal)
         .then((frame) => {
-          if (!request.signal.aborted && frame.image) {
+          if (request.signal.aborted) {
+            return;
+          }
+          if (frame.image) {
             url = URL.createObjectURL(frame.image);
             setImage(url);
+          } else {
+            setFailed(true);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!request.signal.aborted) {
+            setFailed(true);
+          }
+        });
     }, 120);
     return () => {
       request.abort();
@@ -71,7 +78,13 @@ const Thumbnail = ({
       aria-current={selected || undefined}
       onClick={onClick}
     >
-      {image && <img src={image} alt="" />}
+      {image ? (
+        <img src={image} alt="" draggable={false} />
+      ) : (
+        <div className="fc-document-thumbnail-placeholder" aria-hidden="true">
+          {failed ? "–" : ""}
+        </div>
+      )}
       <span>{page.name}</span>
     </button>
   );
@@ -110,7 +123,7 @@ const OutlineItems = ({
       return (
         <li key={key}>
           {children.length ? (
-            <details>
+            <details open>
               <summary>
                 <span aria-hidden="true">{chevronRight}</span>
                 {destination}
@@ -132,26 +145,20 @@ const OutlineItems = ({
 
 export const DocumentNavigator = ({
   reader,
-  visualVersion,
   selected,
   mode,
   onMode,
   slideDeck,
   slideRatio,
-  changeLayer,
-  openAttachment,
   navigate,
   epub,
 }: {
   reader: DocumentReader;
-  visualVersion: number;
   selected: number;
   mode: DocumentNavigationMode;
   onMode: (mode: DocumentNavigationMode) => void;
   slideDeck: boolean;
   slideRatio: number;
-  changeLayer: (id: string, visible: boolean) => Promise<void>;
-  openAttachment?: (file: File) => Promise<void>;
   navigate: (index: number) => void;
   epub?: {
     locations?: EpubLocations;
@@ -167,20 +174,17 @@ export const DocumentNavigator = ({
   const [width, setWidth] = useState(160);
   const [outline, setOutline] = useState<DocumentOutline[]>();
   const [failed, setFailed] = useState(false);
-  const [attachments, setAttachments] = useState<DocumentAttachment[]>();
-  const [attachmentError, setAttachmentError] = useState(false);
-  const [openingAttachment, setOpeningAttachment] = useState(false);
-  const [layers, setLayers] = useState<DocumentLayer[]>();
-  const [layerPending, setLayerPending] = useState(false);
-  const [layerError, setLayerError] = useState(false);
   const epubMode =
     reader.epub &&
     (mode === "search" || mode === "book" || mode === "appearance")
       ? mode
       : undefined;
+  const itemHeight = slideDeck
+    ? Math.max(50, Math.ceil((width - 16) / (slideRatio || 16 / 9)) + 10)
+    : Math.max(82, Math.ceil((width * 0.45) / (slideRatio || 0.7)) + 28);
   const rowHeight = slideDeck
-    ? Math.max(64, Math.ceil((width - 12) / (slideRatio || 16 / 9)) + 12)
-    : Math.max(78, Math.ceil(height / 3));
+    ? itemHeight
+    : Math.max(itemHeight, Math.ceil(height / 3));
   const visible = slideDeck ? Math.ceil(height / rowHeight) + 1 : 3;
   const start = Math.min(
     Math.max(0, reader.pages.length - visible),
@@ -238,70 +242,15 @@ export const DocumentNavigator = ({
     };
   }, [mode, outline, failed, reader]);
 
-  useEffect(() => {
-    if (mode !== "layers" || !reader.layers) {
-      return;
-    }
-    let active = true;
-    void reader.layers().then(
-      (items) => {
-        if (active) {
-          setLayers(items);
-        }
-      },
-      () => {
-        if (active) {
-          setLayerError(true);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [mode, reader]);
-  useEffect(() => {
-    if (mode !== "attachments" || !reader.attachments || attachments) {
-      return;
-    }
-    let active = true;
-    setAttachmentError(false);
-    void reader.attachments().then(
-      (files) => {
-        if (active) {
-          setAttachments(files);
-        }
-      },
-      () => {
-        if (active) {
-          setAttachmentError(true);
-        }
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [mode, reader, attachments]);
-
-  const toggleLayer = async (id: string, visible: boolean) => {
-    if (!reader.layers) {
-      return;
-    }
-    setLayerPending(true);
-    setLayerError(false);
-    try {
-      await changeLayer(id, visible);
-      setLayers(await reader.layers());
-    } catch {
-      setLayerError(true);
-    } finally {
-      setLayerPending(false);
-    }
-  };
-
   return (
     <aside
       className="fc-document-navigation"
       data-slide-deck={slideDeck || undefined}
+      style={
+        slideDeck
+          ? ({ "--slide-ratio": slideRatio || 16 / 9 } as CSSProperties)
+          : undefined
+      }
       aria-label={t("fcboard.document_navigation")}
     >
       {reader.showThumbnails && reader.outline && (
@@ -328,28 +277,6 @@ export const DocumentNavigator = ({
           >
             <OfficeControlIcon name="outline" />
           </button>
-          {reader.attachments && (
-            <button
-              type="button"
-              aria-pressed={mode === "attachments"}
-              aria-label={t("fcboard.document_attachments")}
-              title={t("fcboard.document_attachments")}
-              onClick={() => onMode("attachments")}
-            >
-              <OfficeControlIcon name="attachments" />
-            </button>
-          )}
-          {reader.layers && (
-            <button
-              type="button"
-              aria-pressed={mode === "layers"}
-              aria-label={t("labels.layers")}
-              title={t("labels.layers")}
-              onClick={() => onMode("layers")}
-            >
-              <OfficeControlIcon name="layers" />
-            </button>
-          )}
         </div>
       )}
       {reader.epub && (
@@ -379,92 +306,17 @@ export const DocumentNavigator = ({
           ))}
         </div>
       )}
-      {slideDeck && (
-        <div className="fc-document-slide-count">
-          {t("fcboard.office_slide_count", { count: reader.pages.length })}
-        </div>
-      )}
       <div
         key={reader.epub ? "epub" : mode}
         ref={content}
         className="fc-document-navigation-scroll"
+        data-thumbnails={mode === "pages" || undefined}
         onScroll={(event) => setTop(event.currentTarget.scrollTop)}
       >
         {reader.epub && epub && (
           <EpubReadingTools book={reader.epub} mode={epubMode} {...epub} />
         )}
-        {epubMode ? null : mode === "attachments" ? (
-          <>
-            {attachments?.map(({ id, file }) =>
-              openAttachment && boardFileKind(file) === "document" ? (
-                <button
-                  key={id}
-                  type="button"
-                  className="fc-document-outline"
-                  title={file.name}
-                  disabled={openingAttachment}
-                  onClick={() => {
-                    setOpeningAttachment(true);
-                    setAttachmentError(false);
-                    void openAttachment(file)
-                      .catch(() => setAttachmentError(true))
-                      .finally(() => setOpeningAttachment(false));
-                  }}
-                >
-                  {file.name}
-                </button>
-              ) : (
-                <p key={id}>{file.name}</p>
-              ),
-            )}
-            {attachmentError ? (
-              <p role="alert">{t("alerts.couldNotLoadInvalidFile")}</p>
-            ) : (
-              !attachments?.length && (
-                <p role="status">
-                  {t(
-                    attachments
-                      ? "fcboard.document_no_attachments"
-                      : "fcboard.processing",
-                  )}
-                </p>
-              )
-            )}
-          </>
-        ) : mode === "layers" ? (
-          <>
-            {layers?.length ? (
-              <div className="fc-document-layers">
-                {layers.map(({ id, title, visible }) => (
-                  <label key={id}>
-                    <input
-                      type="checkbox"
-                      checked={visible}
-                      disabled={layerPending}
-                      onChange={(event) =>
-                        void toggleLayer(id, event.target.checked)
-                      }
-                    />
-                    {title}
-                  </label>
-                ))}
-              </div>
-            ) : (
-              !layerError && (
-                <p role="status">
-                  {t(
-                    layers
-                      ? "fcboard.document_no_layers"
-                      : "fcboard.processing",
-                  )}
-                </p>
-              )
-            )}
-            {layerError && (
-              <p role="alert">{t("alerts.couldNotLoadInvalidFile")}</p>
-            )}
-          </>
-        ) : mode === "outline" ? (
+        {epubMode ? null : mode === "outline" ? (
           outline?.length ? (
             <OutlineItems
               entries={outline}
@@ -509,7 +361,6 @@ export const DocumentNavigator = ({
                   style={{ top: index * rowHeight, height: rowHeight }}
                 >
                   <Thumbnail
-                    key={visualVersion}
                     reader={reader}
                     page={page}
                     selected={index === selected}

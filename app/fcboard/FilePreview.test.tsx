@@ -34,7 +34,6 @@ import {
   loadInk,
 } from "./documents";
 import * as documentReader from "./documentReader";
-import * as documentWindows from "./documentWindows";
 import * as documentTools from "./documents";
 import * as ocr from "./ocr";
 import * as ai from "./ai";
@@ -3447,15 +3446,52 @@ it("uses the same precise text and atomic drawing primitives on the active docum
   }
 });
 
+it("uses slide previews to switch pages under the shared window controls", async () => {
+  const renderPage = vi.fn(async () => ({
+    ratio: 16 / 9,
+    text: "",
+    image: new Blob(["slide"]),
+  }));
+  const view = await setup(undefined, {}, 100, {
+    name: "lessons.pptx",
+    reader: { showThumbnails: true, render: renderPage },
+  });
+  const header = within(
+    view.container.querySelector<HTMLElement>(".fc-office-window-header")!,
+  );
+  expect(header.getByText("lessons.pptx")).toBeVisible();
+  expect(
+    header
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual([
+    t("fcboard.toggle_annotations"),
+    t("fcboard.fullscreen"),
+    t("fcboard.close_document"),
+  ]);
+  const sidebar = within(
+    screen.getByRole("complementary", {
+      name: t("fcboard.document_navigation"),
+    }),
+  );
+  const second = sidebar.getByRole("button", { name: "2" });
+  await waitFor(() => expect(second.querySelector("img")).toBeInTheDocument());
+  expect(sidebar.getAllByRole("button").length).toBeLessThan(100);
+  fireEvent.click(second);
+  await waitFor(() => expect(second).toHaveAttribute("aria-current", "true"));
+  expect(renderPage).toHaveBeenCalledWith(1, 160, expect.any(AbortSignal));
+  expect(renderPage).toHaveBeenCalledWith(
+    1,
+    undefined,
+    expect.any(AbortSignal),
+  );
+});
+
 it("uses the PDF outline hierarchy and steps across actual text occurrences", async () => {
   const box = { left: 16, top: 20, width: 8, height: 4 };
   const search = vi
     .fn()
     .mockResolvedValue([[box, { ...box, left: 24 }], [box]]);
-  let layerVisible = true;
-  const setLayer = vi.fn(async (_id: string, visible: boolean) => {
-    layerVisible = visible;
-  });
   const renderPage = vi.fn(async () => ({
     ratio: 1000 / 600,
     text: "",
@@ -3473,10 +3509,6 @@ it("uses the PDF outline hierarchy and steps across actual text occurrences", as
       ],
       find: search,
       render: renderPage,
-      layers: async () => [
-        { id: "answer", title: "Key", visible: layerVisible },
-      ],
-      setLayer,
     },
   });
   const scope = within(
@@ -3487,11 +3519,16 @@ it("uses the PDF outline hierarchy and steps across actual text occurrences", as
   expect(
     view.container.querySelectorAll(".fc-document-thumbnail"),
   ).toHaveLength(3);
+  await waitFor(() =>
+    expect(
+      view.container.querySelectorAll(".fc-document-thumbnail img"),
+    ).toHaveLength(3),
+  );
+  expect(scope.getAllByRole("button", { pressed: false })).toHaveLength(1);
   fireEvent.click(
     scope.getByRole("button", { name: t("fcboard.document_outline") }),
   );
-  const heading = await scope.findByText("Chapter");
-  fireEvent.click(heading.closest("summary")!);
+  await scope.findByText("Chapter");
   fireEvent.click(scope.getByRole("button", { name: "First lesson" }));
   await waitFor(() =>
     expect(scope.getByRole("button", { name: "First lesson" })).toHaveAttribute(
@@ -3499,19 +3536,6 @@ it("uses the PDF outline hierarchy and steps across actual text occurrences", as
       "location",
     ),
   );
-  fireEvent.click(scope.getByRole("button", { name: t("labels.layers") }));
-  const layer = await scope.findByRole("checkbox", { name: "Key" });
-  expect(layer).toBeChecked();
-  renderPage.mockClear();
-  fireEvent.click(layer);
-  await waitFor(() => expect(layer).not.toBeChecked());
-  expect(setLayer).toHaveBeenCalledWith("answer", false);
-  expect(renderPage).toHaveBeenCalledWith(
-    2,
-    undefined,
-    expect.any(AbortSignal),
-  );
-
   fireEvent.click(screen.getByRole("button", { name: t("fcboard.search") }));
   fireEvent.change(screen.getByRole("textbox", { name: t("fcboard.search") }), {
     target: { value: "Example" },
@@ -3559,39 +3583,4 @@ it("uses the PDF outline hierarchy and steps across actual text occurrences", as
   fireEvent.click(choices.getByRole("option", { name: "200%" }));
   expect(zoom).toHaveTextContent("200%");
   expect(zoom).toHaveAttribute("aria-expanded", "false");
-});
-
-it("opens an embedded PDF attachment through the document window from the sidebar", async () => {
-  const sheet = new File(["a,b"], "lesson.csv");
-  const archive = new File(["zip"], "source.zip");
-  const open = vi
-    .spyOn(documentWindows, "openDocumentWindow")
-    .mockResolvedValue({ ids: ["document"] });
-  const attachments = vi.fn(async () => [
-    { id: "sheet", file: sheet },
-    { id: "archive", file: archive },
-  ]);
-  await setup(undefined, {}, 2, {
-    name: "lesson.pdf",
-    reader: {
-      showThumbnails: true,
-      outline: async () => [],
-      attachments,
-    },
-  });
-  const sidebar = within(
-    screen.getByRole("complementary", {
-      name: t("fcboard.document_navigation"),
-    }),
-  );
-  expect(attachments).not.toHaveBeenCalled();
-  fireEvent.click(
-    sidebar.getByRole("button", { name: t("fcboard.document_attachments") }),
-  );
-  fireEvent.click(await sidebar.findByRole("button", { name: "lesson.csv" }));
-  expect(open).toHaveBeenCalledWith(sheet, undefined);
-  expect(sidebar.getByText("source.zip").tagName).toBe("P");
-  await waitFor(() =>
-    expect(sidebar.getByRole("button", { name: "lesson.csv" })).toBeEnabled(),
-  );
 });

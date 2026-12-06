@@ -67,7 +67,7 @@ for (const viewport of [
       expect(bounds.width).toBeGreaterThan(bounds.height);
     }
     await dialog.getByRole("button", { name: "开始录制", exact: true }).click();
-    await dialog.getByRole("button", { name: "仅录音", exact: true }).click();
+    await dialog.getByRole("button", { name: "录音", exact: true }).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("log")).toContainText("Recording sample");
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();

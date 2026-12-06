@@ -1,7 +1,7 @@
 import JSZip from "jszip";
 
 import { epubDisplay, defaultEpubAppearance } from "./EpubReadingTools";
-import { readEpub, readMarkdown } from "./extraDocumentReaders";
+import { readEpub } from "./extraDocumentReaders";
 
 it("reads an EPUB chapter, searches across the book, and highlights the selected occurrence", async () => {
   const archive = new JSZip();
@@ -79,15 +79,4 @@ it("reads an EPUB chapter, searches across the book, and highlights the selected
   } finally {
     reader.close();
   }
-});
-
-it("passes original Markdown source to the editable document frame", async () => {
-  const file = new File([], "lesson.markdown");
-  Object.defineProperty(file, "text", {
-    value: async () => "# Topic\n\n**a**\n",
-  });
-  const reader = await readMarkdown(file);
-  const frame = await reader.render(0);
-  expect(frame.markdown).toBe("# Topic\n\n**a**\n");
-  expect(frame.text).toBe(frame.markdown);
 });

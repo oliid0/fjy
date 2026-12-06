@@ -1,7 +1,7 @@
 import { prepareCalculation } from "./calculationSyntax";
 import { calculateLatex } from "./latexCalculation";
 import { continuousMathRange } from "./mathDomain";
-import { hasLatexMath } from "./mathNotation";
+import { hasLatexMath, unwrapMathColumn } from "./mathNotation";
 
 import type { ArrayNode, FunctionNode, MathNode, SymbolNode } from "mathjs";
 
@@ -99,12 +99,12 @@ export const calculateLocal = (input: string, exact = false): string => {
     .replace(/\s*[=＝]\s*$/, "");
   if (
     hasLatexMath(cleaned) &&
-    !/^\\begin\{array\}/.test(cleaned) &&
+    unwrapMathColumn(cleaned) === cleaned &&
     !/\[[^\]]*;[^\]]*\]/.test(cleaned)
   ) {
     return calculateLatex(cleaned.replace(/[÷∕／]/g, "\\div "), !exact);
   }
-  const { expression, node } = prepareCalculation(input);
+  const { expression, node } = prepareCalculation(cleaned);
   if (
     node?.type === "FunctionNode" &&
     (node as FunctionNode).fn.name === "defint"

@@ -6,8 +6,8 @@ import {
   CloseIcon,
 } from "@fcboard/fcboard/components/icons";
 
-import type { DocumentPage, DocumentReader } from "./documentReader";
-import type { OfficeSheet } from "./officeSheets";
+import type { DocumentPage, DocumentReader } from "../documentReader";
+import type { OfficeSheet } from "../officeSheets";
 import type { SheetCell } from "./SheetOfficeView";
 
 type Match = SheetCell & { page: number };

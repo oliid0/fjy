@@ -21,9 +21,7 @@ final class FactoryPageExport {
         MACRO_SHEET("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12"),
         BINARY_SHEET("xls", "application/vnd.ms-excel"),
         OPEN_SHEET("ods", "application/vnd.oasis.opendocument.spreadsheet"),
-        CSV("csv", "text/csv"),
-        MD("md", "text/markdown"),
-        MARKDOWN("markdown", "text/markdown");
+        CSV("csv", "text/csv");
 
         final String extension, mime;
 
@@ -41,8 +39,6 @@ final class FactoryPageExport {
         }
 
         boolean rasterPages() { return this == IMAGE || this == PDF; }
-
-        boolean markdown() { return this == MD || this == MARKDOWN; }
     }
 
     static final class Page {

@@ -67,14 +67,13 @@ for (const name of [
         await expect(
           document.getByRole("button", { name: "板书开关" }),
         ).toBeEnabled();
-        const next = document.getByRole("button", {
-          name: "下一页",
-          exact: true,
-        });
-        if (await next.isEnabled()) {
+        const previews = document.locator(".fc-document-thumbnail");
+        await expect(previews.first().locator("img")).toBeVisible();
+        if ((await previews.count()) > 1) {
           const before = await image.getAttribute("src");
-          await next.click();
+          await previews.nth(1).click();
           await expect(image).not.toHaveAttribute("src", before!);
+          await expect(previews.nth(1)).toHaveAttribute("aria-current", "true");
         }
       } else if (name.endsWith(".pdf")) {
         const stage = document.locator(".fc-document-stage");
@@ -114,9 +113,8 @@ for (const name of [
       const worksheetTab = document
         .locator(".fc-office-sheet-nav [role=tab]")
         .first();
-      await document.getByRole("button", { name: "编辑", exact: true }).click();
-      const cell = document.getByRole("textbox", { name: "单元格地址" });
-      const formula = document.getByRole("textbox", {
+      const cell = grid.getByRole("textbox", { name: "单元格地址" });
+      const formula = grid.getByRole("textbox", {
         name: "单元格内容或公式",
       });
       await expect(cell).toBeEnabled();
@@ -132,6 +130,9 @@ for (const name of [
         (await canvas.boundingBox())!.y,
       );
       expect((await ribbon.boundingBox())!.y).toBeLessThan(
+        (await formula.boundingBox())!.y,
+      );
+      expect((await formula.boundingBox())!.y).toBeLessThan(
         (await canvas.boundingBox())!.y,
       );
       const address = async (value: string) => {
@@ -178,47 +179,6 @@ for (const name of [
     await expect(board).toBeVisible();
   });
 }
-
-test("edits Markdown in the document window and restores the draft", async ({
-  page,
-}) => {
-  await page.goto("/");
-  const source = {
-    name: "lesson.markdown",
-    mimeType: "text/markdown",
-    buffer: Buffer.from("# Editable lesson\n", "utf8"),
-  };
-  const open = async () => {
-    const choose = page.waitForEvent("filechooser");
-    await selectMenu(page, "打开");
-    await (await choose).setFiles(source);
-    const window = page.locator(".fc-document-window-view");
-    await expect(
-      window.getByRole("button", { name: "关闭课件" }),
-    ).toBeEnabled();
-    return window.frameLocator("iframe[title='lesson.markdown']");
-  };
-  const editor = await open();
-  const heading = editor
-    .getByRole("heading", { name: "Editable lesson" })
-    .last();
-  await expect(heading).toBeVisible();
-  await heading.click();
-  const content = editor.locator(".vditor-wysiwyg [contenteditable='true']");
-  await content.press("End");
-  await content.press("Enter");
-  await content.pressSequentially("Draft persists");
-  await expect(content).toContainText("Draft persists");
-  await page
-    .locator(".fc-document-window-view")
-    .getByRole("button", { name: "关闭课件" })
-    .click();
-  await expect(page.locator(".fc-document-window-view")).toHaveCount(0);
-  const reopened = await open();
-  await expect(
-    reopened.locator(".vditor-wysiwyg [contenteditable='true']"),
-  ).toContainText("Draft persists");
-});
 
 test("transparent PPT ink survives closing, can be erased, and undo restores it", async ({
   page,
@@ -340,7 +300,7 @@ test("continuous voice answers concepts and delegates real math, board writing a
     voiceEndpoint,
     ({ request, system, user }) => {
       let result: unknown;
-      if (system.startsWith("You are a continuously conversational")) {
+      if (system.startsWith("Understand the complete request")) {
         if (request.previous_response_id) {
           return { action: "done" };
         }
@@ -372,6 +332,8 @@ test("continuous voice answers concepts and delegates real math, board writing a
           explanation: "两边减去1，得到x=2。",
           needsImage: false,
         };
+      } else if (system.startsWith("Independently solve this sourced")) {
+        return { answer: ["B"], explanation: "两边减去1，得到x=2。" };
       } else if (system.includes("Continue the whiteboard conversation")) {
         return { text: "" };
       } else {

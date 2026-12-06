@@ -4,6 +4,9 @@ import { t } from "@fcboard/fcboard/i18n";
 
 import "@eigenpal/docx-editor-react/styles.css";
 
+import { OfficeControlIcon } from "./OfficeControlIcon";
+import { officeEditorIcon } from "./officeEditorIcons";
+
 import type { DocxEditorRef } from "@eigenpal/docx-editor-react";
 import type { ReactNode } from "react";
 
@@ -34,7 +37,7 @@ const placeToolbarMenus = (host: HTMLElement) => {
           continue;
         }
         const anchor = opener.getBoundingClientRect();
-        const maxHeight = `${Math.max(48, anchor.top - frame.top - 8)}px`;
+        const maxHeight = `${Math.max(48, frame.bottom - anchor.bottom - 8)}px`;
         if (popup.style.maxHeight !== maxHeight) {
           popup.style.maxHeight = maxHeight;
         }
@@ -52,7 +55,7 @@ const placeToolbarMenus = (host: HTMLElement) => {
           frame.left + 4,
           Math.min(anchor.left, frame.right - box.width - 4),
         );
-        const top = Math.max(frame.top + 4, anchor.top - box.height - 3);
+        const top = anchor.bottom + 3;
         const x = Math.round(prior.x + (left - box.left) / scaleX);
         const y = Math.round(prior.y + (top - box.top) / scaleY);
         if (x !== prior.x || y !== prior.y) {
@@ -96,18 +99,20 @@ const placeToolbarMenus = (host: HTMLElement) => {
 
 export const WordOfficeView = ({
   file,
-  name,
   dark,
-  actions,
+  themeButton,
+  commentsOpen,
+  onCommentsChange,
   onSave,
   registerDraft,
   onError,
   onActivity,
 }: {
   file: Blob;
-  name: string;
   dark: boolean;
-  actions: ReactNode;
+  themeButton: ReactNode;
+  commentsOpen: boolean;
+  onCommentsChange: (open: boolean) => void;
   onSave: (value: Blob) => void;
   registerDraft: (flush?: () => Promise<Blob | undefined>) => void;
   onError: (error: Error) => void;
@@ -144,30 +149,42 @@ export const WordOfficeView = ({
       onScrollCapture={onActivity}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      {mode === "viewing" && (
-        <header className="fc-office-reader-bar">
-          <strong title={name}>{name}</strong>
-          <button type="button" onClick={() => setMode("editing")}>
-            {t("buttons.edit")}
-          </button>
-          {actions}
-        </header>
-      )}
       <DocxEditor
+        className="fc-word-editor"
         ref={editor}
         documentBuffer={file}
         mode={mode}
         onModeChange={setMode}
-        showToolbar={mode !== "viewing"}
-        showRuler={mode !== "viewing"}
-        renderLogo={() => null}
-        documentName={name}
-        documentNameEditable={false}
+        renderLogo={() => (
+          <label className="fc-word-mode">
+            {mode === "viewing" ? (
+              <img src={officeEditorIcon("eye-closed")} alt="" />
+            ) : (
+              <OfficeControlIcon name="annotate" />
+            )}
+            <select
+              aria-label={t("labels.viewMode")}
+              title={
+                mode === "viewing" ? t("labels.viewMode") : t("buttons.edit")
+              }
+              value={mode}
+              onChange={(event) => setMode(event.target.value as typeof mode)}
+            >
+              <option value="viewing">{t("labels.viewMode")}</option>
+              <option value="editing">{t("buttons.edit")}</option>
+              <option value="suggesting">
+                {t("fcboard.office_word_suggesting")}
+              </option>
+            </select>
+          </label>
+        )}
+        commentsSidebarOpen={commentsOpen}
+        onCommentsSidebarOpenChange={onCommentsChange}
         showFileOpen={false}
         showHelpMenu={false}
         showOutlineButton
         colorMode={dark ? "dark" : "light"}
-        renderTitleBarRight={() => actions}
+        renderTitleBarRight={() => themeButton}
         onEditorViewReady={onActivity}
         onError={onError}
         onSave={(content) => onSave(new Blob([content]))}

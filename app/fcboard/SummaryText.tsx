@@ -17,18 +17,11 @@ export const SummaryText = ({
     let active = true;
     const timer = window.setTimeout(async () => {
       try {
-        const { default: markdown } = await import("vditor/dist/method");
-        const cdn = new URL(
-          `${import.meta.env.BASE_URL}${
-            import.meta.env.DEV ? "node_modules/" : ""
-          }vditor`,
-          location.origin,
-        ).href;
-        const html = await markdown.md2html(value, {
-          cdn,
-          mode: "light",
-          markdown: { sanitize: true },
-        });
+        const [{ marked }, { default: DOMPurify }] = await Promise.all([
+          import("marked"),
+          import("dompurify"),
+        ]);
+        const html = DOMPurify.sanitize(marked.parse(value, { async: false }));
         if (active) {
           setRendered({ source: value, html });
         }

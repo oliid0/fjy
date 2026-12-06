@@ -6,7 +6,6 @@ import zoomIn from "./office-icons/pdf/zoomIn.svg?url";
 import zoomOut from "./office-icons/pdf/zoomOut.svg?url";
 import annotate from "./office-icons/pdf/editorInk.svg?url";
 import save from "./office-icons/pdf/download.svg?url";
-import fullscreen from "./office-icons/pdf/presentationMode.svg?url";
 import moon from "./office-icons/pdf/moon.svg?url";
 import bulb from "./office-icons/pdf/bulb.svg?url";
 import close from "./office-icons/spreadsheet/close.svg?url";
@@ -15,8 +14,6 @@ import right from "./office-icons/spreadsheet/chevron-right.svg?url";
 
 import thumbnails from "./office-icons/pdf/thumbnails.svg?url";
 import outline from "./office-icons/pdf/outline.svg?url";
-import attachments from "./office-icons/pdf/attachments.svg?url";
-import layers from "./office-icons/pdf/layers.svg?url";
 import findPrevious from "./office-icons/pdf/findPrevious.svg?url";
 import findNext from "./office-icons/pdf/findNext.svg?url";
 
@@ -38,7 +35,6 @@ const icons = {
   zoomOut,
   annotate,
   save,
-  fullscreen,
   moon,
   bulb,
   close,
@@ -46,8 +42,6 @@ const icons = {
   right,
   thumbnails,
   outline,
-  attachments,
-  layers,
   findPrevious,
   findNext,
 };

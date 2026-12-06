@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { t } from "@fcboard/fcboard/i18n";
 
-import { WorkbookFind } from "./WorkbookFind";
+import { WorkbookFind } from "./office/WorkbookFind";
 import { sheetRows } from "./officeSheets";
 import { render } from "./test/render";
 

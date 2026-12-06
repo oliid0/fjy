@@ -1,10 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "@fcboard/fcboard/i18n";
 
-import { OfficeControlIcon } from "./OfficeControlIcon";
+import type { DocumentReader } from "../documentReader";
+import type { PdfScroll, PdfSpread } from "../pdfLayout";
 
-import type { DocumentReader } from "./documentReader";
-import type { PdfScroll, PdfSpread } from "./pdfLayout";
+const icons = import.meta.glob<string>("./office-icons/pdf/*.svg", {
+  eager: true,
+  import: "default",
+  query: "?url",
+});
+
+const PdfMenuIcon = ({ name }: { name: string }) => {
+  const icon = `url("${icons[`./office-icons/pdf/${name}.svg`]}")`;
+  return (
+    <span
+      className="fc-office-control-icon"
+      aria-hidden="true"
+      style={{ maskImage: icon, WebkitMaskImage: icon }}
+    />
+  );
+};
 
 export const PdfText = ({
   reader,
@@ -40,7 +55,6 @@ export function PdfReadingTools(props: {
   bytes: number;
   disabled: boolean;
   go: (page: number) => void;
-  open: () => void;
   rotate: (direction: number) => void;
   scroll: PdfScroll;
   setScroll: (mode: PdfScroll) => void;
@@ -61,6 +75,7 @@ export function PdfReadingTools(props: {
     return () => document.removeEventListener("pointerdown", outside, true);
   }, []);
   const choice = (
+    icon: string,
     label: string,
     run: () => void,
     checked?: boolean,
@@ -79,6 +94,7 @@ export function PdfReadingTools(props: {
         run();
       }}
     >
+      <PdfMenuIcon name={icon} />
       {label}
     </button>
   );
@@ -99,45 +115,65 @@ export function PdfReadingTools(props: {
           aria-label={t("labels.more_options")}
           title={t("labels.more_options")}
         >
-          <OfficeControlIcon name="more" />
+          <PdfMenuIcon name="menuToggle" />
         </summary>
         <div role="menu" className="fc-pdf-zoom-menu">
-          {choice(t("buttons.load"), props.open)}
           {choice(
+            "firstPage",
             t("fcboard.pdf_first"),
             () => props.go(0),
             undefined,
             props.disabled || props.page === 0,
           )}
           {choice(
+            "lastPage",
             t("fcboard.pdf_last"),
             () => props.go(props.pages - 1),
             undefined,
             props.disabled || props.page === props.pages - 1,
           )}
-          {choice(t("fcboard.pdf_rotate_right"), () => props.rotate(90))}
-          {choice(t("fcboard.pdf_rotate_left"), () => props.rotate(-90))}
+          <div role="separator" />
+          {choice("rotateCw", t("fcboard.pdf_rotate_right"), () =>
+            props.rotate(90),
+          )}
+          {choice("rotateCcw", t("fcboard.pdf_rotate_left"), () =>
+            props.rotate(-90),
+          )}
+          <div role="separator" />
           {choice(
+            "selectTool",
             t("fcboard.pdf_text"),
             () => props.setHand(false),
             !props.hand,
           )}
-          {choice(t("fcboard.pdf_hand"), () => props.setHand(true), props.hand)}
+          {choice(
+            "handTool",
+            t("fcboard.pdf_hand"),
+            () => props.setHand(true),
+            props.hand,
+          )}
+          <div role="separator" />
           {(["vertical", "horizontal", "wrapped"] as const).map((mode) =>
             choice(
+              `scroll${mode[0].toUpperCase()}${mode.slice(1)}`,
               t(`fcboard.pdf_${mode}`),
               () => props.setScroll(mode),
               props.scroll === mode,
             ),
           )}
+          <div role="separator" />
           {(["none", "odd", "even"] as const).map((mode) =>
             choice(
+              `spread${mode[0].toUpperCase()}${mode.slice(1)}`,
               t(`fcboard.pdf_${mode}`),
               () => props.setSpread(mode),
               props.spread === mode,
             ),
           )}
-          {choice(t("fcboard.pdf_properties"), () => setProperties(true))}
+          <div role="separator" />
+          {choice("documentProperties", t("fcboard.pdf_properties"), () =>
+            setProperties(true),
+          )}
         </div>
       </details>
       {properties && (

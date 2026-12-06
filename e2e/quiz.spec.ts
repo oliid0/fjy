@@ -103,15 +103,30 @@ for (const viewport of [
       releaseText = resolve;
     });
     let questionRequests = 0;
-    await routeModelResponses(page, endpoint, async ({ system, user }) => {
-      expect(system).toMatch(/^Search for real questions in public exams/);
-      questionRequests++;
-      const index = JSON.parse(user).task - 1;
-      if (index > 0) {
-        await textGate;
-      }
-      return question(index);
-    });
+    let verifiedQuestions = 0;
+    await routeModelResponses(
+      page,
+      endpoint,
+      async ({ system, user, request }) => {
+        if (system.startsWith("Independently solve this sourced")) {
+          expect(JSON.parse(user)).toMatchObject({
+            type: "single",
+            options: ["保持静止或匀速直线运动", "一定静止", "一直加速"],
+          });
+          expect(JSON.parse(user)).not.toHaveProperty("answer");
+          verifiedQuestions++;
+          return { answer: ["A"], explanation: "运动状态保持不变。" };
+        }
+        expect(request.web_search_options).toEqual({});
+        expect(system).toMatch(/^Search for real questions in public exams/);
+        questionRequests++;
+        const index = JSON.parse(user).task - 1;
+        if (index > 0) {
+          await textGate;
+        }
+        return question(index);
+      },
+    );
     try {
       await page.goto("/");
       await submitQuiz(
@@ -138,6 +153,7 @@ for (const viewport of [
       await expect(frame.locator("article.card")).toHaveCount(10);
       await expect(cards).toHaveCount(10);
       expect(questionRequests).toBe(10);
+      expect(verifiedQuestions).toBe(5);
       await expect(first.locator("input").nth(1)).toBeChecked();
       await first.locator("input").nth(0).check();
       await expect(first.locator(".verdict")).toHaveAttribute(
@@ -226,16 +242,16 @@ test("failed figures leave the question and answer usable and an image-only retr
     endpoint,
   );
   await page.addInitScript(() => {
-    let failed = false;
+    let failedRenders = 0;
     window.addEventListener(
       "message",
       (event) => {
         if (
-          !failed &&
+          failedRenders < 2 &&
           event.data?.type === "quiz-graphic" &&
           event.data.dataURL
         ) {
-          failed = true;
+          failedRenders++;
           event.stopImmediatePropagation();
           window.dispatchEvent(
             new MessageEvent("message", {
@@ -253,7 +269,19 @@ test("failed figures leave the question and answer usable and an image-only retr
     );
   });
   let questions = 0;
-  await routeModelResponses(page, endpoint, ({ system }) => {
+  await routeModelResponses(page, endpoint, ({ system, user }) => {
+    if (system.startsWith("Independently solve this sourced")) {
+      expect(JSON.parse(user).options).toEqual(["1 m/s²", "2 m/s²", "4 m/s²"]);
+      return { answer: ["B"], explanation: "合力除以质量，得到 2 m/s²。" };
+    }
+    if (
+      system.startsWith(
+        "Produce one JSON object for the required scientific diagram",
+      )
+    ) {
+      expect(JSON.parse(user).failure).toContain("fixture drawing failed");
+      return figure;
+    }
     expect(system).toMatch(/^Search for real questions in public exams/);
     questions++;
     return {

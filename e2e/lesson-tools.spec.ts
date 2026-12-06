@@ -47,11 +47,7 @@ for (const width of [1440, 3080, 390]) {
             releaseResource = resolve;
           });
           result = inertiaResource;
-        } else if (
-          system.startsWith(
-            "You are a continuously conversational whiteboard assistant",
-          )
-        ) {
+        } else if (system.startsWith("Understand the complete request")) {
           if (request.previous_response_id) {
             return { action: "done" };
           }

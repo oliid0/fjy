@@ -14,7 +14,6 @@ export const officeDraft = (fingerprint: string) =>
   get<{
     word: Map<number, Blob>;
     sheets: Map<number, OfficeSheet>;
-    markdown?: string;
     worksheetOrder?: string[];
     workbook?: WorkbookSheet[];
   }>(fingerprint, drafts);
@@ -22,9 +21,8 @@ export const persistOfficeDraft = (
   fingerprint: string,
   word: Map<number, Blob>,
   sheets: Map<number, OfficeSheet>,
-  markdown?: string,
   workbook?: WorkbookSheet[],
-) => set(fingerprint, { word, sheets, markdown, workbook }, drafts);
+) => set(fingerprint, { word, sheets, workbook }, drafts);
 const focus = new Emitter();
 let activeDocument: string | undefined;
 let openRevision = 0;

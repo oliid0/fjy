@@ -18,8 +18,6 @@ it.each([
   ["工作表.ods", "document"],
   ["模板.dotx", "document"],
   ["电子书.epub", "document"],
-  ["说明.md", "document"],
-  ["说明.markdown", "document"],
   ["照片.jpeg", "image"],
   ["照片.jepg", "image"],
   ["照片.jpg", "image"],
@@ -31,6 +29,14 @@ it.each([
 ] as const)("routes %s through the common Open action", (name, kind) => {
   expect(boardFileKind({ name, type: "application/octet-stream" })).toBe(kind);
   expect(OPEN_ACCEPT).toContain(`.${name.split(".").at(-1)!.toLowerCase()}`);
+});
+it("excludes Markdown files from document opening", () => {
+  for (const extension of ["md", "markdown"]) {
+    expect(
+      boardFileKind({ name: `说明.${extension}`, type: "text/markdown" }),
+    ).toBeUndefined();
+    expect(OPEN_ACCEPT).not.toContain(`.${extension}`);
+  }
 });
 it("retains explicit media MIME and infers real video/audio MIME when providers omit it", () => {
   expect(mediaFileType({ name: "a.mp4", type: "" })).toBe("video/mp4");

@@ -4853,141 +4853,143 @@ export const FilePreview = ({
           role="toolbar"
           aria-label={t("fcboard.document_toolbar")}
         >
-          {(reader.current?.showThumbnails || reader.current?.outline) && (
-            <button
-              type="button"
-              aria-label={t("fcboard.document_navigation")}
-              title={t("fcboard.document_navigation")}
-              aria-expanded={navigationMode !== null}
-              onClick={() =>
-                setNavigationMode(
-                  navigationMode
-                    ? null
-                    : reader.current?.showThumbnails
-                    ? "pages"
-                    : "outline",
-                )
-              }
-            >
-              <OfficeControlIcon name="sidebar" />
-            </button>
-          )}
-          {isPdf && (
-            <button
-              type="button"
-              aria-label={t("fcboard.search")}
-              title={t("fcboard.search")}
-              aria-expanded={findOpen}
-              disabled={!ready}
-              onClick={() => {
-                setFindOpen(!findOpen);
-                if (findOpen) {
-                  clearFind();
-                }
-              }}
-            >
-              <OfficeControlIcon name="search" />
-            </button>
-          )}
-          {(isPdf || epubReady || pages.length > 1) && (
-            <>
+          <div className="fc-document-toolbar-leading">
+            {(reader.current?.showThumbnails || reader.current?.outline) && (
               <button
                 type="button"
-                aria-label={t("fcboard.previous_page")}
-                title={t("fcboard.previous_page")}
-                disabled={
-                  following ||
-                  loading ||
-                  (page === 0 && (!epubReady || epubLocation.index === 0))
+                aria-label={t("fcboard.document_navigation")}
+                title={t("fcboard.document_navigation")}
+                aria-expanded={navigationMode !== null}
+                onClick={() =>
+                  setNavigationMode(
+                    navigationMode
+                      ? null
+                      : reader.current?.showThumbnails
+                      ? "pages"
+                      : "outline",
+                  )
                 }
-                onClick={() => (epubReady ? turnEpubPage(-1) : go(page - 1))}
               >
-                <OfficeControlIcon name="previous" />
+                <OfficeControlIcon name="sidebar" />
               </button>
+            )}
+            {isPdf && (
               <button
                 type="button"
-                aria-label={t("fcboard.next_page")}
-                title={t("fcboard.next_page")}
-                disabled={
-                  following ||
-                  loading ||
-                  (page >= pages.length - 1 &&
-                    (!epubReady ||
-                      epubLocation.index >= epubLocation.total - 1))
-                }
-                onClick={() => (epubReady ? turnEpubPage(1) : go(page + 1))}
+                aria-label={t("fcboard.search")}
+                title={t("fcboard.search")}
+                aria-expanded={findOpen}
+                disabled={!ready}
+                onClick={() => {
+                  setFindOpen(!findOpen);
+                  if (findOpen) {
+                    clearFind();
+                  }
+                }}
               >
-                <OfficeControlIcon name="next" />
+                <OfficeControlIcon name="search" />
               </button>
-            </>
-          )}
-          {epubReady &&
-            (epubLocations && epubPosition ? (
+            )}
+            {(isPdf || epubReady || pages.length > 1) && (
+              <>
+                <button
+                  type="button"
+                  aria-label={t("fcboard.previous_page")}
+                  title={t("fcboard.previous_page")}
+                  disabled={
+                    following ||
+                    loading ||
+                    (page === 0 && (!epubReady || epubLocation.index === 0))
+                  }
+                  onClick={() => (epubReady ? turnEpubPage(-1) : go(page - 1))}
+                >
+                  <OfficeControlIcon name="previous" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("fcboard.next_page")}
+                  title={t("fcboard.next_page")}
+                  disabled={
+                    following ||
+                    loading ||
+                    (page >= pages.length - 1 &&
+                      (!epubReady ||
+                        epubLocation.index >= epubLocation.total - 1))
+                  }
+                  onClick={() => (epubReady ? turnEpubPage(1) : go(page + 1))}
+                >
+                  <OfficeControlIcon name="next" />
+                </button>
+              </>
+            )}
+            {epubReady &&
+              (epubLocations && epubPosition ? (
+                <form
+                  className="fc-document-page-field fc-epub-location"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    jumpToEpubPosition();
+                  }}
+                >
+                  <input
+                    aria-label={t("fcboard.document_book_location")}
+                    inputMode="numeric"
+                    value={epubJump}
+                    onChange={(event) => setEpubJump(event.target.value)}
+                    onBlur={jumpToEpubPosition}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    disabled={following || loading}
+                  />
+                  <span>/ {epubLocations.total}</span>
+                </form>
+              ) : (
+                <output className="fc-document-current-page" aria-live="polite">
+                  {pages[page]?.name} · {epubLocation.index + 1} /{" "}
+                  {epubLocation.total}
+                </output>
+              ))}
+            {isPdf && (
               <form
-                className="fc-document-page-field fc-epub-location"
+                className="fc-document-page-field"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  jumpToEpubPosition();
+                  const target = Number(jump);
+                  if (
+                    Number.isInteger(target) &&
+                    target >= 1 &&
+                    target <= pages.length
+                  ) {
+                    go(target - 1);
+                  } else {
+                    setJump(String(page + 1));
+                  }
                 }}
               >
                 <input
-                  aria-label={t("fcboard.document_book_location")}
+                  aria-label={t("fcboard.document_page")}
                   inputMode="numeric"
-                  value={epubJump}
-                  onChange={(event) => setEpubJump(event.target.value)}
-                  onBlur={jumpToEpubPosition}
+                  value={jump}
+                  onChange={(event) => setJump(event.target.value)}
+                  onBlur={() => setJump(String(page + 1))}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") {
                       event.preventDefault();
-                      event.currentTarget.blur();
+                      event.currentTarget.form?.requestSubmit();
                     }
                   }}
-                  disabled={following || loading}
+                  disabled={following || !ready}
                 />
-                <span>/ {epubLocations.total}</span>
+                <span aria-hidden="true">/ {pages.length}</span>
               </form>
-            ) : (
-              <output className="fc-document-current-page" aria-live="polite">
-                {pages[page]?.name} · {epubLocation.index + 1} /{" "}
-                {epubLocation.total}
-              </output>
-            ))}
+            )}
+          </div>
           {isPdf && (
-            <form
-              className="fc-document-page-field"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const target = Number(jump);
-                if (
-                  Number.isInteger(target) &&
-                  target >= 1 &&
-                  target <= pages.length
-                ) {
-                  go(target - 1);
-                } else {
-                  setJump(String(page + 1));
-                }
-              }}
-            >
-              <input
-                aria-label={t("fcboard.document_page")}
-                inputMode="numeric"
-                value={jump}
-                onChange={(event) => setJump(event.target.value)}
-                onBlur={() => setJump(String(page + 1))}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-                disabled={following || !ready}
-              />
-              <span aria-hidden="true">/ {pages.length}</span>
-            </form>
-          )}
-          {isPdf && (
-            <>
+            <div className="fc-pdf-toolbar-scale">
               <button
                 type="button"
                 aria-label={t("fcboard.zoom_out_document")}
@@ -5022,11 +5024,10 @@ export const FilePreview = ({
                   changeZoom(Number(value) || 1);
                 }}
               />
-            </>
+            </div>
           )}
           {isPdf && (
-            <>
-              <span className="fc-pdf-toolbar-spacer" />
+            <div className="fc-pdf-toolbar-trailing">
               {themeButton}
               <PdfReadingTools
                 page={page}
@@ -5049,7 +5050,7 @@ export const FilePreview = ({
                 spread={pdfSpread}
                 setSpread={setPdfSpread}
               />
-            </>
+            </div>
           )}
         </div>
       )}

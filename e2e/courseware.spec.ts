@@ -76,6 +76,28 @@ for (const name of [
           await expect(previews.nth(1)).toHaveAttribute("aria-current", "true");
         }
       } else if (name.endsWith(".pdf")) {
+        const previews = document.locator(".fc-document-thumbnail");
+        await expect(previews.first().locator("img")).toBeVisible();
+        await expect
+          .poll(() =>
+            previews
+              .first()
+              .locator("img")
+              .evaluate((element) => {
+                return (element as HTMLImageElement).naturalWidth;
+              }),
+          )
+          .toBeGreaterThan(0);
+        const toolbar = document.getByRole("toolbar", { name: "课件工具栏" });
+        await expect(toolbar.locator(".fc-pdf-toolbar-scale")).toBeVisible();
+        await toolbar.locator(".fc-pdf-more summary").click();
+        await expect(
+          toolbar.getByRole("menuitem", { name: "顺时针旋转" }),
+        ).toBeVisible();
+        await expect(
+          toolbar.getByRole("menuitem", { name: "打开", exact: true }),
+        ).toHaveCount(0);
+        await toolbar.locator(".fc-pdf-more summary").click();
         const stage = document.locator(".fc-document-stage");
         const original = (await stage.boundingBox())!.width;
         await document
@@ -100,6 +122,15 @@ for (const name of [
       await expect(
         document.locator(".docx-editor__scroll-container"),
       ).not.toBeEmpty();
+      const wordTitle = document.getByTestId("title-bar");
+      const mode = wordTitle.getByRole("combobox", { name: "查看模式" });
+      await expect(mode).toHaveValue("viewing");
+      const menus = wordTitle.getByRole("menubar").locator("button");
+      await expect(menus).toHaveCount(3);
+      expect((await menus.first().boundingBox())!.x).toBeGreaterThan(
+        (await mode.boundingBox())!.x,
+      );
+      await expect(wordTitle.getByText(name, { exact: true })).toHaveCount(0);
     } else {
       await expect(
         document

@@ -6,7 +6,6 @@ import { EpubReadingTools } from "../EpubReadingTools";
 
 import { OfficeControlIcon } from "./OfficeControlIcon";
 
-import type { CSSProperties } from "react";
 import type { EpubAppearance } from "../EpubReadingTools";
 import type {
   EpubHit,
@@ -26,11 +25,13 @@ export type DocumentNavigationMode =
 const Thumbnail = ({
   reader,
   page,
+  width,
   selected,
   onClick,
 }: {
   reader: DocumentReader;
   page: DocumentPage;
+  width: number;
   selected: boolean;
   onClick: () => void;
 }) => {
@@ -44,7 +45,7 @@ const Thumbnail = ({
     let url: string | undefined;
     const scheduled = setTimeout(() => {
       void reader
-        .render(page.index, 160, request.signal)
+        .render(page.index, width, request.signal)
         .then((frame) => {
           if (request.signal.aborted) {
             return;
@@ -69,7 +70,7 @@ const Thumbnail = ({
         URL.revokeObjectURL(url);
       }
     };
-  }, [reader, page.index]);
+  }, [reader, page.index, width]);
   return (
     <button
       type="button"
@@ -179,17 +180,11 @@ export const DocumentNavigator = ({
     (mode === "search" || mode === "book" || mode === "appearance")
       ? mode
       : undefined;
-  const itemHeight = slideDeck
-    ? Math.max(50, Math.ceil((width - 16) / (slideRatio || 16 / 9)) + 10)
-    : Math.max(82, Math.ceil((width * 0.45) / (slideRatio || 0.7)) + 28);
   const rowHeight = slideDeck
-    ? itemHeight
-    : Math.max(itemHeight, Math.ceil(height / 3));
-  const visible = slideDeck ? Math.ceil(height / rowHeight) + 1 : 3;
-  const start = Math.min(
-    Math.max(0, reader.pages.length - visible),
-    Math.floor(top / rowHeight),
-  );
+    ? Math.ceil(Math.max(1, width - 28) / (slideRatio || 16 / 9)) + 22
+    : Math.ceil(Math.min(width * 0.72, 132) / 0.75) + 33;
+  const start = Math.floor(top / rowHeight);
+  const end = Math.ceil((top + height) / rowHeight);
   useEffect(() => {
     if (!content.current) {
       return;
@@ -203,9 +198,6 @@ export const DocumentNavigator = ({
   }, [mode]);
   useEffect(() => {
     setTop(0);
-    if (content.current) {
-      content.current.scrollTop = 0;
-    }
   }, [mode]);
   useEffect(() => {
     const scroll = content.current;
@@ -213,13 +205,14 @@ export const DocumentNavigator = ({
       return;
     }
     const position = selected * rowHeight;
-    if (
-      position < scroll.scrollTop ||
-      position + rowHeight > scroll.scrollTop + scroll.clientHeight
-    ) {
-      scroll.scrollTop = Math.max(0, position - rowHeight);
+    const viewportHeight = scroll.clientHeight || height;
+    if (position < scroll.scrollTop) {
+      scroll.scrollTop = position;
+    } else if (position + rowHeight > scroll.scrollTop + viewportHeight) {
+      scroll.scrollTop = position + Math.min(0, rowHeight - viewportHeight);
     }
-  }, [mode, selected, rowHeight]);
+    setTop(scroll.scrollTop);
+  }, [height, mode, selected, rowHeight]);
   useEffect(() => {
     if (mode !== "outline" || outline || failed || !reader.outline) {
       return;
@@ -246,11 +239,6 @@ export const DocumentNavigator = ({
     <aside
       className="fc-document-navigation"
       data-slide-deck={slideDeck || undefined}
-      style={
-        slideDeck
-          ? ({ "--slide-ratio": slideRatio || 16 / 9 } as CSSProperties)
-          : undefined
-      }
       aria-label={t("fcboard.document_navigation")}
     >
       {reader.showThumbnails && reader.outline && (
@@ -352,7 +340,7 @@ export const DocumentNavigator = ({
               position: "relative",
             }}
           >
-            {reader.pages.slice(start, start + visible).map((page, slot) => {
+            {reader.pages.slice(start, end).map((page, slot) => {
               const index = start + slot;
               return (
                 <div
@@ -363,6 +351,7 @@ export const DocumentNavigator = ({
                   <Thumbnail
                     reader={reader}
                     page={page}
+                    width={slideDeck ? 192 : 160}
                     selected={index === selected}
                     onClick={() => navigate(index)}
                   />

@@ -306,9 +306,9 @@ const layout = `
     display:flex; align-items:center; min-width:0;
     max-width:100vw; margin:0; padding-inline-start:6px; background:#f8f9fa;
   }
-  .x-spreadsheet-toolbar-btns { display:flex; align-items:center; }
-  .x-spreadsheet-toolbar { box-sizing:border-box; width:100% !important; border-bottom:1px solid #e1e4e8; flex:none; }
-  .fc-sheet-tools { display:flex; margin-inline-start:auto; gap:4px; padding-inline-end:5px; }
+  .x-spreadsheet-toolbar-btns { display:flex; align-items:center; min-width:0; }
+  .x-spreadsheet-toolbar { box-sizing:border-box; width:100% !important; border-bottom:1px solid #dfe1e5; flex:none; }
+  .fc-sheet-tools { display:flex; flex:none; margin-inline-start:auto; gap:4px; padding-inline-end:5px; }
   .fc-sheet-tools button { display:grid; place-items:center; width:26px; height:26px; padding:4px; border:1px solid #d3d4d5; border-radius:6px; background:white; color:#4a5568; cursor:pointer; }
   .fc-sheet-tools button:disabled { opacity:.4; cursor:default; }
   .fc-sheet-tools .fc-office-control-icon { width:16px; height:16px; background-color:currentColor; -webkit-mask-position:center; -webkit-mask-repeat:no-repeat; -webkit-mask-size:contain; mask-position:center; mask-repeat:no-repeat; mask-size:contain; }
@@ -323,6 +323,11 @@ const layout = `
   .x-spreadsheet-toolbar-btn[data-office-save]:hover { background:#e1e3e5; }
   .x-spreadsheet-toolbar-btn[data-office-save] span { width:16px; height:16px; -webkit-mask-size:contain; -webkit-mask-repeat:no-repeat; -webkit-mask-position:center; mask-size:contain; mask-repeat:no-repeat; mask-position:center; background:currentColor; }
   .x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format,.fc-sheet-style-font,.fc-sheet-style-size) { height:26px; border:1px solid #d3d4d5; border-radius:7px; background:transparent; color:#292929; }
+  .x-spreadsheet-toolbar-btn.fc-sheet-style-format { width:clamp(62px, 12vw, 92px); }
+  .x-spreadsheet-toolbar-btn.fc-sheet-style-font { width:clamp(78px, 16vw, 120px); }
+  .x-spreadsheet-toolbar-btn.fc-sheet-style-size { width:46px; }
+  .x-spreadsheet-toolbar-btn:is(.fc-sheet-style-format,.fc-sheet-style-font,.fc-sheet-style-size) .x-spreadsheet-dropdown-header { display:flex; align-items:center; justify-content:space-between; gap:3px; }
+  .x-spreadsheet-toolbar-btn.fc-sheet-style-font .x-spreadsheet-dropdown-title { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .x-spreadsheet-toolbar-btn.fc-sheet-style-font { border-start-end-radius:0; border-end-end-radius:0; margin-inline-end:0; }
   .x-spreadsheet-toolbar-btn.fc-sheet-style-size { border-start-start-radius:0; border-end-start-radius:0; border-inline-start:0; margin-inline-start:0; }
   .x-spreadsheet-contextmenu { min-width:210px; width:max-content; max-width:calc(100vw - 8px); }

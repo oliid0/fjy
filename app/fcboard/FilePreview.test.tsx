@@ -3479,7 +3479,7 @@ it("uses slide previews to switch pages under the shared window controls", async
   expect(sidebar.getAllByRole("button").length).toBeLessThan(100);
   fireEvent.click(second);
   await waitFor(() => expect(second).toHaveAttribute("aria-current", "true"));
-  expect(renderPage).toHaveBeenCalledWith(1, 160, expect.any(AbortSignal));
+  expect(renderPage).toHaveBeenCalledWith(1, 192, expect.any(AbortSignal));
   expect(renderPage).toHaveBeenCalledWith(
     1,
     undefined,
@@ -3518,12 +3518,17 @@ it("uses the PDF outline hierarchy and steps across actual text occurrences", as
   );
   expect(
     view.container.querySelectorAll(".fc-document-thumbnail"),
-  ).toHaveLength(3);
+  ).toHaveLength(2);
   await waitFor(() =>
     expect(
       view.container.querySelectorAll(".fc-document-thumbnail img"),
-    ).toHaveLength(3),
+    ).toHaveLength(2),
   );
+  expect(
+    view.container.querySelectorAll(
+      ".fc-document-stage, .fc-document-page-neighbor",
+    ).length,
+  ).toBeLessThanOrEqual(3);
   expect(scope.getAllByRole("button", { pressed: false })).toHaveLength(1);
   fireEvent.click(
     scope.getByRole("button", { name: t("fcboard.document_outline") }),

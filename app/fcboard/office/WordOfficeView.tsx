@@ -182,7 +182,7 @@ export const WordOfficeView = ({
         onCommentsSidebarOpenChange={onCommentsChange}
         showFileOpen={false}
         showHelpMenu={false}
-        showOutlineButton
+        showOutlineButton={false}
         colorMode={dark ? "dark" : "light"}
         renderTitleBarRight={() => themeButton}
         onEditorViewReady={onActivity}

@@ -11,6 +11,7 @@ import android.bluetooth.BluetoothGattServer;
 import android.bluetooth.BluetoothGattServerCallback;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothStatusCodes;
 import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.AdvertiseCallback;
 import android.bluetooth.le.AdvertiseData;
@@ -406,7 +407,8 @@ final class AndroidMtaRadio {
             try {
                 boolean started;
                 if (Build.VERSION.SDK_INT >= 33) {
-                    started = gatt.writeCharacteristic(route, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0;
+                    started = gatt.writeCharacteristic(route, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+                        == BluetoothStatusCodes.SUCCESS;
                 } else {
                     route.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
                     route.setValue(bytes);

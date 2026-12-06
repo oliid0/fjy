@@ -51,6 +51,7 @@ final class ExternalVisualControl {
         }
     }
 
+    @android.annotation.TargetApi(34)
     private Window activeWindow() {
         AccessibilityNodeInfo root = service.getRootInActiveWindow();
         if (root == null) throw new IllegalStateException("No active Android application window");
@@ -143,6 +144,7 @@ final class ExternalVisualControl {
         }
     }
 
+    @android.annotation.TargetApi(34)
     private boolean unobscured(Window target, Rect area) {
         List<AccessibilityWindowInfo> windows = service.getWindows();
         try {

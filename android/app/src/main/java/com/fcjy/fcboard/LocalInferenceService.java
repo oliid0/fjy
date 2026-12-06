@@ -132,9 +132,25 @@ public class LocalInferenceService extends Service {
         try { target.send(response); } catch (RemoteException ignored) { /* Requester has gone. */ }
     }
 
-    private NativeLexicon dictionary() throws Exception {
+    private synchronized NativeLexicon dictionary() throws Exception {
         if (lexicon == null) lexicon = new NativeLexicon(this);
         return lexicon;
+    }
+    private synchronized void clearDictionary() { lexicon = null; }
+
+    private void checkShortTranslation(Job job, Bundle result) throws Exception {
+        String word = job.input.getString("text", "").trim();
+        String translated = result.getString("translation", "").trim();
+        // With no surrounding context, the model can return an unrelated single
+        // ideograph for a short English word. Check it against the bundled lexicon.
+        if (!"en".equals(job.input.getString("source")) || !"zh".equals(job.input.getString("target"))
+                || !word.matches("[A-Za-z]{1,3}") || translated.codePointCount(0, translated.length()) != 1
+                || Character.UnicodeScript.of(translated.codePointAt(0)) != Character.UnicodeScript.HAN) return;
+        String entry = dictionary().lookup(word);
+        if (entry != null && !entry.contains(translated)) {
+            result.putString("translation", entry);
+            result.putString("engine", "dictionary");
+        }
     }
     private void lookup(String id, Job job) {
         try {
@@ -166,6 +182,8 @@ public class LocalInferenceService extends Service {
                 lease.value().prepare(job.input.getString("source"), job.input.getString("target"));
             } else {
                 result = lease.value().infer(job);
+                try { checkShortTranslation(job, result); }
+                catch (Exception ignored) { /* The optional dictionary may be unavailable. */ }
             }
             job.check();
             success = true;
@@ -200,7 +218,7 @@ public class LocalInferenceService extends Service {
         if (sdkTranslation != null) sdkTranslation.trim();
         // Run after any model creation already queued before this release.
         worker.execute(translationModels::trim);
-        dictionaryWorker.execute(() -> lexicon = null);
+        dictionaryWorker.execute(this::clearDictionary);
     }
     @Override public void onDestroy() {
         closed = true;
@@ -208,7 +226,7 @@ public class LocalInferenceService extends Service {
         translationModels.close();
         fallbackTimer.removeCallbacksAndMessages(null);
         for (Job job : jobs.values()) job.cancel();
-        dictionaryWorker.execute(() -> lexicon = null); dictionaryWorker.shutdown();
+        dictionaryWorker.execute(this::clearDictionary); dictionaryWorker.shutdown();
         worker.shutdown(); super.onDestroy();
     }
 }

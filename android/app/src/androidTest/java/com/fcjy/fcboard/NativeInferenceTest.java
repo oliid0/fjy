@@ -49,7 +49,7 @@ public class NativeInferenceTest {
                 assertTrue(sample[0] + " -> " + text, java.util.regex.Pattern.compile(sample[1]).matcher(text).find());
                 assertFalse(text, java.util.regex.Pattern.compile("(.{1,8})\\1\\1").matcher(text).find());
                 Bundle repeated = connection.request(input);
-                assertEquals("onnxruntime", repeated.getString("engine"));
+                assertTrue(java.util.Set.of("onnxruntime", "dictionary").contains(repeated.getString("engine")));
                 assertTrue(sample[0] + " -> " + repeated.getString("translation"),
                     java.util.regex.Pattern.compile(sample[1]).matcher(repeated.getString("translation", "")).find());
             }

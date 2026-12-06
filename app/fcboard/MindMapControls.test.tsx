@@ -1,5 +1,6 @@
 import { Fcboard } from "@fcboard/fcboard";
 import { sceneCoordsToViewportCoords } from "@fcboard/common";
+import { Capacitor, CapacitorHttp } from "@capacitor/core";
 
 import { screen, waitFor } from "@testing-library/react";
 import { t } from "@fcboard/fcboard/i18n";
@@ -14,6 +15,7 @@ import { observeInkAssistance } from "./inkAssistance";
 import * as narration from "./narration";
 import * as ocr from "./ocr";
 import { MindMapControls } from "./MindMapControls";
+import { defaults, saveSettings } from "./settings";
 import {
   configureInsertion,
   insertionDefaults,
@@ -21,6 +23,11 @@ import {
   renderInsertion,
 } from "./insertObjects";
 import { boardWritingParts, insertionWritingTargets } from "./insertionWriting";
+
+vi.mock("@capacitor/core", async (original) => ({
+  ...(await original<typeof import("@capacitor/core")>()),
+  CapacitorHttp: { post: vi.fn() },
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -335,12 +342,86 @@ it("lets the operation frame own the next node-interior drag and corner scale af
   expect(targets()[0].width).toBeGreaterThan(width);
 });
 
+it("requests custom WAV synthesis when reading a four-line grid on Android", async () => {
+  const endpoint = "https://tts.example.test/v1/audio/speech";
+  saveSettings(
+    {
+      ...defaults,
+      speech: "local",
+      narrationEnabled: true,
+      narrationProvider: "custom",
+      narrationEndpoint: endpoint,
+      narrationModel: "IndexTTS",
+      narrationVoice: "file://classroom",
+      narrationKey: "tts-key",
+    },
+    false,
+  );
+  const narrator = narration.createNarrator();
+  const speak = vi
+    .spyOn(narrator, "speak")
+    .mockImplementation(async (_, options) => {
+      const audio = await options!.audio!(new AbortController().signal);
+      expect(audio).toMatchObject({ size: 46, type: "audio/wav" });
+    });
+  vi.spyOn(narration, "createNarrator").mockReturnValue(narrator);
+  vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+  const post = vi.spyOn(CapacitorHttp, "post").mockResolvedValue({
+    status: 200,
+    data: "UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8A\nAIA+AAACABAAZGF0YQIAAAAAAA==\n",
+    headers: { "content-type": "audio/wav" },
+    url: endpoint,
+  });
+  try {
+    const { api } = await setup();
+    await act(async () =>
+      renderInsertion(
+        api,
+        configureInsertion(insertionDefaults("fourline", { x: 500, y: 400 }), {
+          text: "Hello from the whiteboard",
+        }),
+      ),
+    );
+    const button = await screen.findByRole("button", {
+      name: t("fcboard.pronunciation"),
+    });
+    fireEvent.click(button);
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    await speak.mock.results[0].value;
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: endpoint,
+        headers: expect.objectContaining({ Authorization: "Bearer tts-key" }),
+        data: {
+          model: "IndexTTS",
+          voice: "file://classroom",
+          input: "Hello from the whiteboard",
+          response_format: "wav",
+        },
+      }),
+    );
+  } finally {
+    localStorage.removeItem("fcboard-settings");
+    sessionStorage.removeItem("fcboard-keys");
+    vi.restoreAllMocks();
+  }
+});
+
 it.each([
   { text: "study", ink: "today", language: "en-US" },
   { text: "你好", ink: "世界", language: "zh-CN" },
 ])(
   "converts ordinary four-line ink and reads the resulting $text without a second transcription",
   async ({ text, ink, language }) => {
+    saveSettings(
+      {
+        ...defaults,
+        speech: "custom",
+        narrationEnabled: true,
+        narrationEngine: "test-voice",
+      },
+      false,
+    );
     vi.stubGlobal("speechSynthesis", {
       getVoices: () => [{ voiceURI: "test-voice", name: "System Test Voice" }],
     });
@@ -367,9 +448,13 @@ it.each([
       const button = await screen.findByRole("button", {
         name: t("fcboard.pronunciation"),
       });
+      expect(button).toHaveStyle({ width: "44px", height: "44px" });
       fireEvent.click(button);
       await waitFor(() =>
-        expect(speak).toHaveBeenCalledWith(text, { language }),
+        expect(speak).toHaveBeenCalledWith(text, {
+          language,
+          engine: "test-voice",
+        }),
       );
       const grid = targets().find(
         (target) => target.insertion.kind === "fourline",
@@ -407,11 +492,15 @@ it.each([
       );
       fireEvent.click(button);
       await waitFor(() =>
-        expect(speak).toHaveBeenCalledWith(`${text} ${ink}`, { language }),
+        expect(speak).toHaveBeenCalledWith(`${text} ${ink}`, {
+          language,
+          engine: "test-voice",
+        }),
       );
       expect(recognize).toHaveBeenCalledTimes(1);
     } finally {
       stop();
+      localStorage.removeItem("fcboard-settings");
       vi.restoreAllMocks();
     }
   },

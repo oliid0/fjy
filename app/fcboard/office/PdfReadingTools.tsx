@@ -112,8 +112,12 @@ export function PdfReadingTools(props: {
           }
           const bounds = host.getBoundingClientRect();
           const scale = bounds.height / host.offsetHeight || 1;
-          const top = (trigger.getBoundingClientRect().bottom - bounds.top) / scale;
-          details.style.setProperty("--fc-pdf-reading-menu-top", `${top + 4}px`);
+          const top =
+            (trigger.getBoundingClientRect().bottom - bounds.top) / scale;
+          details.style.setProperty(
+            "--fc-pdf-reading-menu-top",
+            `${top + 4}px`,
+          );
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && menu.current) {

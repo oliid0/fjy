@@ -1,8 +1,13 @@
-(() => {
+import { gatherPeerIce, joinPeer } from "./peerSignaling.js";
+
+export function startProjectionPage(room, strings) {
   const status = document.getElementById("status");
-  const start = document.getElementById("cast");
+  const start = document.getElementById("action");
   const stop = document.getElementById("stop");
-  const strings = JSON.parse(document.getElementById("messages").textContent);
+  start.textContent = strings.choose;
+  stop.textContent = strings.stop;
+  start.hidden = false;
+  status.textContent = strings.ready;
 
   if (
     !navigator.mediaDevices?.getDisplayMedia ||
@@ -12,17 +17,68 @@
     start.disabled = true;
     return;
   }
-  start.disabled = false;
-
+  let socket;
   let active;
+  let ready = false;
+  const connect = () => {
+    start.disabled = true;
+    ready = false;
+    const current = joinPeer(room, async (signal) => {
+      if (socket !== current) {
+        return;
+      }
+      if (signal.kind === "offline") {
+        ready = false;
+        if (active) {
+          end(
+            active.peer?.connectionState === "connected"
+              ? strings.ended
+              : strings.failed,
+          );
+        } else {
+          status.textContent = strings.failed;
+          start.disabled = false;
+        }
+      } else if (signal.kind === "answer" && active?.peer) {
+        try {
+          await active.peer.setRemoteDescription({
+            type: "answer",
+            sdp: signal.sdp,
+          });
+        } catch {
+          end(strings.failed);
+        }
+      }
+    });
+    socket = current;
+    void current.ready.then(
+      () => {
+        if (socket === current) {
+          ready = true;
+        }
+        if (socket === current && !active) {
+          status.textContent = strings.ready;
+          start.disabled = false;
+        }
+      },
+      () => {
+        if (socket === current && !active) {
+          status.textContent = strings.failed;
+          start.disabled = false;
+        }
+      },
+    );
+    return current;
+  };
   function end(message) {
     const session = active;
     active = undefined;
     if (session) {
+      const current = socket;
+      socket = undefined;
+      current?.close();
       clearTimeout(session.timeout);
       clearTimeout(session.retry);
-      clearInterval(session.heartbeat);
-      session.socket?.close();
       session.peer?.close();
       session.stream?.getTracks().forEach((track) => track.stop());
     }
@@ -31,30 +87,11 @@
     stop.hidden = true;
   }
 
-  function gather(peer) {
-    if (peer.iceGatheringState === "complete") {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      const done = () => {
-        clearTimeout(timer);
-        peer.removeEventListener("icegatheringstatechange", check);
-        resolve();
-      };
-      const check = () => {
-        if (peer.iceGatheringState === "complete") {
-          done();
-        }
-      };
-      const timer = setTimeout(done, 4000);
-      peer.addEventListener("icegatheringstatechange", check);
-    });
-  }
-
   start.addEventListener("click", async () => {
     if (active) {
       return;
     }
+    const current = ready && socket?.active ? socket : connect();
     const session = {};
     active = session;
     start.disabled = true;
@@ -89,35 +126,20 @@
         parameters.degradationPreference = "maintain-resolution";
         await sender.setParameters(parameters).catch(() => {});
       }
-      const address = new URL("signal", location.href);
-      address.protocol = "wss:";
-      const socket = new WebSocket(address);
-      session.socket = socket;
       session.timeout = setTimeout(() => {
         if (active === session) {
           end(strings.failed);
         }
       }, 20000);
-      socket.addEventListener("close", () => {
-        if (active === session) {
-          end(
-            peer.connectionState === "connected"
-              ? strings.ended
-              : strings.failed,
-          );
-        }
-      });
       const sendOffer = async (restart) => {
         const offer = await peer.createOffer({ iceRestart: restart });
         await peer.setLocalDescription(offer);
-        await gather(peer);
+        await gatherPeerIce(peer);
         if (active === session) {
-          socket.send(
-            JSON.stringify({
-              kind: restart ? "restart" : "offer",
-              sdp: peer.localDescription.sdp,
-            }),
-          );
+          current.send({
+            kind: restart ? "restart" : "offer",
+            sdp: peer.localDescription.sdp,
+          });
         }
       };
       peer.addEventListener("connectionstatechange", () => {
@@ -144,7 +166,7 @@
             () => {
               if (
                 active !== session ||
-                socket.readyState !== WebSocket.OPEN ||
+                !current.active ||
                 peer.signalingState !== "stable"
               ) {
                 return;
@@ -159,37 +181,8 @@
           );
         }
       });
-      socket.addEventListener("message", async ({ data }) => {
-        if (active !== session) {
-          return;
-        }
-        try {
-          const signal = JSON.parse(data);
-          if (signal.kind === "answer" && typeof signal.sdp === "string") {
-            await peer.setRemoteDescription({
-              type: "answer",
-              sdp: signal.sdp,
-            });
-          }
-        } catch {
-          if (active === session) {
-            end(strings.failed);
-          }
-        }
-      });
-      await new Promise((resolve, reject) => {
-        socket.addEventListener("open", resolve, { once: true });
-        socket.addEventListener("error", reject, { once: true });
-        socket.addEventListener("close", reject, { once: true });
-      });
+      await current.ready;
       await sendOffer(false);
-      if (active === session) {
-        session.heartbeat = setInterval(() => {
-          if (socket.readyState === WebSocket.OPEN) {
-            socket.send("ping");
-          }
-        }, 20000);
-      }
     } catch (error) {
       if (active === session) {
         end(error?.name === "NotAllowedError" ? strings.ended : strings.failed);
@@ -197,5 +190,13 @@
     }
   });
   stop.addEventListener("click", () => end(strings.ended));
-  window.addEventListener("pagehide", () => end(strings.ended));
-})();
+  window.addEventListener(
+    "pagehide",
+    () => {
+      end(strings.ended);
+      socket?.close();
+    },
+    { once: true },
+  );
+  connect();
+}

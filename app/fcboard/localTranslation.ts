@@ -9,14 +9,18 @@ export const prepareLocalTranslation = async (
   signal: AbortSignal,
   targetLanguage: string,
 ) => {
-  if (source !== "en" && source !== "zh") {
-    if (hasNativeTranslation() && source !== targetLanguage.split("-")[0]) {
+  const target = targetLanguage.split("-")[0].toLowerCase();
+  if (
+    (source !== "en" && source !== "zh") ||
+    (target !== "en" && target !== "zh") ||
+    source === target
+  ) {
+    if (hasNativeTranslation() && source !== target) {
       // A short numeric input exercises the configured SDK translator.
       await translateNatively("1", targetLanguage, signal, source);
     }
     return;
   }
-  const target = source === "zh" ? "en" : "zh";
   if (hasNativeTranslation()) {
     await inferNatively(
       { kind: "translation", source, target, prepare: true },
@@ -38,25 +42,19 @@ export const releaseLocalTranslation = () => {
   trimLocalInference("translation:");
 };
 
-/** The bilingual pen translates the script it recognized into the other language. */
-export const translationInkPair = (
-  text: string,
+/** The language pen uses the interface as the translation destination. */
+export const languagePenSource = (
   interfaceLanguage: string,
-  sourceHint?: string,
+  configured: string,
 ) => {
-  const hint = sourceHint?.split("-")[0].toLowerCase();
-  const bilingual = !hint || hint === "en" || hint === "zh";
-  if (bilingual && /\p{Script=Han}/u.test(text)) {
-    return { source: "zh", target: "en" };
+  const target = interfaceLanguage.split("-", 1)[0].toLowerCase();
+  if (target === "zh") {
+    return "en-US";
   }
-  if (
-    bilingual &&
-    /[a-z]/i.test(text) &&
-    /^[\p{ASCII}\p{Punctuation}\s]+$/u.test(text)
-  ) {
-    return { source: "en", target: "zh" };
+  if (target === "en") {
+    return "zh-Hani-CN";
   }
-  return { source: sourceHint, target: interfaceLanguage };
+  return configured === "auto" ? undefined : configured;
 };
 
 /** Android uses the isolated native engine; only browsers load WASM. */

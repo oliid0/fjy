@@ -1,0 +1,276 @@
+.fc-classroom .fc-share-qr-dialog.fc-file-transfer {
+  width: min(555px, calc(100vw - 24px));
+  min-height: 0;
+  max-height: calc(var(--fc-viewport-height, 100vh) - 24px);
+  padding: 18px 24px 24px;
+  gap: 12px;
+  background: var(--fc-surface);
+
+  > header {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 0;
+
+    h2 {
+      flex: 1;
+      margin: 0;
+      font-size: 22px;
+      font-weight: 400;
+    }
+
+    .fc-file-icon {
+      display: grid;
+      place-items: center;
+      flex: 0 0 38px;
+      width: 38px;
+      min-height: 38px;
+      height: 38px;
+      padding: 0;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: inherit;
+
+      &:hover:not(:disabled) {
+        background: #78788716;
+      }
+
+      svg {
+        width: 21px;
+        height: 21px;
+      }
+    }
+  }
+
+  .fc-file-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+
+    ul {
+      padding: 0;
+      margin: 0;
+      list-style: none;
+    }
+
+    button:not(.fc-file-swipe-delete) {
+      min-height: 36px;
+      border: 1px solid #8a8a8a55;
+      border-radius: 9px;
+      padding: 4px 10px;
+      background: var(--fc-surface);
+      color: inherit;
+      cursor: pointer;
+
+      &:disabled {
+        opacity: 0.48;
+        cursor: default;
+      }
+    }
+
+    .fc-file-choose {
+      align-self: flex-start;
+    }
+  }
+
+  .fc-file-qr {
+    display: grid;
+    place-items: center;
+    min-height: min(180px, 40vh);
+    padding: 10px 0;
+    text-align: center;
+
+    svg,
+    canvas,
+    img {
+      width: min(180px, 40vh);
+      height: auto;
+    }
+  }
+
+  p,
+  h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 500;
+  }
+
+  progress {
+    width: 100%;
+    height: 12px;
+    accent-color: #0368ff;
+  }
+
+  .fc-file-error {
+    color: #a8211b;
+  }
+
+  .fc-file-offer,
+  .fc-file-recent li {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 10px;
+    background: #78788713;
+  }
+
+  .fc-file-offer > div,
+  .fc-file-recent li > span:first-child {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .fc-file-offer > div > span {
+    display: block;
+  }
+
+  .fc-file-offer input {
+    width: 8em;
+    margin-inline-start: 8px;
+  }
+
+  .fc-file-recent {
+    display: grid;
+    gap: 5px;
+  }
+
+  .fc-file-history-row {
+    position: relative;
+    overflow: hidden;
+    border-bottom: 1px solid #78788730;
+
+    &[data-revealed="true"] .fc-file-history-card {
+      transform: translateX(-74px);
+      border-radius: 12px;
+      background: var(--fc-surface);
+    }
+  }
+
+  .fc-file-history-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-height: 54px;
+    padding: 7px 3px;
+    touch-action: pan-y;
+    transition: transform 140ms ease;
+
+    > svg {
+      flex: 0 0 23px;
+      width: 23px;
+      height: 23px;
+    }
+  }
+
+  .fc-file-description {
+    display: grid;
+    flex: 1 1 120px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    gap: 4px;
+
+    strong {
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    small {
+      color: var(--fc-muted, #62646a);
+    }
+  }
+
+  .fc-file-size {
+    white-space: nowrap;
+  }
+
+  .fc-file-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 5px;
+  }
+
+  .fc-file-swipe-delete {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: grid;
+    width: 71px;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    border: 0;
+    background: transparent;
+    color: #aa2630;
+    cursor: pointer;
+
+    svg {
+      width: 34px;
+      height: 34px;
+      padding: 7px;
+      border-radius: 50%;
+      background: #dc2938;
+      color: #fff;
+    }
+  }
+
+  .fc-file-outgoing {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 5px;
+
+    li {
+      display: grid;
+      grid-template-rows: 60px auto;
+      flex: 0 0 85px;
+      min-width: 0;
+      justify-items: center;
+      align-items: center;
+      padding: 5px;
+      border-radius: 9px;
+      background: #78788713;
+    }
+
+    svg {
+      width: 32px;
+      height: 32px;
+    }
+
+    img,
+    video {
+      width: 100%;
+      height: 60px;
+      border-radius: 6px;
+      object-fit: cover;
+    }
+
+    span {
+      width: 100%;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: 12px;
+      text-align: center;
+    }
+  }
+
+  .fc-file-peers {
+    display: grid;
+    gap: 5px;
+
+    button {
+      display: flex;
+      width: 100%;
+      gap: 5px;
+      align-items: center;
+      justify-content: space-between;
+      text-align: start;
+    }
+  }
+}

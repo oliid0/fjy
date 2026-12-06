@@ -60,15 +60,6 @@ export const extendsInkRequest = (
   return Array.from(included).some((index) => index < ink.length);
 };
 
-const canRevise = (entry: {
-  started: boolean;
-  failed: boolean;
-  mode: string;
-}) =>
-  !entry.started ||
-  entry.failed ||
-  !["calculation", "function", "language"].includes(entry.mode);
-
 /** Math and translation regions keep their submitted work until completion or erasure. */
 export class InkRequests {
   private entries = new Map<
@@ -107,17 +98,20 @@ export class InkRequests {
     }
     const selected = new Set(fresh.map(id));
     const candidates = new Set(pending.map(id));
-    for (const [request, entry] of this.entries) {
-      if (
-        entry.mode !== mode ||
-        !canRevise(entry) ||
-        !entry.ids.every((value) => candidates.has(value))
-      ) {
-        continue;
-      }
-      if (extendsInkRequest(entry, ink(fresh))) {
-        this.cancel(request);
-        entry.ids.forEach((value) => selected.add(value));
+    let added = true;
+    while (added) {
+      added = false;
+      const connected = ink(pending.filter((item) => selected.has(id(item))));
+      for (const [request, entry] of this.entries) {
+        if (
+          entry.mode === mode &&
+          entry.ids.every((value) => candidates.has(value)) &&
+          extendsInkRequest(entry, connected)
+        ) {
+          this.cancel(request);
+          entry.ids.forEach((value) => selected.add(value));
+          added = true;
+        }
       }
     }
     return pending.filter((item) => selected.has(id(item)));
@@ -160,6 +154,9 @@ export class InkRequests {
   }
   /** A pen change ends the previous pen's pause for completing a stroke. */
   flush(mode: string) {
+    if (mode === "function" || mode === "calculation" || mode === "language") {
+      return;
+    }
     for (const entry of this.entries.values()) {
       if (entry.mode === mode) {
         entry.run?.();
@@ -170,7 +167,7 @@ export class InkRequests {
   /** A new contact revises only nearby requests, including its own pending debounce. */
   revise(ink: InkInput, mode: string) {
     for (const [request, entry] of this.entries) {
-      if (entry.mode !== mode || !canRevise(entry)) {
+      if (entry.mode !== mode) {
         continue;
       }
       if (ink.length && extendsInkRequest(entry, ink)) {

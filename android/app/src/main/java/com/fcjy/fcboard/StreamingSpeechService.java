@@ -44,7 +44,7 @@ public final class StreamingSpeechService extends Service {
                 if (data.getBoolean("duplex")) {
                     if (duplex == null) {
                         Messenger listener = message.replyTo;
-                        duplex = new DuplexSpeech(this, event -> deliver(listener, "", event, null));
+                        duplex = new DuplexSpeech(StreamingSpeechService.this, event -> deliver(listener, "", event, null));
                     }
                     switch (operation) {
                         case "start": duplex.start(call); break;

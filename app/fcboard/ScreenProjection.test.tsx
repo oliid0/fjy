@@ -22,24 +22,15 @@ const native = vi.hoisted(() => ({
   disconnect: vi.fn(async () => {}),
 }));
 
-vi.mock("@capacitor/core", async (original) => ({
-  ...(await original<typeof import("@capacitor/core")>()),
-  registerPlugin: (name: string) =>
-    name === "FcboardProjection"
-      ? {
-          start: native.start,
-          stop: native.stop,
-          network: native.network,
-          addListener: vi.fn(async () => ({ remove: async () => {} })),
-        }
-      : undefined,
+vi.mock("./projectionNetwork", () => ({
+  projectionNetwork: { network: native.network },
 }));
 
 vi.mock("./nativeProjection", () => ({
-  nativeProtocols: ["airplay", "dlna", "cast", "miracast", "castplus"],
+  nativeProtocols: ["airplay", "dlna", "cast", "miracast", "castplus", "web"],
   nativeProjection: {
-    start: vi.fn(async () => {}),
-    stop: vi.fn(async () => {}),
+    start: native.start,
+    stop: native.stop,
     disconnect: native.disconnect,
   },
   watchNativeProjection: (...args: unknown[]) => native.watch(...args),
@@ -50,7 +41,11 @@ const api = {
   onChange: () => () => {},
 } as unknown as FcboardImperativeAPI;
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  native.start.mockReset();
+  native.stop.mockReset();
+});
 
 it("reports unsupported startup from a browser", async () => {
   vi.spyOn(Capacitor, "getPlatform").mockReturnValue("web");
@@ -75,25 +70,35 @@ it("waits for the receiver and for its real shutdown before reporting off", asyn
     name: "Test",
     transport: "wifi",
   });
-  native.watch.mockReturnValue(() => {});
+  let publish!: (value: unknown) => void;
+  native.watch.mockImplementation((_session, status) => {
+    publish = status;
+    return () => {};
+  });
   let ready!: () => void;
-  native.start.mockImplementation(
-    ({ session }) =>
-      new Promise((resolve) => {
-        ready = () =>
-          resolve({
-            session,
-            address: "192.168.1.8",
-            url: "http://192.168.1.8",
-          });
-      }),
+  native.start.mockImplementation(({ protocol }) =>
+    protocol === "web"
+      ? new Promise<void>((resolve) => {
+          ready = () => {
+            publish({
+              web: {
+                state: "waiting",
+                url: "https://board.example/peer/index.html#cast/test",
+                name: "WebRTC",
+              },
+            });
+            resolve();
+          };
+        })
+      : Promise.resolve(),
   );
   let finishStop!: () => void;
-  native.stop.mockImplementation(
-    () =>
-      new Promise<void>((resolve) => {
-        finishStop = resolve;
-      }),
+  native.stop.mockImplementation(({ protocol }) =>
+    protocol === "web"
+      ? new Promise<void>((resolve) => {
+          finishStop = resolve;
+        })
+      : Promise.resolve(),
   );
   const view = render(<ScreenProjection api={api} />);
   try {
@@ -121,7 +126,7 @@ it("waits for the receiver and for its real shutdown before reporting off", asyn
     });
     await waitFor(() => expect(finishStop).toBeDefined());
     expect(completed).not.toHaveBeenCalled();
-    expect(nativeProtocols).toHaveLength(5);
+    expect(nativeProtocols).toHaveLength(6);
     await act(async () => {
       finishStop();
       await stopped;
@@ -144,11 +149,7 @@ it("keeps the live ToolWindows projection across actual board changes, with canv
     name: "Test",
     transport: "wifi",
   });
-  native.start.mockImplementation(async ({ session }) => ({
-    session,
-    address: "192.168.1.8",
-    url: "http://192.168.1.8",
-  }));
+  native.start.mockResolvedValue(undefined);
   native.stop.mockResolvedValue(undefined);
   const video = { width: 1920, height: 1080, position: vi.fn() };
   let display!: (
@@ -156,7 +157,16 @@ it("keeps the live ToolWindows projection across actual board changes, with canv
     surface: typeof video,
     revision: number,
   ) => void;
-  native.watch.mockImplementation((_session, _status, _accept, callback) => {
+  native.watch.mockImplementation((_session, status, _accept, callback) => {
+    queueMicrotask(() =>
+      status({
+        web: {
+          state: "waiting",
+          url: "https://board.example/peer/index.html#cast/test",
+          name: "WebRTC",
+        },
+      }),
+    );
     display = callback;
     return () => {};
   });

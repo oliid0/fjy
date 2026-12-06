@@ -10,16 +10,14 @@ import { explainLanguage, translateLanguageImage } from "./languageStudy";
 import {
   prepareLocalTranslation,
   releaseLocalTranslation,
-  translationInkPair,
+  languagePenSource,
 } from "./localTranslation";
 import { columnCalculation } from "./columnCalculation";
-import { calculationInk } from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import {
   currentTextInkLanguage,
   hasDigitalInk,
   prepareDigitalInk,
-  recognizeNativeInk,
 } from "./digitalInk";
 
 import type { RecognizedShape } from "./shapeRecognition";
@@ -62,7 +60,6 @@ let boardMode: InkAssistMode | undefined;
 let documentMode: { mode?: InkAssistMode } | undefined;
 let lastOcrPreparation = -Infinity;
 let translationKey: string | undefined;
-let recentTranslationSource: string | undefined;
 let translationPreparation:
   | { controller: AbortController; time: number; key: string }
   | undefined;
@@ -75,7 +72,6 @@ const releaseTranslationIfIdle = () => {
     return;
   }
   translationUsed = false;
-  recentTranslationSource = undefined;
   translationPreparation?.controller.abort();
   translationPreparation = undefined;
   void releaseLocalTranslation()?.catch(() => {});
@@ -109,11 +105,11 @@ export const prepareInkAssist = (
   const math = selected === "calculation" || selected === "function";
   const localLanguage =
     selected === "language" && settings.translationProvider === "local";
-  const nextKey = localLanguage ? language : undefined;
+  const targetLanguage = getLanguage().code;
+  const sourcePack = languagePenSource(targetLanguage, settings.inkLanguage);
+  const nextKey =
+    localLanguage && sourcePack ? `${sourcePack}:${targetLanguage}` : undefined;
   if (nextKey !== translationKey) {
-    if (nextKey && nextKey !== translationPreparation?.key) {
-      recentTranslationSource = undefined;
-    }
     translationKey = nextKey;
     releaseTranslationIfIdle();
   }
@@ -121,14 +117,12 @@ export const prepareInkAssist = (
     prepareMathWorker(selected);
   }
   const inkLanguage =
-    selected === "shape"
-      ? "zxx-Zsym-x-shapes"
-      : selected === "magic"
+    selected === "magic"
       ? "zxx-Zsye-x-emoji"
       : math && settings.mathRecognition === "local"
       ? "en-US"
       : localLanguage
-      ? language
+      ? sourcePack || language
       : selected === "text"
       ? currentTextInkLanguage()
       : undefined;
@@ -146,21 +140,20 @@ export const prepareInkAssist = (
         .catch(() => {});
     }
   }
-  // The recognized script can still switch direction. Warm only one pair so
-  // selecting the pen never loads both OPUS models on a low-memory device.
-  const source = recentTranslationSource ?? language.split("-")[0];
   if (
     nextKey &&
-    (!translationPreparation ||
+    sourcePack &&
+    (nextKey !== translationPreparation?.key ||
       Date.now() - translationPreparation.time >= LOCAL_MODEL_IDLE_MS / 2)
   ) {
+    translationPreparation?.controller.abort();
     const controller = new AbortController();
     translationUsed = true;
     translationPreparation = { controller, time: Date.now(), key: nextKey };
     void prepareLocalTranslation(
-      source,
+      sourcePack.split("-")[0],
       controller.signal,
-      getLanguage().code,
+      targetLanguage,
     ).catch(() => {});
   }
 };
@@ -170,29 +163,14 @@ export const calculationAnswerText = (
   result: Extract<InkRecognitionResult, { kind: "calculation" }>,
 ) => result.answer.replace(/^[=＝]+\s*/, "");
 
-export const inkRecognitionDelay = (mode: InkAssistMode, strokes: InkInput) => {
-  if (mode === "calculation" && calculationInk(strokes).complete) {
-    return 0;
-  }
-  const settings = currentSettings();
-  if (
-    ((mode === "function" || mode === "calculation") &&
-      settings.mathRecognition === "cloud") ||
-    (mode === "language" && settings.translationProvider === "cloud")
-  ) {
-    // Briefly coalesce the last character's strokes, then send one request.
-    return 250;
-  }
-  return mode === "function" || mode === "calculation"
-    ? 350
+export const inkRecognitionDelay = (mode: InkAssistMode) =>
+  mode === "function" || mode === "calculation" || mode === "language"
+    ? 3000
     : mode === "magic"
     ? 1600
     : mode === "shape"
-    ? 450
-    : mode === "language"
-    ? 350
+    ? 1000
     : 700;
-};
 
 /** Both visible surfaces share the selected recognition provider and placement rules. */
 export async function recognizeInkContent(
@@ -211,6 +189,10 @@ export async function recognizeInkContent(
     mode === "calculation"
   ) {
     const targetLanguage = getLanguage().code;
+    const sourceLanguage =
+      mode === "language"
+        ? languagePenSource(targetLanguage, settings.inkLanguage)
+        : languageHint;
     const languageConfiguration = () => {
       const settings = currentSettings();
       return JSON.stringify([
@@ -251,6 +233,7 @@ export async function recognizeInkContent(
         image,
         signal,
         targetLanguage,
+        sourceLanguage,
       );
       assertLanguageCurrent();
       return {
@@ -262,18 +245,13 @@ export async function recognizeInkContent(
     const mathMode =
       mode === "function" || mode === "calculation" ? mode : undefined;
     const results = new Map<string, MathResult>();
-    const sourceLanguage =
-      languageHint ||
-      (mode === "language" && settings.inkLanguage !== "auto"
-        ? settings.inkLanguage
-        : undefined);
     const acceptMath = mathMode
       ? async (candidate: string) => {
           try {
             const normalized = normalizedMath(candidate);
             if (
               mathMode === "calculation" &&
-              /^\d+(?:\.\d+)?$/.test(normalized)
+              /^(?:\d+(?:\.\d+)?|\p{L})(?:\s*=)?$/u.test(normalized)
             ) {
               return false;
             }
@@ -287,6 +265,12 @@ export async function recognizeInkContent(
             return false;
           }
         }
+      : mode === "language" && sourceLanguage?.startsWith("zh-")
+      ? (candidate: string) => /\p{Script=Han}/u.test(candidate)
+      : mode === "language" && sourceLanguage?.startsWith("en-")
+      ? (candidate: string) =>
+          /\p{Script=Latin}/u.test(candidate) &&
+          !/\p{Script=Han}/u.test(candidate)
       : undefined;
     const normalizedMath = (candidate: string) => {
       if (mathMode === "calculation") {
@@ -327,29 +311,25 @@ export async function recognizeInkContent(
     }
     if (mode === "language") {
       assertLanguageCurrent();
-      const pair = translationInkPair(text, targetLanguage, sourceLanguage);
       translationUsed = true;
       const study = await explainLanguage(
         text,
         signal,
-        pair.target,
+        targetLanguage,
         undefined,
         false,
-        pair.source,
+        sourceLanguage,
       );
       assertLanguageCurrent();
-      if (translationKey && pair.source) {
-        recentTranslationSource = pair.source.split("-")[0].toLowerCase();
-        if (translationPreparation) {
-          translationPreparation.time = Date.now();
-        }
+      if (translationPreparation) {
+        translationPreparation.time = Date.now();
       }
       return {
         kind: "language",
         text,
         study,
         translation: study.translation,
-        targetLanguage: pair.target,
+        targetLanguage,
       };
     }
     return {
@@ -367,27 +347,6 @@ export async function recognizeInkContent(
     }
     if (strokes.length && !isShapeClosed(strokes)) {
       throw new Error("Shape incomplete");
-    }
-    if (hasDigitalInk()) {
-      try {
-        const result = await recognizeNativeInk(
-          {
-            strokes,
-            language: "zxx-Zsym-x-shapes",
-          },
-          signal,
-        );
-        signal.throwIfAborted();
-        const shape = result.candidates[0]?.toLowerCase();
-        // This branch only handles closed contours. A four-class model can
-        // still label an unsupported polygon ARROW; its nearby endpoints
-        // cannot define a shaft and must never collapse into a tiny arrow.
-        if (["rectangle", "ellipse", "triangle"].includes(shape)) {
-          return { kind: "shape", shape: shape as RecognizedShape["shape"] };
-        }
-      } catch {
-        signal.throwIfAborted();
-      }
     }
   }
   throw new Error("No local shape match; keep the original ink");

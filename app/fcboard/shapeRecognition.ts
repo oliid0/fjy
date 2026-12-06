@@ -1,5 +1,10 @@
 import { simplify } from "points-on-curve";
-import { distanceToLineSegment, lineSegment, pointFrom } from "@fcboard/math";
+import {
+  distanceToLineSegment,
+  lineSegment,
+  pointFrom,
+  segmentsIntersectAt,
+} from "@fcboard/math";
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
@@ -208,6 +213,69 @@ const straightShape = (strokes: InkInput): RecognizedShape | undefined => {
   }
 };
 
+/** A crossing star can overshoot its starting tip without changing its five edges. */
+const crossingStar = (stroke: InkPoint[], diagonal: number) => {
+  const path = simplify(stroke, diagonal * 0.035) as InkPoint[];
+  if (path.length !== 6) {
+    return;
+  }
+  const [firstX, firstY] = path[0];
+  const [lastX, lastY] = path[5];
+  if (Math.hypot(lastX - firstX, lastY - firstY) > diagonal * 0.23) {
+    return;
+  }
+  const tip: InkPoint = [(firstX + lastX) / 2, (firstY + lastY) / 2];
+  const points = [tip, ...path.slice(1, -1), tip];
+  const edges = segments([points]).map(([a, b]) =>
+    lineSegment(pointFrom(...a), pointFrom(...b)),
+  );
+  if (
+    edges.some(
+      ([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) < diagonal * 0.24,
+    )
+  ) {
+    return;
+  }
+  const crossings = edges.reduce(
+    (count, edge, index) =>
+      count +
+      Number(!!segmentsIntersectAt(edge, edges[(index + 2) % edges.length])),
+    0,
+  );
+  return crossings >= 4 ? points : undefined;
+};
+
+/** Closed turns often overlap their starting arc rather than their start point. */
+const roundedLoop = (stroke: InkPoint[], box: ReturnType<typeof bounds>) => {
+  if (stroke.length < 12) {
+    return false;
+  }
+  let last: number | undefined;
+  let winding = 0;
+  let totalTurn = 0;
+  let residual = 0;
+  for (const [x, y] of stroke) {
+    const u = ((x - box.left) / box.width) * 2 - 1;
+    const v = ((y - box.top) / box.height) * 2 - 1;
+    const angle = Math.atan2(v, u);
+    if (last !== undefined) {
+      const turn = Math.atan2(Math.sin(angle - last), Math.cos(angle - last));
+      winding += turn;
+      totalTurn += Math.abs(turn);
+    }
+    last = angle;
+    residual += (Math.hypot(u, v) - 1) ** 2;
+  }
+  const swept = Math.abs(winding);
+  return (
+    swept >= Math.PI * 1.84 &&
+    swept <= Math.PI * 2.56 &&
+    swept >= totalTurn * 0.9 &&
+    Math.sqrt(residual / stroke.length) <= 0.14 &&
+    !straightParts(stroke)
+  );
+};
+
 /** Bidirectional boundary fitting uses the APK-derived factory paths. Coverage in
  * both directions rejects incomplete polygons; stroke order/direction is irrelevant.
  * Work is bounded by simplifying and sampling, independent of raw pen sample count.
@@ -231,9 +299,22 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
     ) {
       return { kind: "shape", shape: "line", points: [first, last] };
     }
+    if (Math.min(box.width, box.height) >= 8) {
+      const star = crossingStar(points, diagonal);
+      if (star) {
+        return { kind: "shape", shape: "star", points: star };
+      }
+    }
   }
   const closed = isShapeClosed(strokes);
   if (!closed) {
+    if (
+      strokes.length === 1 &&
+      Math.min(box.width, box.height) >= 8 &&
+      roundedLoop(points, box)
+    ) {
+      return { kind: "shape", shape: "ellipse" };
+    }
     return straightShape(strokes);
   }
   if (Math.min(box.width, box.height) < 8 || !Number.isFinite(diagonal)) {
@@ -401,6 +482,9 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
         }
       }
     }
+  }
+  if (!best.match && contour && roundedLoop(points, box)) {
+    return { kind: "shape", shape: "ellipse" };
   }
   if (!best.match && contour && contour.length >= 4 && contour.length <= 13) {
     const vertices = contour.slice(0, -1);

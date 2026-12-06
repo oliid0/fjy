@@ -17,16 +17,18 @@ import {
   insertionWritingAt,
 } from "./insertionWriting";
 import { createNarrator } from "./narration";
+import {
+  customNarrationConfig,
+  synthesizeCustomNarration,
+} from "./customNarration";
 import { boardInk } from "./digitalInk";
 import { recognizeHandwriting } from "./ocr";
 import { handwritingImage } from "./handwritingImage";
 import { currentSettings, SETTINGS_CHANGED } from "./settings";
-import { systemSpeechEngines } from "./nativeNarration";
 import {
-  createStudyAudio,
-  customSpeechOutput,
-  generateCustomSpeech,
-} from "./studyAudio";
+  selectedNarrationEngine,
+  systemSpeechEngines,
+} from "./nativeNarration";
 import { TransientMessage } from "./TransientMessage";
 import deleteIcon from "./mindmap-assets/g_delete_note.svg?url";
 import moveIcon from "./mindmap-assets/note_move.svg?url";
@@ -78,8 +80,9 @@ export const MindMapControls = ({
 }) => {
   useI18n();
   const [narrator] = useState(createNarrator);
-  const [cloudAudio] = useState(createStudyAudio);
-  const [canRead, setCanRead] = useState(false);
+  const [readService, setReadService] = useState<
+    { engine: string } | { custom: ReturnType<typeof customNarrationConfig> }
+  >();
   const reading = useRef<AbortController | undefined>(undefined);
   const readingSurface = useRef<string | undefined>(undefined);
   const [readingId, setReadingId] = useState<string>();
@@ -553,44 +556,69 @@ export const MindMapControls = ({
   };
   useEffect(() => {
     let generation = 0;
+    let preference: string | undefined;
     const refresh = () => {
       const current = ++generation;
       const settings = currentSettings();
-      if (settings.speech === "system") {
-        void systemSpeechEngines()
-          .catch(() => [])
-          .then((engines) => {
-            if (generation === current) {
-              setCanRead(engines.length > 0);
-            }
-          });
-      } else {
-        setCanRead(
-          (settings.speech === "cloud" && !!settings.speechKey.trim()) ||
-            !!customSpeechOutput(settings),
-        );
+      const custom = settings.narrationProvider === "custom";
+      const next = settings.narrationEnabled
+        ? JSON.stringify(
+            custom
+              ? [
+                  "custom",
+                  settings.narrationEndpoint,
+                  settings.narrationModel,
+                  settings.narrationVoice,
+                  settings.narrationKey,
+                ]
+              : ["system", settings.narrationEngine],
+          )
+        : undefined;
+      if (preference !== next) {
+        reading.current?.abort();
+        narrator.stop();
+        setReadService(undefined);
+        preference = next;
       }
-    };
-    const settingsChanged = () => {
-      reading.current?.abort();
-      narrator.stop();
-      cloudAudio.clear();
-      refresh();
+      if (!settings.narrationEnabled) {
+        return;
+      }
+      if (custom) {
+        try {
+          setReadService({ custom: customNarrationConfig(settings) });
+        } catch {
+          setReadService(undefined);
+        }
+        return;
+      }
+      void systemSpeechEngines()
+        .catch(() => [])
+        .then((engines) => {
+          if (generation === current) {
+            const engine = selectedNarrationEngine(
+              engines,
+              settings.narrationEngine,
+            );
+            setReadService(engine ? { engine } : undefined);
+          }
+        });
     };
     refresh();
-    window.addEventListener(SETTINGS_CHANGED, settingsChanged);
+    window.addEventListener(SETTINGS_CHANGED, refresh);
     window.speechSynthesis?.addEventListener?.("voiceschanged", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       generation++;
-      window.removeEventListener(SETTINGS_CHANGED, settingsChanged);
+      window.removeEventListener(SETTINGS_CHANGED, refresh);
       window.speechSynthesis?.removeEventListener?.("voiceschanged", refresh);
       document.removeEventListener("visibilitychange", refresh);
-      cloudAudio.clear();
     };
-  }, [cloudAudio, narrator]);
+  }, [narrator]);
 
   const readPaper = async (paper: typeof papers[number]) => {
+    if (!readService) {
+      return;
+    }
     reading.current?.abort();
     narrator.stop();
     const request = new AbortController();
@@ -648,24 +676,14 @@ export const MindMapControls = ({
             : /[a-z]/i.test(text)
             ? "en-US"
             : getLanguage().code);
-        const settings = currentSettings();
-        const custom = customSpeechOutput(settings);
-        if (
-          settings.speech !== "system" &&
-          settings.speech !== "cloud" &&
-          !custom
-        ) {
-          return;
-        }
         await narrator.speak(text, {
           language: pronunciationLanguage,
-          ...(settings.speech === "cloud" && {
-            audio: (signal) =>
-              cloudAudio.generate(text, pronunciationLanguage, signal),
-          }),
-          ...(custom && {
-            audio: (signal) => generateCustomSpeech(text, signal, custom),
-          }),
+          ...("custom" in readService
+            ? {
+                audio: (signal: AbortSignal) =>
+                  synthesizeCustomNarration(text, readService.custom, signal),
+              }
+            : readService),
         });
         await narrator.finished;
       }
@@ -684,7 +702,7 @@ export const MindMapControls = ({
     api.getAppState().width < 620 ? 1.1 : 1 / (window.devicePixelRatio || 1);
   return (
     <>
-      {canRead &&
+      {readService &&
         papers.map((paper) => (
           <ButtonBase
             key={paper.id}
@@ -696,13 +714,15 @@ export const MindMapControls = ({
               position: "fixed",
               pointerEvents: "auto",
               zIndex: 45,
-              left: paper.left,
-              top: paper.top,
-              transform: "translateX(-100%)",
-              width: 24,
-              height: 24,
+              left: paper.left - 12,
+              top: paper.top - 10,
+              transform: "translateX(-50%)",
+              width: 44,
+              height: 44,
+              touchAction: "manipulation",
               color: "#174b3e",
             }}
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={() => void readPaper(paper)}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">

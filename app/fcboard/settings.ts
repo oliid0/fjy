@@ -25,6 +25,13 @@ export type Settings = {
   speechSpeed: number;
   speechModel: string;
   speechLanguage: string;
+  narrationEnabled: boolean;
+  narrationProvider: "system" | "custom";
+  narrationEngine: string;
+  narrationEndpoint: string;
+  narrationModel: string;
+  narrationVoice: string;
+  narrationKey: string;
   autoMath: boolean;
   answerStyle: "match" | "handwritten" | "text";
 };
@@ -49,6 +56,13 @@ export const defaults: Settings = {
   speechSpeed: 0,
   speechModel: "whisper-1",
   speechLanguage: "auto",
+  narrationEnabled: false,
+  narrationProvider: "system",
+  narrationEngine: "",
+  narrationEndpoint: "",
+  narrationModel: "",
+  narrationVoice: "",
+  narrationKey: "",
   autoMath: false,
   answerStyle: "match",
 };
@@ -64,6 +78,9 @@ export const responsesEndpoint = (value: string) =>
   migrateResponseEndpoint(validateEndpoint(value));
 
 export const loadSettings = (): Settings => {
+  const defaultSpeech = Capacitor.isNativePlatform()
+    ? "local"
+    : defaults.speech;
   try {
     const saved = JSON.parse(localStorage.getItem("fcboard-settings") || "{}");
     const preferences = Object.fromEntries(
@@ -74,8 +91,23 @@ export const loadSettings = (): Settings => {
     const model = typeof saved.model === "string" ? saved.model.trim() : "";
     return {
       ...defaults,
-      speech: Capacitor.isNativePlatform() ? "cloud" : defaults.speech,
+      speech: defaultSpeech,
       ...preferences,
+      narrationEnabled: saved.narrationEnabled === true,
+      narrationProvider:
+        saved.narrationProvider === "custom" ? "custom" : "system",
+      narrationEngine:
+        typeof saved.narrationEngine === "string" ? saved.narrationEngine : "",
+      narrationEndpoint:
+        typeof saved.narrationEndpoint === "string"
+          ? saved.narrationEndpoint
+          : "",
+      narrationModel:
+        typeof saved.narrationModel === "string" ? saved.narrationModel : "",
+      narrationVoice:
+        typeof saved.narrationVoice === "string" ? saved.narrationVoice : "",
+      narrationKey:
+        typeof saved.narrationKey === "string" ? saved.narrationKey : "",
       mathRecognition: saved.mathRecognition === "cloud" ? "cloud" : "local",
       endpoint: migrateResponseEndpoint(
         typeof preferences.endpoint === "string"
@@ -95,7 +127,7 @@ export const loadSettings = (): Settings => {
   } catch {
     return {
       ...defaults,
-      speech: Capacitor.isNativePlatform() ? "cloud" : defaults.speech,
+      speech: defaultSpeech,
     };
   }
 };
@@ -108,6 +140,7 @@ export const saveSettings = (settings: Settings, rememberKey: boolean) => {
     JSON.stringify({
       apiKey: settings.apiKey,
       speechKey: settings.speechKey,
+      narrationKey: settings.narrationKey,
     }),
   );
   localStorage.setItem(
@@ -118,6 +151,7 @@ export const saveSettings = (settings: Settings, rememberKey: boolean) => {
       imageGenerationVersion: 1,
       apiKey: rememberKey ? settings.apiKey : "",
       speechKey: rememberKey ? settings.speechKey : "",
+      narrationKey: rememberKey ? settings.narrationKey : "",
     }),
   );
   window.dispatchEvent(new Event(SETTINGS_CHANGED));
@@ -126,18 +160,10 @@ export const saveSettings = (settings: Settings, rememberKey: boolean) => {
 export const currentSettings = (): Settings => {
   const settings = loadSettings();
   try {
-    const merged = {
+    return {
       ...settings,
       ...JSON.parse(sessionStorage.getItem("fcboard-keys") || "{}"),
     };
-    if (Capacitor.isNativePlatform()) {
-      if (merged.speech === "local" && merged.speechKey?.trim()) {
-        merged.speech = "cloud";
-      } else if (merged.speech === "cloud" && !merged.speechKey?.trim()) {
-        merged.speech = "local";
-      }
-    }
-    return merged;
   } catch {
     return settings;
   }

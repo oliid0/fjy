@@ -7,10 +7,6 @@ import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
-import org.bouncycastle.asn1.x509.Extension
-import org.bouncycastle.asn1.x509.ExtensionsGenerator
-import org.bouncycastle.asn1.x509.GeneralName
-import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.asn1.x509.Time
 import org.bouncycastle.asn1.x509.V3TBSCertificateGenerator
@@ -25,9 +21,10 @@ import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 
 /** TLS for one receiver instance. The key and its certificate live only in memory. */
-internal class LocalTlsIdentity(commonName: String, address: String? = null) {
+internal class LocalTlsIdentity(commonName: String, validityDays: Long = 3) {
     private val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
     val certificate: ByteArray
+    val keyManagers: Array<javax.net.ssl.KeyManager>
     val tls: SSLContext
 
     init {
@@ -40,12 +37,7 @@ internal class LocalTlsIdentity(commonName: String, address: String? = null) {
             setSubject(name)
             setSignature(algorithm)
             setStartDate(Time(Date(now - 60_000)))
-            setEndDate(Time(Date(now + 3 * 86_400_000L)))
-            if (address != null) {
-                val extensions = ExtensionsGenerator()
-                extensions.addExtension(Extension.subjectAlternativeName, false, GeneralNames(GeneralName(GeneralName.iPAddress, address)))
-                setExtensions(extensions.generate())
-            }
+            setEndDate(Time(Date(now + validityDays * 86_400_000L)))
             setSubjectPublicKeyInfo(SubjectPublicKeyInfo.getInstance(pair.public.encoded))
         }.generateTBSCertificate()
         certificate = DERSequence(arrayOf(tbs, algorithm, DERBitString(sign(tbs.encoded, true)))).encoded
@@ -56,7 +48,8 @@ internal class LocalTlsIdentity(commonName: String, address: String? = null) {
             setKeyEntry("receiver", pair.private, password, arrayOf(x509))
         }
         val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, password) }
-        tls = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }
+        keyManagers = keys.keyManagers
+        tls = SSLContext.getInstance("TLS").apply { init(keyManagers, null, null) }
     }
 
     fun sign(bytes: ByteArray, sha256: Boolean): ByteArray =
@@ -67,5 +60,15 @@ internal class LocalTlsIdentity(commonName: String, address: String? = null) {
         }
 }
 
-/** HTTPS and WSS use the same LAN origin. WebRTC negotiates its own DTLS keys. */
-fun projectionTlsContext(address: String): SSLContext = LocalTlsIdentity("Fcboard LAN", address).tls
+/** LocalSend uses a client certificate and verifies peers by the advertised fingerprint. */
+class LocalSendTls {
+    private val identity = LocalTlsIdentity("Fcboard LocalSend", validityDays = 3650)
+    val certificate: ByteArray get() = identity.certificate
+    val keyManagers: Array<javax.net.ssl.KeyManager> get() = identity.keyManagers
+}
+
+/** MTA uses certificate-pinned TLS only between nearby protocol peers. */
+class MtaTls {
+    private val identity = LocalTlsIdentity("Fcboard MTA")
+    val socketFactory get() = identity.tls.serverSocketFactory
+}

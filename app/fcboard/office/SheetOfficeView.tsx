@@ -58,14 +58,7 @@ type SheetEngine = ReturnType<Window["x_spreadsheet"]> & {
       reset: () => void;
       isHide: boolean;
       el: SpreadsheetToolbarItem;
-      moreEl: SpreadsheetToolbarAction & {
-        dd: {
-          moreBtns: SpreadsheetToolbarItem;
-          contentEl: SpreadsheetToolbarItem;
-        };
-        show: () => void;
-        hide: () => void;
-      };
+      moreEl: { hide: () => void };
       btns: SpreadsheetToolbarItem;
       items: (SpreadsheetToolbarItem | SpreadsheetToolbarAction[])[];
       clearformatEl: SpreadsheetToolbarAction;
@@ -420,55 +413,6 @@ const mountSaveCommands = (
   }
 };
 
-// Office Viewer x-spreadsheet toolbar/index.js: measure the leading group,
-// keep More in the ribbon, and move the remaining controls into its dropdown.
-const layoutToolbar = (toolbar: SheetEngine["sheet"]["toolbar"]) => {
-  const { btns, moreEl, items } = toolbar;
-  const ribbon = toolbar.el.el;
-  const { moreBtns, contentEl } = moreEl.dd;
-  const controls = items.flatMap((item) =>
-    Array.isArray(item) ? item.map(({ el }) => el.el) : item.el,
-  );
-  // Measure before any controls have moved into the hidden dropdown.
-  const widths = controls.map((control) => {
-    const style = ribbon.ownerDocument.defaultView!.getComputedStyle(control);
-    return (
-      control.getBoundingClientRect().width +
-      (parseFloat(style.marginLeft) || 0) +
-      (parseFloat(style.marginRight) || 0)
-    );
-  });
-  const resize = () => {
-    let used = 60;
-    let overflowWidth = 12;
-    const available = ribbon.clientWidth;
-    const visible: HTMLElement[] = [];
-    const overflow: HTMLElement[] = [];
-    for (const [index, control] of controls.entries()) {
-      const width = widths[index];
-      used += width;
-      if (control === moreEl.el.el || used < available) {
-        visible.push(control);
-      } else {
-        overflow.push(control);
-        overflowWidth += width;
-      }
-    }
-    btns.el.replaceChildren(...visible);
-    moreBtns.el.replaceChildren(...overflow);
-    contentEl.el.style.width = `${overflowWidth}px`;
-    if (overflow.length) {
-      moreEl.show();
-    } else {
-      moreEl.hide();
-    }
-  };
-  resize();
-  const observer = new ResizeObserver(resize);
-  observer.observe(ribbon);
-  return () => observer.disconnect();
-};
-
 export const SheetOfficeView = ({
   page,
   dark,
@@ -507,6 +451,7 @@ export const SheetOfficeView = ({
   const [ready, setReady] = useState(false);
   const [frameDocument, setFrameDocument] = useState<Document>();
   const [editing, setEditing] = useState(false);
+  const [zoom, setZoom] = useState(100);
   const canEdit = !page.protected || !!page.unlocked?.length;
   const [failed, setFailed] = useState(false);
   const [formulaHost, setFormulaHost] = useState<HTMLDivElement>();
@@ -673,7 +618,6 @@ export const SheetOfficeView = ({
       return;
     }
     let disposed = false;
-    let stopToolbar: (() => void) | undefined;
     const script = (url: string) =>
       new Promise<void>((resolve, reject) => {
         const tag = doc.createElement("script");
@@ -702,22 +646,21 @@ export const SheetOfficeView = ({
             ".x-spreadsheet-toolbar .x-spreadsheet-dropdown-content",
           )
           .forEach((menu) => {
-            menu.style.translate = "";
             const box = menu.getBoundingClientRect();
-            if (!box.width || !box.height) {
+            const trigger =
+              menu.previousElementSibling?.getBoundingClientRect();
+            if (!box.width || !box.height || !trigger) {
               return;
             }
-            const x =
-              Math.max(0, 8 - box.left) -
-              Math.max(0, box.right - win.innerWidth + 8);
-            menu.style.translate = `${x}px`;
-            if (!menu.querySelector(".x-spreadsheet-toolbar-more")) {
-              menu.style.maxHeight = `${Math.max(
-                0,
-                win.innerHeight - box.top - 8,
-              )}px`;
-              menu.style.overflowY = "auto";
-            }
+            menu.style.left = `${Math.max(
+              8,
+              Math.min(trigger.left, win.innerWidth - box.width - 8),
+            )}px`;
+            menu.style.top = `${trigger.bottom + 4}px`;
+            menu.style.maxHeight = `${Math.max(
+              0,
+              win.innerHeight - trigger.bottom - 12,
+            )}px`;
           });
       });
     };
@@ -742,6 +685,7 @@ export const SheetOfficeView = ({
     };
     doc.addEventListener("pointerdown", focus, true);
     doc.addEventListener("scroll", activity, true);
+    doc.addEventListener("scroll", keepMenusVisible, true);
     doc.addEventListener("keydown", keys, true);
     doc.addEventListener("click", keepMenusVisible);
     doc.documentElement.toggleAttribute("data-dark", callbacks.current.dark);
@@ -814,7 +758,7 @@ export const SheetOfficeView = ({
       loaded.cols = { ...loaded.cols, len };
       const pane = win.x_spreadsheet(root, {
         showBottomBar: false,
-        // The reference ribbon owns overflow. Skip the bundled ribbon layout.
+        // Keep the bundled toolbar from moving controls into its overflow menu.
         showToolbar: false,
         showContextmenu: true,
         mode: "read",
@@ -828,6 +772,7 @@ export const SheetOfficeView = ({
       pane.sheet.data.settings.showToolbar = true;
       pane.sheet.toolbar.isHide = false;
       pane.sheet.toolbar.el.el.style.display = "";
+      pane.sheet.toolbar.moreEl.hide();
       mountSaveCommands(
         pane.sheet.toolbar,
         () => callbacks.current.onSave(),
@@ -843,7 +788,6 @@ export const SheetOfficeView = ({
         toolsMount.className = "fc-sheet-tools";
         toolbar.append(toolsMount);
         setToolsHost(toolsMount);
-        stopToolbar = layoutToolbar(pane.sheet.toolbar);
       }
       engine.current = pane;
       const grid = root.querySelector(".x-spreadsheet-overlayer");
@@ -1228,11 +1172,11 @@ export const SheetOfficeView = ({
     });
     return () => {
       disposed = true;
-      stopToolbar?.();
       engine.current = undefined;
       commitLink.current = undefined;
       doc.removeEventListener("pointerdown", focus, true);
       doc.removeEventListener("scroll", activity, true);
+      doc.removeEventListener("scroll", keepMenusVisible, true);
       doc.removeEventListener("keydown", keys, true);
       doc.removeEventListener("click", keepMenusVisible);
     };
@@ -1464,6 +1408,11 @@ export const SheetOfficeView = ({
           ref={frame}
           title={page.name}
           sandbox="allow-same-origin allow-scripts"
+          style={{
+            width: `${10000 / zoom}%`,
+            height: `${10000 / zoom}%`,
+            transform: `scale(${zoom / 100})`,
+          }}
           srcDoc="<!doctype html><html><head><meta charset='utf-8'></head><body></body></html>"
           onLoad={(event) => {
             setFrameDocument(event.currentTarget.contentDocument ?? undefined);
@@ -1472,6 +1421,29 @@ export const SheetOfficeView = ({
         {toolsHost &&
           createPortal(
             <>
+              <div className="fc-sheet-zoom">
+                <button
+                  type="button"
+                  aria-label={t("fcboard.zoom_out_document")}
+                  title={t("fcboard.zoom_out_document")}
+                  disabled={zoom <= 50}
+                  onClick={() => setZoom(zoom - 10)}
+                >
+                  <OfficeControlIcon name="zoomOut" />
+                </button>
+                <button type="button" onClick={() => setZoom(100)}>
+                  {zoom}%
+                </button>
+                <button
+                  type="button"
+                  aria-label={t("fcboard.zoom_in_document")}
+                  title={t("fcboard.zoom_in_document")}
+                  disabled={zoom >= 150}
+                  onClick={() => setZoom(zoom + 10)}
+                >
+                  <OfficeControlIcon name="zoomIn" />
+                </button>
+              </div>
               <button
                 type="button"
                 disabled={!ready || !canEdit}

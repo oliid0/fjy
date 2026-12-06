@@ -386,54 +386,27 @@ public class ClassroomPlugin extends Plugin {
     @PluginMethod
     public void cancelAIStream(PluginCall call) { aiTransport.cancel(call.getString("id")); call.resolve(); }
 
-    private WebResourceDialog webResource;
-    private SearchBrowser searchBrowser;
-
-    @PluginMethod
-    public void searchBrowser(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            try {
-                String id = call.getString("id", "");
-                String action = call.getString("action", "");
-                if ("open".equals(action)) {
-                    if (searchBrowser != null) searchBrowser.close();
-                    searchBrowser = new SearchBrowser(getBridge().getWebView(), id,
-                        state -> notifyListeners("searchBrowserState", state));
-                } else if (searchBrowser != null && searchBrowser.id.equals(id)) {
-                    if ("close".equals(action)) {
-                        searchBrowser.close();
-                        searchBrowser = null;
-                    } else {
-                        searchBrowser.apply(action, call);
-                    }
-                }
-                call.resolve();
-            } catch (Exception failure) {
-                call.reject(failure.getMessage(), failure);
-            }
-        });
+    private BrowserProcessClient browsers;
+    private BrowserProcessClient browsers() {
+        if (browsers == null) {
+            browsers = new BrowserProcessClient(getActivity(), getBridge().getWebView(),
+                value -> notifyListeners("webSelection", value), value -> notifyListeners("searchBrowserState", value));
+        }
+        return browsers;
     }
 
-    @PluginMethod
-    public void openWebResource(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            try {
-                String url = WebResourceDialog.checkedUrl(call.getString("url"));
-                if (webResource != null) webResource.dismiss();
-                webResource = new WebResourceDialog(getActivity(), url, call.getString("language", java.util.Locale.getDefault().toLanguageTag()), selected -> notifyListeners("webSelection", selected), call.getBoolean("teaching", false), call.getString("browserKeyword"));
-                webResource.show();
-                call.resolve();
-            } catch (Exception error) { call.reject("Unable to open the teaching page: " + error.getMessage(), error); }
-        });
+    @PluginMethod public void searchBrowser(PluginCall call) {
+        getActivity().runOnUiThread(() -> browsers().search(call));
     }
 
-    @PluginMethod
-    public void webResourceAction(PluginCall call) {
-        getActivity().runOnUiThread(() -> {
-            if (webResource == null || !webResource.isShowing()) { call.reject("Open a teaching page first"); return; }
-            webResource.action(call.getData(), call);
-        });
+    @PluginMethod public void openWebResource(PluginCall call) {
+        getActivity().runOnUiThread(() -> browsers().open("website", call));
     }
+
+    @PluginMethod public void webResourceAction(PluginCall call) {
+        getActivity().runOnUiThread(() -> browsers().website(call));
+    }
+
     private Receiver receiver;
     private SignalResourceDialog signalResource;
     private final java.util.concurrent.ExecutorService inputDiscovery = java.util.concurrent.Executors.newSingleThreadExecutor(
@@ -574,12 +547,12 @@ public class ClassroomPlugin extends Plugin {
     public void captureFrame(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {
-                boolean resourceOpen = webResource != null && webResource.isShowing();
-                if (!resourceOpen && !((MainActivity)getActivity()).isBoardUsable()) {
+                if (browsers != null && browsers.capture(call)) return;
+                if (!((MainActivity)getActivity()).isBoardUsable()) {
                     call.reject("The whiteboard is still loading; try again shortly"); return;
                 }
-                android.webkit.WebView view = resourceOpen ? webResource.web : getBridge().getWebView();
-                android.view.Window window = resourceOpen ? webResource.getWindow() : getActivity().getWindow();
+                android.webkit.WebView view = getBridge().getWebView();
+                android.view.Window window = getActivity().getWindow();
                 int[] location = new int[2]; view.getLocationInWindow(location);
                 JSObject region = call.getObject("region");
                 double x = region == null ? 0 : region.optDouble("x", 0);
@@ -600,6 +573,7 @@ public class ClassroomPlugin extends Plugin {
         MainActivity activity = (MainActivity) getActivity();
         activity.runOnUiThread(() -> {
             try {
+                if (browsers != null && browsers.visual("inspect", call)) return;
                 AppVisualControl.Frame frame = activity.visualControl.beginFrame();
                 android.view.View view = frame.view();
                 int[] origin = new int[2];
@@ -619,17 +593,30 @@ public class ClassroomPlugin extends Plugin {
     @PluginMethod
     public void touchAppScreen(PluginCall call) {
         MainActivity activity = (MainActivity) getActivity();
-        activity.runOnUiThread(() -> activity.visualControl.touch(call));
+        activity.runOnUiThread(() -> {
+            if (browsers == null || !browsers.visual("touch", call)) activity.visualControl.touch(call);
+        });
     }
 
     @PluginMethod
     public void cancelAppTouch(PluginCall call) {
         MainActivity activity = (MainActivity) getActivity();
-        activity.runOnUiThread(() -> activity.visualControl.cancel(call));
+        activity.runOnUiThread(() -> {
+            if (browsers == null || !browsers.visual("cancelTouch", call)) activity.visualControl.cancel(call);
+        });
     }
 
     private void copyFrame(android.view.View view, android.view.Window window, Rect area, int maxSide,
                            JSObject data, java.util.function.Predicate<Bitmap> accept, PluginCall call) {
+        copyFrame(imageEncoder, view, window, area, maxSide, data, accept, new AppVisualControl.Response() {
+            public void resolve(JSObject result) { call.resolve(result); }
+            public void reject(String reason) { call.reject(reason); }
+        });
+    }
+
+    static void copyFrame(java.util.concurrent.ExecutorService imageEncoder, android.view.View view,
+                          android.view.Window window, Rect area, int maxSide, JSObject data,
+                          java.util.function.Predicate<Bitmap> accept, AppVisualControl.Response call) {
         double scale = Math.min(1, (double) maxSide / Math.max(area.width(), area.height()));
         Bitmap bitmap = Bitmap.createBitmap(Math.max(1, (int)(area.width() * scale)),
             Math.max(1, (int)(area.height() * scale)), Bitmap.Config.ARGB_8888);
@@ -840,16 +827,13 @@ public class ClassroomPlugin extends Plugin {
     protected synchronized void handleOnDestroy() {
         getContext().getApplicationContext().unregisterComponentCallbacks(modelMemory);
         getActivity().runOnUiThread(() -> {
-            if (searchBrowser != null) searchBrowser.close();
-            searchBrowser = null;
+            if (browsers != null) browsers.close();
+            browsers = null;
         });
         VoiceWakeService.stopped = null;
         VoiceWakeService.hostCapturing = false;
         aiTransport.close();
         closeSignalResource();
-        WebResourceDialog resource = webResource;
-        webResource = null;
-        if (resource != null) getActivity().runOnUiThread(resource::dismiss);
         stopBoardShare();
         inputDiscovery.shutdownNow();
         imageEncoder.shutdownNow();

@@ -16,6 +16,7 @@ import com.airplay.dlna.BoardMediaRenderer
 import com.airplay.miracast.BoardWifiDisplay
 import com.airplay.miracast.wfdCustomVideoMode
 import com.airplay.service.ProtocolState
+import com.airplay.util.WebProjection
 
 /** Codec, network parsers and vendor libraries run outside the process owning the board. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -23,12 +24,14 @@ class ProjectionMediaService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val sessions = mutableMapOf<String, Session>()
 
-    private inner class Session(val protocol: String, val events: IProjectionEvents, @Volatile var target: Surface?) {
+    private inner class Session(val protocol: String, val origin: String, val events: IProjectionEvents, @Volatile var target: Surface?) {
         var air: AirPlayReceiver? = null
         var wfd: BoardWifiDisplay? = null
         var dlna: BoardMediaRenderer? = null
         var cast: CastPlayback? = null
         var castPlus: CastPlusEngine? = null
+        var web: WebProjection? = null
+        var browserUrl = ""
         var state = "starting"
         var name = "Fcboard · " + android.os.Build.MODEL
         var audio = false
@@ -68,6 +71,20 @@ class ProjectionMediaService : Service() {
 
         fun begin() {
             when (protocol) {
+                "web" -> {
+                    name = "WebRTC"
+                    web = WebProjection(this@ProjectionMediaService, origin) { state, url, w, h ->
+                        if (sessions[protocol] === this) {
+                            if (browserUrl != url) {
+                                browserUrl = url
+                                runCatching { events.browserUrl(url) }
+                            }
+                            width = w
+                            height = h
+                            change(state)
+                        }
+                    }.also { it.attach(target) }
+                }
                 "airplay" -> {
                     val mode = wfdCustomVideoMode(this@ProjectionMediaService, true)
                     air = AirPlayReceiver(this@ProjectionMediaService, displayName = name,
@@ -125,15 +142,16 @@ class ProjectionMediaService : Service() {
         runCatching { s.dlna?.stop() }
         runCatching { s.cast?.stop() }
         runCatching { s.castPlus?.stop() }
+        runCatching { s.web?.close() }
         s.target?.release()
         s.target = null
     }
 
     private val binder = object : IProjectionEngine.Stub() {
-        override fun start(protocol: String, target: Surface?, events: IProjectionEvents) {
+        override fun start(protocol: String, origin: String, target: Surface?, events: IProjectionEvents) {
             main.post {
                 sessions[protocol]?.let(::drop)
-                val s = Session(protocol, events, target)
+                val s = Session(protocol, origin, events, target)
                 sessions[protocol] = s
                 try {
                     events.asBinder().linkToDeath(s.death, 0)
@@ -157,7 +175,7 @@ class ProjectionMediaService : Service() {
                 if (s == null || s.events.asBinder() != events.asBinder()) { target?.release(); return@post }
                 val previous = s.target
                 s.target = target
-                try { s.dlna?.attach(target); s.cast?.attach(target); s.castPlus?.attach(target); s.air?.refreshVideoSurface() }
+                try { s.dlna?.attach(target); s.cast?.attach(target); s.castPlus?.attach(target); s.air?.refreshVideoSurface(); s.web?.attach(target) }
                 finally { previous?.release() }
             }
         }
@@ -166,6 +184,7 @@ class ProjectionMediaService : Service() {
             main.post {
                 val s = sessions[protocol] ?: return@post
                 if (s.events.asBinder() != events.asBinder()) return@post
+                s.web?.disconnect()
                 s.air?.disconnectSender()
                 s.dlna?.disconnectSender()
             }

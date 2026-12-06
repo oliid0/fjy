@@ -5,7 +5,6 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-height: 0;
@@ -28,13 +27,6 @@
   .fc-resource-window {
     background: #fff;
 
-    &:has(.fc-document-window-view[data-fullscreen]) {
-      border: 0;
-      border-radius: 0;
-      > .fc-resource-window-resize {
-        display: none;
-      }
-    }
     > .fc-resource-window-resize {
       z-index: 6;
       opacity: 0.52;
@@ -448,8 +440,8 @@
     }
   }
 }
-@container (max-width: 840px) {
-  .fc-document-window-view[data-pdf] .fc-document-navigation {
+.fc-document-window-view[data-pdf][data-overlay-navigation] {
+  .fc-document-navigation {
     position: absolute;
     z-index: 3;
     inset: 0 auto 0 0;
@@ -521,11 +513,10 @@
   justify-content: flex-end;
   margin-inline-start: auto;
 }
-@container (min-width: 570px) {
-  .fc-document-window-view > .fc-pdf-toolbar {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-  }
+.fc-document-window-view[data-pdf]:not([data-compact-toolbar])
+  > .fc-pdf-toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
 }
 .fc-pdf-toolbar-pair {
   gap: 0;
@@ -578,7 +569,7 @@
   font-size: 12px;
   white-space: nowrap;
 }
-@container (max-width: 569px) {
+.fc-document-window-view[data-compact-toolbar] {
   .fc-pdf-toolbar-scale {
     flex: 1 1 auto;
     min-width: 0;
@@ -593,8 +584,8 @@
     text-overflow: ellipsis;
   }
 }
-@container (max-width: 350px) {
-  .fc-document-window-view > .fc-pdf-toolbar {
+.fc-document-window-view[data-wrap-toolbar] {
+  > .fc-pdf-toolbar {
     flex-wrap: wrap;
   }
   .fc-pdf-toolbar-scale {
@@ -891,21 +882,21 @@
 }
 .fc-sheet-office-pane {
   position: relative;
-  display: flex;
-  flex-direction: column;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
 
   iframe {
-    width: 100%;
-    flex: 1;
-    min-height: 0;
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: top left;
     border: 0;
   }
 }
 .fc-sheet-loading {
   position: absolute;
   inset: 10px auto auto 12px;
+  z-index: 1;
 }
 .fc-sheet-link {
   grid-template-columns: minmax(0, 1fr);
@@ -1125,11 +1116,21 @@
   }
 }
 
-.fc-tool-window:has(.fc-document-window-view[data-fullscreen]) {
+.fc-tool-window[data-office-fullscreen] {
   inset: 0 !important;
-  width: 100vw !important;
-  height: var(--fc-viewport-height, 100vh) !important;
+  width: auto !important;
+  height: auto !important;
   z-index: 1400 !important;
+
+  .fc-document-object .fc-resource-window {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+
+    > .fc-resource-window-resize {
+      display: none;
+    }
+  }
 }
 .fc-tool-window .fc-document-object {
   width: 100%;

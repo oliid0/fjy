@@ -27,9 +27,16 @@ import { toolWindows } from "./toolWindows";
 
 import type { DocumentInput } from "./documentInput";
 
+type ReceivedSelection =
+  | { source: DocumentInput }
+  | { playbackKey: string; title: string; video: boolean };
+
 export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
   useEffect(() => {
-    const open = async (args: Record<string, unknown>) => {
+    const open = async (
+      args: Record<string, unknown>,
+      selection?: ReceivedSelection,
+    ) => {
       const signal =
         args.signal instanceof AbortSignal
           ? args.signal
@@ -41,7 +48,46 @@ export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
       let key: string | undefined;
       let title: string | undefined;
       let video = false;
-      if (Capacitor.isNativePlatform()) {
+      const source =
+        selection && "source" in selection ? selection.source : undefined;
+      if (selection && "playbackKey" in selection) {
+        key = selection.playbackKey;
+        title = selection.title;
+        video = selection.video;
+      } else if (source && isNativeDocumentInput(source)) {
+        documents.push(source);
+      } else if (source instanceof File || !Capacitor.isNativePlatform()) {
+        let files: File[];
+        try {
+          files =
+            source instanceof File
+              ? [source]
+              : await fileOpen({ multiple: true, extensions: OPEN_ACCEPT });
+        } catch (error) {
+          if (error instanceof Error && error.name === "AbortError") {
+            return { cancelled: true };
+          }
+          throw error;
+        }
+        if (files.some((file) => !boardFileKind(file))) {
+          throw new Error(t("errors.unsupportedFileType"));
+        }
+        images = files.filter((file) => boardFileKind(file) === "image");
+        documents = files.filter((file) =>
+          ["board", "document"].includes(boardFileKind(file)!),
+        );
+        playlist = files
+          .filter((file) => boardFileKind(file) === "playback")
+          .map(
+            (file) =>
+              new File([file], file.name, { type: mediaFileType(file) }),
+          );
+        if (playlist.length) {
+          key = crypto.randomUUID();
+          title = playlist[0].name;
+          video = playlist[0].type.startsWith("video/");
+        }
+      } else {
         const result = await Media.open({ fileTypes: openFileTypes });
         signal.throwIfAborted();
         if (result.cancelled) {
@@ -81,34 +127,6 @@ export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
         key = result.key;
         title = result.title;
         video = !!result.video;
-      } else {
-        let files: File[];
-        try {
-          files = await fileOpen({ multiple: true, extensions: OPEN_ACCEPT });
-        } catch (error) {
-          if (error instanceof Error && error.name === "AbortError") {
-            return { cancelled: true };
-          }
-          throw error;
-        }
-        if (files.some((file) => !boardFileKind(file))) {
-          throw new Error(t("errors.unsupportedFileType"));
-        }
-        images = files.filter((file) => boardFileKind(file) === "image");
-        documents = files.filter((file) =>
-          ["board", "document"].includes(boardFileKind(file)!),
-        );
-        playlist = files
-          .filter((file) => boardFileKind(file) === "playback")
-          .map(
-            (file) =>
-              new File([file], file.name, { type: mediaFileType(file) }),
-          );
-        if (playlist.length) {
-          key = crypto.randomUUID();
-          title = playlist[0].name;
-          video = playlist[0].type.startsWith("video/");
-        }
       }
       signal.throwIfAborted();
       for (const file of documents) {
@@ -176,7 +194,27 @@ export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
     const stopFiles = classroomCommands.register(
       "files.pick",
       "Open the system file picker and route BZD to the editable board importer, images to canvas, audio/video to a media window, and documents to the existing internal viewer.",
-      open,
+      (args) => open(args),
+    );
+    const stopTransfer = classroomCommands.register(
+      "files.openTransfer",
+      "@internal",
+      (args) => {
+        if (args.source instanceof File || isNativeDocumentInput(args.source)) {
+          return open(args, { source: args.source });
+        }
+        if (
+          typeof args.playbackKey === "string" &&
+          typeof args.title === "string"
+        ) {
+          return open(args, {
+            playbackKey: args.playbackKey,
+            title: args.title,
+            video: args.video === true,
+          });
+        }
+        throw new Error(t("errors.unsupportedFileType"));
+      },
     );
     const stopControl = classroomCommands.register(
       "media.control",
@@ -219,6 +257,7 @@ export const ToolMedia = ({ api }: { api: FcboardImperativeAPI }) => {
     );
     return () => {
       stopFiles();
+      stopTransfer();
       stopControl();
     };
   }, [api]);

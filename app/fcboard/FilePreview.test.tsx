@@ -150,7 +150,11 @@ const setup = async (
     }),
   );
   const file = new File(["image"], document?.name ?? "slide.pptx");
-  const view = render(<FilePreview api={api} file={file} onClose={() => {}} />);
+  const view = render(
+    <div className="fc-tool-window">
+      <FilePreview api={api} file={file} onClose={() => {}} />
+    </div>,
+  );
   await waitFor(() =>
     expect(
       screen.getByRole("button", { name: t("fcboard.toggle_annotations") }),
@@ -432,7 +436,7 @@ it("translates courseware ink on the visible page, opens and hides its card, and
         expect(read().find((stroke) => stroke.text)?.originalText).toBe(
           languageStudy.translation,
         ),
-      { timeout: 2000 },
+      { timeout: 3500 },
     );
     const original = read().find((stroke) => stroke.id === source.id)!;
     expect(original.points).toEqual(source.points);
@@ -1275,7 +1279,7 @@ it.each(["calculation", "function", "text"] as const)(
     vi.useFakeTimers();
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(3000);
       await vi.waitFor(() => {
         const visible = classroomCommands.read("document") as {
           ink: import("./documents").InkStroke[];
@@ -1338,7 +1342,7 @@ it("keeps a pending courseware graph when the next calculation runs and fails", 
   const { draw, pointer } = await setup("function");
   vi.useFakeTimers();
   draw();
-  await act(async () => vi.advanceTimersByTimeAsync(350));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(recognize).toHaveBeenCalledTimes(1);
   await act(async () => {
     await classroomCommands.execute({
@@ -1348,7 +1352,7 @@ it("keeps a pending courseware graph when the next calculation runs and fails", 
   });
   pointer("pointerdown", 500, 300);
   pointer("pointerup", 550, 340);
-  await act(async () => vi.advanceTimersByTimeAsync(350));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(recognize).toHaveBeenCalledTimes(2);
   expect(graphSignal.aborted).toBe(false);
   await act(async () => finishGraph("y=x^2"));
@@ -1379,6 +1383,8 @@ it("plots neighboring courseware functions independently when the calculation pe
       args: { pen: "calculation" },
     });
   });
+  expect(recognize).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
   expect(recognize.mock.calls.map((call) => call[5]?.length)).toEqual([1, 1]);
 
   await act(async () => jobs.get(230)!("y=x^2"));
@@ -1394,7 +1400,7 @@ it("plots neighboring courseware functions independently when the calculation pe
   ).toBe(true);
 });
 
-it("writes a completed calculation on courseware without the additional math pause", async () => {
+it("waits for the full calculation pause after a courseware equals sign", async () => {
   const recognize = vi
     .spyOn(ocr, "recognizeHandwriting")
     .mockResolvedValue("11+11=");
@@ -1408,7 +1414,9 @@ it("writes a completed calculation on courseware without the additional math pau
   pointer("pointerup", 210, 115);
   pointer("pointerdown", 180, 125);
   pointer("pointerup", 210, 125);
-  await act(async () => vi.advanceTimersByTimeAsync(0));
+  await act(async () => vi.advanceTimersByTimeAsync(2999));
+  expect(recognize).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
   const { ink } = classroomCommands.read("document") as {
     ink: import("./documents").InkStroke[];
   };
@@ -2705,7 +2713,7 @@ it("reads a courseware sketch before replacing it in the visible one-based page"
       fireEvent.click(
         screen.getByRole("menuitem", { name: t("fcboard.selection_creative") }),
       );
-      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
     } finally {
       vi.useRealTimers();
     }
@@ -3465,6 +3473,7 @@ it("uses slide previews to switch pages under the shared window controls", async
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label")),
   ).toEqual([
+    t("buttons.save"),
     t("fcboard.toggle_annotations"),
     t("fcboard.fullscreen"),
     t("fcboard.close_document"),
@@ -3484,6 +3493,20 @@ it("uses slide previews to switch pages under the shared window controls", async
     1,
     undefined,
     expect.any(AbortSignal),
+  );
+  const host = view.container.querySelector(".fc-tool-window");
+  fireEvent.click(
+    header.getByRole("button", { name: t("fcboard.fullscreen") }),
+  );
+  expect(host).toHaveAttribute("data-office-fullscreen");
+  expect(screen.queryByRole("complementary")).toBeNull();
+  fireEvent.click(
+    header.getByRole("button", { name: t("fcboard.media_exit_fullscreen") }),
+  );
+  expect(host).not.toHaveAttribute("data-office-fullscreen");
+  expect(screen.getByRole("button", { name: "2" })).toHaveAttribute(
+    "aria-current",
+    "true",
   );
 });
 
@@ -3516,13 +3539,21 @@ it("uses the PDF outline hierarchy and steps across actual text occurrences", as
       name: t("fcboard.document_navigation"),
     }),
   );
+  const host = view.container.querySelector(".fc-tool-window");
+  fireEvent.click(
+    screen.getByRole("button", { name: t("fcboard.fullscreen") }),
+  );
+  expect(host).toHaveAttribute("data-office-fullscreen");
+  expect(host?.querySelector(".fc-document-window-view")).not.toHaveAttribute(
+    "data-overlay-navigation",
+  );
   expect(
     view.container.querySelectorAll(".fc-document-thumbnail"),
-  ).toHaveLength(2);
+  ).toHaveLength(3);
   await waitFor(() =>
     expect(
       view.container.querySelectorAll(".fc-document-thumbnail img"),
-    ).toHaveLength(2),
+    ).toHaveLength(3),
   );
   expect(
     view.container.querySelectorAll(

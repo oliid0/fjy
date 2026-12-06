@@ -51,7 +51,7 @@ const calculationEnd = (bounds: ReturnType<typeof boxes>) => {
     Number.isFinite(operandRight) &&
     last.left >= operandRight - typical * 0.2 &&
     previous.left >= operandRight - typical * 0.2 &&
-    matchingEqualBars(last, previous, typical)
+    matchingEqualBars(last, previous, typical, true)
   ) {
     return "equals";
   }
@@ -231,6 +231,7 @@ const matchingEqualBars = (
   first: StrokeBox,
   second: StrokeBox,
   scale: number,
+  terminal = false,
 ) => {
   const overlap =
     Math.min(first.right, second.right) - Math.max(first.left, second.left);
@@ -238,9 +239,9 @@ const matchingEqualBars = (
   return (
     gap >=
       Math.max(2, scale * 0.08, height(first) * 0.65, height(second) * 0.65) &&
-    gap <= scale * 0.58 &&
+    gap <= scale * (terminal ? 0.72 : 0.58) &&
     overlap >= Math.min(width(first), width(second)) * 0.72 &&
-    overlap >= Math.max(width(first), width(second)) * 0.38
+    overlap >= Math.max(width(first), width(second)) * (terminal ? 0.3 : 0.38)
   );
 };
 
@@ -288,7 +289,7 @@ export const functionInkSides = (ink: InkInput) => {
     for (const bottom of bars) {
       if (
         centerY(bottom) <= centerY(top) ||
-        Math.min(width(top), width(bottom)) < scale * 0.25 ||
+        Math.min(width(top), width(bottom)) < scale * 0.18 ||
         !matchingEqualBars(top, bottom, scale)
       ) {
         continue;
@@ -316,6 +317,40 @@ export const functionInkSides = (ink: InkInput) => {
     }
   }
   return sides;
+};
+
+/** Isolate a small, lowered base only when OCR already saw the logarithm marker. */
+export const logarithmInkParts = (
+  ink: InkInput,
+): [InkInput, InkInput, InkInput] | undefined => {
+  const ordered = boxes(ink).sort((a, b) => a.left - b.left);
+  const scale = strokeSize(ordered);
+  if (!scale || ordered.length < 5 || ordered.length > 30) {
+    return;
+  }
+  const parts: [InkInput, InkInput, InkInput][] = [];
+  for (let index = 3; index < ordered.length - 1; index++) {
+    const base = ordered[index];
+    const name = ordered.slice(0, index);
+    const argument = ordered.slice(index + 1);
+    const left = name.at(-1)!;
+    const right = argument.reduce((tallest, box) =>
+      height(box) > height(tallest) ? box : tallest,
+    );
+    if (
+      height(base) > 4 &&
+      height(base) <= scale * 0.48 &&
+      width(base) <= scale * 0.9 &&
+      Math.max(...name.map((box) => box.right)) <= base.left + scale * 0.12 &&
+      base.right <= argument[0].left + scale * 0.12 &&
+      centerY(base) >= Math.max(centerY(left), centerY(right)) + scale * 0.18
+    ) {
+      const strokes = (boxes: StrokeBox[]) =>
+        boxes.sort((a, b) => a.index - b.index).map((box) => ink[box.index]);
+      parts.push([strokes(name), [ink[base.index]], strokes(argument)]);
+    }
+  }
+  return parts.length === 1 ? parts[0] : undefined;
 };
 
 const sameCenter = (a: StrokeBox, b: StrokeBox, limit: number) =>
@@ -517,6 +552,10 @@ const besideBase = (base: StrokeBox, small: StrokeBox) =>
   base !== small &&
   height(small) > 4 &&
   height(small) <= height(base) * 0.6 &&
+  // A wide, slanted bar of '=' or '+' can sit above a glyph's midpoint.
+  // Such a bar is not evidence of a separate raised or lowered operand.
+  (height(small) >= width(small) * 0.32 ||
+    width(small) <= height(base) * 0.35) &&
   small.left >= base.right - height(base) * 0.2 &&
   small.left <= base.right + height(base) * 0.6;
 
@@ -524,12 +563,32 @@ const raised = (base: StrokeBox, small: StrokeBox) =>
   small.bottom <= base.top + height(base) * 0.55 &&
   small.bottom >= base.top - height(base) * 0.65;
 
+const sharesBaseline = (
+  base: StrokeBox,
+  small: StrokeBox,
+  bounds: StrokeBox[],
+) =>
+  bounds.some(
+    (other) =>
+      other !== base &&
+      other !== small &&
+      height(other) >= height(base) * 0.72 &&
+      Math.abs(other.bottom - base.bottom) <= height(base) * 0.18 &&
+      centerX(other) >= small.left &&
+      centerX(other) <= small.right &&
+      other.top <= small.bottom &&
+      other.bottom >= small.top,
+  );
+
 /** Isolate a raised group and keep any return to the baseline as a separate row segment. */
 const powerInk = (input: InkInput) => {
   const bounds = boxes(input).sort((a, b) => a.left - b.left);
   for (const base of bounds) {
     const first = bounds.find(
-      (box) => besideBase(base, box) && raised(base, box),
+      (box) =>
+        besideBase(base, box) &&
+        raised(base, box) &&
+        !sharesBaseline(base, box, bounds),
     );
     if (
       !first ||
@@ -737,7 +796,11 @@ export const mathInkLayout = (input: InkInput): MathInkPart[] | undefined => {
  * operand into another valid but incorrect horizontal calculation. */
 const mathStructure = (input: InkInput) => {
   const ending = calculationInk(input);
-  const bounds = boxes(ending.strokes);
+  const structuralInk =
+    ending.complete && ending.strokes === input
+      ? input.slice(0, -2)
+      : ending.strokes;
+  const bounds = boxes(structuralInk);
   const columnRows = columnInkRows(input);
   const rowByStroke = new Map(
     columnRows?.flatMap((row, index) =>
@@ -750,7 +813,7 @@ const mathStructure = (input: InkInput) => {
     .sort((a, b) => a - b);
   const typical = sizes[Math.floor(sizes.length / 2)] || 0;
   const division = divisionSigns(bounds, typical).length > 0;
-  const radical = radicalOperands(ending.strokes, bounds) !== undefined;
+  const radical = radicalOperands(structuralInk, bounds) !== undefined;
   const fraction = bounds.some((bar) => fractionSides(bar, bounds));
   const script = bounds.some(
     (small) =>
@@ -759,9 +822,10 @@ const mathStructure = (input: InkInput) => {
         (base) =>
           base !== small &&
           (!columnRows ||
-            rowByStroke.get(ending.strokes[base.index]) ===
-              rowByStroke.get(ending.strokes[small.index])) &&
+            rowByStroke.get(structuralInk[base.index]) ===
+              rowByStroke.get(structuralInk[small.index])) &&
           besideBase(base, small) &&
+          !sharesBaseline(base, small, bounds) &&
           (raised(base, small) ||
             (small.top >= base.bottom - height(base) * 0.2 &&
               small.top <= base.bottom + height(base) * 0.65)),

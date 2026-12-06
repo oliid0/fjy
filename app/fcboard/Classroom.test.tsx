@@ -1054,7 +1054,8 @@ describe("selection-driven classroom controls", () => {
     });
     const system = nativeVoice.systemVoiceAction
       .mockReset()
-      .mockResolvedValue({ status: "opened" });
+      .mockResolvedValueOnce({ status: "unhandled" })
+      .mockResolvedValueOnce({ status: "opened" });
     let deliver!: (text: string) => void;
     vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
       async (onLine) => {
@@ -1066,7 +1067,10 @@ describe("selection-driven classroom controls", () => {
     const agent = vi
       .spyOn(ai, "chat")
       .mockImplementationOnce(async (messages) => {
-        expect(system).not.toHaveBeenCalled();
+        expect(system).toHaveBeenCalledWith({
+          text: request,
+          deviceOnly: true,
+        });
         expect(JSON.stringify(messages)).toContain(request);
         expect(JSON.stringify(messages)).not.toContain("image_url");
         return JSON.stringify({
@@ -1087,7 +1091,7 @@ describe("selection-driven classroom controls", () => {
       });
       act(() => deliver(request));
       await waitFor(() => expect(agent).toHaveBeenCalledTimes(2));
-      expect(system).toHaveBeenCalledTimes(1);
+      expect(system).toHaveBeenCalledTimes(2);
       expect(system).toHaveBeenCalledWith({ text: "open Amazon" });
     } finally {
       view.unmount();
@@ -4869,17 +4873,18 @@ describe("selection-driven classroom controls", () => {
     );
     expect(api.addFiles).not.toHaveBeenCalled();
   });
-  it("keeps AI and speech settings free of descriptions and redundant screenshot/TTS controls", async () => {
+  it("keeps the speech and read-aloud settings separate", async () => {
     render(<Classroom api={api} />);
     await act(() => classroomCommands.execute({ name: "board.settings" }));
     fireEvent.click(screen.getByText(t("fcboard.ai_and_speech_settings")));
     for (const label of [
       "models_and_connection",
       "handwriting_and_insertion",
-      "speech_and_narration",
+      "speech_service",
+      "narration_service",
     ] as const) {
       fireEvent.click(screen.getByText(t(`fcboard.${label}`)));
-      expect(document.querySelector(".fc-settings-fields p")).toBeNull();
+      expect(screen.queryByText(t("fcboard.install_system_tts"))).toBeNull();
       expect(
         screen.queryByLabelText(t("fcboard.attach_selection_image_to_ai")),
       ).toBeNull();
@@ -4887,6 +4892,116 @@ describe("selection-driven classroom controls", () => {
         screen.queryByLabelText(t("fcboard.custom_speech_endpoint_optional")),
       ).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
+    }
+  });
+  it("keeps read-aloud off without an engine and selects the first installed one by default", async () => {
+    const getVoices = vi.fn().mockReturnValue([]);
+    vi.stubGlobal("speechSynthesis", { getVoices });
+    try {
+      render(<Classroom api={api} />);
+      await act(() => classroomCommands.execute({ name: "board.settings" }));
+      fireEvent.click(screen.getByText(t("fcboard.ai_and_speech_settings")));
+      fireEvent.click(screen.getByText(t("fcboard.narration_service")));
+      const toggle = screen.getByRole("switch", {
+        name: t("fcboard.narration_service"),
+      });
+      expect(toggle).not.toBeChecked();
+      fireEvent.click(toggle);
+      await screen.findByText(t("fcboard.install_system_tts"));
+      expect(toggle).not.toBeChecked();
+      getVoices.mockReturnValue([
+        { voiceURI: "first-engine", name: "First" },
+        { voiceURI: "second-engine", name: "Second" },
+      ]);
+      fireEvent.click(toggle);
+      const engines = await screen.findByRole("combobox", {
+        name: t("fcboard.system_tts_engines"),
+      });
+      expect(engines).toHaveTextContent("First");
+      fireEvent.mouseDown(engines);
+      fireEvent.click(await screen.findByRole("option", { name: "Second" }));
+      expect(currentSettings()).toMatchObject({
+        speech: "system",
+        narrationEnabled: true,
+        narrationEngine: "second-engine",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("keeps the Android Sherpa selection while configuring a custom read-aloud service", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    nativeVoice.voiceWakeStatus.mockResolvedValue({ enabled: false });
+    nativeVoice.voiceCaptureOwner.mockResolvedValue(undefined);
+    nativeVoice.addListener.mockResolvedValue({
+      remove: () => Promise.resolve(),
+    });
+    vi.stubGlobal("speechSynthesis", { getVoices: vi.fn(() => []) });
+    saveSettings(
+      { ...currentSettings(), speech: "local", speechKey: "cloud-key" },
+      false,
+    );
+    try {
+      render(<Classroom api={api} />);
+      await act(() => classroomCommands.execute({ name: "board.settings" }));
+      fireEvent.click(screen.getByText(t("fcboard.ai_and_speech_settings")));
+      fireEvent.click(screen.getByText(t("fcboard.speech_service")));
+      const speech = screen.getByRole("combobox", {
+        name: t("fcboard.speech_service"),
+      });
+      expect(speech).toHaveTextContent(
+        t("fcboard.built_in_offline_chinese_speech_android"),
+      );
+      fireEvent.mouseDown(speech);
+      expect(
+        await screen.findByRole("option", {
+          name: t("fcboard.android_browser_speech_recognition"),
+        }),
+      ).toBeVisible();
+      fireEvent.click(
+        screen.getByRole("option", {
+          name: t("fcboard.built_in_offline_chinese_speech_android"),
+        }),
+      );
+      expect(screen.queryByLabelText(t("fcboard.speech_api_key"))).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
+      fireEvent.click(screen.getByText(t("fcboard.narration_service")));
+      fireEvent.mouseDown(
+        screen.getByRole("combobox", { name: t("fcboard.narration_provider") }),
+      );
+      fireEvent.click(
+        await screen.findByRole("option", {
+          name: t("fcboard.custom_narration"),
+        }),
+      );
+      const toggle = screen.getByRole("switch", {
+        name: t("fcboard.narration_service"),
+      });
+      fireEvent.click(toggle);
+      await screen.findByText(t("fcboard.configure_custom_narration"));
+      expect(toggle).not.toBeChecked();
+      for (const [label, value] of [
+        ["narration_endpoint", "https://tts.example.test/v1/audio/speech"],
+        ["narration_model", "IndexTTS"],
+        ["speech_voice", "file://classroom"],
+        ["api_key", "narration-key"],
+      ] as const) {
+        fireEvent.change(screen.getByLabelText(t(`fcboard.${label}`)), {
+          target: { value },
+        });
+      }
+      fireEvent.click(toggle);
+      expect(toggle).toBeChecked();
+      expect(currentSettings()).toMatchObject({
+        speech: "local",
+        speechKey: "cloud-key",
+        narrationEnabled: true,
+        narrationProvider: "custom",
+        narrationModel: "IndexTTS",
+        narrationKey: "narration-key",
+      });
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
   it.each([false, true])(

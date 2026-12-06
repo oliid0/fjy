@@ -1,22 +1,23 @@
 package com.fcjy.fcboard;
 
+import android.app.Activity;
 import android.graphics.Bitmap;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import com.getcapacitor.JSObject;
-import com.getcapacitor.PluginCall;
 import java.util.Objects;
 import java.util.function.Consumer;
 
 /** A separate browsing context over the result slot in the classroom sidebar. */
 final class SearchBrowser {
     final String id;
-    private final WebView host;
+    private final Activity host;
     private final WebView web;
     private final ViewGroup parent;
     private final Consumer<JSObject> listener;
@@ -24,19 +25,19 @@ final class SearchBrowser {
     private long navigation;
     private String error = "";
 
-    SearchBrowser(WebView host, String id, Consumer<JSObject> listener) {
+    SearchBrowser(Activity host, ViewGroup parent, String id, Consumer<JSObject> listener) {
         this.host = host;
         this.id = id;
         this.listener = listener;
-        parent = (ViewGroup) host.getParent();
-        web = new WebView(host.getContext());
+        this.parent = parent;
+        web = new WebView(host);
         web.setVisibility(View.GONE);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setSupportMultipleWindows(false);
-        SearchPageStyle.install(host.getContext(), web);
+        SearchPageStyle.install(host, web);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 try { WebResourceDialog.checkedUrl(request.getUrl().toString()); return false; }
@@ -51,7 +52,7 @@ final class SearchBrowser {
                 publish();
                 web.postDelayed(() -> {
                     if (!closed && loading && version == navigation) {
-                        reportFailure(host.getContext().getString(R.string.web_load_failed));
+                        reportFailure(host.getString(R.string.web_load_failed));
                     }
                 }, 15000);
             }
@@ -75,10 +76,18 @@ final class SearchBrowser {
                     publish();
                 };
                 if (style != null && error.isEmpty()) {
-                    SearchPageStyle.apply(view, WebResourceDialog.readAsset(host.getContext(), style), show);
+                    SearchPageStyle.apply(view, WebResourceDialog.readAsset(host, style), show);
                 } else {
                     show.run();
                 }
+            }
+
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                closed = true;
+                parent.removeView(view);
+                view.destroy();
+                host.finish();
+                return true;
             }
 
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError failure) {
@@ -89,7 +98,7 @@ final class SearchBrowser {
                 if (request.isForMainFrame()) reportFailure(response.getStatusCode() + " " + response.getReasonPhrase());
             }
         });
-        parent.addView(web, new ViewGroup.LayoutParams(1, 1));
+        parent.addView(web, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     private void reportFailure(String message) {
@@ -102,6 +111,11 @@ final class SearchBrowser {
     private void reveal() {
         web.setVisibility(positioned ? View.VISIBLE : View.GONE);
         web.setAlpha(loading ? 0f : 1f);
+        if (positioned && !loading && error.isEmpty()) {
+            host.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        } else {
+            host.getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        }
     }
 
     private void publish() {
@@ -109,24 +123,19 @@ final class SearchBrowser {
             .put("url", web.getUrl()).put("forward", web.canGoForward()).put("loading", loading).put("error", error));
     }
 
-    void apply(String action, PluginCall call) {
+    void apply(String action, JSObject call) {
         switch (action) {
             case "layout":
-                float scale = host.getWidth() / call.getFloat("viewportWidth", 1f);
-                ViewGroup.LayoutParams bounds = web.getLayoutParams();
-                int width = Math.max(1, Math.round(call.getFloat("width", 0f) * scale));
-                int height = Math.max(1, Math.round(call.getFloat("height", 0f) * scale));
-                if (bounds.width != width || bounds.height != height) {
-                    bounds.width = width;
-                    bounds.height = height;
-                    web.setLayoutParams(bounds);
-                }
-                web.setX(host.getX() + call.getFloat("x", 0f) * scale);
-                web.setY(host.getY() + call.getFloat("y", 0f) * scale);
+                WindowManager.LayoutParams bounds = host.getWindow().getAttributes();
+                bounds.width = Math.max(1, call.optInt("width"));
+                bounds.height = Math.max(1, call.optInt("height"));
+                bounds.x = call.optInt("x");
+                bounds.y = call.optInt("y");
+                host.getWindow().setAttributes(bounds);
                 positioned = true;
                 reveal();
                 break;
-            case "hide": positioned = false; reveal(); break;
+            case "hide": positioned = false; host.getWindow().setLayout(1, 1); reveal(); break;
             case "navigate": web.loadUrl(WebResourceDialog.checkedUrl(call.getString("url"))); break;
             case "back": if (web.canGoBack()) web.goBack(); break;
             case "forward": if (web.canGoForward()) web.goForward(); break;
@@ -136,6 +145,7 @@ final class SearchBrowser {
     }
 
     void close() {
+        if (closed) return;
         closed = true;
         web.setWebViewClient(new WebViewClient());
         web.stopLoading();

@@ -149,11 +149,13 @@ describe("one audible teacher", () => {
     await narrator.speak("牛顿定律", {
       onBoundary: boundary,
       language: "zh-CN",
+      engine: "com.vivo.aiservice",
     });
     expect(SystemTts.synthesize).toHaveBeenCalledWith({
       id: expect.any(String),
       text: "牛顿定律",
       language: "zh-CN",
+      engine: "com.vivo.aiservice",
     });
     expect(fetch).not.toHaveBeenCalled();
     expect(play).toHaveBeenCalledTimes(1);

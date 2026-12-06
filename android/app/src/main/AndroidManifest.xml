@@ -24,6 +24,13 @@
         <intent><action android:name="android.settings.APPLICATION_DEVELOPMENT_SETTINGS" /></intent>
     </queries>
 
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+
     <uses-permission android:name="android.permission.NFC" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
@@ -63,6 +70,7 @@
         <service android:name=".VoiceWakeService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".RecordingCaptureService" android:exported="false"
             android:process=":media_engine" android:foregroundServiceType="microphone|camera|mediaProjection" />
+        <service android:name=".QuickTransferService" android:process=":media_engine" android:exported="false" />
         <service android:name=".RecordingFrameService" android:process=":media_engine" android:exported="false" />
         <service android:name=".FaceDetectionService" android:process=":media_engine" android:exported="false" />
         <service android:name=".StreamingSpeechService" android:process=":ai_compute" android:exported="false" />
@@ -74,6 +82,10 @@
         <service android:name=".NetworkSessionService" android:foregroundServiceType="connectedDevice" android:exported="false" />
         <service android:name=".BoardInputService" android:exported="false" />
         <service android:name=".SkizzePenService" android:foregroundServiceType="connectedDevice" android:exported="false" />
+
+        <activity android:name=".WebSandboxActivity" android:process=":web_sandbox" android:exported="false"
+            android:theme="@style/AppTheme.WebSandbox"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" />
 
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"

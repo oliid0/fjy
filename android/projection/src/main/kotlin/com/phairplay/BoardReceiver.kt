@@ -17,7 +17,7 @@ import android.webkit.WebView
 import kotlin.math.roundToInt
 
 /** Only the display surface lives beside the WebView. Media never passes through the JS bridge. */
-class BoardReceiver(private val web: WebView, val protocol: String,
+class BoardReceiver(private val web: WebView, val protocol: String, private val origin: String,
                     private val authorization: Authorization?, private val onStatusChanged: Runnable) : TextureView.SurfaceTextureListener, ServiceConnection {
     fun interface Authorization {
         fun update(token: String, sender: String, pin: String, accepted: Boolean)
@@ -31,6 +31,8 @@ class BoardReceiver(private val web: WebView, val protocol: String,
     private var started = false
     private var closed = false
     private var bound = false
+    var browserUrl = ""
+        private set
     var state = "starting"
         private set
     var displayName = ""
@@ -50,6 +52,15 @@ class BoardReceiver(private val web: WebView, val protocol: String,
         private set
 
     private val events = object : IProjectionEvents.Stub() {
+        override fun browserUrl(url: String) {
+            main.post {
+                if (!closed && browserUrl != url) {
+                    browserUrl = url
+                    onStatusChanged.run()
+                }
+            }
+        }
+
         override fun authorization(token: String, sender: String, pin: String, accepted: Boolean) {
             main.post { if (!closed && service != null) authorization?.update(token, sender, pin, accepted) }
         }
@@ -120,6 +131,7 @@ class BoardReceiver(private val web: WebView, val protocol: String,
         started = false
         park()
         state = "error"
+        browserUrl = ""
         hasFrames = false
         revision = revisions.incrementAndGet()
         authorization?.update("", "", "", false)
@@ -142,7 +154,7 @@ class BoardReceiver(private val web: WebView, val protocol: String,
         val engine = service ?: return
         val target = surface ?: return
         if (closed || started) return
-        try { engine.start(protocol, target, events); started = true }
+        try { engine.start(protocol, origin, target, events); started = true }
         catch (_: RemoteException) { lost() }
     }
     override fun onSurfaceTextureSizeChanged(value: SurfaceTexture, w: Int, h: Int) {

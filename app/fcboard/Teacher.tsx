@@ -663,13 +663,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
 
   const visible = views.find((record) => record.id === activeId);
   return (
-    <Suspense
-      fallback={
-        <div role="status" className="fc-notice">
-          {t("fcboard.processing")}
-        </div>
-      }
-    >
+    <Suspense fallback={null}>
       <QuizLibrary
         open={libraryOpen && captureCount === 0}
         records={views}

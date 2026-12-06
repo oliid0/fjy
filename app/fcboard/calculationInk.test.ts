@@ -91,11 +91,11 @@ it("keeps ambiguous letters when the ink does not contain two operands and a sep
   expect(arithmeticInk(sum)?.groups.map(inkOnes)).toEqual(["1", "1"]);
 });
 
-it("starts and commits immediately after an explicit ending, without an additional completion delay", async () => {
+it("recognizes explicit endings while keeping the same pen pause", async () => {
   vi.useFakeTimers();
   for (const ink of [equals, vertical]) {
     expect(calculationInk(ink).complete).toBe(true);
-    expect(inkRecognitionDelay("calculation", ink)).toBe(0);
+    expect(inkRecognitionDelay("calculation")).toBe(3000);
     expect(vi.getTimerCount()).toBe(0);
   }
   expect(calculationInk(equals).strokes).toBe(equals);
@@ -105,7 +105,7 @@ it("starts and commits immediately after an explicit ending, without an addition
 it("retains fraction bars, single minus signs, and incomplete equals signs", () => {
   for (const ink of [fraction, equals.slice(0, -1), equals.slice(0, 2)]) {
     expect(calculationInk(ink)).toEqual({ complete: false, strokes: ink });
-    expect(inkRecognitionDelay("calculation", ink)).toBe(350);
+    expect(inkRecognitionDelay("calculation")).toBe(3000);
   }
 });
 

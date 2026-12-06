@@ -22,12 +22,13 @@ const sections = {
   ai: "ai_and_speech_settings",
   models: "models_and_connection",
   recognition: "handwriting_and_insertion",
-  voice: "speech_and_narration",
+  voice: "speech_service",
+  narration: "narration_service",
 } as const;
 export type SettingsPage = keyof typeof sections;
 const current = createContext<SettingsPage>("home");
 export const useSettingsPage = () => useContext(current);
-const aiPages: SettingsPage[] = ["models", "recognition", "voice"];
+const aiPages: SettingsPage[] = ["models", "recognition", "voice", "narration"];
 export const settingsParent = (page: SettingsPage): SettingsPage =>
   page === "languagePacks"
     ? "language"

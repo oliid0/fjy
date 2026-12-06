@@ -11,6 +11,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -423,6 +424,31 @@ export const FilePreview = ({
     document.addEventListener("fullscreenchange", update);
     return () => document.removeEventListener("fullscreenchange", update);
   }, []);
+  useLayoutEffect(() => {
+    const window = dialog.current?.closest(".fc-tool-window");
+    if (!fullscreen || !window) {
+      return;
+    }
+    window.setAttribute("data-office-fullscreen", "");
+    return () => window.removeAttribute("data-office-fullscreen");
+  }, [fullscreen]);
+  useLayoutEffect(() => {
+    const view = dialog.current;
+    if (!isPdf || !view) {
+      return;
+    }
+    const layout = (width: number) => {
+      view.toggleAttribute("data-overlay-navigation", width <= 840);
+      view.toggleAttribute("data-compact-toolbar", width < 570);
+      view.toggleAttribute("data-wrap-toolbar", width <= 350);
+    };
+    layout(view.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) =>
+      layout(entry.contentRect.width),
+    );
+    observer.observe(view);
+    return () => observer.disconnect();
+  }, [isPdf]);
   const stage = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -3780,10 +3806,7 @@ export const FilePreview = ({
             requests.finish(request, failedRecognition.current.has(requestKey)),
           );
       },
-      inkRecognitionDelay(
-        assistMode,
-        source.map((stroke) => stroke.points),
-      ),
+      inkRecognitionDelay(assistMode),
     );
     if (pending.some((stroke) => requests.available(stroke.id))) {
       setAssistPass((pass) => pass + 1);

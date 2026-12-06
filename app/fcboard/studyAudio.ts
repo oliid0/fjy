@@ -2,11 +2,7 @@ import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { ownedRequest } from "./ownedRequest";
-import {
-  currentSettings,
-  SETTINGS_CHANGED,
-  validateEndpoint,
-} from "./settings";
+import { currentSettings, SETTINGS_CHANGED } from "./settings";
 
 export const AUDIO_GENERATION_ENDPOINT =
   "https://openspeech.bytedance.com/api/v3/tts/create";
@@ -17,90 +13,6 @@ export const isAudioGenerationEndpoint = (endpoint: string) => {
     return false;
   }
 };
-export const customSpeechOutput = (settings = currentSettings()) => {
-  if (settings.speech !== "custom") {
-    return;
-  }
-  try {
-    const endpoint = validateEndpoint(settings.speechEndpoint.trim());
-    const model = settings.speechModel.trim();
-    if (
-      new URL(endpoint).pathname.endsWith("/audio/speech") &&
-      model &&
-      !/whisper|transcr/i.test(model)
-    ) {
-      return { endpoint, model, key: settings.speechKey.trim() };
-    }
-  } catch {}
-};
-
-export const generateCustomSpeech = async (
-  text: string,
-  signal: AbortSignal,
-  config: NonNullable<ReturnType<typeof customSpeechOutput>>,
-) => {
-  signal.throwIfAborted();
-  const headers = {
-    "Content-Type": "application/json",
-    ...(config.key && { Authorization: `Bearer ${config.key}` }),
-  };
-  const data = {
-    model: config.model,
-    voice: "alloy",
-    input: text,
-    response_format: "mp3",
-  };
-  let audio: Blob;
-  if (Capacitor.isNativePlatform()) {
-    const response = await CapacitorHttp.post({
-      url: config.endpoint,
-      headers,
-      data,
-      responseType: "arraybuffer",
-      disableRedirects: true,
-      connectTimeout: 12000,
-      readTimeout: 25000,
-    });
-    signal.throwIfAborted();
-    if (
-      response.status < 200 ||
-      response.status >= 300 ||
-      typeof response.data !== "string" ||
-      !/^[A-Za-z0-9+/]+=*$/.test(response.data) ||
-      response.data.length > 10_000_000
-    ) {
-      throw new Error(t("fcboard.the_voice_service_returned_invalid_audio"));
-    }
-    audio = await (
-      await fetch(`data:audio/mpeg;base64,${response.data}`, { signal })
-    ).blob();
-  } else {
-    const response = await fetch(config.endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(data),
-      signal,
-      redirect: "error",
-    });
-    if (!response.ok) {
-      throw new Error(
-        t("fcboard.voice_playback_request_failed_status", {
-          status: response.status,
-        }),
-      );
-    }
-    audio = await response.blob();
-  }
-  if (
-    !audio.size ||
-    audio.size > maxAudioBytes ||
-    !audio.type.startsWith("audio/")
-  ) {
-    throw new Error(t("fcboard.the_voice_service_returned_invalid_audio"));
-  }
-  return audio;
-};
-
 const maxAudioBytes = 8 * 1024 * 1024;
 const supportedLanguages = new Set([
   "zh",

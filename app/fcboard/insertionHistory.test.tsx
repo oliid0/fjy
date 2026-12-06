@@ -252,7 +252,7 @@ it("undoes a text-pen conversion in the real editor without losing the surface o
       });
     });
     await waitFor(() => expect(readInsertions(api)[0].text).toBe("Hello"), {
-      timeout: 2000,
+      timeout: 4000,
     });
     expect(api.getSceneElements().some((item) => item.id === ink.id)).toBe(
       false,
@@ -334,7 +334,7 @@ it("undoes a language translation and its metadata together while preserving the
         ).toMatchObject({
           originalText: languageStudy.translation,
         }),
-      { timeout: 2500 },
+      { timeout: 4500 },
     );
     const translated = api
       .getSceneElements()

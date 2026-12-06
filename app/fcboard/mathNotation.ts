@@ -239,7 +239,7 @@ export const repairMathInk = (
     .replace(/\\(?:left|right|[Bb]ig[glr]?|displaystyle|textstyle)\b/g, "")
     .replace(/\\(?:mathrm|mathbf|mathit)\{([0-9A-Za-z]+)\}/g, "$1")
     .replace(/([=＝])[?？]+$/, "$1")
-    .replace(/[_—–~～](?=\s+[\d(])|(?<=\d)[—–~～](?=\d)/g, "-")
+    .replace(/(?<![a-z])[_—–~～](?=\s+[\d(])|(?<=\d)[—–~～](?=\d)/gi, "-")
     .replace(/(?<![A-Za-z\\])(?:[s5$][i1l!][nrm])(?=\s*[\d(xπ{])/gi, "sin")
     .replace(/(?<![A-Za-z\\])(?:[c(][o0][s5])(?=\s*[\d(xπ{])/gi, "cos")
     .replace(/(?<![A-Za-z\\])(?:[t+][a@][nrm])(?=\s*[\d(xπ{])/gi, "tan")
@@ -264,9 +264,14 @@ export const repairMathInk = (
       .join("\n");
   }
   if (mode === "function") {
-    text = text.replace(/(?<![A-Za-z\\])[ABCXYZ](?![A-Za-z])/g, (variable) =>
-      variable.toLowerCase(),
-    );
+    text = text
+      .replace(/(?<![A-Za-z\\])[ABCEXYZ](?![A-Za-z])/g, (variable) =>
+        variable.toLowerCase(),
+      )
+      .replace(
+        /(?<![A-Za-z])((?:sin|cos|tan|ln|log|exp))([XYZ])(?![A-Za-z])/g,
+        (_, fn: string, variable: string) => fn + variable.toLowerCase(),
+      );
   }
   if (mode === "calculation" && !/[\n;&]/.test(text)) {
     text = text

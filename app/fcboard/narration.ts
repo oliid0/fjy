@@ -30,6 +30,7 @@ export const createNarrator = () => {
   let offset = 0;
   let rate = 1;
   let language = getLanguage().code;
+  let engine: string | undefined;
   let boundary: ((offset: number) => void) | undefined;
   let complete: (() => void) | undefined;
   let reject: ((error: Error) => void) | undefined;
@@ -94,6 +95,15 @@ export const createNarrator = () => {
     utterance = next;
     next.lang = language;
     next.rate = rate;
+    if (engine) {
+      const voice = window.speechSynthesis
+        .getVoices()
+        .find((voice) => voice.voiceURI === engine);
+      if (!voice) {
+        throw new Error(t("fcboard.install_system_tts"));
+      }
+      next.voice = voice;
+    }
     next.onboundary = (event) => {
       offset = start + event.charIndex;
       boundary?.(offset);
@@ -142,6 +152,7 @@ export const createNarrator = () => {
       options?: {
         rate?: number;
         language?: string;
+        engine?: string;
         audio?: (signal: AbortSignal) => Promise<Blob>;
         onBoundary?: (offset: number) => void;
       },
@@ -154,6 +165,7 @@ export const createNarrator = () => {
       paused = false;
       words = text;
       language = options?.language || getLanguage().code;
+      engine = options?.engine;
       offset = 0;
       rate = Math.min(2, Math.max(0.5, options?.rate || 1));
       boundary = options?.onBoundary;
@@ -183,6 +195,7 @@ export const createNarrator = () => {
               id,
               text: chunks[index],
               language,
+              ...(engine && { engine }),
             });
             if (controller.signal.aborted) {
               return;

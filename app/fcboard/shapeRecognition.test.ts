@@ -358,3 +358,59 @@ it("marks an angle from a short straight stroke crossing a triangle corner", () 
     ),
   ).toBeUndefined();
 });
+
+it("recognizes the captured circle with an overshot closing stroke", () => {
+  const strokes: InkInput = [
+    [
+      [145.5, 167.5],
+      [131.5, 175],
+      [120, 184.5],
+      [116, 195],
+      [116, 205.5],
+      [119, 223.5],
+      [122, 232.5],
+      [131, 245.5],
+      [139, 252.5],
+      [144, 254.5],
+      [150, 255],
+      [157, 253.5],
+      [170.5, 243.5],
+      [181, 228.5],
+      [186.5, 214.5],
+      [186.5, 202],
+      [185.5, 197.5],
+      [179, 190.5],
+      [168.5, 183],
+      [156.5, 178],
+      [145.5, 178],
+      [135, 180.5],
+      [122, 187],
+      [123.5, 190.5],
+    ],
+  ];
+  expect(fitInkShape(strokes)?.shape).toBe("ellipse");
+});
+
+it("recognizes the captured star with an overshot closing stroke", () => {
+  const strokes: InkInput = [
+    [
+      [208.5, 268.5],
+      [228.5, 236],
+      [273.5, 169],
+      [273, 189.5],
+      [265, 258.5],
+      [263, 258],
+      [258.5, 254],
+      [246.5, 238],
+      [236, 216.5],
+      [230.5, 209],
+      [231, 208],
+      [263.5, 217],
+      [294, 226.5],
+      [243.5, 244.5],
+      [195, 266],
+      [191.5, 269.5],
+    ],
+  ];
+  expect(fitInkShape(strokes)?.shape).toBe("star");
+});

@@ -401,7 +401,7 @@ it("uses the mode saved on the contact's ink rather than the other pen's selecte
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(349);
+      await vi.advanceTimersByTimeAsync(2999);
     });
     expect(recognize).not.toHaveBeenCalled();
     await act(async () => {
@@ -410,6 +410,7 @@ it("uses the mode saved on the contact's ink rather than the other pen's selecte
     expect(recognize.mock.calls[0][3]).toBe("math");
     const accepts = recognize.mock.calls[0][4]!;
     expect(await accepts("7")).toBe(false);
+    expect(await accepts("i")).toBe(false);
     expect(await accepts("6+7=")).toBe(true);
     expect(await accepts("65×3+12=")).toBe(true);
     expect(api.getSceneElements()).toEqual([ink]);
@@ -465,12 +466,12 @@ it("keeps the early answer visible when a continued expression fails recognition
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     expect(handwritingText(api.getSceneElements())).toEqual(["2"]);
     append(209);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(700);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     expect(recognize).toHaveBeenCalledTimes(2);
     expect(recognize.mock.calls[1][5]).toHaveLength(2);
@@ -504,7 +505,7 @@ it.each([
     try {
       draw();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1200);
+        await vi.advanceTimersByTimeAsync(3000);
       });
       const result = api
         .getSceneElements()
@@ -526,7 +527,7 @@ it.each([
       }
       append();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1200);
+        await vi.advanceTimersByTimeAsync(3000);
       });
       // Previously handled ink is not submitted again as part of the next formula.
       expect(ocr.recognizeHandwriting).toHaveBeenLastCalledWith(
@@ -586,7 +587,7 @@ it.each(["12\nx3\n----", "12x3"])(
     const release = observeInkAssistance(api, vi.fn(), errors);
     try {
       draw(source);
-      await act(async () => vi.advanceTimersByTimeAsync(0));
+      await act(async () => vi.advanceTimersByTimeAsync(3000));
       const result = api
         .getSceneElements()
         .filter((element) => !source.some((input) => input.id === element.id));
@@ -644,7 +645,7 @@ it("draws a committed function after switching from the function pen to the eras
       activeTool: { ...state.activeTool, type: "eraser", customType: null },
     };
     api.updateScene({ elements: api.getSceneElements() });
-    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(api.getSceneElements()).toContain(ink);
     expect(
       api.getSceneElements().some((element) => element.customData?.fcPlot),
@@ -669,7 +670,7 @@ it("preserves unreadable function ink quietly and discards late math after erasi
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     expect(api.getSceneElements()).toEqual([ink]);
     expect(api.updateScene).not.toHaveBeenCalled();
@@ -687,7 +688,7 @@ it("preserves unreadable function ink quietly and discards late math after erasi
     const fresh = observeInkAssistance(api, () => {}, error);
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     erase();
     await act(async () => {
@@ -804,7 +805,7 @@ it.each(
     try {
       draw([ink]);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1200);
+        await vi.advanceTimersByTimeAsync(3000);
       });
       const second = {
         ...ink,
@@ -813,7 +814,7 @@ it.each(
       };
       draw([ink, second]);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1200);
+        await vi.advanceTimersByTimeAsync(3000);
       });
       expect(recognize).toHaveBeenCalledTimes(2);
       expect(firstSignal.aborted).toBe(false);
@@ -924,7 +925,7 @@ it("measures three triangle corners from one batch without serial OCR work or lo
   try {
     draw([triangle, ...marks]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(450);
+      await vi.advanceTimersByTimeAsync(1000);
     });
     const labels = api
       .getSceneElements()
@@ -958,7 +959,7 @@ it("translates committed language ink while a WebView pointer remains down", asy
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1250);
+      await vi.advanceTimersByTimeAsync(3000);
     });
     expect(translate).toHaveBeenCalledTimes(1);
     expect(
@@ -988,10 +989,10 @@ it("recomputes a longer sum when writing resumes after a provisional answer", as
   const stop = observeInkAssistance(api, vi.fn(), errors);
   try {
     draw();
-    await act(async () => vi.advanceTimersByTimeAsync(700));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(handwritingText(api.getSceneElements())).toEqual(["27"]);
     append(209);
-    await act(async () => vi.advanceTimersByTimeAsync(700));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(recognize.mock.calls[1][5]).toHaveLength(2);
     expect(handwritingText(api.getSceneElements())).toEqual(["31"]);
     expect(
@@ -1016,11 +1017,11 @@ it("replaces a provisional function graph when another stroke extends the expres
   const stop = observeInkAssistance(api, vi.fn(), vi.fn());
   try {
     draw();
-    await act(async () => vi.advanceTimersByTimeAsync(700));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     const first = new Set(route.mock.results[0].value.ids);
     expect(first.size).toBeGreaterThan(0);
     append(209);
-    await act(async () => vi.advanceTimersByTimeAsync(700));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(route.mock.calls.map(([args]) => args.expression)).toEqual([
       "x",
       "x+1",
@@ -1059,7 +1060,7 @@ it("recognizes separate adjacent functions before a switch to the calculation pe
     draw([ink, second]);
     state = { ...state, currentItemInkAssist: "calculation" };
     api.updateScene({ elements: api.getSceneElements() });
-    await act(async () => vi.advanceTimersByTimeAsync(350));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
     expect(recognize.mock.calls.map((call) => call[5]?.length)).toEqual([1, 1]);
     expect([...complete.keys()].sort()).toEqual([100, 240]);
 
@@ -1111,7 +1112,7 @@ it("finishes committed translation after switching pens and then releases its mo
     draw();
     state = { ...state, currentItemInkAssist: "calculation" };
     api.updateScene({ elements: api.getSceneElements() });
-    await act(async () => vi.advanceTimersByTimeAsync(0));
+    await act(async () => vi.advanceTimersByTimeAsync(3000));
 
     expect(translate).toHaveBeenCalledTimes(1);
     expect(translate.mock.calls[0][2].aborted).toBe(false);

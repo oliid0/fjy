@@ -239,20 +239,22 @@ it.each([
 );
 
 it.each([
-  ["en-US", "en", "Good morning.", "早上好", "zh"],
+  ["en-US", "en", "Good morning.", "早上好", "zh-CN"],
   ["zh-Hani-CN", "zh", "早上好", "Good morning.", "en"],
 ])(
   "local language pen sends %s handwriting in the opposite direction",
   async (inkLanguage, language, word, translation, targetLanguage) => {
     vi.spyOn(i18n, "getLanguage").mockReturnValue({
       ...i18n.getLanguage(),
-      code: language,
+      code: targetLanguage,
     });
     saveSettings(
-      { ...defaults, translationProvider: "local", inkLanguage },
+      { ...defaults, translationProvider: "local", inkLanguage: "auto" },
       false,
     );
-    vi.spyOn(ocr, "recognizeHandwriting").mockResolvedValue(word);
+    const recognize = vi
+      .spyOn(ocr, "recognizeHandwriting")
+      .mockResolvedValue(word);
     const translate = vi
       .spyOn(localTranslation, "translateLocally")
       .mockResolvedValue({ language, translation });
@@ -260,11 +262,12 @@ it.each([
     await expect(
       recognizeInkContent("language", vi.fn(), [], signal),
     ).resolves.toMatchObject({ targetLanguage, translation });
+    expect(recognize.mock.calls[0][6]).toBe(inkLanguage);
     expect(translate).toHaveBeenCalledWith(
       word,
       targetLanguage,
       signal,
-      language,
+      inkLanguage,
     );
   },
 );
@@ -398,18 +401,18 @@ it.each([
   },
 );
 
-it("starts all three pens promptly and overlaps local math inference with the completion pause", async () => {
+it("uses the same quiet period for local and cloud smart pens", async () => {
   saveSettings(
     { ...defaults, mathRecognition: "cloud", translationProvider: "cloud" },
     false,
   );
-  expect(inkRecognitionDelay("function", [])).toBe(250);
-  expect(inkRecognitionDelay("calculation", [])).toBe(250);
-  expect(inkRecognitionDelay("language", [])).toBe(250);
+  expect(inkRecognitionDelay("function")).toBe(3000);
+  expect(inkRecognitionDelay("calculation")).toBe(3000);
+  expect(inkRecognitionDelay("language")).toBe(3000);
   saveSettings({ ...defaults, translationProvider: "local" }, false);
-  expect(inkRecognitionDelay("function", [])).toBe(350);
-  expect(inkRecognitionDelay("calculation", [])).toBe(350);
-  expect(inkRecognitionDelay("language", [])).toBe(350);
+  expect(inkRecognitionDelay("function")).toBe(3000);
+  expect(inkRecognitionDelay("calculation")).toBe(3000);
+  expect(inkRecognitionDelay("language")).toBe(3000);
 });
 
 it("isolates an unreadable region from simultaneous successful cloud transcriptions", async () => {
@@ -441,6 +444,10 @@ it("isolates an unreadable region from simultaneous successful cloud transcripti
 });
 
 it("preloads the selected language pair once and releases it on leaving the language pen", async () => {
+  vi.spyOn(i18n, "getLanguage").mockReturnValue({
+    ...i18n.getLanguage(),
+    code: "zh-CN",
+  });
   saveSettings({ ...defaults, inkLanguage: "en-US" }, false);
   const prepare = vi
     .spyOn(localTranslation, "prepareLocalTranslation")

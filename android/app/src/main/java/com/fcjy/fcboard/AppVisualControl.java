@@ -1,5 +1,6 @@
 package com.fcjy.fcboard;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -30,7 +31,8 @@ final class AppVisualControl {
     static final int TOUCH_DEVICE = -16;
     private static final float TOUCH_PRESSURE = .317f;
     private static final int SAMPLE_MAX_SIDE = 400;
-    private final MainActivity activity;
+    private final Activity activity;
+    private final java.util.function.BooleanSupplier available;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayList<WeakReference<Dialog>> dialogs = new ArrayList<>();
     private final Map<NativeInputStream, Window> physical = new HashMap<>();
@@ -38,7 +40,20 @@ final class AppVisualControl {
     private final LinkedHashMap<String, Frame> frames = new LinkedHashMap<>();
     private Gesture gesture;
 
-    AppVisualControl(MainActivity activity) { this.activity = activity; }
+    interface Response {
+        void resolve(JSObject result);
+        void reject(String reason);
+    }
+
+    AppVisualControl(MainActivity activity) {
+        this(activity, () -> MainActivity.isForeground() && activity.isBoardUsable());
+    }
+
+    AppVisualControl(Activity activity, java.util.function.BooleanSupplier available) {
+        this.activity = activity;
+        this.available = available;
+    }
+
 
     void track(VisualDialog dialog) {
         dialogs.removeIf(entry -> entry.get() == null);
@@ -46,7 +61,7 @@ final class AppVisualControl {
     }
 
     private Surface surface() {
-        if (!MainActivity.isForeground() || !activity.isBoardUsable()) return null;
+        if (!available.getAsBoolean()) return null;
         for (int i = dialogs.size() - 1; i >= 0; i--) {
             Dialog dialog = dialogs.get(i).get();
             if (dialog != null && dialog.isShowing() && usable(dialog.getWindow())) {
@@ -179,7 +194,14 @@ final class AppVisualControl {
     }
 
     void touch(PluginCall call) {
-        String frameId = call.getString("frameId");
+        touch(call.getData(), new Response() {
+            public void resolve(JSObject value) { call.resolve(value); }
+            public void reject(String reason) { call.reject(reason); }
+        });
+    }
+
+    void touch(JSObject data, Response call) {
+        String frameId = data.optString("frameId");
         Frame target = frames.get(frameId);
         Surface current = surface();
         if (gesture != null || (current != null && physical.containsValue(current.window))) {
@@ -193,7 +215,7 @@ final class AppVisualControl {
             return;
         }
         try {
-            gesture = new Gesture(target, call);
+            gesture = new Gesture(target, data, call);
             frames.remove(frameId);
             gesture.verifyTarget();
         } catch (JSONException | IllegalArgumentException invalid) {
@@ -202,13 +224,17 @@ final class AppVisualControl {
     }
 
     void cancel(PluginCall call) {
-        if (gesture != null && gesture.id.equals(call.getString("id"))) gesture.cancel("Touch cancelled");
+        cancel(call.getString("id"));
         call.resolve();
+    }
+
+    void cancel(String id) {
+        if (gesture != null && gesture.id.equals(id)) gesture.cancel("Touch cancelled");
     }
 
     private final class Gesture {
         final Frame target;
-        final PluginCall call;
+        final Response call;
         final String id;
         final float[][][] paths;
         final int duration;
@@ -220,11 +246,11 @@ final class AppVisualControl {
         boolean delivered;
         final Runnable advance = this::step;
 
-        Gesture(Frame target, PluginCall call) throws JSONException {
+        Gesture(Frame target, JSObject data, Response call) throws JSONException {
             this.target = target;
             this.call = call;
-            id = call.getString("id", "");
-            JSONArray input = call.getArray("paths");
+            id = data.optString("id");
+            JSONArray input = data.optJSONArray("paths");
             if (id.isEmpty() || input == null || input.length() < 1 || input.length() > 2) {
                 throw new IllegalArgumentException();
             }
@@ -241,8 +267,8 @@ final class AppVisualControl {
                 }
             }
             boolean tap = paths.length == 1 && paths[0].length == 1;
-            taps = integer(call.getData().opt("taps"), 1, tap ? 2 : 1, 1);
-            duration = integer(call.getData().opt("durationMs"), 32, taps == 2 ? 100 : 2000, tap ? 48 : 350);
+            taps = integer(data.opt("taps"), 1, tap ? 2 : 1, 1);
+            duration = integer(data.opt("durationMs"), 32, taps == 2 ? 100 : 2000, tap ? 48 : 350);
         }
 
         void verifyTarget() {

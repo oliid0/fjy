@@ -25,11 +25,13 @@ public final class SystemTtsPlugin extends Plugin {
     private final Map<String, PluginCall> waiting = new LinkedHashMap<>();
     private TextToSpeech tts;
     private boolean ready, destroyed;
+    private String engine;
+    private long engineGeneration;
     private String active;
     private Runnable synthesisTimeout;
     private final Runnable connectionTimeout = () -> connected(TextToSpeech.ERROR);
 
-    @PluginMethod public void listEngines(PluginCall call) {
+    private Map<String, String> installedEngines() {
         PackageManager packages = getContext().getPackageManager();
         Map<String, String> engines = new LinkedHashMap<>();
         for (ResolveInfo service : packages.queryIntentServices(
@@ -38,16 +40,25 @@ public final class SystemTtsPlugin extends Plugin {
                 engines.putIfAbsent(service.serviceInfo.packageName, service.loadLabel(packages).toString());
             }
         }
+        return engines;
+    }
+
+    @PluginMethod public void listEngines(PluginCall call) {
         JSArray result = new JSArray();
-        engines.forEach((id, label) -> result.put(new JSObject().put("id", id).put("label", label)));
+        installedEngines().forEach((id, label) -> result.put(new JSObject().put("id", id).put("label", label)));
         call.resolve(new JSObject().put("engines", result));
     }
 
     @PluginMethod public void synthesize(PluginCall call) {
         String id = call.getString("id", "");
         String text = call.getString("text", "");
+        String requested = call.getString("engine", "");
         if (!validId(id) || text.trim().isEmpty() || text.length() > TextToSpeech.getMaxSpeechInputLength()) {
             call.reject("Invalid TTS request");
+            return;
+        }
+        if (!requested.isEmpty() && !installedEngines().containsKey(requested)) {
+            call.reject("The selected system TTS engine is not installed", "TTS_UNAVAILABLE");
             return;
         }
         main.post(() -> {
@@ -56,11 +67,6 @@ public final class SystemTtsPlugin extends Plugin {
                 return;
             }
             waiting.put(id, call);
-            if (tts == null) {
-                tts = new TextToSpeech(getContext().getApplicationContext(),
-                    status -> main.post(() -> connected(status)));
-                main.postDelayed(connectionTimeout, 7000);
-            }
             startNext();
         });
     }
@@ -85,10 +91,24 @@ public final class SystemTtsPlugin extends Plugin {
     }
 
     private void startNext() {
-        if (!ready || destroyed || active != null || waiting.isEmpty()) return;
+        if (destroyed || active != null || waiting.isEmpty()) return;
         Map.Entry<String, PluginCall> job = waiting.entrySet().iterator().next();
         String id = job.getKey();
         PluginCall call = job.getValue();
+        String requested = call.getString("engine", "");
+        if (tts == null || !requested.equals(engine)) {
+            main.removeCallbacks(connectionTimeout);
+            if (tts != null) tts.shutdown();
+            ready = false;
+            engine = requested;
+            long generation = ++engineGeneration;
+            tts = new TextToSpeech(getContext().getApplicationContext(), status -> main.post(() -> {
+                if (generation == engineGeneration) connected(status);
+            }), requested.isEmpty() ? null : requested);
+            main.postDelayed(connectionTimeout, 7000);
+            return;
+        }
+        if (!ready) return;
         active = id;
         String language = call.getString("language", "");
         Locale locale = language.isEmpty() ? Locale.getDefault() : Locale.forLanguageTag(language);
@@ -136,6 +156,7 @@ public final class SystemTtsPlugin extends Plugin {
             } else {
                 PluginCall request = waiting.remove(id);
                 if (request != null) request.reject("System TTS cancelled");
+                startNext();
             }
             file(id).delete();
             call.resolve();

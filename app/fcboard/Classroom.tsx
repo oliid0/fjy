@@ -63,6 +63,7 @@ import { MindMapControls } from "./MindMapControls";
 
 import { LanSession } from "./LanSession";
 import { ScreenProjection } from "./ScreenProjection";
+import { FileTransfer } from "./FileTransfer";
 import {
   classroomCommands,
   directCommand,
@@ -129,7 +130,11 @@ import { Spotlight } from "./Spotlight";
 import { recognizeHandwriting } from "./ocr";
 import { trimLocalInference } from "./localInferenceQueue";
 import { releaseMathWorker } from "./mathComputation";
-import { systemSpeechEngines } from "./nativeNarration";
+import { customNarrationConfig } from "./customNarration";
+import {
+  selectedNarrationEngine,
+  systemSpeechEngines,
+} from "./nativeNarration";
 import { boardInk, clipInk } from "./digitalInk";
 import { placePanel, useAnchoredPanel } from "./floating";
 import { startSystemSpeech, transcribe } from "./speech";
@@ -296,8 +301,9 @@ export const Classroom = ({
   const [ttsEngines, setTtsEngines] = useState<
     Awaited<ReturnType<typeof systemSpeechEngines>>
   >([]);
+  const [narrationPending, setNarrationPending] = useState(false);
   useEffect(() => {
-    if (settings.speech !== "system" || Capacitor.getPlatform() !== "android") {
+    if (!settings.narrationEnabled || settings.narrationProvider !== "system") {
       return;
     }
     let active = true;
@@ -316,17 +322,19 @@ export const Classroom = ({
     };
     refresh();
     document.addEventListener("visibilitychange", refresh);
+    window.speechSynthesis?.addEventListener?.("voiceschanged", refresh);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", refresh);
+      window.speechSynthesis?.removeEventListener?.("voiceschanged", refresh);
     };
-  }, [settings.speech]);
+  }, [settings.narrationEnabled, settings.narrationProvider]);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("home");
   const [languagePackContainer, setLanguagePackContainer] =
     useState<HTMLDivElement | null>(null);
   const [remember, setRemember] = useState(() => {
     const saved = loadSettings();
-    return !!(saved.apiKey || saved.speechKey);
+    return !!(saved.apiKey || saved.speechKey || saved.narrationKey);
   });
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
@@ -3594,6 +3602,7 @@ export const Classroom = ({
       <TeachingResources api={api} />
       <LanSession api={api} />
       <ScreenProjection api={api} />
+      <FileTransfer />
       <LanguagePacks
         container={languagePackContainer}
         onNavigate={() => {
@@ -3709,7 +3718,7 @@ export const Classroom = ({
         </MediaPanel>
       )}
       {panel === "record" && (
-        <Suspense fallback={<p role="status">{t("labels.loadingScene")}</p>}>
+        <Suspense fallback={null}>
           <RecordingPanel
             phase={recordPhase}
             recording={recording}
@@ -4017,29 +4026,13 @@ export const Classroom = ({
                       {t("fcboard.speech_service")}
                       <MaterialSelect
                         aria-label={t("fcboard.speech_service")}
-                        value={
-                          settings.speech === "local"
-                            ? "cloud"
-                            : settings.speech
+                        value={settings.speech}
+                        onChange={(event) =>
+                          setSettings({
+                            ...currentSettings(),
+                            speech: event.target.value as Settings["speech"],
+                          })
                         }
-                        onChange={async (event) => {
-                          const speech = event.target
-                            .value as Settings["speech"];
-                          if (
-                            speech === "system" &&
-                            Capacitor.getPlatform() === "android"
-                          ) {
-                            const engines = await systemSpeechEngines().catch(
-                              () => [],
-                            );
-                            if (!engines.length) {
-                              setError(t("fcboard.install_system_tts"));
-                              return;
-                            }
-                            setTtsEngines(engines);
-                          }
-                          setSettings({ ...currentSettings(), speech });
-                        }}
                       >
                         <option
                           value="cloud"
@@ -4049,6 +4042,13 @@ export const Classroom = ({
                             "fcboard.doubao_cloud_streaming_speech_recommended",
                           )}
                         </option>
+                        {Capacitor.getPlatform() === "android" && (
+                          <option value="local">
+                            {t(
+                              "fcboard.built_in_offline_chinese_speech_android",
+                            )}
+                          </option>
+                        )}
                         <option value="system">
                           {t("fcboard.android_browser_speech_recognition")}
                         </option>
@@ -4057,19 +4057,7 @@ export const Classroom = ({
                         </option>
                       </MaterialSelect>
                     </label>
-                    {settings.speech === "system" &&
-                      Capacitor.getPlatform() === "android" &&
-                      (ttsEngines.length ? (
-                        <ul aria-label={t("fcboard.system_tts_engines")}>
-                          {ttsEngines.map(({ id, label }) => (
-                            <li key={id}>{label}</li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <p role="status">{t("fcboard.install_system_tts")}</p>
-                      ))}
                     {(settings.speech === "cloud" ||
-                      settings.speech === "local" ||
                       settings.speech === "custom") && (
                       <label className="fc-settings-input">
                         {t("fcboard.speech_api_key")}
@@ -4086,8 +4074,7 @@ export const Classroom = ({
                         />
                       </label>
                     )}
-                    {(settings.speech === "cloud" ||
-                      settings.speech === "local") && (
+                    {settings.speech === "cloud" && (
                       <>
                         <label className="fc-settings-input">
                           {t("fcboard.speech_voice")}
@@ -4180,6 +4167,156 @@ export const Classroom = ({
                         </label>
                       </>
                     )}
+                  </SettingsSection>
+                  <SettingsSection id="narration">
+                    <label>
+                      {t("fcboard.narration_service")}
+                      <Switch
+                        checked={settings.narrationEnabled}
+                        disabled={narrationPending}
+                        onChange={async (_, enabled) => {
+                          if (!enabled) {
+                            setSettings({
+                              ...currentSettings(),
+                              narrationEnabled: false,
+                            });
+                            return;
+                          }
+                          const current = currentSettings();
+                          if (current.narrationProvider === "custom") {
+                            try {
+                              customNarrationConfig(current);
+                              setSettings({
+                                ...current,
+                                narrationEnabled: true,
+                              });
+                            } catch (failure) {
+                              setError(errorMessage(failure));
+                            }
+                            return;
+                          }
+                          setNarrationPending(true);
+                          try {
+                            const engines = await systemSpeechEngines();
+                            const current = currentSettings();
+                            const engine = selectedNarrationEngine(
+                              engines,
+                              current.narrationEngine,
+                            );
+                            if (!engine) {
+                              setError(t("fcboard.install_system_tts"));
+                              return;
+                            }
+                            setTtsEngines(engines);
+                            setSettings({
+                              ...current,
+                              narrationEnabled: true,
+                              narrationEngine: engine,
+                            });
+                          } catch (failure) {
+                            setError(errorMessage(failure));
+                          } finally {
+                            setNarrationPending(false);
+                          }
+                        }}
+                      />
+                    </label>
+                    <label>
+                      {t("fcboard.narration_provider")}
+                      <MaterialSelect
+                        aria-label={t("fcboard.narration_provider")}
+                        value={settings.narrationProvider}
+                        disabled={narrationPending}
+                        onChange={(event) =>
+                          setSettings({
+                            ...currentSettings(),
+                            narrationProvider:
+                              event.target.value === "custom"
+                                ? "custom"
+                                : "system",
+                            narrationEnabled: false,
+                          })
+                        }
+                      >
+                        <option value="system">
+                          {t("fcboard.system_narration")}
+                        </option>
+                        <option value="custom">
+                          {t("fcboard.custom_narration")}
+                        </option>
+                      </MaterialSelect>
+                    </label>
+                    {settings.narrationProvider === "custom" && (
+                      <>
+                        {(
+                          [
+                            [
+                              "narrationEndpoint",
+                              "narration_endpoint",
+                              "url",
+                              "https://…/v1/audio/speech",
+                            ],
+                            [
+                              "narrationModel",
+                              "narration_model",
+                              "text",
+                              undefined,
+                            ],
+                            [
+                              "narrationVoice",
+                              "speech_voice",
+                              "text",
+                              undefined,
+                            ],
+                            ["narrationKey", "api_key", "password", undefined],
+                          ] as const
+                        ).map(([field, label, type, placeholder]) => (
+                          <label className="fc-settings-input" key={field}>
+                            {t(`fcboard.${label}`)}
+                            <input
+                              type={type}
+                              autoComplete="off"
+                              placeholder={placeholder}
+                              value={settings[field]}
+                              onChange={(event) =>
+                                setSettings({
+                                  ...currentSettings(),
+                                  [field]: event.target.value,
+                                })
+                              }
+                            />
+                          </label>
+                        ))}
+                      </>
+                    )}
+                    {settings.narrationProvider === "system" &&
+                      settings.narrationEnabled &&
+                      (ttsEngines.length ? (
+                        <label>
+                          {t("fcboard.system_tts_engines")}
+                          <MaterialSelect
+                            aria-label={t("fcboard.system_tts_engines")}
+                            value={selectedNarrationEngine(
+                              ttsEngines,
+                              settings.narrationEngine,
+                            )}
+                            onChange={(event) =>
+                              setSettings({
+                                ...currentSettings(),
+                                narrationEngine: event.target.value,
+                              })
+                            }
+                          >
+                            {ttsEngines.map(({ id, label }) => (
+                              <option key={id} value={id}>
+                                {label}
+                              </option>
+                            ))}
+                          </MaterialSelect>
+                        </label>
+                      ) : (
+                        <p role="status">{t("fcboard.install_system_tts")}</p>
+                      ))}
                   </SettingsSection>
                   <SettingsSection id="models">
                     <label className="fc-check">

@@ -6,6 +6,7 @@ export const SystemTts = registerPlugin<{
     id: string;
     text: string;
     language?: string;
+    engine?: string;
   }): Promise<{ path: string }>;
   cancel(options: { id: string }): Promise<void>;
   listEngines(): Promise<{ engines: { id: string; label: string }[] }>;
@@ -20,6 +21,11 @@ export const systemSpeechEngines = async () => {
     label: voice.name,
   }));
 };
+
+export const selectedNarrationEngine = (
+  engines: Awaited<ReturnType<typeof systemSpeechEngines>>,
+  preferred: string,
+) => engines.find(({ id }) => id === preferred)?.id ?? engines[0]?.id ?? "";
 
 /** Bound per-request inference/memory and retain every character for caption offsets. */
 export const narrationChunks = (text: string) => {

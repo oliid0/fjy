@@ -50,12 +50,12 @@ describe("Android system speech", () => {
     stop();
     expect(offline.cancel).toHaveBeenCalled();
   });
-  it("uses a saved speech key immediately with a previously local provider", () => {
+  it("keeps explicit offline recognition even with a saved cloud speech key", () => {
     saveSettings(
       { ...defaults, speech: "local", speechKey: "speech-key" },
       false,
     );
-    expect(currentSettings().speech).toBe("cloud");
+    expect(currentSettings().speech).toBe("local");
   });
   it("requires microphone permission before invoking an Android provider", async () => {
     native.available.mockResolvedValue({ available: true });

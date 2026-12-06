@@ -22,7 +22,7 @@ import java.util.Map;
     @Permission(alias = "castLocation", strings = { Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION })
 })
 public class ProjectionNativePlugin extends Plugin {
-    private static final java.util.List<String> PROTOCOLS = java.util.Arrays.asList("airplay", "miracast", "dlna", "cast", "castplus");
+    private static final java.util.List<String> PROTOCOLS = java.util.Arrays.asList("airplay", "miracast", "dlna", "cast", "castplus", "web");
     private final Map<String, BoardReceiver> engines = new HashMap<>();
     private final Map<String, String> owners = new HashMap<>();
 
@@ -106,7 +106,7 @@ public class ProjectionNativePlugin extends Plugin {
         stopEngine(protocol);
         try {
             String session = call.getString("session", "");
-            BoardReceiver next = new BoardReceiver(getBridge().getWebView(), protocol,
+            BoardReceiver next = new BoardReceiver(getBridge().getWebView(), protocol, call.getString("origin", ""),
                 "castplus".equals(protocol) ? this::showCastPlusConsent : null,
                 () -> notifyListeners("receiverChanged", new JSObject().put("session", session)));
             engines.put(protocol, next);
@@ -163,6 +163,7 @@ public class ProjectionNativePlugin extends Plugin {
                 String idle = ("miracast".equals(protocol) && !hasWifiDirect() ||
                     "castplus".equals(protocol) && !CastPlusSupport.isAvailable()) ? "unavailable" : "off";
                 result.put(protocol, new JSObject().put("state", engine == null ? idle : engine.getState())
+                    .put("url", engine == null ? "" : engine.getBrowserUrl())
                     .put("hasFrames", engine != null && engine.getHasFrames())
                     .put("audio", engine != null && engine.getAudioOnly())
                     .put("title", engine == null ? "" : engine.getTitle())
@@ -204,7 +205,7 @@ public class ProjectionNativePlugin extends Plugin {
             BoardReceiver receiver = engines.get(protocol);
             if (!owns(call, protocol) || receiver == null ||
                     receiver.getRevision() != call.getInt("revision", -1)) { call.resolve(); return; }
-            if ("airplay".equals(protocol) || "dlna".equals(protocol)) {
+            if ("airplay".equals(protocol) || "dlna".equals(protocol) || "web".equals(protocol)) {
                 receiver.disconnectSender();
                 call.resolve();
             } else {

@@ -82,11 +82,18 @@ public class MediaPlugin extends Plugin {
         try{
             MediaImport item=imports.get(call.getString("id"));if(item==null || item.index!=item.sizes.length)throw new java.io.IOException("Media import incomplete");JSArray entries=new JSArray();
             for(int i=0;i<item.files.length();i++){org.json.JSONObject source=item.files.getJSONObject(i);entries.put(new JSObject().put("uri",Uri.fromFile(new java.io.File(item.folder,i+".media")).toString()).put("name",source.getString("name")).put("mime",source.getString("mime")));}
-            if(!getContext().getSharedPreferences("media-playlists",Context.MODE_PRIVATE).edit().putString(item.key,entries.toString()).commit())throw new java.io.IOException("Cannot save media playlist");
+            persistPlaylist(getContext(), item.key, entries);
             item.installed=true;call.resolve();
         }catch(Exception error){call.reject(error.getMessage(),error);}
     });}
     @PluginMethod public void storeClose(PluginCall call){filesWorker.execute(()->{MediaImport item=imports.remove(call.getString("id"));if(item!=null)item.clear();call.resolve();});}
+    static void persistPlaylist(Context context, String key, JSArray entries) throws java.io.IOException {
+        if (!context.getSharedPreferences("media-playlists", Context.MODE_PRIVATE)
+                .edit().putString(key, entries.toString()).commit()) {
+            throw new java.io.IOException("Cannot save media playlist");
+        }
+    }
+
     private ExoPlayer player;
     private ExoPlayer cameraPlayer;
     private MediaWindow window;
@@ -190,9 +197,7 @@ public class MediaPlugin extends Plugin {
                         entry.put("uri", Uri.fromFile(copy).toString());
                     }
                 }
-                boolean saved = getContext().getSharedPreferences("media-playlists", Context.MODE_PRIVATE)
-                    .edit().putString(key, playlist.toString()).commit();
-                if (!saved) throw new java.io.IOException("Cannot save media playlist");
+                persistPlaylist(getContext(), key, playlist);
                 selection.put("key", key);
             }
             call.resolve(selection);

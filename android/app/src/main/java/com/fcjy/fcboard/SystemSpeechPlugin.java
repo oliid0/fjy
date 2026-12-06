@@ -18,7 +18,6 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import java.util.ArrayList;
-import java.util.Locale;
 
 /** One final-result session, owned and released entirely on Android's main thread. */
 @CapacitorPlugin(name = "FcboardSystemSpeech", permissions = {
@@ -50,7 +49,6 @@ public class SystemSpeechPlugin extends Plugin {
                 call.reject("Microphone permission denied", "permission"); return;
             }
             if (pending != null) { call.reject("Recognition already running", "busy"); return; }
-            if (Build.VERSION.SDK_INT < 34) { call.reject("Automatic language switching unavailable", "unavailable"); return; }
             pending = call;
             try {
                 recognizer = Build.VERSION.SDK_INT >= 31 && !SpeechRecognizer.isRecognitionAvailable(getContext()) && onDeviceAvailable() ? SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext()) : SpeechRecognizer.createSpeechRecognizer(getContext());
@@ -78,10 +76,12 @@ public class SystemSpeechPlugin extends Plugin {
                 });
                 Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                 intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true);
-                intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED);
-                intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
-                    new ArrayList<>(java.util.Arrays.asList("zh-CN", "en-US")));
+                if (Build.VERSION.SDK_INT >= 34) {
+                    intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true);
+                    intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED);
+                    intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,
+                        new ArrayList<>(java.util.Arrays.asList("zh-CN", "en-US")));
+                }
                 intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
                 intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false);
                 timeout = () -> {

@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from "@capacitor/core";
+import { Capacitor } from "@capacitor/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { FactoryIcon } from "@fcboard/fcboard/components/FactoryIcon";
@@ -27,85 +27,21 @@ import {
 
 import "./ScreenProjection.scss";
 
+import { projectionNetwork } from "./projectionNetwork";
+import { peerEndpoint } from "./peerEndpoint";
+
 import type { NativeProtocol, NativeReceivers } from "./nativeProjection";
 
-import type { PluginListenerHandle } from "@capacitor/core";
+import type { LocalNetwork } from "./projectionNetwork";
 
-type ProjectionSource =
-  import("@fcboard/fcboard/scene/types").SceneProjection["video"];
-type Receiver = {
-  session: string;
-  url: string;
-  address: string;
-};
-type LocalNetwork = {
-  address: string;
-  name: string;
-  transport: "wifi" | "ethernet" | "";
-};
-type Sender = { session: string; sender: string };
-type Signal = Sender &
-  ({ kind: "offer" | "restart"; sdp: string } | { kind: "left" });
-
-const projection = registerPlugin<{
-  start(options: { session: string }): Promise<Receiver>;
-  network(options: { address?: string }): Promise<LocalNetwork>;
-  answer(options: Sender & { sdp: string }): Promise<void>;
-  disconnect(options: Sender): Promise<void>;
-  stop(options: { session: string }): Promise<void>;
-  addListener(
-    event: "signal",
-    listener: (event: Signal) => void,
-  ): Promise<PluginListenerHandle>;
-}>("FcboardProjection");
-
-type Connection = {
-  sender: Sender;
-  pc: RTCPeerConnection;
-  timer: ReturnType<typeof setTimeout>;
-  windowId?: string;
-};
-
-const startErrorKey = (error: unknown) =>
-  (error as { code?: string } | null)?.code === "NETWORK"
-    ? ("projection.networkError" as const)
-    : ("projection.startError" as const);
-
-type ProjectionErrorKey =
-  | ReturnType<typeof startErrorKey>
-  | "projection.connectionError";
-
-function gatherIce(pc: RTCPeerConnection) {
-  if (pc.iceGatheringState === "complete") {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      pc.removeEventListener("icegatheringstatechange", check);
-      resolve();
-    };
-    const check = () => {
-      if (pc.iceGatheringState === "complete") {
-        done();
-      }
-    };
-    const timer = setTimeout(done, 4000);
-    pc.addEventListener("icegatheringstatechange", check);
-  });
-}
-
-function sourceRatio(video: ProjectionSource) {
-  const ratio =
-    "position" in video
-      ? video.width / video.height
-      : video.videoWidth / video.videoHeight;
+function sourceRatio(video: NativeProjectionSurface) {
+  const ratio = video.width / video.height;
   return Number.isFinite(ratio) && ratio > 0 ? ratio : 16 / 9;
 }
 
 function attachProjection(
   api: FcboardImperativeAPI,
-  video: ProjectionSource,
+  video: NativeProjectionSurface,
   onDisconnect: () => void,
 ) {
   const state = api.getAppState();
@@ -126,7 +62,7 @@ function attachProjection(
   ).ids[0];
 }
 
-function updateProjection(windowId: string, video: ProjectionSource) {
+function updateProjection(windowId: string, video: NativeProjectionSurface) {
   const window = toolWindows().find(({ id }) => id === windowId);
   if (!window?.projection) {
     return;
@@ -307,9 +243,6 @@ const ProjectionSession = ({
   stopReceivers: React.MutableRefObject<(() => Promise<void>) | undefined>;
 }) => {
   const { t } = useI18n();
-  const receiver = useRef<Receiver>(undefined);
-  const connection = useRef<Connection>(undefined);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
   const nativeLive = useRef<{
     revision: number;
     protocol: NativeProtocol;
@@ -320,12 +253,9 @@ const ProjectionSession = ({
   const [open, setOpen] = useState(true);
   const [enabled, setEnabled] = useState(request.start);
   const [foreground, setForeground] = useState(() => !document.hidden);
-  const [web, setWeb] = useState<Receiver>();
   const [network, setNetwork] = useState<LocalNetwork>();
-  const [webError, setWebError] = useState<ProjectionErrorKey>();
   const [nativeError, setNativeError] = useState(false);
-  const [error, setError] = useState<ProjectionErrorKey>();
-  const [stage, setStage] = useState<"idle" | "connecting" | "live">("idle");
+  const [stage, setStage] = useState<"idle" | "live">("idle");
   useEffect(() => {
     if (!enabled || !foreground || !supported) {
       return;
@@ -334,52 +264,20 @@ const ProjectionSession = ({
     let disposed = false;
     const dismissed = new Map<NativeProtocol, number>();
     const close = () => {
-      const current = connection.current;
-      const video = videoRef.current;
-      const windowId = current?.windowId || nativeLive.current?.windowId;
-      if (!current && !nativeLive.current) {
-        return;
-      }
-      connection.current = undefined;
-      if (nativeLive.current) {
-        document.documentElement.classList.remove("fc-native-projection");
-      }
+      const source = nativeLive.current;
       nativeLive.current = undefined;
-      if (current) {
-        clearTimeout(current.timer);
-        current.pc.close();
-      }
-      if (video) {
-        video.onresize = null;
-        video.pause();
-        video.srcObject = null;
-        video.muted = true;
-        video.remove();
-        videoRef.current = null;
-      }
-      if (windowId) {
-        closeToolWindow(windowId);
+      if (source) {
+        document.documentElement.classList.remove("fc-native-projection");
+        closeToolWindow(source.windowId);
       }
       if (!disposed) {
         setStage("idle");
       }
     };
-    const endWithError = (current: Connection) => {
-      if (connection.current === current) {
-        close();
-        void projection.disconnect(current.sender).catch(() => {});
-        setError("projection.connectionError");
-        setOpen(true);
-      }
-    };
     const stopSender = () => {
-      const current = connection.current;
       const source = nativeLive.current;
       source?.video.position(null);
       close();
-      if (current) {
-        void projection.disconnect(current.sender).catch(() => {});
-      }
       if (source) {
         const { protocol, revision } = source;
         dismissed.set(protocol, revision);
@@ -396,23 +294,13 @@ const ProjectionSession = ({
       stopSender();
       setOpen(true);
     };
-    let latestRevision = 0;
     let minimumRevision = 0;
     const unwatch = watchNativeProjection(
       session,
-      (receivers) => {
-        latestRevision = Math.max(
-          latestRevision,
-          ...nativeProtocols.map((p) => receivers[p].revision),
-        );
-        setNative(receivers);
-      },
+      setNative,
       (protocol, revision) =>
         revision >= minimumRevision && dismissed.get(protocol) !== revision,
       (protocol, video, revision) => {
-        if (connection.current) {
-          stopSender();
-        }
         minimumRevision = revision;
         if (nativeLive.current) {
           nativeLive.current.video = video;
@@ -427,7 +315,6 @@ const ProjectionSession = ({
           windowId: attachProjection(api, video, disconnect),
         };
         setStage("live");
-        setError(undefined);
         setOpen(false);
       },
       (protocol, replaced) => {
@@ -444,193 +331,10 @@ const ProjectionSession = ({
       },
       () => setNativeError(true),
     );
-    const answerOffer = async (active: Connection, sdp: string) => {
-      const { pc, sender } = active;
-      await pc.setRemoteDescription({ type: "offer", sdp });
-      await pc.setLocalDescription(await pc.createAnswer());
-      await gatherIce(pc);
-      if (connection.current === active && pc.localDescription) {
-        await projection.answer({ ...sender, sdp: pc.localDescription.sdp });
-      }
-    };
-    const listener = projection.addListener("signal", async (event) => {
-      if (disposed || session !== event.session) {
-        return;
-      }
-      if (event.kind === "left") {
-        if (connection.current?.sender.sender === event.sender) {
-          close();
-          setOpen(true);
-        }
-        return;
-      }
-      if (event.kind === "restart") {
-        const active = connection.current;
-        if (!active || active.sender.sender !== event.sender) {
-          void projection.disconnect(event).catch(() => {});
-          return;
-        }
-        try {
-          await answerOffer(active, event.sdp);
-        } catch {
-          endWithError(active);
-        }
-        return;
-      }
-      if (connection.current) {
-        void projection.disconnect(event).catch(() => {});
-        return;
-      }
-      minimumRevision = latestRevision + 1;
-      if (nativeLive.current) {
-        stopSender();
-      }
-      const video = document.createElement("video");
-      video.playsInline = true;
-      video.className = "fc-projection__video";
-      video.setAttribute("aria-hidden", "true");
-      document.body.appendChild(video);
-      videoRef.current = video;
-      let current: Connection | undefined;
-      try {
-        const sender = { session: event.session, sender: event.sender };
-        const pc = new RTCPeerConnection({ iceServers: [] });
-        const active: Connection = {
-          sender,
-          pc,
-          timer: setTimeout(() => endWithError(active), 20000),
-        };
-        current = active;
-        connection.current = active;
-        setStage("connecting");
-        setError(undefined);
-        video.onresize = () => {
-          if (connection.current === active && active.windowId) {
-            updateProjection(active.windowId, video);
-          }
-        };
-        const stream = new MediaStream();
-        pc.ontrack = ({ track }) => {
-          if (connection.current !== active) {
-            return;
-          }
-          stream.addTrack(track);
-          if (track.kind !== "video") {
-            return;
-          }
-          track.addEventListener(
-            "ended",
-            () => {
-              if (connection.current === active) {
-                close();
-                setOpen(true);
-                void projection.disconnect(sender).catch(() => {});
-              }
-            },
-            { once: true },
-          );
-          const onPlaying = () => {
-            if (connection.current !== active || active.windowId) {
-              return;
-            }
-            clearTimeout(active.timer);
-            active.windowId = attachProjection(api, video, disconnect);
-            setStage("live");
-            setOpen(false);
-          };
-          video.srcObject = stream;
-          void video
-            .play()
-            .then(onPlaying)
-            .catch(() => endWithError(active));
-        };
-        pc.onconnectionstatechange = () => {
-          if (connection.current !== active) {
-            return;
-          }
-          if (
-            pc.connectionState === "failed" ||
-            pc.connectionState === "disconnected"
-          ) {
-            clearTimeout(active.timer);
-            active.timer = setTimeout(() => endWithError(active), 25000);
-          } else if (pc.connectionState === "connected" && active.windowId) {
-            clearTimeout(active.timer);
-          }
-        };
-        await answerOffer(active, event.sdp);
-      } catch {
-        if (current) {
-          endWithError(current);
-        } else {
-          video.remove();
-          videoRef.current = null;
-          void projection.disconnect(event).catch(() => {});
-          setError("projection.connectionError");
-          setOpen(true);
-        }
-      }
-    });
-    let networkTimer: ReturnType<typeof setTimeout>;
-    let openingWeb: Promise<Receiver> | undefined;
-    const refreshWeb = async () => {
-      try {
-        const current = receiver.current;
-        const nextNetwork = await projection.network({
-          address: current?.address,
-        });
-        if (disposed) {
-          return;
-        }
-        setNetwork(nextNetwork);
-        if (current && current.address !== nextNetwork.address) {
-          receiver.current = undefined;
-          setWeb(undefined);
-          if (connection.current) {
-            close();
-          }
-          await projection.stop(current);
-        }
-        if (disposed) {
-          return;
-        }
-        if (!nextNetwork.address) {
-          setWebError("projection.networkError");
-        } else if (!receiver.current) {
-          openingWeb = projection.start({ session });
-          const next = await openingWeb;
-          if (disposed) {
-            await projection.stop(next);
-          } else {
-            receiver.current = next;
-            setWeb(next);
-            setWebError(undefined);
-          }
-        }
-      } catch (failure) {
-        if (!disposed) {
-          setWebError(startErrorKey(failure));
-        }
-      } finally {
-        if (!disposed) {
-          networkTimer = setTimeout(() => void refreshWeb(), 3000);
-        }
-      }
-    };
-    void listener
-      .then(() => {
-        if (!disposed) {
-          void refreshWeb();
-        }
-      })
-      .catch((failure) => {
-        if (!disposed) {
-          setWebError(startErrorKey(failure));
-        }
-      });
     const startNative = async () => {
       // Capacitor permission requests share the foreground Activity.
       for (const protocol of [
+        "web",
         "airplay",
         "dlna",
         "cast",
@@ -641,7 +345,11 @@ const ProjectionSession = ({
           return;
         }
         try {
-          await nativeProjection.start({ protocol, session });
+          await nativeProjection.start({
+            protocol,
+            session,
+            origin: protocol === "web" ? peerEndpoint : undefined,
+          });
         } catch (failure) {
           if (
             !disposed &&
@@ -657,19 +365,13 @@ const ProjectionSession = ({
     const stop = () =>
       (stopped ||= (async () => {
         disposed = true;
-        clearTimeout(networkTimer);
         unwatch();
         close();
-        receiver.current = undefined;
-        await Promise.allSettled([openingNative, openingWeb]);
+        await openingNative;
         const results = await Promise.allSettled([
           ...nativeProtocols.map((protocol) =>
             nativeProjection.stop({ protocol, session }),
           ),
-          projection.stop({ session }),
-          listener
-            .then((subscription) => subscription.remove())
-            .catch(() => {}),
         ]);
         const failure = results.find(
           (result): result is PromiseRejectedResult =>
@@ -697,11 +399,11 @@ const ProjectionSession = ({
   }, [request]);
 
   useEffect(() => {
-    if (!supported || !open || enabled) {
+    if (!supported || !foreground || (!open && !enabled)) {
       return;
     }
     let disposed = false;
-    void projection
+    void projectionNetwork
       .network({})
       .then((next) => {
         if (!disposed) {
@@ -716,15 +418,12 @@ const ProjectionSession = ({
     return () => {
       disposed = true;
     };
-  }, [enabled, open, supported]);
+  }, [enabled, foreground, open, supported]);
 
   useEffect(() => {
     const visibility = () => {
       setForeground(!document.hidden);
       if (document.hidden) {
-        setWeb(undefined);
-        setWebError(undefined);
-        setError(undefined);
         setNative(undefined);
         setNativeError(false);
         setStage("idle");
@@ -740,9 +439,6 @@ const ProjectionSession = ({
 
   const toggleReception = (active: boolean) => {
     setEnabled(active);
-    setError(undefined);
-    setWeb(undefined);
-    setWebError(undefined);
     setNative(undefined);
     setNativeError(false);
     setStage("idle");
@@ -768,7 +464,10 @@ const ProjectionSession = ({
           "systemManaged",
         ].includes(engine.state),
     );
-  const ready = !!web || readyNames.length > 0;
+  const webUrl = native?.web?.url;
+  const webError =
+    native?.web?.state === "error" ? "projection.startError" : undefined;
+  const ready = !!webUrl || readyNames.length > 0;
   const nativeConnecting = readyNames.some(
     (engine) => engine?.state === "connecting",
   );
@@ -781,15 +480,14 @@ const ProjectionSession = ({
       ? "off"
       : stage === "live"
       ? "live"
-      : stage === "connecting" || nativeConnecting
+      : nativeConnecting
       ? "connecting"
       : ready
       ? "waiting"
-      : error || webError || nativeError
+      : webError || nativeError
       ? "error"
       : "starting",
-    error:
-      error || webError || (nativeError ? "projection.nativeError" : undefined),
+    error: webError || (nativeError ? "projection.nativeError" : undefined),
   };
   const statusRef = useRef(status);
   statusRef.current = status;
@@ -849,8 +547,8 @@ const ProjectionSession = ({
               </span>
             </label>
             <div className="fc-qr-image fc-projection__qr" role="status">
-              {web ? (
-                <QRCode key={web.url} value={web.url} />
+              {webUrl ? (
+                <QRCode key={webUrl} value={webUrl} />
               ) : (
                 <span>
                   {t(
@@ -867,9 +565,9 @@ const ProjectionSession = ({
               {[networkName, network?.address].filter(Boolean).join(" · ") ||
                 t("projection.networkError")}
             </p>
-            {enabled && (ready || stage === "connecting") && (
+            {enabled && ready && (
               <p role="status">
-                {stage === "connecting" || nativeConnecting
+                {nativeConnecting
                   ? t("projection.connecting")
                   : playingTitle
                   ? playingTitle.title || t("projection.audioPlayback")
@@ -883,22 +581,22 @@ const ProjectionSession = ({
               </p>
             )}
             {enabled &&
-              (error ||
+              (webError ||
                 nativeError ||
                 nativeProtocols.some(
-                  (protocol) => native?.[protocol].state === "error",
+                  (protocol) => native?.[protocol]?.state === "error",
                 )) && (
                 <p className="fc-projection__error" role="alert">
-                  {t(error || "projection.nativeError")}
+                  {t(webError || "projection.nativeError")}
                 </p>
               )}
-            {enabled && native?.miracast.state === "p2pGroup" && (
+            {enabled && native?.miracast?.state === "p2pGroup" && (
               <p>{t("projection.miracastGroup")}</p>
             )}
-            {enabled && native?.miracast.state === "systemManaged" && (
+            {enabled && native?.miracast?.state === "systemManaged" && (
               <p>{t("projection.miracastSystemManaged")}</p>
             )}
-            {enabled && native?.miracast.state === "unavailable" && (
+            {enabled && native?.miracast?.state === "unavailable" && (
               <p>{t("projection.miracastUnavailable")}</p>
             )}
           </div>

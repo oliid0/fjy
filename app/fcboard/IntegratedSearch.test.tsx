@@ -1,13 +1,19 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import { t } from "@fcboard/fcboard/i18n";
+import { getLanguage, t } from "@fcboard/fcboard/i18n";
 import { Capacitor } from "@capacitor/core";
 
 import { render } from "./test/render";
 import { IntegratedSearch } from "./IntegratedSearch";
 import { classroomCommands } from "./commands";
 import { Classroom } from "./native";
+import {
+  browserSearchEngine,
+  browserSearchUrl,
+  searchBaidu,
+} from "./searchService";
 
-vi.mock("./searchService", () => ({
+vi.mock("./searchService", async (original) => ({
+  ...(await original<typeof import("./searchService")>()),
   searchBaidu: vi.fn(async () =>
     Object.fromEntries(
       ["web", "photo", "video"].map((kind) => [
@@ -76,19 +82,27 @@ it("reuses the Android WebView session for navigation and releases it on close",
     }),
   );
   const bridge = vi.mocked(Classroom.searchBrowser);
-  expect(bridge).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole("link", { name: "web" }));
   await waitFor(() =>
     expect(bridge).toHaveBeenCalledWith(
       expect.objectContaining({ action: "navigate" }),
     ),
   );
   const id = bridge.mock.calls[0][0].id;
+  const engine = browserSearchEngine(getLanguage().code);
+  expect(searchBaidu).not.toHaveBeenCalled();
   expect(bridge).toHaveBeenCalledWith({
     id,
     action: "navigate",
-    url: "https://example.org/web",
+    url: browserSearchUrl("web", "study", engine),
   });
+  fireEvent.click(button("fcboard.search_images"));
+  await waitFor(() =>
+    expect(bridge).toHaveBeenCalledWith({
+      id,
+      action: "navigate",
+      url: browserSearchUrl("photo", "study", engine),
+    }),
+  );
   expect(bridge).toHaveBeenCalledWith(
     expect.objectContaining({
       id,
@@ -99,7 +113,7 @@ it("reuses the Android WebView session for navigation and releases it on close",
       height: 500,
     }),
   );
-  expect(button("fcboard.search_back")).toBeEnabled();
+  expect(button("fcboard.search_back")).toBeDisabled();
   const listener = vi.mocked(Classroom.addListener).mock.calls[0][1] as (
     state: unknown,
   ) => void;

@@ -11,6 +11,7 @@ import {
   functionInkSides,
   hasStructuredMathInk,
   inkOnes,
+  logarithmInkParts,
   preservesMathInkStructure,
   mathInkLayout,
 } from "./calculationInk";
@@ -29,6 +30,29 @@ const columnOperand = (text: string, index: number) => {
       : /^[+-]?\d+(?:\.\d+)?$/;
     return pattern.test(value) ? value : undefined;
   } catch {}
+};
+
+/** Resolve a common handwriting ambiguity without inventing words outside the OCR beam. */
+const preferEnglishQuestion = (candidates: string[]) => {
+  const top = candidates[0]?.match(
+    /^((?:how|what|when|where|why|who)\s+)\p{L}+\b(\s+(?:i|you|he|she|it|we|they|there)\b.*)$/iu,
+  );
+  if (!top) {
+    return candidates;
+  }
+  const alternate = candidates.find((text) => {
+    const question = text.match(
+      /^((?:how|what|when|where|why|who)\s+)(?:am|is|are|was|were|do|does|did|can|could|will|would|should|have|has|had|may|might|must)(\s+(?:i|you|he|she|it|we|they|there)\b.*)$/i,
+    );
+    return (
+      question &&
+      question.slice(1).join("").toLowerCase() ===
+        top.slice(1).join("").toLowerCase()
+    );
+  });
+  return alternate
+    ? [alternate, ...candidates.filter((text) => text !== alternate)]
+    : candidates;
 };
 
 /** Transcribe the image. Calculation and graph evaluation belong to the caller. */
@@ -280,7 +304,45 @@ export const recognizeHandwriting = async (
       throw unreadable();
     }
 
-    const full = await selectCandidate(await read(strokes, writingArea), true);
+    const readCandidates = await read(
+      mathMode === "calculation" ? recognitionStrokes! : strokes,
+      writingArea,
+    );
+    let candidates =
+      kind === "text" && localOnly && languageHint?.startsWith("en-")
+        ? preferEnglishQuestion(readCandidates)
+        : readCandidates;
+    if (
+      mathMode === "calculation" &&
+      /^\s*\\?log\s*_/i.test(candidates[0] || "")
+    ) {
+      const explicit = candidates.filter((text) =>
+        /^\s*\\?log\s*_\s*(?:\{\d+\}\s*|\d+\s+|\d+(?=\())[\d({]/i.test(text),
+      );
+      candidates = explicit;
+      if (!explicit.length) {
+        const parts = logarithmInkParts(recognitionStrokes!);
+        if (parts) {
+          const [name, base, argument] = await Promise.all(
+            parts.map((part) => read(part)),
+          );
+          const radix = base
+            .map((value) => repairMathInk(value, "calculation", false))
+            .find((value) => /^(?:[2-9]|[1-9]\d)$/.test(value));
+          const operand = argument.find((value) =>
+            /^\d+(?:\.\d+)?$/.test(value.trim()),
+          );
+          if (
+            name.some((value) => /^log$/i.test(value.trim())) &&
+            radix &&
+            operand
+          ) {
+            candidates = [`\\log_{${radix.trim()}}{${operand.trim()}}`];
+          }
+        }
+      }
+    }
+    const full = await selectCandidate(candidates, true);
     if (full) {
       return full;
     }
@@ -327,19 +389,47 @@ export const recognizeHandwriting = async (
       const layout = mathInkLayout(recognitionStrokes);
       if (layout) {
         const parts = await Promise.all(
-          layout.map(async (part) => {
+          layout.map(async (part, index) => {
             if (typeof part === "string") {
-              return part;
+              return [part];
             }
-            return (await read(part))
-              .find((token) =>
-                /^[a-z0-9+−*/=.,()[\]×÷⁰-⁹%<>≠≤≥\s-]+$/i.test(token.trim()),
-              )
-              ?.trim();
+            const alternatives = [
+              ...new Set(
+                (await read(part))
+                  .map((token) => token.trim())
+                  .filter((token) =>
+                    /^[a-z0-9+−*/=.,()[\]×÷⁰-⁹%<>≠≤≥\s-]+$/i.test(token),
+                  ),
+              ),
+            ];
+            if (layout[index - 1] === "^{") {
+              const number = alternatives
+                .map((token) => repairMathInk(token, "calculation", false))
+                .find((token) => /^[+-]?\d+$/.test(token));
+              if (number && !alternatives.slice(0, 4).includes(number)) {
+                return [...alternatives.slice(0, 3), number];
+              }
+            }
+            return alternatives.slice(0, 4);
           }),
         );
-        if (parts.every(Boolean)) {
-          const result = await selectCandidate([parts.join("")]);
+        if (parts.every((part) => part.length)) {
+          const expressions = parts.reduce(
+            (prefixes, tokens) =>
+              prefixes
+                .flatMap(({ text, rank }) =>
+                  tokens.map((token, index) => ({
+                    text: text + token,
+                    rank: rank + index,
+                  })),
+                )
+                .sort((a, b) => a.rank - b.rank)
+                .slice(0, 12),
+            [{ text: "", rank: 0 }],
+          );
+          const result = await selectCandidate(
+            expressions.map(({ text }) => text),
+          );
           if (result) {
             return result;
           }

@@ -8,13 +8,14 @@ import android.view.KeyEvent;
 /** Keeps physical touch and agent touch on the same public Dialog input path. */
 class VisualDialog extends Dialog {
     private final MainActivity board;
+    private final AppVisualControl visual;
 
     VisualDialog(Activity activity) {
         super(activity);
         board = activity instanceof MainActivity ? (MainActivity) activity : null;
-        if (board != null) {
-            board.visualControl.track(this);
-        }
+        visual = board != null ? board.visualControl
+            : activity instanceof WebSandboxActivity ? ((WebSandboxActivity)activity).visual : null;
+        if (visual != null) visual.track(this);
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -26,10 +27,8 @@ class VisualDialog extends Dialog {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (board != null) {
-            if (board.blocksPanelPointer(event)) return true;
-            board.visualControl.physicalTouch(getWindow(), event);
-        }
+        if (board != null && board.blocksPanelPointer(event)) return true;
+        if (visual != null) visual.physicalTouch(getWindow(), event);
         return super.dispatchTouchEvent(event);
     }
 }

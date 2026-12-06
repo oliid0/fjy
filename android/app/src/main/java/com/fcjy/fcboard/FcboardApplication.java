@@ -35,6 +35,12 @@ public final class FcboardApplication extends Application implements Configurati
     }
     @Override public void onCreate() {
         super.onCreate();
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            String process = Application.getProcessName();
+            if (process.endsWith(":web_sandbox") || process.endsWith(":media_engine")) {
+                android.webkit.WebView.setDataDirectorySuffix(process.substring(process.lastIndexOf(':') + 1));
+            }
+        }
         // CastPlusSupport only initializes the adapter in Huawei's nearby process.
         CastPlusSupport.initialize(this);
     }

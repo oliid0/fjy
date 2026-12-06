@@ -84,12 +84,16 @@ public class WebResourceDialogTest {
         original.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);original.recycle();
         String data="data:image/png;base64,"+android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP);
         AtomicReference<WebResourceDialog> dialog=new AtomicReference<>();
+        AtomicReference<BrowserDropTarget> drop=new AtomicReference<>();
         AtomicReference<JSObject> selection=new AtomicReference<>();
         CountDownLatch selected=new CountDownLatch(1);
         try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)) {
             try {
                 onActivity(scenario, activity->{
                     WebResourceDialog browser=new WebResourceDialog(activity,"https://example.test/","en",value->{selection.set(value);selected.countDown();});
+                    String token = java.util.UUID.randomUUID().toString();
+                    browser.dragToken(token);
+                    drop.set(new BrowserDropTarget(activity.getBridge().getWebView(), token, browser::finishDrag));
                     dialog.set(browser);browser.show();
                     String source=blob?"fetch('"+data+"').then(r=>r.blob()).then(b=>image.src=URL.createObjectURL(b))":"image.src='"+data+"'";
                     browser.web.loadDataWithBaseURL("https://example.test/","<meta name='viewport' content='width=device-width,initial-scale=1'><img id='image' style='width:100px;height:50px'><script>var image=document.getElementById('image');image.onload=()=>window.__fcImageReady=true;"+source+";</script>","text/html","UTF-8",null);
@@ -139,7 +143,7 @@ public class WebResourceDialogTest {
                 // CI120 passed image/drop assertions, then waited90s in
                 // ActivityScenario.close's global-idle barrier. Finish the live
                 // WebView owner first so its animation loop cannot block teardown.
-                onActivity(scenario, activity->{if(dialog.get()!=null)dialog.get().dismiss();activity.finish();});
+                onActivity(scenario, activity->{if(drop.get()!=null)drop.get().close();if(dialog.get()!=null)dialog.get().dismiss();activity.finish();});
             }
         }
     }

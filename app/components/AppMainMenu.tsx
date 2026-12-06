@@ -60,10 +60,10 @@ export const AppMainMenu: React.FC<AppMenuProps> = React.memo(() => {
         {t("fcboard.mail_sent")}
       </MainMenu.Item>
       <MainMenu.Item
-        icon={<FactoryIcon name="qr" />}
-        onSelect={() => invoke("network.panel", { panel: "collab" })}
+        icon={<FactoryIcon name="open" />}
+        onSelect={() => invoke("files.transfer")}
       >
-        {t("fcboard.live_collaboration")}
+        {t("fcboard.transfer.title")}
       </MainMenu.Item>
       <MainMenu.Item
         icon={<FactoryIcon name="media" />}

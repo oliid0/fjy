@@ -13,6 +13,7 @@ export const nativeProtocols = [
   "dlna",
   "cast",
   "castplus",
+  "web",
 ] as const;
 export type NativeProtocol = typeof nativeProtocols[number];
 type NativeReceiver = {
@@ -33,10 +34,15 @@ type NativeReceiver = {
   height: number;
   audio: boolean;
   title: string;
+  url?: string;
 };
 export type NativeReceivers = Record<NativeProtocol, NativeReceiver>;
 export const nativeProjection = registerPlugin<{
-  start(options: { protocol: NativeProtocol; session: string }): Promise<void>;
+  start(options: {
+    protocol: NativeProtocol;
+    session: string;
+    origin?: string;
+  }): Promise<void>;
   stop(options: { protocol: NativeProtocol; session: string }): Promise<void>;
   disconnect(options: {
     revision: number;
@@ -108,7 +114,7 @@ export function watchNativeProjection(
       const protocol = nativeProtocols
         .filter(
           (p) =>
-            receivers[p].state === "connected" &&
+            receivers[p]?.state === "connected" &&
             receivers[p].hasFrames &&
             !receivers[p].audio &&
             canDisplay(p, receivers[p].revision),

@@ -30,7 +30,6 @@ import android.widget.ProgressBar;
 import android.widget.FrameLayout;
 import android.view.MotionEvent;
 import com.getcapacitor.JSObject;
-import com.getcapacitor.PluginCall;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
@@ -65,24 +64,27 @@ final class WebResourceDialog extends VisualDialog {
     private final String navigationSession = java.util.UUID.randomUUID().toString();
     private int navigationRevision;
     private final Handler controlTimer = new Handler(Looper.getMainLooper());
-    private final Map<PluginCall, Runnable> pendingControls = new HashMap<>();
+    private final Map<AppVisualControl.Response, Runnable> pendingControls = new HashMap<>();
     private boolean touching;
     private boolean closed;
     private Runnable clearImageDrag;
+    private String browserDragToken;
+    private JSObject draggedImage;
+
     private final java.util.function.Consumer<JSObject> onSelection;
 
     private void cancelControls(String reason) {
-        for (PluginCall call : new java.util.ArrayList<>(pendingControls.keySet())) rejectControl(call, reason);
+        for (AppVisualControl.Response call : new java.util.ArrayList<>(pendingControls.keySet())) rejectControl(call, reason);
     }
 
-    private void rejectControl(PluginCall call, String reason) {
+    private void rejectControl(AppVisualControl.Response call, String reason) {
         Runnable timeout = pendingControls.remove(call);
         if (timeout == null) return;
         controlTimer.removeCallbacks(timeout);
         call.reject(reason);
     }
 
-    private void resolveControl(PluginCall call, JSObject response) {
+    private void resolveControl(AppVisualControl.Response call, JSObject response) {
         Runnable timeout = pendingControls.remove(call);
         if (timeout == null) return;
         controlTimer.removeCallbacks(timeout);
@@ -517,45 +519,37 @@ final class WebResourceDialog extends VisualDialog {
         canvas.scale(fit, fit); canvas.translate(-left, -top); web.draw(canvas);
         android.widget.ImageView shadow = new android.widget.ImageView(getContext());
         shadow.setImageBitmap(preview); shadow.setAlpha(0.92f); shadow.layout(0, 0, preview.getWidth(), preview.getHeight());
-        android.view.ViewGroup host = getOwnerActivity().findViewById(android.R.id.content);
-        WebView board = ((MainActivity)getOwnerActivity()).getBridge().getWebView();
-        android.view.View target = new android.view.View(getContext());
-        final boolean[] dropped = {false};
-        final boolean[] accepted = {false};
-        final String dragToken = "Fcboard image " + java.util.UUID.randomUUID();
-        Runnable clear = () -> {
-            target.setOnDragListener(null); host.removeView(target);
+        if (browserDragToken == null) {
+            preview.recycle();
+            throw new IllegalStateException("Image drag is unavailable");
+        }
+        draggedImage = selection;
+        clearImageDrag = () -> {
+            draggedImage = null;
             if (!preview.isRecycled()) preview.recycle();
             clearImageDrag = null;
         };
-        clearImageDrag = clear;
-        target.setOnDragListener((view, event) -> {
-            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_STARTED) {
-                accepted[0] = event.getClipDescription() != null && dragToken.contentEquals(event.getClipDescription().getLabel());
-                return accepted[0];
-            }
-            if (!accepted[0]) return false;
-            if (event.getAction() == android.view.DragEvent.ACTION_DROP) {
-                int[] screen = new int[2], boardScreen = new int[2];
-                view.getLocationOnScreen(screen); board.getLocationOnScreen(boardScreen);
-                float boardScale = Math.max(0.1f, board.getScale());
-                dropped[0] = true;
-                onSelection.accept(selection.put("position", new JSObject()
-                    .put("x", (screen[0] + event.getX() - boardScreen[0]) / boardScale)
-                    .put("y", (screen[1] + event.getY() - boardScreen[1]) / boardScale)));
-                dismiss(); return true;
-            }
-            if (event.getAction() == android.view.DragEvent.ACTION_DRAG_ENDED) {
-                clear.run();
-                if (!dropped[0] && !closed) show();
-            }
-            return true;
-        });
-        host.addView(target, new android.view.ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // The Dialog and the board are different Windows, even within one Activity.
-        // Empty ClipData carries no image bytes outside the app; only our per-drag token target accepts.
-        if (web.startDragAndDrop(android.content.ClipData.newPlainText(dragToken, ""), new android.view.View.DragShadowBuilder(shadow), selection, android.view.View.DRAG_FLAG_GLOBAL)) hide();
-        else { clear.run(); throw new IllegalStateException("Image drag is unavailable"); }
+        // The board receives positions by Binder. Only the random marker leaves this Window.
+        if (web.startDragAndDrop(android.content.ClipData.newPlainText(browserDragToken, ""),
+                new android.view.View.DragShadowBuilder(shadow), null, android.view.View.DRAG_FLAG_GLOBAL)) {
+            hide();
+        } else {
+            clearImageDrag.run();
+            throw new IllegalStateException("Image drag is unavailable");
+        }
+    }
+
+    void dragToken(String token) { browserDragToken = token; }
+
+    void finishDrag(JSObject position) {
+        JSObject selection = draggedImage;
+        if (selection == null || closed) return;
+        if (clearImageDrag != null) clearImageDrag.run();
+        if (position == null) show();
+        else {
+            onSelection.accept(selection.put("position", position));
+            dismiss();
+        }
     }
 
     private void resizeToDisplay() {
@@ -673,7 +667,7 @@ final class WebResourceDialog extends VisualDialog {
         return result;
     }
 
-    private void readControls(JSObject args, PluginCall call, int epoch, boolean reread) {
+    private void readControls(JSObject args, AppVisualControl.Response call, int epoch, boolean reread) {
         if (!pendingControls.containsKey(call)) return;
         try {
             String script = controlRuntime + "\nwindow.fcNativeWebControls(JSON.parse(" + JSONObject.quote(args.toString()) + "))";
@@ -711,7 +705,7 @@ final class WebResourceDialog extends VisualDialog {
         } catch (RuntimeException error) { rejectControl(call, "Could not read web controls"); }
     }
 
-    void action(JSObject args, PluginCall call) {
+    void action(JSObject args, AppVisualControl.Response call) {
         if (closed) { call.reject("WEB_PAGE_CLOSED"); return; }
         try {
             String action = args.optString("action", "read");
@@ -750,7 +744,7 @@ final class WebResourceDialog extends VisualDialog {
             readControls(args, call, pageEpoch, !"read".equals(action));
         } catch (Exception error) {
             if (pendingControls.containsKey(call)) rejectControl(call, "Could not control web page");
-            else call.reject("Could not control web page", error);
+            else call.reject("Could not control web page");
         }
     }
 }

@@ -707,7 +707,7 @@ export const observeInkAssistance = (
             onBusy(requests.busy);
           });
       },
-      inkRecognitionDelay(mode, boardInk(source)),
+      inkRecognitionDelay(mode),
     );
     // A batched native/multi-writer scene can contain several completed regions.
     // Reserve all independent work now; no region waits for another model to end.

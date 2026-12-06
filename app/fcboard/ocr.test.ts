@@ -24,6 +24,276 @@ vi.mock("./localOcr", () => ({
   recognizeLocalHandwriting: backend.local,
 }));
 
+it.each([
+  {
+    expected: "y=X+6",
+    kind: "function",
+    strokes: [
+      [
+        [280, 74],
+        [284.5, 84.5],
+        [288.5, 89],
+        [293.5, 92],
+        [298.5, 92],
+        [304.5, 87],
+        [310.5, 65],
+        [309.5, 92.5],
+        [301.5, 121],
+        [300, 123],
+        [298.5, 122.5],
+        [288, 116.5],
+        [281, 112],
+        [279.5, 109],
+      ],
+      [
+        [321, 83.5],
+        [354.5, 76],
+      ],
+      [
+        [321.5, 103],
+        [351.5, 98],
+      ],
+      [
+        [354.5, 71],
+        [367.5, 68],
+        [371, 69.5],
+        [374, 73.5],
+        [381, 94],
+        [386, 101.5],
+        [394, 108],
+      ],
+      [
+        [391, 70.5],
+        [355, 116.5],
+      ],
+      [
+        [391.5, 93],
+        [436.5, 87],
+      ],
+      [
+        [414.5, 71],
+        [410.5, 105],
+        [410.5, 120.5],
+      ],
+      [
+        [468.5, 53.5],
+        [449.5, 79],
+        [444, 91.5],
+        [442, 101],
+        [444.5, 111],
+        [451, 115.5],
+        [458, 115],
+        [462.5, 111.5],
+        [465.5, 107],
+        [467.5, 100],
+        [467, 96.5],
+        [463, 92],
+        [457, 89],
+        [449.5, 88.5],
+        [447, 89.5],
+        [442, 100.5],
+      ],
+    ],
+  },
+  {
+    expected: "32*4=",
+    kind: "calculation",
+    strokes: [
+      [
+        [225, 167.5],
+        [244.5, 166],
+        [257.5, 168],
+        [250.5, 181.5],
+        [250, 189],
+        [265.5, 201],
+        [269.5, 206],
+        [270, 209],
+        [262.5, 212],
+        [247.5, 212.5],
+        [239, 208.5],
+        [236, 204.5],
+        [235, 200],
+      ],
+      [
+        [283, 167.5],
+        [286, 174],
+        [287, 181.5],
+        [284.5, 202.5],
+        [288.5, 204.5],
+        [303, 204],
+      ],
+      [
+        [312.5, 168],
+        [329.5, 190],
+        [343.5, 203.5],
+      ],
+      [
+        [338, 167],
+        [311.5, 214],
+      ],
+      [
+        [372, 162],
+        [363, 177.5],
+        [360, 187],
+        [364, 187.5],
+        [371.5, 184.5],
+        [378, 178],
+        [382, 170.5],
+      ],
+      [
+        [379.5, 157.5],
+        [378, 176],
+        [378.5, 214],
+      ],
+      [
+        [404.5, 173],
+        [431, 171],
+      ],
+      [
+        [408, 198],
+        [478, 189.5],
+      ],
+    ],
+  },
+] as const)(
+  "keeps the complete real handwritten expression $expected",
+  async (input) => {
+    backend.nativeAvailable = true;
+    backend.native
+      .mockReset()
+      .mockResolvedValue([input.expected.replace(/=$/, "").replace("*", "X")]);
+    saveSettings({ ...defaults }, false);
+    const strokes = input.strokes.map((stroke) =>
+      stroke.map(([x, y]): [number, number] => [x, y]),
+    );
+    await expect(
+      recognizeHandwriting(
+        vi.fn(),
+        new AbortController().signal,
+        vi.fn(),
+        "math",
+        (text) => text === input.expected,
+        strokes,
+        "en-US",
+        false,
+        undefined,
+        input.kind,
+      ),
+    ).resolves.toBe(input.expected);
+  },
+);
+it("recovers the written logarithm base from the captured low stroke", async () => {
+  backend.nativeAvailable = true;
+  backend.native
+    .mockReset()
+    .mockResolvedValueOnce(["log_4", "109-4"])
+    .mockResolvedValueOnce(["log"])
+    .mockResolvedValueOnce(["-", "L", "z"])
+    .mockResolvedValueOnce(["4"]);
+  saveSettings({ ...defaults }, false);
+  const strokes: import("./digitalInk").InkInput = [
+    [
+      [275, 44],
+      [260.5, 72.5],
+      [254.5, 89],
+      [253.5, 97.5],
+      [262, 97.5],
+      [268, 94],
+    ],
+    [
+      [291, 72],
+      [290.5, 82.5],
+      [292.5, 86],
+      [296.5, 86.5],
+      [299, 79],
+      [298, 76],
+      [296, 75],
+      [290.5, 77.5],
+    ],
+    [
+      [317, 69],
+      [316.5, 75.5],
+      [317.5, 80],
+      [320.5, 82],
+      [322.5, 80],
+      [318, 73.5],
+      [319.5, 98],
+      [315.5, 106.5],
+      [310.5, 108.5],
+      [304, 109],
+      [300, 107.5],
+      [291, 99.5],
+    ],
+    [
+      [334.5, 94.5],
+      [342, 98],
+      [342.5, 105],
+      [363.5, 105],
+    ],
+    [
+      [380, 62.5],
+      [376, 72.5],
+      [378, 76.5],
+      [394, 80.5],
+      [408, 80],
+    ],
+    [
+      [395.5, 61.5],
+      [387.5, 95],
+      [385.5, 113],
+    ],
+    [
+      [428, 73],
+      [466.5, 75.5],
+    ],
+    [
+      [422.5, 102],
+      [475, 102],
+      [484.5, 103.5],
+    ],
+  ];
+  await expect(
+    recognizeHandwriting(
+      vi.fn(),
+      new AbortController().signal,
+      vi.fn(),
+      "math",
+      (text) => text === String.raw`\log_{2}{4}=`,
+      strokes,
+      "en-US",
+      false,
+      undefined,
+      "calculation",
+    ),
+  ).resolves.toBe(String.raw`\log_{2}{4}=`);
+});
+it("chooses the complete English question from the one configured language pack", async () => {
+  backend.nativeAvailable = true;
+  backend.native
+    .mockReset()
+    .mockResolvedValue(["how any you", "how ary you", "how are you"]);
+  const signal = new AbortController().signal;
+  await expect(
+    recognizeHandwriting(
+      vi.fn(),
+      signal,
+      vi.fn(),
+      "text",
+      undefined,
+      [
+        [
+          [0, 0],
+          [40, 30],
+        ],
+      ],
+      "en-US",
+      true,
+    ),
+  ).resolves.toBe("how are you");
+  expect(backend.native).toHaveBeenCalledTimes(1);
+  expect(backend.native.mock.calls[0][3]).toBe("en-US");
+});
+
 describe("explicit handwriting actions", () => {
   beforeEach(() => {
     backend.cloud.mockReset();
@@ -499,33 +769,39 @@ describe("explicit handwriting actions", () => {
     ]);
     expect(backend.cloud).not.toHaveBeenCalled();
   });
-  it("reconstructs a handwritten function from a separately read raised exponent", async () => {
-    const ink: import("./digitalInk").InkInput = [
-      [
-        [10, 30],
-        [25, 70],
-      ],
-      [
-        [30, 12],
-        [40, 30],
-      ],
-    ];
-    backend.nativeAvailable = true;
-    backend.native
-      .mockResolvedValueOnce(["y=x2"])
-      .mockResolvedValueOnce(["y=x"])
-      .mockResolvedValueOnce(["2"]);
-    const { recognizeInkContent } = await import("./inkRecognition");
-    const result = await recognizeInkContent(
-      "function",
-      vi.fn(),
-      ink,
-      new AbortController().signal,
-    );
-    expect(result).toMatchObject({ kind: "function", text: "y=x^{2}" });
-    expect(backend.native).toHaveBeenCalledTimes(3);
-    expect(backend.cloud).not.toHaveBeenCalled();
-  });
+  it.each([
+    ["y=x2", "y=x", ["2"], "y=x^{2}"],
+    ["Y=EX", "Y=E", ["L", "x"], "y=e^{x}"],
+  ])(
+    "reconstructs %s from a separately read raised exponent",
+    async (raw, base, exponent, expected) => {
+      const ink: import("./digitalInk").InkInput = [
+        [
+          [10, 30],
+          [25, 70],
+        ],
+        [
+          [30, 12],
+          [40, 30],
+        ],
+      ];
+      backend.nativeAvailable = true;
+      backend.native
+        .mockResolvedValueOnce([raw])
+        .mockResolvedValueOnce([base])
+        .mockResolvedValueOnce(exponent);
+      const { recognizeInkContent } = await import("./inkRecognition");
+      const result = await recognizeInkContent(
+        "function",
+        vi.fn(),
+        ink,
+        new AbortController().signal,
+      );
+      expect(result).toMatchObject({ kind: "function", text: expected });
+      expect(backend.native).toHaveBeenCalledTimes(3);
+      expect(backend.cloud).not.toHaveBeenCalled();
+    },
+  );
   it("keeps the handwritten equals sign when the English ink recognizer drops it", async () => {
     const ink: import("./digitalInk").InkInput = [
       [
@@ -574,6 +850,26 @@ describe("explicit handwriting actions", () => {
       ink.slice(0, 1),
       ink.slice(3),
     ]);
+    expect(backend.cloud).not.toHaveBeenCalled();
+  });
+  it("keeps the variable in a handwritten trigonometric function", async () => {
+    backend.nativeAvailable = true;
+    backend.native.mockResolvedValueOnce(["y=sinX"]);
+    const { recognizeInkContent } = await import("./inkRecognition");
+    expect(
+      await recognizeInkContent(
+        "function",
+        vi.fn(),
+        [
+          [
+            [10, 12],
+            [18, 28],
+            [30, 12],
+          ],
+        ],
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ kind: "function", text: "y=sinx" });
     expect(backend.cloud).not.toHaveBeenCalled();
   });
   it("uses the device's handwritten inverse-trig candidate", async () => {

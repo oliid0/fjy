@@ -304,7 +304,7 @@ const TransferWindow = ({
     };
   }, [nearby]);
 
-  const scanning = visible && view === "send";
+  const scanning = view === "send" && (visible || !!sending);
   const discover = nearby && (enabled || scanning);
   useEffect(() => {
     if (!nearby) {

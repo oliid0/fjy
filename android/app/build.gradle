@@ -1,5 +1,7 @@
 apply plugin: 'com.android.application'
 
+def releaseSigningFile = providers.environmentVariable("FCBOARD_SIGNING_STORE_FILE").orNull
+
 android {
     buildFeatures { aidl = true }
     sourceSets.main.assets.srcDir(rootProject.file("../app/peer"))
@@ -32,8 +34,20 @@ android {
     packagingOptions {
         resources { pickFirsts += ["META-INF/LICENSE.txt", "META-INF/NOTICE.txt", "META-INF/LICENSE.md", "META-INF/NOTICE.md"] }
     }
+    if (releaseSigningFile) {
+        signingConfigs {
+            release {
+                storeFile file(releaseSigningFile)
+                storePassword providers.environmentVariable("FCBOARD_SIGNING_STORE_PASSWORD").get()
+                keyAlias providers.environmentVariable("FCBOARD_SIGNING_KEY_ALIAS").get()
+                keyPassword providers.environmentVariable("FCBOARD_SIGNING_KEY_PASSWORD").get()
+            }
+        }
+    }
     buildTypes {
         release {
+            debuggable false
+            if (releaseSigningFile) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

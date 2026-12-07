@@ -1,4 +1,3 @@
-import { hostFileTransfer } from "./fileTransferHost.js";
 import { gatherPeerIce, hostPeer } from "./peerSignaling.js";
 
 const pipe = window.FcboardPeer;
@@ -147,68 +146,8 @@ async function project() {
   controller.signal.addEventListener("abort", close, { once: true });
 }
 
-async function files() {
-  const answers = new Map();
-  const url = await hostFileTransfer({
-    origin: init.origin,
-    outgoing:
-      init.mode === "download"
-        ? init.files.map((file) => ({
-            file,
-            async read(offset, length) {
-              const { data } = invoke("read", { id: file.id, offset, length });
-              return Uint8Array.from(atob(data), (character) =>
-                character.charCodeAt(0),
-              ).buffer;
-            },
-          }))
-        : undefined,
-    signal: controller.signal,
-    offer(event, answer) {
-      answers.set(event.id, answer);
-      report({ ...event, id: `qr:${event.id}` });
-    },
-    event(event) {
-      if (["cancelled", "done", "error"].includes(event.kind)) {
-        answers.delete(event.id);
-      }
-      report({ ...event, id: `qr:${event.id}` });
-    },
-    async writer(file, completed) {
-      const stage = invoke("begin", file);
-      return {
-        async append(bytes) {
-          invoke("append", {
-            id: stage.id,
-            data: btoa(String.fromCharCode(...new Uint8Array(bytes))),
-          });
-        },
-        async finish() {
-          completed(invoke("finish", stage));
-        },
-        abort() {
-          invoke("abort", stage);
-        },
-      };
-    },
-    fail(offline) {
-      report({ kind: offline ? "offline" : "failure" });
-    },
-  });
-  report({ kind: "ready", url });
-  window.fcboardPeerCommand = (method, data) => {
-    if (method === "answer") {
-      const { id, accept } = JSON.parse(data);
-      const key = id.slice(3);
-      const answer = answers.get(key);
-      answers.delete(key);
-      answer?.(accept);
-    }
-  };
-}
-
 window.addEventListener("pagehide", () => controller.abort(), { once: true });
-void (init.mode === "cast" ? project() : files()).catch(() => {
+void project().catch(() => {
   if (!controller.signal.aborted) {
     report({ kind: "offline", state: "error" });
   }

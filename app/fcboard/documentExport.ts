@@ -1,6 +1,10 @@
 import { t } from "@fcboard/fcboard/i18n";
 
-import { documentCanvasBlob } from "./documentReader";
+import { documentBlob, documentCanvasBlob } from "./documentReader";
+import { inkBitmap } from "./documents";
+
+import type { DocumentInput } from "./documentInput";
+import type { DocumentInk, InkStroke } from "./documents";
 
 export const renderDocumentMarkup = async (html: string) => {
   const measuring = document.createElement("iframe");
@@ -74,4 +78,74 @@ export const documentImagePdf = async (image: Blob, signal: AbortSignal) => {
   return new Blob([Uint8Array.from(await pdf.save())], {
     type: "application/pdf",
   });
+};
+
+const inkOverlay = (strokes: InkStroke[], ratio: number) =>
+  inkBitmap(strokes, 1000 / ratio, undefined, 0, {
+    transparent: true,
+    uncropped: true,
+    pixelScale: 3,
+    maxEdge: 3200,
+  });
+
+export const annotatedDocument = async (
+  source: DocumentInput,
+  ink: DocumentInk,
+  extension: "pdf" | "pptx",
+  signal: AbortSignal,
+) => {
+  const original = await documentBlob(source, signal);
+  const annotations = Object.entries(ink).filter(
+    ([, strokes]) => strokes.length,
+  );
+  if (!annotations.length) {
+    return original;
+  }
+  signal.throwIfAborted();
+  const bytes = await original.arrayBuffer();
+  signal.throwIfAborted();
+  if (extension === "pptx") {
+    const { annotatePresentation } = await import("./presentationAnnotations");
+    return annotatePresentation(bytes, annotations, inkOverlay, signal);
+  }
+
+  const { degrees, PDFDocument } = await import("pdf-lib");
+  const pdf = await PDFDocument.load(bytes, { updateMetadata: false });
+  const pages = pdf.getPages();
+  for (const [index, strokes] of annotations) {
+    signal.throwIfAborted();
+    const page = pages[Number(index)];
+    if (!page) {
+      throw new Error(t("alerts.couldNotLoadInvalidFile"));
+    }
+    const media = page.getMediaBox();
+    const crop = page.getCropBox();
+    const left = Math.max(media.x, crop.x);
+    const bottom = Math.max(media.y, crop.y);
+    const right = Math.min(media.x + media.width, crop.x + crop.width);
+    const top = Math.min(media.y + media.height, crop.y + crop.height);
+    const box =
+      right > left && top > bottom
+        ? { x: left, y: bottom, width: right - left, height: top - bottom }
+        : media;
+    // PDF.js shows the cropped page after its intrinsic rotation. Map the
+    // displayed overlay back into the original page coordinate system.
+    const angle = ((page.getRotation().angle % 360) + 360) % 360;
+    const quarterTurn = angle === 90 || angle === 270;
+    const width = quarterTurn ? box.height : box.width;
+    const height = quarterTurn ? box.width : box.height;
+    const frame = await inkOverlay(strokes, width / height);
+    const image = await pdf.embedPng(await frame.arrayBuffer());
+    page.drawImage(image, {
+      x: box.x + (angle === 90 || angle === 180 ? box.width : 0),
+      y: box.y + (angle === 180 || angle === 270 ? box.height : 0),
+      width,
+      height,
+      rotate: degrees(angle),
+    });
+  }
+  signal.throwIfAborted();
+  const output = await pdf.save();
+  signal.throwIfAborted();
+  return new Blob([Uint8Array.from(output)], { type: "application/pdf" });
 };

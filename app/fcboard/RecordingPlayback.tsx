@@ -3,6 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { t } from "@fcboard/fcboard/i18n";
 import { fullscreenIcon } from "@fcboard/fcboard/components/icons";
 
+import { liveVideoSourceStyle, paintLiveVideo } from "./liveVideo";
 import { timestamp } from "./recording";
 import { isStoredRecordingTrack, recordingBridge } from "./recordingBridge";
 
@@ -140,6 +141,8 @@ export const RecordingPlayback = ({
     };
   }, [positionReader]);
   const secondary = useRef<HTMLVideoElement>(null);
+  const mainCanvas = useRef<HTMLCanvasElement>(null);
+  const cameraCanvas = useRef<HTMLCanvasElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [swapped, setSwapped] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -187,11 +190,23 @@ export const RecordingPlayback = ({
     }
     const media = primary.current;
     const inset = secondary.current;
+    const surface = mainCanvas.current;
+    const companion = cameraCanvas.current;
     media.srcObject = preview;
+    const stopMain =
+      surface && media instanceof HTMLVideoElement
+        ? paintLiveVideo(media, surface)
+        : undefined;
     if (inset && camera) {
       inset.srcObject = camera;
     }
+    const stopCamera =
+      inset && companion && camera
+        ? paintLiveVideo(inset, companion)
+        : undefined;
     return () => {
+      stopMain?.();
+      stopCamera?.();
       media.srcObject = null;
       if (inset) {
         inset.srcObject = null;
@@ -357,8 +372,9 @@ export const RecordingPlayback = ({
           data-swapped={swapped || undefined}
         >
           <video
-            className="fc-recording-primary"
+            className={recording ? "fc-recording-primary" : undefined}
             {...attributes}
+            style={!recording ? liveVideoSourceStyle : undefined}
             poster={recording?.thumbnail}
             muted={!recording}
             autoPlay={!recording}
@@ -376,10 +392,13 @@ export const RecordingPlayback = ({
                 : undefined
             }
           />
+          {!recording && (
+            <canvas className="fc-recording-primary" ref={mainCanvas} />
+          )}
           {pair && (
             <>
               <video
-                className="fc-recording-secondary"
+                className={recording ? "fc-recording-secondary" : undefined}
                 ref={secondary}
                 src={cameraUrl}
                 muted
@@ -388,7 +407,11 @@ export const RecordingPlayback = ({
                 preload="metadata"
                 onLoadedMetadata={() => sync(playing, true)}
                 onError={attributes.onError}
+                style={!recording ? liveVideoSourceStyle : undefined}
               />
+              {!recording && (
+                <canvas className="fc-recording-secondary" ref={cameraCanvas} />
+              )}
               <button
                 type="button"
                 className="fc-recording-swap"

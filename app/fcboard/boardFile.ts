@@ -10,7 +10,7 @@ import type { Board } from "./boards";
 import type { BzdAssetLoader } from "./bzd";
 import type { WorkbookExtension } from "./officeSheets";
 
-type OfficeExtension = "docx" | "dotx" | WorkbookExtension;
+type OfficeExtension = "docx" | "dotx" | "pptx" | WorkbookExtension;
 
 const engine = registerPlugin<{
   begin(options: {
@@ -311,6 +311,7 @@ export const saveOfficeDocument = async (
   const mime: Record<OfficeExtension, string> = {
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     dotx: "application/vnd.openxmlformats-officedocument.wordprocessingml.template",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     xlsm: "application/vnd.ms-excel.sheet.macroEnabled.12",
     xls: "application/vnd.ms-excel",

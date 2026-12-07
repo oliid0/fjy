@@ -83,13 +83,12 @@ const native = registerPlugin<{
     scrollX: number;
     scrollY: number;
     eraseThrough: number;
-    background?: string;
+    payload: string;
     backgroundColor?: string;
     selectionIds: string[];
     selectionKey: string;
     selectionBounds?: number[];
     selectionThrough?: string;
-    nodes: NativeNode[];
     removals: string[];
     erasureRemovals: string[];
   }): Promise<void>;
@@ -329,6 +328,7 @@ const nextEpoch = () =>
 export const createNativeSceneRenderer = (
   api: FcboardImperativeAPI,
   onError: (error: unknown) => void,
+  onVisible?: (fallback: boolean) => void,
 ) => {
   if (!api.onSceneMutation || !api.registerNativeSceneRenderer) {
     return;
@@ -514,6 +514,7 @@ export const createNativeSceneRenderer = (
           ready = true;
           document.documentElement.classList.add("fc-native-scene");
           stopRenderer.invalidate();
+          onVisible?.(false);
         }
       };
       if (
@@ -604,6 +605,13 @@ export const createNativeSceneRenderer = (
         selectionKey: [...selectionIds].sort().join("\u0000"),
         selectionBounds,
         selectionThrough: selectedGesture,
+        payload: JSON.stringify({
+          nodes,
+          ...((backgroundKey !== bg || reset) &&
+          (state.whiteboardBackground || config.renderConfig.renderGrid)
+            ? { background: background(config) }
+            : {}),
+        }),
         ...(backgroundKey !== bg || reset
           ? !state.whiteboardBackground && !config.renderConfig.renderGrid
             ? {
@@ -611,9 +619,8 @@ export const createNativeSceneRenderer = (
                   state.viewBackgroundColor || "#ffffff",
                 ),
               }
-            : { background: background(config) }
+            : {}
           : {}),
-        nodes,
         removals: [...deleted],
         erasureRemovals: erasureRemovals.map(([id]) => id),
       });
@@ -628,6 +635,7 @@ export const createNativeSceneRenderer = (
       selection = selectedLayer;
       bg = backgroundKey;
       activate();
+      config.renderConfig.onGizmoRestored?.();
     } catch (error) {
       if (alive && stamp === epoch) {
         failed = true;
@@ -676,6 +684,7 @@ export const createNativeSceneRenderer = (
       selectionWaiters.forEach((resolve) => resolve());
       selectionWaiters.clear();
       deactivate();
+      onVisible?.(true);
       return false;
     }
     queue();

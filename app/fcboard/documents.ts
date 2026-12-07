@@ -827,6 +827,8 @@ export const inkBitmap = async (
     width?: number;
     uncropped?: boolean;
     jpegQuality?: number;
+    pixelScale?: number;
+    maxEdge?: number;
   },
 ) => {
   const canvas = document.createElement("canvas");
@@ -852,7 +854,10 @@ export const inkBitmap = async (
     ? Math.max(16, requestedHeight, requestedWidth / 16)
     : requestedHeight;
   const snapshotScale = options
-    ? Math.min(1, 1600 / Math.max(snapshotWidth, snapshotHeight))
+    ? Math.min(
+        options.pixelScale ?? 1,
+        (options.maxEdge ?? 1600) / Math.max(snapshotWidth, snapshotHeight),
+      )
     : 1;
   canvas.width = Math.ceil(snapshotWidth * snapshotScale);
   canvas.height = Math.ceil(snapshotHeight * snapshotScale);

@@ -20,7 +20,6 @@ import java.util.concurrent.CancellationException;
 /** Private worker hosting the offline translator. */
 public class LocalInferenceService extends Service {
     static final int INFER = 1, CANCEL = 2, TRIM = 4, TRIM_TRANSLATION = 5;
-    private static boolean sdkInitialized;
     private TranslationEngine sdkTranslation;
     static final long IDLE_MS = ModelPool.IDLE_MS;
     private ExecutorService worker;
@@ -36,7 +35,7 @@ public class LocalInferenceService extends Service {
         super.onCreate();
         constrained = FcboardApplication.constrainedDevice(this);
         // One direction may be resident. The worker closes it before opening another.
-        translationModels = new ModelPool<>(1, IDLE_MS, key -> false);
+        translationModels = new ModelPool<>(1, IDLE_MS);
         worker = Executors.newSingleThreadExecutor(task -> new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             task.run();
@@ -96,15 +95,6 @@ public class LocalInferenceService extends Service {
         }
         return true;
     }));
-    private synchronized void initializeSdk() {
-        if (!sdkInitialized) {
-            // AndroidX Startup only runs in the app's default process.
-            androidx.work.WorkManager.getInstance(getApplicationContext());
-            com.google.mlkit.common.MlKit.initialize(getApplicationContext());
-            sdkInitialized = true;
-        }
-    }
-
     private void translateWithSdk(Bundle input, Messenger reply) {
         TranslationEngine.Call call = new TranslationEngine.Call(input.getString("id", "")) {
             @Override void resolve(JSObject value) { respond(value, null, null); }
@@ -121,7 +111,7 @@ public class LocalInferenceService extends Service {
                 sendReply(reply, 0, result);
             }
         };
-        if (sdkTranslation == null) sdkTranslation = new TranslationEngine(this::initializeSdk);
+        if (sdkTranslation == null) sdkTranslation = new TranslationEngine(() -> FcboardApplication.initializeComputeMlKit(this));
         sdkTranslation.translate(call, input.getString("text", ""), input.getString("source", "auto"), input.getString("target", ""));
     }
 

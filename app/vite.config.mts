@@ -185,6 +185,15 @@ export default defineConfig(({ mode, command }) => {
           }
         },
         async writeBundle(options) {
+          if (!nativeInference && options.dir) {
+            await cp(
+              path.resolve(__dirname, "peer"),
+              path.join(options.dir, "peer"),
+              {
+                recursive: true,
+              },
+            );
+          }
           if (nativeInference && options.dir) {
             const output = options.dir;
             await Promise.all([

@@ -17,7 +17,7 @@ import {
 } from "./calculationInk";
 import { hasDigitalInk, recognizeDigitalInk } from "./digitalInk";
 
-import type { InkInput } from "./digitalInk";
+import type { InkInput, InkPurpose } from "./digitalInk";
 
 const columnOperand = (text: string, index: number) => {
   if (/[=＝\r\n]/.test(text)) {
@@ -141,6 +141,7 @@ export const recognizeHandwriting = async (
   localOnly = false,
   writingArea?: { width: number; height: number },
   mathMode?: "function" | "calculation",
+  purpose?: InkPurpose,
 ) => {
   signal.throwIfAborted();
   const settings = currentSettings();
@@ -263,14 +264,12 @@ export const recognizeHandwriting = async (
     if (!strokes?.length) {
       throw new Error("Native handwriting could not recognize this ink");
     }
-    const read = (ink: InkInput, area?: { width: number; height: number }) =>
-      recognizeDigitalInk(
-        ink,
-        signal,
-        kind,
-        languageHint,
-        ...(area ? ([area] as const) : []),
-      );
+    const read = (ink: InkInput, area?: { width: number; height: number }) => {
+      const options = [ink, signal, kind, languageHint] as const;
+      return purpose
+        ? recognizeDigitalInk(...options, area, purpose)
+        : recognizeDigitalInk(...options, ...(area ? ([area] as const) : []));
+    };
 
     if (columnRows) {
       const rows = await Promise.all(
@@ -346,24 +345,6 @@ export const recognizeHandwriting = async (
     if (full) {
       return full;
     }
-    if (functionSides) {
-      const [left, right] = await Promise.all(
-        functionSides.map((side) => read(side)),
-      );
-      const definition = left
-        .map((side) => repairMathInk(side, "function", false))
-        .find((side) =>
-          /^(?:[yz]|[fgh]\s*(?:x|\(\s*x(?:\s*,\s*y)?\s*\)))$/i.test(side),
-        );
-      if (definition) {
-        const result = await selectCandidate(
-          right.map((side) => `${definition}=${side}`),
-        );
-        if (result) {
-          return result;
-        }
-      }
-    }
     if (
       inline &&
       inline.groups.length <= 8 &&
@@ -433,6 +414,24 @@ export const recognizeHandwriting = async (
           if (result) {
             return result;
           }
+        }
+      }
+    }
+    if (functionSides) {
+      const [left, right] = await Promise.all(
+        functionSides.map((side) => read(side)),
+      );
+      const definition = left
+        .map((side) => repairMathInk(side, "function", false))
+        .find((side) =>
+          /^(?:[yz]|[fgh]\s*(?:x|\(\s*x(?:\s*,\s*y)?\s*\)))$/i.test(side),
+        );
+      if (definition) {
+        const result = await selectCandidate(
+          right.map((side) => `${definition}=${side}`),
+        );
+        if (result) {
+          return result;
         }
       }
     }

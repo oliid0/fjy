@@ -19,6 +19,8 @@ export const NativeRecordingPreview = ({
   paused: boolean;
 }) => {
   const frame = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const [image, setImage] = useState<string>();
   const [swapped, setSwapped] = useState(false);
   useEffect(() => {
@@ -28,21 +30,23 @@ export const NativeRecordingPreview = ({
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
     let url = "";
+    let shown: Blob | undefined;
     const update = async () => {
       try {
-        if (!document.hidden) {
+        if (!document.hidden && (!pausedRef.current || !shown)) {
           const blob = await screen();
-          if (!closed) {
+          if (!closed && blob !== shown) {
             if (url) {
               URL.revokeObjectURL(url);
             }
             url = URL.createObjectURL(blob);
+            shown = blob;
             setImage(url);
           }
         }
       } finally {
         if (!closed) {
-          timer = setTimeout(() => void update().catch(() => {}), 550);
+          timer = setTimeout(() => void update().catch(() => {}), 1250);
         }
       }
     };

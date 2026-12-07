@@ -33,6 +33,14 @@ public final class FcboardApplication extends Application implements Configurati
         manager.getMemoryInfo(memory);
         return memory.lowMemory || memory.totalMem > 0 && memory.availMem <= memory.totalMem / 5;
     }
+    private static boolean computeMlKitReady;
+    static synchronized void initializeComputeMlKit(android.content.Context context) {
+        if (computeMlKitReady) return;
+        android.content.Context app = context.getApplicationContext();
+        androidx.work.WorkManager.getInstance(app);
+        com.google.mlkit.common.MlKit.initialize(app);
+        computeMlKitReady = true;
+    }
     @Override public void onCreate() {
         super.onCreate();
         if (android.os.Build.VERSION.SDK_INT >= 28) {

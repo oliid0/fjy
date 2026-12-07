@@ -14,7 +14,20 @@ const native = vi.hoisted(() => ({
   clip: vi.fn(),
   release: vi.fn(),
 }));
-vi.mock("@capacitor/core", () => ({ registerPlugin: () => native }));
+vi.mock("@capacitor/core", () => {
+  const forward =
+    (operation: "synchronize" | "erase" | "clip") =>
+    ({ payload, ...options }: { payload: string }) =>
+      native[operation]({ ...options, ...JSON.parse(payload) });
+  return {
+    registerPlugin: () => ({
+      synchronize: forward("synchronize"),
+      erase: forward("erase"),
+      clip: forward("clip"),
+      release: native.release,
+    }),
+  };
+});
 beforeEach(() => {
   native.synchronize.mockReset().mockResolvedValue(undefined);
   native.erase.mockReset().mockResolvedValue({ patches: [] });

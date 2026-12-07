@@ -100,9 +100,12 @@ const request = async (url: string, signal?: AbortSignal) => {
   return response;
 };
 
-export const documentBlob = async (source: DocumentInput) =>
+export const documentBlob = async (
+  source: DocumentInput,
+  signal?: AbortSignal,
+) =>
   isNativeDocumentInput(source)
-    ? (await request(nativeDocumentUrl(source))).blob()
+    ? (await request(nativeDocumentUrl(source), signal)).blob()
     : source;
 
 export const documentMime = (source: DocumentInput) =>

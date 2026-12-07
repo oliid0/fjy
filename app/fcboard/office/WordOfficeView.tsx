@@ -4,9 +4,6 @@ import { t } from "@fcboard/fcboard/i18n";
 
 import "@eigenpal/docx-editor-react/styles.css";
 
-import { OfficeControlIcon } from "./OfficeControlIcon";
-import { officeEditorIcon } from "./officeEditorIcons";
-
 import type { DocxEditorRef } from "@eigenpal/docx-editor-react";
 import type { ReactNode } from "react";
 
@@ -89,10 +86,12 @@ const placeToolbarMenus = (host: HTMLElement) => {
   const resize = new ResizeObserver(schedule);
   resize.observe(host);
   host.addEventListener("click", focusMenu, true);
+  host.addEventListener("scroll", schedule, true);
   return () => {
     observer.disconnect();
     resize.disconnect();
     host.removeEventListener("click", focusMenu, true);
+    host.removeEventListener("scroll", schedule, true);
     cancelAnimationFrame(update);
   };
 };
@@ -151,29 +150,13 @@ export const WordOfficeView = ({
         documentBuffer={file}
         mode={mode}
         onModeChange={setMode}
-        renderLogo={() => (
-          <button
-            type="button"
-            className="fc-word-mode"
-            aria-label={t("buttons.edit")}
-            aria-pressed={mode !== "viewing"}
-            title={t(mode === "viewing" ? "buttons.edit" : "labels.viewMode")}
-            onClick={() => setMode(mode === "viewing" ? "editing" : "viewing")}
-          >
-            {mode === "viewing" ? (
-              <img src={officeEditorIcon("eye-closed")} alt="" />
-            ) : (
-              <OfficeControlIcon name="annotate" />
-            )}
-            {t(mode === "viewing" ? "labels.viewMode" : "buttons.edit")}
-          </button>
-        )}
         showFileOpen={false}
         showHelpMenu={false}
         showOutline
         showOutlineButton
         colorMode={dark ? "dark" : "light"}
-        renderTitleBarRight={() => themeButton}
+        renderLogo={() => null}
+        toolbarExtra={themeButton}
         onEditorViewReady={onActivity}
         onError={onError}
         onSave={(content) => onSave(new Blob([content]))}

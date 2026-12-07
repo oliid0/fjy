@@ -360,7 +360,7 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
     if (!mode) {
       return;
     }
-    if (typeof RTCPeerConnection !== "function") {
+    if (!nearby && typeof RTCPeerConnection !== "function") {
       setQrError(true);
       return;
     }
@@ -404,7 +404,7 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [mode, outgoing]);
+  }, [mode, nearby, outgoing]);
 
   useEffect(
     () => () => {

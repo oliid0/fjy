@@ -74,6 +74,7 @@ export const RecordingPanel = (props: {
   controlBusy: boolean;
   manualStart: boolean;
   onStart: (mode: RecordingMode) => void;
+  startError: string;
   nativeCapture?: NativeRecording;
   boardPreview?: () => Promise<Blob>;
   preview?: MediaStream;
@@ -97,8 +98,7 @@ export const RecordingPanel = (props: {
   const playerPosition = useRef<(() => Promise<number>) | undefined>(undefined);
   const latest = useRef<HTMLDivElement>(null);
   const active = props.records.find((item) => item.id === props.activeId);
-  const live =
-    props.recording || ["starting", "stopping"].includes(props.phase);
+  const live = props.recording || props.phase === "starting";
   const busy =
     props.busy || ["starting", "stopping", "summarizing"].includes(props.phase);
   const lines = live
@@ -303,6 +303,7 @@ export const RecordingPanel = (props: {
               </li>
             ))}
           </ul>
+          {props.startError && <p role="alert">{props.startError}</p>}
           <div className="fc-recording-start-controls">
             {choosing ? (
               <div
@@ -316,10 +317,7 @@ export const RecordingPanel = (props: {
                     key={mode}
                     disabled={busy}
                     data-fcboard-manual-only={props.manualStart || undefined}
-                    onClick={() => {
-                      setChoosing(false);
-                      props.onStart(mode);
-                    }}
+                    onClick={() => props.onStart(mode)}
                   >
                     {label(mode)}
                   </button>

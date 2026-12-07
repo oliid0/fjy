@@ -84,6 +84,7 @@
         <service android:name=".DocumentPageService" android:process=":web_sandbox" android:exported="false" />
         <service android:name=".EnhancementService" android:process=":media_engine" android:exported="false" />
         <service android:name=".LocalSpeechService" android:process=":ai_compute" android:exported="false" />
+        <service android:name=".DigitalInkService" android:process=":ai_compute" android:exported="false" />
         <service android:name=".LocalInferenceService" android:process=":ai_compute" android:exported="false" />
 
         <service android:name=".NetworkSessionService" android:foregroundServiceType="connectedDevice" android:exported="false" />

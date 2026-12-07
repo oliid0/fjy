@@ -3712,6 +3712,9 @@ describe("selection-driven classroom controls", () => {
         screen.getByRole("button", { name: t("fcboard.stop_recording") }),
       );
       await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
+      expect(
+        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
+      ).not.toBeInTheDocument();
       expect(await loadRecordings()).toHaveLength(0);
       await act(async () => finish());
       await waitFor(async () =>
@@ -3720,6 +3723,15 @@ describe("selection-driven classroom controls", () => {
         ),
       );
       expect(stop).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await classroomCommands.execute({ name: "record.open" });
+      });
+      expect(
+        screen.getByRole("dialog", { name: t("fcboard.recording") }),
+      ).toBeVisible();
+      expect(
+        screen.queryByText("Final words before pause"),
+      ).not.toBeInTheDocument();
     } finally {
       view.unmount();
       await saveRecordings([]);

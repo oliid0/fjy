@@ -643,7 +643,7 @@ export const SheetOfficeView = ({
       win.requestAnimationFrame(() => {
         doc
           .querySelectorAll<HTMLElement>(
-            ".x-spreadsheet-toolbar .x-spreadsheet-dropdown-content",
+            ".x-spreadsheet-toolbar .x-spreadsheet-dropdown-content, .fc-sheet-mode-options",
           )
           .forEach((menu) => {
             const box = menu.getBoundingClientRect();
@@ -1184,10 +1184,15 @@ export const SheetOfficeView = ({
   useEffect(() => {
     const pane = engine.current;
     if (pane && ready) {
-      pane.sheet.data.settings.mode = editing && canEdit ? "edit" : "read";
+      const writable = editing && canEdit;
+      frameDocument?.documentElement.toggleAttribute(
+        "data-sheet-viewing",
+        !writable,
+      );
+      pane.sheet.data.settings.mode = writable ? "edit" : "read";
       pane.sheet.toolbar.reset();
     }
-  }, [canEdit, editing, ready]);
+  }, [canEdit, editing, frameDocument, ready]);
   return (
     <div className="fc-sheet-office">
       {saveFormat && (
@@ -1444,16 +1449,33 @@ export const SheetOfficeView = ({
                   <OfficeControlIcon name="zoomIn" />
                 </button>
               </div>
-              <button
-                type="button"
-                disabled={!ready || !canEdit}
-                aria-label={t("buttons.edit")}
-                aria-pressed={editing && canEdit}
-                title={t(editing ? "labels.viewMode" : "buttons.edit")}
-                onClick={() => setEditing(!editing)}
-              >
-                <OfficeControlIcon name="annotate" />
-              </button>
+              <details className="fc-sheet-mode">
+                <summary
+                  title={t(editing ? "buttons.edit" : "labels.viewMode")}
+                >
+                  <img
+                    src={officeEditorIcon(editing ? "edit" : "eye-closed")}
+                    alt=""
+                  />
+                  <span>{t(editing ? "buttons.edit" : "labels.viewMode")}</span>
+                </summary>
+                <div className="fc-sheet-mode-options">
+                  {([false, true] as const).map((writable) => (
+                    <button
+                      key={String(writable)}
+                      type="button"
+                      disabled={!ready || (writable && !canEdit)}
+                      aria-pressed={editing === writable}
+                      onClick={(event) => {
+                        event.currentTarget.closest("details")!.open = false;
+                        setEditing(writable);
+                      }}
+                    >
+                      {t(writable ? "buttons.edit" : "labels.viewMode")}
+                    </button>
+                  ))}
+                </div>
+              </details>
               <button
                 type="button"
                 disabled={!ready}

@@ -16,6 +16,8 @@ import { columnCalculation } from "./columnCalculation";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import {
   currentTextInkLanguage,
+  fastHandwriting,
+  handwritingBudget,
   hasDigitalInk,
   prepareDigitalInk,
 } from "./digitalInk";
@@ -113,49 +115,69 @@ export const prepareInkAssist = (
     translationKey = nextKey;
     releaseTranslationIfIdle();
   }
-  if (math) {
-    prepareMathWorker(selected);
+  if (!selected) {
+    return;
   }
-  const inkLanguage =
-    selected === "magic"
-      ? "zxx-Zsye-x-emoji"
-      : math && settings.mathRecognition === "local"
-      ? "en-US"
-      : localLanguage
-      ? sourcePack || language
-      : selected === "text"
-      ? currentTextInkLanguage()
-      : undefined;
-  if (inkLanguage) {
-    if (hasDigitalInk()) {
-      prepareDigitalInk(inkLanguage);
-    } else if (
-      import.meta.env.VITE_NATIVE_INFERENCE !== "true" &&
-      (selected === "text" || localLanguage || math) &&
-      Date.now() - lastOcrPreparation >= LOCAL_MODEL_IDLE_MS / 2
-    ) {
-      lastOcrPreparation = Date.now();
-      void import("./localOcr")
-        .then(({ prepareLocalHandwriting }) => prepareLocalHandwriting())
-        .catch(() => {});
+  const prepare = () => {
+    if (math) {
+      prepareMathWorker(selected);
     }
+    const inkLanguage =
+      selected === "magic"
+        ? "zxx-Zsye-x-emoji"
+        : math && settings.mathRecognition === "local"
+        ? "en-US"
+        : localLanguage
+        ? sourcePack || language
+        : selected === "text"
+        ? currentTextInkLanguage()
+        : undefined;
+    if (inkLanguage) {
+      if (hasDigitalInk()) {
+        prepareDigitalInk(inkLanguage);
+      } else if (
+        import.meta.env.VITE_NATIVE_INFERENCE !== "true" &&
+        (selected === "text" || localLanguage || math) &&
+        Date.now() - lastOcrPreparation >= LOCAL_MODEL_IDLE_MS / 2
+      ) {
+        lastOcrPreparation = Date.now();
+        void import("./localOcr")
+          .then(({ prepareLocalHandwriting }) => prepareLocalHandwriting())
+          .catch(() => {});
+      }
+    }
+    if (
+      nextKey &&
+      sourcePack &&
+      (nextKey !== translationPreparation?.key ||
+        Date.now() - translationPreparation.time >= LOCAL_MODEL_IDLE_MS / 2)
+    ) {
+      translationPreparation?.controller.abort();
+      const controller = new AbortController();
+      translationUsed = true;
+      translationPreparation = { controller, time: Date.now(), key: nextKey };
+      void prepareLocalTranslation(
+        sourcePack.split("-")[0],
+        controller.signal,
+        targetLanguage,
+      ).catch(() => {});
+    }
+  };
+  if (!hasDigitalInk()) {
+    prepare();
+    return;
   }
-  if (
-    nextKey &&
-    sourcePack &&
-    (nextKey !== translationPreparation?.key ||
-      Date.now() - translationPreparation.time >= LOCAL_MODEL_IDLE_MS / 2)
-  ) {
-    translationPreparation?.controller.abort();
-    const controller = new AbortController();
-    translationUsed = true;
-    translationPreparation = { controller, time: Date.now(), key: nextKey };
-    void prepareLocalTranslation(
-      sourcePack.split("-")[0],
-      controller.signal,
-      targetLanguage,
-    ).catch(() => {});
-  }
+  void handwritingBudget().then(({ busy }) => {
+    const foreground = documentMode ? documentMode.mode : boardMode;
+    if (
+      !busy &&
+      foreground === selected &&
+      nextKey === translationKey &&
+      getLanguage().code === targetLanguage
+    ) {
+      prepare();
+    }
+  });
 };
 
 /** The source owns its equals sign; never synthesize another one. */
@@ -163,14 +185,27 @@ export const calculationAnswerText = (
   result: Extract<InkRecognitionResult, { kind: "calculation" }>,
 ) => result.answer.replace(/^[=＝]+\s*/, "");
 
-export const inkRecognitionDelay = (mode: InkAssistMode) =>
-  mode === "function" || mode === "calculation" || mode === "language"
-    ? 3000
-    : mode === "magic"
-    ? 1600
-    : mode === "shape"
-    ? 1000
-    : 700;
+const inkPause = {
+  text: 700,
+  shape: 1000,
+  magic: 1600,
+  calculation: 2000,
+  function: 2000,
+  language: 3000,
+};
+const fastInkPause: typeof inkPause = {
+  text: 550,
+  shape: 700,
+  magic: 1000,
+  calculation: 1200,
+  function: 1200,
+  language: 1700,
+};
+
+export const inkRecognitionDelay = (mode: InkAssistMode) => {
+  void handwritingBudget();
+  return (fastHandwriting() ? fastInkPause : inkPause)[mode];
+};
 
 /** Both visible surfaces share the selected recognition provider and placement rules. */
 export async function recognizeInkContent(
@@ -245,10 +280,15 @@ export async function recognizeInkContent(
     const mathMode =
       mode === "function" || mode === "calculation" ? mode : undefined;
     const results = new Map<string, MathResult>();
+    const attempted = new Set<string>();
     const acceptMath = mathMode
       ? async (candidate: string) => {
           try {
             const normalized = normalizedMath(candidate);
+            if (attempted.has(normalized)) {
+              return results.has(normalized);
+            }
+            attempted.add(normalized);
             if (
               mathMode === "calculation" &&
               /^(?:\d+(?:\.\d+)?|\p{L})(?:\s*=)?$/u.test(normalized)

@@ -7,6 +7,7 @@ import { newIframeElement } from "@fcboard/element";
 import { getLanguage, t, useI18n } from "@fcboard/fcboard/i18n";
 import {
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -125,7 +126,11 @@ import {
 import { rememberPage } from "./materials";
 import { openDocumentReader } from "./documentReader";
 import { isNativeDocumentInput } from "./documentInput";
-import { documentImagePdf, renderDocumentMarkup } from "./documentExport";
+import {
+  annotatedDocument,
+  documentImagePdf,
+  renderDocumentMarkup,
+} from "./documentExport";
 import {
   focusDocument,
   officeDraft,
@@ -215,7 +220,7 @@ import type { SharedDocumentSource } from "./documentSharing";
 
 import type { LessonCommand } from "./lesson";
 
-const StrokePath = ({ stroke }: { stroke: InkStroke }) => {
+const StrokePath = memo(({ stroke }: { stroke: InkStroke }) => {
   const id = useId();
   const geometry = documentStrokeGeometry(stroke);
   const native = nativeInkGradient(documentInkElement(stroke));
@@ -265,7 +270,8 @@ const StrokePath = ({ stroke }: { stroke: InkStroke }) => {
       )}
     </>
   );
-};
+});
+StrokePath.displayName = "StrokePath";
 
 const visibleDocumentArea = (
   stage: HTMLElement | null,
@@ -522,6 +528,16 @@ export const FilePreview = ({
   const [ink, setInk] = useState<DocumentInk>({});
   const [draft, setDraft] = useState<InkStroke | null>(null);
   const draftRef = useRef<InkStroke | null>(null);
+  const draftFrame = useRef(0);
+  const paintDraft = () => {
+    if (!draftFrame.current) {
+      draftFrame.current = requestAnimationFrame(() => {
+        draftFrame.current = 0;
+        setDraft(draftRef.current);
+      });
+    }
+  };
+  useEffect(() => () => cancelAnimationFrame(draftFrame.current), []);
   const [inkOn, setInkOn] = useState(false);
   const editorBacked = !!(wordPage || sheetPage || odfPage);
   const rotation = inkOn ? 0 : pdfRotation;
@@ -820,11 +836,20 @@ export const FilePreview = ({
       );
     };
     try {
-      await saveDocumentPdf(
-        picture().then((image) => documentImagePdf(image, request.signal)),
-        file.name.replace(/\.[^.]+$/, ""),
-        request.signal,
-      );
+      const name = file.name.replace(/\.[^.]+$/, "");
+      if (/\.pptx$/i.test(file.name)) {
+        await saveOfficeDocument(
+          annotatedDocument(file, savedInk(), "pptx", request.signal),
+          name,
+          "pptx",
+          request.signal,
+        );
+      } else {
+        const content = isPdf
+          ? annotatedDocument(file, savedInk(), "pdf", request.signal)
+          : picture().then((image) => documentImagePdf(image, request.signal));
+        await saveDocumentPdf(content, name, request.signal);
+      }
     } catch (failure) {
       if (!request.signal.aborted) {
         setNotice(failure instanceof Error ? failure.message : String(failure));
@@ -3841,23 +3866,32 @@ export const FilePreview = ({
       ((event.clientY - rect.top) / rect.width) * 1000 + scroll,
     ];
   };
-  const removeAt = (position: [number, number]) => {
+  const removeAt = (positions: [number, number][]) => {
     const gesture = erasing.current;
     if (!gesture) {
       return;
     }
-    if (gesture.path) {
-      const last = gesture.path.at(-1)!;
-      if (last[0] !== position[0] || last[1] !== position[1]) {
-        gesture.path.push(position);
-      }
-      return;
-    }
     const previous = inkRef.current[gesturePage.current] || [];
-    const next = (
-      gesture.mode === "object" ? eraseDocumentObjects : eraseDocumentInk
-    )(previous, gesture.previous, position, gesture.width, gesture.height);
-    gesture.previous = position;
+    let next = previous;
+    const eraseAt =
+      gesture.mode === "object" ? eraseDocumentObjects : eraseDocumentInk;
+    for (const position of positions) {
+      if (gesture.path) {
+        const last = gesture.path.at(-1)!;
+        if (last[0] !== position[0] || last[1] !== position[1]) {
+          gesture.path.push(position);
+        }
+      } else {
+        next = eraseAt(
+          next,
+          gesture.previous,
+          position,
+          gesture.width,
+          gesture.height,
+        );
+        gesture.previous = position;
+      }
+    }
     if (next !== previous) {
       commitInk({ ...inkRef.current, [gesturePage.current]: next }, false);
     }
@@ -3959,9 +3993,8 @@ export const FilePreview = ({
           ? penStateRef.current.eraserMode || "stroke"
           : "stroke",
       previous: position,
-      width: (palm ? Math.max(size, contact.width) : size) * scale,
-      height:
-        (palm ? Math.max(size * 1.2, contact.height) : size * 1.2) * scale,
+      width: size * scale,
+      height: size * 1.2 * scale,
     };
     if (erasing.current.mode === "region") {
       if (palm) {
@@ -4108,7 +4141,7 @@ export const FilePreview = ({
       }
     }
     if (erasing.current) {
-      samples.slice(from).forEach(removeAt);
+      removeAt(samples.slice(from));
       setEraserPreview({ ...erasing.current, position: samples.at(-1)! });
     } else if (draftRef.current) {
       const stroke = {
@@ -4125,7 +4158,7 @@ export const FilePreview = ({
         assistRequests.current.revise([stroke.points], stroke.fcInk.assist);
       }
       draftRef.current = stroke;
-      setDraft(stroke);
+      paintDraft();
       const table = tableWriting.current;
       if (table) {
         if (
@@ -4526,7 +4559,17 @@ export const FilePreview = ({
       aria-label={themeLabel}
       onClick={() => setDocumentDark(!documentDark)}
     >
-      <OfficeControlIcon name={documentDark ? "bulb" : "moon"} />
+      <OfficeControlIcon
+        name={
+          wordPage
+            ? documentDark
+              ? "wordSun"
+              : "wordMoon"
+            : documentDark
+            ? "bulb"
+            : "moon"
+        }
+      />
     </button>
   );
   const saveWord = (data: Blob) => {
@@ -4869,7 +4912,7 @@ export const FilePreview = ({
         if (eraseContact(event)) {
           const position = point(event);
           startErasure(event.currentTarget, position, event.nativeEvent);
-          removeAt(position);
+          removeAt([position]);
           setEraserPreview({ ...erasing.current!, position });
         } else {
           if (selecting) {
@@ -5277,7 +5320,7 @@ export const FilePreview = ({
                   ((event.clientY - rect.top) / rect.width) * 1000 + scroll,
                 ];
                 startErasure(target, position, event.nativeEvent);
-                removeAt(position);
+                removeAt([position]);
                 setEraserPreview({ ...erasing.current!, position });
                 return true;
               }}

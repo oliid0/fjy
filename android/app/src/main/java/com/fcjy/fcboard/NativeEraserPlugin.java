@@ -1,6 +1,5 @@
 package com.fcjy.fcboard;
 
-import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -20,18 +19,21 @@ public final class NativeEraserPlugin extends Plugin {
         worker.execute(()->{
             android.os.Trace.beginSection("NativeEraser.clip");
             try {
-                org.json.JSONObject stroke=call.getObject("stroke");JSArray cuts=call.getArray("cuts");
-                if(stroke==null||cuts==null)throw new IllegalArgumentException("Missing live ink cuts");
-                call.resolve(JSObject.fromJSONObject(new NativeStrokeEraser().clip(stroke,cuts)));
+                JSObject data=payload(call);
+                call.resolve(JSObject.fromJSONObject(new NativeStrokeEraser().clip(
+                    data.getJSONObject("stroke"),data.getJSONArray("cuts"))));
             }catch(Exception error){call.reject(error.getMessage(),error);}
             finally{android.os.Trace.endSection();}
         });
     }
-    private NativeStrokeEraser applyUpdates(PluginCall call) throws org.json.JSONException {
+    private static JSObject payload(PluginCall call) throws org.json.JSONException {
+        return new JSObject(call.getString("payload",""));
+    }
+
+    private NativeStrokeEraser applyUpdates(PluginCall call,JSObject data) throws org.json.JSONException {
         String owner = call.getString("owner", "");
         if (owner.isEmpty() || owner.length() > 200) throw new IllegalArgumentException("Invalid native eraser owner");
-        JSArray updates = call.getArray("updates"), removals = call.getArray("removals");
-        if (updates == null || removals == null) throw new IllegalArgumentException("Missing eraser geometry");
+        org.json.JSONArray updates=data.getJSONArray("updates"), removals=data.getJSONArray("removals");
         NativeStrokeEraser scene = scenes.get(owner);
         if (scene == null) {
             if (scenes.size() >= 4) throw new IllegalStateException("Too many native eraser scenes");
@@ -45,7 +47,7 @@ public final class NativeEraserPlugin extends Plugin {
     @PluginMethod public void synchronize(PluginCall call) {
         worker.execute(() -> {
             try {
-                applyUpdates(call);
+                applyUpdates(call,payload(call));
                 call.resolve();
             } catch (Exception error) {
                 call.reject(error.getMessage(), error);
@@ -57,10 +59,11 @@ public final class NativeEraserPlugin extends Plugin {
         worker.execute(()->{
             android.os.Trace.beginSection("NativeEraser.erase");
             try {
-                JSArray path = call.getArray("path");
-                if (path == null || path.length() > 120001) throw new IllegalArgumentException("Invalid eraser path");
-                NativeStrokeEraser scene = applyUpdates(call);
-                call.resolve(new JSObject().put("patches",scene.erase(path,call.getDouble("width",0d),call.getDouble("height",0d))));
+                JSObject data=payload(call);
+                org.json.JSONArray path=data.getJSONArray("path");
+                if(path.length()>120001)throw new IllegalArgumentException("Invalid eraser path");
+                NativeStrokeEraser scene=applyUpdates(call,data);
+                call.resolve(new JSObject().put("patches",scene.erase(path,data.optDouble("width",0d),data.optDouble("height",0d))));
             } catch(Exception error) { call.reject(error.getMessage(),error); }
             finally{android.os.Trace.endSection();}
         });

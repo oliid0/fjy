@@ -8,6 +8,8 @@ import annotate from "./office-icons/pdf/editorInk.svg?url";
 import save from "./office-icons/pdf/download.svg?url";
 import moon from "./office-icons/pdf/moon.svg?url";
 import bulb from "./office-icons/pdf/bulb.svg?url";
+import wordMoon from "./office-icons/editor/moon-outlined.svg?url";
+import wordSun from "./office-icons/editor/sun-outlined.svg?url";
 import close from "./office-icons/spreadsheet/close.svg?url";
 import left from "./office-icons/spreadsheet/chevron-left.svg?url";
 import right from "./office-icons/spreadsheet/chevron-right.svg?url";
@@ -37,6 +39,8 @@ const icons = {
   save,
   moon,
   bulb,
+  wordMoon,
+  wordSun,
   close,
   left,
   right,

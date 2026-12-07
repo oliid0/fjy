@@ -69,7 +69,7 @@ public final class QuickTransferPlugin extends Plugin implements ServiceConnecti
         } else if (id.isEmpty() && bound) {
             try {
                 JSObject value = SpeechMessage.read(data);
-                notifyListeners("qrStatus".equals(value.optString("kind")) ? "qrStatus" : "transfer", value);
+                notifyListeners("transfer", value);
             }
             catch (Exception ignored) { }
         }

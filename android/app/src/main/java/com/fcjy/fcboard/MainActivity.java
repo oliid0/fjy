@@ -9,6 +9,9 @@ import androidx.core.splashscreen.SplashScreen;
 import androidx.core.splashscreen.SplashScreenViewProvider;
 
 public class MainActivity extends BridgeActivity {
+    final java.util.concurrent.ScheduledExecutorService inkWork =
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+            task -> new Thread(task, "native-ink-state"));
     final AppVisualControl visualControl = new AppVisualControl(this);
     private SplashScreenViewProvider startupSplash;
     private final java.util.Set<String> presentedScenes = new java.util.HashSet<>();
@@ -54,6 +57,11 @@ public class MainActivity extends BridgeActivity {
         if (!startupReleased && startupWebReady && (startupFallback || presentedScenes.contains(startupOwner))) {
             startupReleased = true;
             startup("board.usable");
+            getWindow().getDecorView().post(() -> {
+                if (isDestroyed()) return;
+                boardInput().start();
+                if (inkInput != null) inkInput.boardVisible();
+            });
         }
         if (startupReleased && startupSplash != null) {
             startupSplash.remove();
@@ -67,7 +75,6 @@ public class MainActivity extends BridgeActivity {
     BoardInputClient boardInput() { return ((FcboardApplication)getApplication()).boardInput(); }
     private NativeScenePlugin nativeScene;
     void setNativeScene(NativeScenePlugin scene) { nativeScene=scene; }
-    NativeSceneView nativeScene(String owner) { return nativeScene==null?null:nativeScene.scene(owner); }
     void setInkSurface(String owner,NativeInkView input,android.widget.FrameLayout.LayoutParams bounds){
         if(nativeScene==null)throw new IllegalStateException("Native scene unavailable");
         nativeScene.setInput(owner,input,bounds);
@@ -97,6 +104,7 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (!startupReleased) return true;
+        BoardPerformance.reportInputDelay(android.os.SystemClock.uptimeMillis()-event.getEventTime());
         NativeInkPlugin input = inkInput;
         if (input != null && input.blocksPointer(event)) return true;
         visualControl.physicalTouch(getWindow(), event);
@@ -148,7 +156,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SkizzePenPlugin.class);
         super.onCreate(savedInstanceState);
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
-        boardInput().start();
         // Retain the actual launch view while the board renders underneath;
         // a keep-on-screen pre-draw predicate would prevent that rendering.
         splash.setOnExitAnimationListener(view -> { startupSplash = view; releaseStartup(); });
@@ -184,5 +191,6 @@ public class MainActivity extends BridgeActivity {
         if (startupSplash != null) { startupSplash.remove(); startupSplash = null; }
         if (windowDown != null) { windowDown.recycle(); windowDown = null; }
         super.onDestroy();
+        inkWork.shutdown();
     }
 }

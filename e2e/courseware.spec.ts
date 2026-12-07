@@ -137,15 +137,34 @@ for (const name of [
         document.locator(".docx-editor__scroll-container"),
       ).not.toBeEmpty();
       const wordTitle = document.getByTestId("title-bar");
-      const mode = wordTitle.locator(".fc-word-mode");
-      await expect(mode).toHaveAttribute("aria-pressed", "false");
+      const wordToolbar = document.getByTestId("editor-toolbar");
+      const formatting = wordToolbar.getByTestId("formatting-bar");
+      const mode = formatting.locator('button[title*="Ctrl+Shift+E"]');
+      const appearance = formatting.locator(".fc-office-theme-toggle");
+      await expect(mode).toHaveAttribute("title", /^Viewing/);
+      await expect(appearance).toBeVisible();
+      await expect
+        .poll(async () => {
+          const [left, right] = await Promise.all([
+            mode.boundingBox(),
+            appearance.boundingBox(),
+          ]);
+          return left && right
+            ? Math.abs(left.y + left.height / 2 - right.y - right.height / 2)
+            : 100;
+        })
+        .toBeLessThan(1);
       await mode.click();
-      await expect(mode).toHaveAttribute("aria-pressed", "true");
+      await formatting.getByText("Editing", { exact: true }).click();
+      await expect(mode).toHaveAttribute("title", /^Editing/);
       await expect(
         document
-          .locator(".docx-editor__scroll-container [contenteditable=true]")
+          .locator(".docx-editor__scroll-container .layout-page-content")
           .first(),
       ).toBeVisible();
+      await expect(
+        page.locator(".paged-editor__hidden-pm .ProseMirror"),
+      ).toHaveAttribute("contenteditable", "true");
       const menus = wordTitle.getByRole("menubar").locator("button");
       await expect(menus).toHaveCount(3);
       expect((await menus.first().boundingBox())!.x).toBeGreaterThan(
@@ -171,7 +190,8 @@ for (const name of [
       });
       await expect(cell).toBeEnabled();
       await expect(formula).toHaveAttribute("readonly", "");
-      await grid.locator(".fc-sheet-tools button[aria-pressed]").click();
+      await grid.locator(".fc-sheet-mode summary").click();
+      await grid.locator(".fc-sheet-mode-options button").last().click();
       await expect(formula).toBeEditable();
       const canvas = grid.locator(".x-spreadsheet canvas");
       const ribbon = grid.locator(".x-spreadsheet-toolbar");

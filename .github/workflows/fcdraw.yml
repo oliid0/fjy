@@ -10,6 +10,11 @@ on:
         type: choice
         options: [normal, system]
         default: normal
+      build_type:
+        description: Release APKs are signed and non-debuggable
+        type: choice
+        options: [release, debug]
+        default: release
 
 # Node 22.21+ fetch otherwise ignores the runner's trusted proxy environment.
 env:
@@ -52,6 +57,7 @@ jobs:
   android:
     env:
       FCBOARD_EDITION: ${{ inputs.edition || 'normal' }}
+      FCBOARD_BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
       GRADLE_RO_DEP_CACHE: ${{ github.workspace }}/android/gradle/dependencies
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -109,6 +115,7 @@ jobs:
         run: pnpm --dir app exec vite build
         env:
           VITE_NATIVE_INFERENCE: "true"
+          VITE_PEER_SIGNAL_ORIGIN: ${{ vars.FCBOARD_PEER_SIGNAL_ORIGIN }}
           NODE_OPTIONS: "--max-old-space-size=6144"
           VITE_APP_ENABLE_TRACKING: "false"
           VITE_APP_DISABLE_SENTRY: "true"
@@ -140,13 +147,30 @@ jobs:
       - name: Package Android
         id: android-package
         working-directory: android
+        env:
+          FCBOARD_RELEASE_KEYSTORE: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_BASE64', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_SIGNING_STORE_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_PASSWORD', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_SIGNING_KEY_ALIAS: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_ALIAS', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_SIGNING_KEY_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_PASSWORD', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
         run: |
-          set -o pipefail
+          set -euo pipefail
           chmod +x gradlew
           log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
+          signing_temp=
+          trap 'rm -f "$log"; if [ -n "$signing_temp" ]; then rm -f "$signing_temp"; fi' EXIT
+          if [ "$FCBOARD_BUILD_TYPE" = release ]; then
+            if [ -z "$FCBOARD_RELEASE_KEYSTORE" ] || [ -z "$FCBOARD_SIGNING_STORE_PASSWORD" ] ||
+               [ -z "$FCBOARD_SIGNING_KEY_ALIAS" ] || [ -z "$FCBOARD_SIGNING_KEY_PASSWORD" ]; then
+              echo "::error::Set the signing secrets for the selected Android edition before packaging Release."
+              exit 1
+            fi
+            signing_temp=$(mktemp "$RUNNER_TEMP/fcboard-signing.XXXXXX")
+            export FCBOARD_SIGNING_STORE_FILE="$signing_temp"
+            printf '%s' "$FCBOARD_RELEASE_KEYSTORE" | base64 --decode > "$signing_temp"
+          fi
+          unset FCBOARD_RELEASE_KEYSTORE
           for delay in 30 90 0; do
-            if ./gradlew ":app:assemble${FCBOARD_EDITION^}Debug" --no-daemon 2>&1 | tee "$log"; then
+            if ./gradlew ":app:assemble${FCBOARD_EDITION^}${FCBOARD_BUILD_TYPE^}" --no-daemon 2>&1 | tee "$log"; then
               exit 0
             fi
             if [ "$delay" -eq 0 ] || ! grep -Eq 'maven-central\.storage-download\.googleapis\.com.*429' "$log"; then
@@ -155,37 +179,58 @@ jobs:
             echo "Maven Central rate limited dependency resolution. Retrying in ${delay}s."
             sleep "$delay"
           done
+      - name: Verify Android APK signatures and debug flags
+        id: apk-verification
+        run: |
+          set -euo pipefail
+          expected=true
+          if [ "$FCBOARD_BUILD_TYPE" = release ]; then expected=false; fi
+          shopt -s nullglob
+          output_dir="android/app/build/outputs/apk/$FCBOARD_EDITION/$FCBOARD_BUILD_TYPE"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            apks=("$output_dir/"*-"$abi-$FCBOARD_BUILD_TYPE.apk")
+            if [ "${#apks[@]}" -ne 1 ]; then
+              echo "::error::Expected one $FCBOARD_BUILD_TYPE APK for $abi"
+              exit 1
+            fi
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
+            debuggable=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest debuggable "${apks[0]}")
+            if [ "$debuggable" != "$expected" ]; then
+              echo "::error::$abi has debuggable=$debuggable, expected $expected"
+              exit 1
+            fi
+          done
       - name: Upload Android APK (arm64-v8a)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-Android-APK-arm64-v8a
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/debug/*-arm64-v8a-debug.apk
+          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-arm64-v8a
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-arm64-v8a-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Upload Android APK (armeabi-v7a)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-Android-APK-armeabi-v7a
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/debug/*-armeabi-v7a-debug.apk
+          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-armeabi-v7a
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-armeabi-v7a-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Upload Android APK (x86)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-Android-APK-x86
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/debug/*-x86-debug.apk
+          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-x86
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-x86-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Upload Android APK (x86_64)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-Android-APK-x86_64
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/debug/*-x86_64-debug.apk
+          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-x86_64
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-x86_64-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Prepare verified browser OCR and translation assets
         run: |
@@ -196,6 +241,7 @@ jobs:
         timeout-minutes: 8
         run: pnpm --dir app exec vite build
         env:
+          VITE_PEER_SIGNAL_ORIGIN: ${{ vars.FCBOARD_PEER_SIGNAL_ORIGIN }}
           NODE_OPTIONS: "--max-old-space-size=6144"
           VITE_APP_ENABLE_TRACKING: "false"
           VITE_APP_DISABLE_SENTRY: "true"
@@ -203,17 +249,17 @@ jobs:
         if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
         run: python3 scripts/apk-size-report.py >> "$GITHUB_STEP_SUMMARY"
       - name: Verify Android unit tests and lint
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.android-package.outcome == 'success' && env.FCBOARD_BUILD_TYPE == 'debug' }}
         working-directory: android
         run: ./gradlew ":app:test${FCBOARD_EDITION^}DebugUnitTest" ":app:lint${FCBOARD_EDITION^}Debug" :projection:lintDebug --no-daemon
       - name: Enable emulator acceleration
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.android-package.outcome == 'success' && env.FCBOARD_BUILD_TYPE == 'debug' }}
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Install and verify emulator with download retries
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.android-package.outcome == 'success' && env.FCBOARD_BUILD_TYPE == 'debug' }}
         run: |
           sudo apt-get update
           sudo apt-get install -y libpulse0
@@ -227,7 +273,7 @@ jobs:
           done
           exit 1
       - name: Verify offline handwriting, speech, narration and screen capture on Android
-        if: ${{ !cancelled() && steps.android-package.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.android-package.outcome == 'success' && env.FCBOARD_BUILD_TYPE == 'debug' }}
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -279,6 +325,7 @@ jobs:
           path: |
             services/board-share/server.mjs
             services/board-share/transfers.mjs
+            services/board-share/peerServer.mjs
             services/board-share/package.json
             services/board-share/README.md
             services/board-share/deploy

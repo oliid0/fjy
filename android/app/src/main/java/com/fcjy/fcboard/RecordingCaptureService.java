@@ -52,6 +52,7 @@ public final class RecordingCaptureService extends Service {
     private Range<Integer> frameRate;
     private int cameraConfiguration;
     private Size cameraPreviewSize;
+    private int previewSensorOrientation;
     private File soundFile, screenFile, cameraFile, joinedFile;
     private long began, pausedAt, pausedFor;
     private final RecordingPcmQueue pcm = new RecordingPcmQueue();
@@ -212,11 +213,12 @@ public final class RecordingCaptureService extends Service {
         StreamConfigurationMap map = specs.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         Size[] sizes = map.getOutputSizes(MediaRecorder.class);
         int maxSide = lowRam || hasScreen() ? 640 : 1280;
+        Comparator<Size> pixels = Comparator.comparingLong(value -> (long) value.getWidth() * value.getHeight());
         Size size = sizes == null ? null : Arrays.stream(sizes)
             .filter(value -> Math.max(value.getWidth(), value.getHeight()) <= maxSide)
-            .max(Comparator.comparingLong(value -> (long) value.getWidth() * value.getHeight())).orElse(null);
+            .max(pixels).orElseGet(() -> Arrays.stream(sizes).min(pixels).orElse(null));
         if (size == null) throw new IOException("No supported recording camera size");
-        Size[] previews = map.getOutputSizes(android.view.SurfaceHolder.class);
+        Size[] previews = map.getOutputSizes(android.graphics.SurfaceTexture.class);
         final double aspect = (double) size.getWidth() / size.getHeight();
         cameraPreviewSize = previews == null ? size : Arrays.stream(previews)
             .filter(value -> value.getWidth() >= 240 && value.getWidth() <= size.getWidth() &&
@@ -229,8 +231,9 @@ public final class RecordingCaptureService extends Service {
         frameRate = rates == null ? null : Arrays.stream(rates).min(Comparator.comparingInt(
             rate -> Math.abs(rate.getUpper() - wanted) * 2 + Math.abs(rate.getLower() - wanted))).orElse(null);
         Integer sensor = specs.get(CameraCharacteristics.SENSOR_ORIENTATION);
+        previewSensorOrientation = sensor == null ? 0 : sensor;
         boolean front = Integer.valueOf(CameraCharacteristics.LENS_FACING_FRONT).equals(specs.get(CameraCharacteristics.LENS_FACING));
-        int orientation = ((sensor == null ? 0 : sensor) + (front ? rotation : -rotation) + 360) % 360;
+        int orientation = (previewSensorOrientation + (front ? rotation : -rotation) + 360) % 360;
         cameraFile = storage().start(getCacheDir());
         camera = recorder(cameraFile, size, frameRate == null ? wanted : frameRate.getUpper(),
             lowRam || hasScreen() ? 550000 : 1500000, orientation);
@@ -307,6 +310,7 @@ public final class RecordingCaptureService extends Service {
             if (cameraPreviewSize != null) {
                 ready.putInt("previewWidth", cameraPreviewSize.getWidth());
                 ready.putInt("previewHeight", cameraPreviewSize.getHeight());
+                ready.putInt("previewSensorOrientation", previewSensorOrientation);
             }
             event(READY, ready);
         } catch (IOException | RuntimeException failure) { fail(failure); }

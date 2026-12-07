@@ -49,6 +49,51 @@ body > div {
 .x-spreadsheet-toolbar-btns > * {
   flex-shrink: 0;
 }
+[data-sheet-viewing] .x-spreadsheet-selector .hide-input {
+  display: none;
+}
+.fc-sheet-mode {
+  position: relative;
+}
+.fc-sheet-mode > summary {
+  min-height: 29px;
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  list-style: none;
+}
+.fc-sheet-mode > summary::-webkit-details-marker {
+  display: none;
+}
+.fc-sheet-mode img {
+  width: 17px;
+  height: 17px;
+}
+.fc-sheet-mode-options {
+  position: fixed;
+  overflow-y: auto;
+  z-index: 50;
+  min-width: max-content;
+  padding: 4px;
+  border: 1px solid #bdc6d1;
+  border-radius: 5px;
+  background: Canvas;
+  color: CanvasText;
+}
+.fc-sheet-tools .fc-sheet-mode-options button {
+  display: block;
+  width: 100%;
+  min-height: 28px;
+  border-color: transparent;
+  text-align: start;
+  white-space: nowrap;
+}
+.fc-sheet-tools .fc-sheet-mode-options button[aria-pressed="true"] {
+  background: #ecf4ff;
+}
 .x-spreadsheet-toolbar .x-spreadsheet-toolbar-btn {
   display: inline-flex;
   align-items: center;

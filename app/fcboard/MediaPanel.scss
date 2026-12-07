@@ -307,7 +307,10 @@
 
 .fc-recording-detail {
   gap: 8px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
+  touch-action: pan-y;
   padding-bottom: 36px;
   container-type: size;
 }
@@ -345,8 +348,7 @@
   border: 1px solid #ebe7dc;
   border-radius: 14px;
   padding: 10px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  flex: none;
   user-select: text;
 }
 
@@ -362,6 +364,11 @@
 
 .fc-recording-detail[data-video] .fc-recording-transcript {
   flex-basis: 26%;
+}
+
+.fc-recording-detail:not([data-live]) .fc-recording-transcript {
+  flex: none;
+  overflow: visible;
 }
 
 .fc-recording-detail[data-live]:not([data-video]) .fc-recording-transcript {
@@ -454,7 +461,8 @@
   isolation: isolate;
   background: #24272a;
 
-  video {
+  video,
+  canvas {
     position: absolute;
     display: block;
     margin: 0;
@@ -470,7 +478,7 @@
     inset: auto 2% 4% auto;
     width: 29%;
     height: 32%;
-    object-fit: cover;
+    object-fit: contain;
     border: 1px solid #fff9;
     border-radius: 8px;
     z-index: 1;

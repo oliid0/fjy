@@ -12,10 +12,8 @@ import android.os.Looper;
 import android.os.Messenger;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
-import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.airplay.util.NetworkUtils;
-import com.airplay.util.PeerWebRuntime;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import java.io.File;
@@ -24,7 +22,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -37,10 +34,9 @@ import java.util.concurrent.Executors;
 public final class QuickTransferService extends Service {
     private interface Work { void run() throws Exception; }
     private final Handler main = new Handler(Looper.getMainLooper());
-    private Qr qr;
-    private boolean destroyed;
+    private LanFileTransfer qr;
+    private String qrSession;
     private final ExecutorService disk = Executors.newSingleThreadExecutor();
-    private final Map<String, QuickTransferStore.Pending> writes = new HashMap<>();
     private final Map<String, QuickTransferStore.Item> outgoing = new HashMap<>();
     private QuickTransferStore store;
     private LocalSendTransfer nearby;
@@ -255,22 +251,12 @@ public final class QuickTransferService extends Service {
     }
 
     private void answer(Call call) {
-        String token = call.getString("id", "");
-        if (token.startsWith("qr:")) {
-            if (qr != null && token.equals(qr.pendingOffer)) {
-                qr.pendingOffer = "";
-                qr.runtime.command("answer", call.getData());
-                call.resolve();
-            } else {
-                call.reject("The sender disconnected", null);
-            }
-            return;
-        }
         work(call, () -> {
             String id = call.getString("id", "");
             boolean accept = Boolean.TRUE.equals(call.getBoolean("accept"));
             boolean handled;
-            if (id.startsWith(AndroidMtaTransfer.REQUEST)) handled = mta != null && mta.answer(id, accept);
+            if (id.startsWith(LanFileTransfer.REQUEST)) handled = qr != null && qr.answer(id, accept);
+            else if (id.startsWith(AndroidMtaTransfer.REQUEST)) handled = mta != null && mta.answer(id, accept);
             else if (id.startsWith(AndroidQuickShare.REQUEST)) handled = quickShare != null && quickShare.answer(id, accept);
             else if (id.startsWith(AndroidHuaweiShare.REQUEST)) handled = huaweiShare != null && huaweiShare.answer(id, accept);
             else handled = nearby != null && nearby.answer(id, accept);
@@ -305,163 +291,41 @@ public final class QuickTransferService extends Service {
 
     private void qrStart(Call call) {
         work(call, () -> {
-            String mode = call.getString("mode"), origin = call.getString("origin"), session = call.getString("session");
-            java.net.URI url = new java.net.URI(origin);
-            if (!QuickTransferStore.validId(session) || !("upload".equals(mode) || "download".equals(mode))
-                    || !"https".equals(url.getScheme()) || url.getHost() == null || url.getUserInfo() != null) {
+            String mode = call.getString("mode"), session = call.getString("session");
+            if (!QuickTransferStore.validId(session) || !("upload".equals(mode) || "download".equals(mode))) {
                 throw new IOException("Invalid file transfer room");
             }
-            JSArray files = new JSArray();
-            if ("download".equals(mode)) {
-                for (QuickTransferStore.Item file : select(call, false)) files.put(file.info());
+            List<NetworkUtils.LanLink> links = NetworkUtils.lanLinks(this);
+            if (links.isEmpty()) throw new IOException("Connect to Wi-Fi or Ethernet");
+            String address = links.get(0).getAddress().getHostAddress();
+            boolean receive = "upload".equals(mode);
+            List<QuickTransferStore.Item> files = receive ? java.util.Collections.emptyList() : select(call, false);
+            if (qr != null) qr.close();
+            qr = null;
+            qrSession = null;
+            LanFileTransfer next = new LanFileTransfer(address, getAssets(), store(), receive, files,
+                event -> reply(call.reply, "", event, null));
+            try {
+                next.start(15000, true);
+                qr = next;
+                qrSession = session;
+                call.resolve(new JSObject().put("url", next.url()));
+            } catch (IOException error) {
+                next.close();
+                throw error;
             }
-            JSObject options = new JSObject().put("mode", mode).put("origin", origin).put("files", files);
-            main.post(() -> {
-                if (destroyed) { call.reject("File transfer ended", null); return; }
-                if (qr != null) qr.close();
-                qr = new Qr(call, session, options);
-                qr.open();
-            });
         });
     }
 
     private void qrClose(Call call) {
-        work(call, () -> main.post(() -> {
-            if (qr != null && qr.session.equals(call.getString("session"))) qr.close();
+        work(call, () -> {
+            if (qr != null && call.getString("session").equals(qrSession)) {
+                qr.close();
+                qr = null;
+                qrSession = null;
+            }
             call.resolve();
-        }));
-    }
-
-    private final class Qr {
-        final Call opening;
-        final String session;
-        final JSObject options;
-        final Runnable expired = () -> fail("Scan service unavailable");
-        volatile boolean closed;
-        boolean ready;
-        PeerWebRuntime runtime;
-        String pendingOffer = "";
-
-        Qr(Call opening, String session, JSObject options) {
-            this.opening = opening;
-            this.session = session;
-            this.options = options;
-        }
-
-        void open() {
-            try {
-                runtime = new PeerWebRuntime(QuickTransferService.this, this::request,
-                    () -> fail("File transfer WebView stopped"));
-                runtime.start();
-                main.postDelayed(expired, 12000);
-            } catch (Exception error) { fail(error.getMessage()); }
-        }
-
-        String request(String method, String payload) {
-            try {
-                if (closed) throw new IOException("Room closed");
-                if ("init".equals(method)) return options.toString();
-                JSObject value = new JSObject(payload);
-                if ("event".equals(method)) {
-                    main.post(() -> event(value));
-                    return "{}";
-                }
-                return disk.submit(() -> {
-                    if (closed) throw new IOException("Room closed");
-                    return bytes(method, value);
-                }).get(20, java.util.concurrent.TimeUnit.SECONDS).toString();
-            } catch (Exception error) {
-                return new JSObject().put("error", error.getMessage() == null ? "Transfer failed" : error.getMessage()).toString();
-            }
-        }
-
-        void event(JSObject value) {
-            if (closed) return;
-            String kind = value.optString("kind");
-            if ("ready".equals(kind)) {
-                ready = true;
-                main.removeCallbacks(expired);
-                opening.resolve(new JSObject().put("url", value.optString("url")));
-            } else if ("offline".equals(kind)) {
-                fail("Scan service unavailable");
-            } else if ("failure".equals(kind)) {
-                reply(opening.reply, "", new JSObject().put("kind", "qrStatus").put("session", session).put("offline", false), null);
-            } else {
-                String id = value.optString("id");
-                if ("offer".equals(kind)) pendingOffer = id;
-                if (("cancelled".equals(kind) || "done".equals(kind)) && id.equals(pendingOffer)) pendingOffer = "";
-                reply(opening.reply, "", value, null);
-            }
-        }
-
-        void fail(String reason) {
-            if (ready) {
-                reply(opening.reply, "", new JSObject().put("kind", "qrStatus").put("session", session).put("offline", true), null);
-            } else {
-                opening.reject(reason, null);
-                ready = true;
-            }
-            close();
-        }
-
-        void close() {
-            if (closed) return;
-            closed = true;
-            if (qr == this) qr = null;
-            main.removeCallbacks(expired);
-            if (!ready) opening.reject("File transfer room closed", null);
-            if (runtime != null) runtime.close(false);
-            disk.execute(() -> {
-                for (QuickTransferStore.Pending pending : writes.values()) pending.abort();
-                writes.clear();
-            });
-        }
-    }
-
-    private JSObject bytes(String method, JSObject value) throws Exception {
-        String id = value.optString("id");
-        QuickTransferStore.Pending pending = writes.get(id);
-        switch (method) {
-            case "read": {
-                QuickTransferStore.Item file = outgoing.get(id);
-                long offset = value.optLong("offset", -1);
-                int length = value.optInt("length", 0);
-                if (file == null || offset < 0 || length < 1 || length > 32768 || offset > file.size - length) {
-                    throw new IOException("Invalid transfer read");
-                }
-                byte[] content = new byte[length];
-                try (RandomAccessFile input = new RandomAccessFile(file.content, "r")) {
-                    input.seek(offset);
-                    input.readFully(content);
-                }
-                return new JSObject().put("data", Base64.encodeToString(content, Base64.NO_WRAP));
-            }
-            case "begin": {
-                if (!writes.isEmpty()) throw new IOException("A file is already being received");
-                QuickTransferStore.Pending file = store().new Pending(value.optString("name"), value.optString("type"), value.optLong("size", -1));
-                writes.put(file.id, file);
-                return new JSObject().put("id", file.id);
-            }
-            case "append": {
-                String data = value.optString("data");
-                if (pending == null || data.length() > 45000) throw new IOException("Invalid transfer chunk");
-                byte[] content = Base64.decode(data, Base64.DEFAULT);
-                pending.append(content, content.length);
-                return new JSObject();
-            }
-            case "finish":
-                if (pending == null) throw new IOException("Transfer expired");
-                writes.remove(id);
-                try { return pending.finish().info(); }
-                finally { pending.abort(); }
-            case "abort":
-                if (pending != null) {
-                    writes.remove(id);
-                    pending.abort();
-                }
-                return new JSObject();
-            default: throw new IOException("Unknown transfer operation");
-        }
+        });
     }
 
     private void history(Call call) {
@@ -654,12 +518,9 @@ public final class QuickTransferService extends Service {
     }
 
     @Override public void onDestroy() {
-        destroyed = true;
-        if (qr != null) qr.close();
         disk.execute(() -> {
+            if (qr != null) qr.close();
             stopNearby();
-            for (QuickTransferStore.Pending pending : writes.values()) pending.abort();
-            writes.clear();
         });
         disk.shutdown();
         super.onDestroy();

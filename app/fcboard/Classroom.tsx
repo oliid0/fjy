@@ -10,7 +10,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { CaptureUpdateAction, getCommonBounds } from "@fcboard/element";
+import {
+  CaptureUpdateAction,
+  getCommonBounds,
+  hashElementsVersion,
+} from "@fcboard/element";
 import { exportToBlob } from "@fcboard/fcboard";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
@@ -303,7 +307,11 @@ export const Classroom = ({
   >([]);
   const [narrationPending, setNarrationPending] = useState(false);
   useEffect(() => {
-    if (!settings.narrationEnabled || settings.narrationProvider !== "system") {
+    if (
+      panel !== "settings" ||
+      !settings.narrationEnabled ||
+      settings.narrationProvider !== "system"
+    ) {
       return;
     }
     let active = true;
@@ -328,7 +336,7 @@ export const Classroom = ({
       document.removeEventListener("visibilitychange", refresh);
       window.speechSynthesis?.removeEventListener?.("voiceschanged", refresh);
     };
-  }, [settings.narrationEnabled, settings.narrationProvider]);
+  }, [panel, settings.narrationEnabled, settings.narrationProvider]);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>("home");
   const [languagePackContainer, setLanguagePackContainer] =
     useState<HTMLDivElement | null>(null);
@@ -453,6 +461,7 @@ export const Classroom = ({
     };
   }, []);
   const voiceGeneration = useRef(0);
+  const voiceInputAbort = useRef<AbortController | null>(null);
   const [voiceState, setVoiceState] = useState<
     "listening" | "thinking" | "speaking"
   >("listening");
@@ -473,6 +482,7 @@ export const Classroom = ({
   const recordMode = useRef<RecordingMode>("audio");
   const stoppingRecording = useRef(false);
   const [recordPhase, setRecordPhase] = useState<RecordingPhase>("idle");
+  const [recordStartError, setRecordStartError] = useState("");
   const [recordingPaused, setRecordingPaused] = useState(false);
   const recordPausedAt = useRef<number | undefined>(undefined);
   const recordPausedMs = useRef(0);
@@ -484,6 +494,7 @@ export const Classroom = ({
   const recordSpeechTask = useRef<Promise<void> | undefined>(undefined);
   const recordSpeechRelease = useRef<Promise<void> | undefined>(undefined);
   const recordControlTask = useRef<Promise<void> | undefined>(undefined);
+  const recordFinalization = useRef<Promise<void> | undefined>(undefined);
   const recordElapsed = () =>
     Math.max(
       0,
@@ -492,17 +503,44 @@ export const Classroom = ({
         recordPausedMs.current) /
         1000,
     );
-  const recordingBoardPreview = useCallback(() => {
+  const lastRecordingPreview = useRef<
+    | {
+        signature: string;
+        files: ReturnType<FcboardImperativeAPI["getFiles"]>;
+        blob: Blob;
+      }
+    | undefined
+  >(undefined);
+  const recordingBoardPreview = useCallback(async () => {
     const view = api.getAppState();
-    return exportToBlob({
+    const elements = api.getSceneElements();
+    const files = api.getFiles();
+    const signature = JSON.stringify([
+      hashElementsVersion(elements),
+      view.width,
+      view.height,
+      view.zoom.value,
+      view.scrollX,
+      view.scrollY,
+      view.theme,
+      view.viewBackgroundColor,
+      view.whiteboardBackground,
+    ]);
+    const previous = lastRecordingPreview.current;
+    if (previous?.signature === signature && previous.files === files) {
+      return previous.blob;
+    }
+    const blob = await exportToBlob({
       ...boardPageExportOptions(
-        { elements: api.getSceneElements(), files: api.getFiles(), view },
+        { elements, files, view },
         boardCanvasSize(view),
         640,
       ),
       mimeType: "image/jpeg",
       quality: 0.7,
     });
+    lastRecordingPreview.current = { signature, files, blob };
+    return blob;
   }, [api]);
   const transcript = useRef<TranscriptLine[]>([]);
   const [voiceCaption, setVoiceCaption] = useState("");
@@ -669,6 +707,8 @@ export const Classroom = ({
       cancelAssistantRequests();
       duplexListening.current = false;
       voiceGeneration.current++;
+      voiceInputAbort.current?.abort();
+      voiceInputAbort.current = null;
       voiceReplyOrder.current.published = ++voiceReplyOrder.current.next;
       activeVoice.current = undefined;
       voicePlaying.current = false;
@@ -890,7 +930,15 @@ export const Classroom = ({
 
   useEffect(() => {
     let alive = true;
-    recordingsReady.current = loadRecordings()
+    const firstIdle =
+      Capacitor.getPlatform() === "android" &&
+      typeof requestIdleCallback === "function"
+        ? new Promise<void>((resolve) =>
+            requestIdleCallback(() => resolve(), { timeout: 500 }),
+          )
+        : Promise.resolve();
+    recordingsReady.current = firstIdle
+      .then(() => (alive ? loadRecordings() : []))
       .then((items) => {
         if (!alive) {
           return;
@@ -904,8 +952,12 @@ export const Classroom = ({
         }
       });
     if (Capacitor.isNativePlatform()) {
-      void NativeClassroom.listUploads()
+      void firstIdle
+        .then(() => (alive ? NativeClassroom.listUploads() : { files: [] }))
         .then(({ files }) => {
+          if (!alive) {
+            return;
+          }
           setUploads(files);
           files.forEach((file) => receivedIds.current.add(file.id));
         })
@@ -1746,7 +1798,16 @@ export const Classroom = ({
         await turn?.finish({ state: "cancelled" });
         return;
       }
-      voiceReplyOrder.current.published = order;
+      const progressAlreadySpoken =
+        order < voiceReplyOrder.current.published && !answer && !detail;
+      if (progressAlreadySpoken) {
+        await turn?.finish({ state });
+        return;
+      }
+      voiceReplyOrder.current.published = Math.max(
+        order,
+        voiceReplyOrder.current.published,
+      );
       const statusWords = voiceStatusWords(state);
       if (answer) {
         const conversation = [...voiceConversation.current];
@@ -1788,6 +1849,17 @@ export const Classroom = ({
       });
     };
     try {
+      if (Capacitor.getPlatform() === "android") {
+        const result = await NativeClassroom.systemVoiceAction({
+          text,
+          deviceOnly: true,
+        });
+        signal.throwIfAborted();
+        if (result?.status && result.status !== "unhandled") {
+          await publish({ state: result.status });
+          return;
+        }
+      }
       const direct = directCommand(text);
       if (
         direct &&
@@ -1811,10 +1883,9 @@ export const Classroom = ({
         }
         return;
       }
-      if (Capacitor.getPlatform() === "android") {
+      if (Capacitor.getPlatform() === "android" && !canPlan) {
         const result = await NativeClassroom.systemVoiceAction({
           text,
-          ...(canPlan ? { deviceOnly: true } : {}),
         });
         signal.throwIfAborted();
         if (result?.status && result.status !== "unhandled") {
@@ -2176,6 +2247,8 @@ export const Classroom = ({
     }
     if (voiceTurns.current && resumeExisting !== true) {
       voiceGeneration.current++;
+      voiceInputAbort.current?.abort();
+      voiceInputAbort.current = null;
       duplexListening.current = false;
       voicePausedRef.current = true;
       voiceTaskResults.current?.delivery.activity();
@@ -2352,11 +2425,21 @@ export const Classroom = ({
               }
             },
           ] as const;
-          handle =
+          if (
             Capacitor.getPlatform() === "android" &&
-            (currentSettings().speech === "cloud" || pcmPrefix?.length)
-              ? await startLocalSpeech(...input, undefined, pcmPrefix)
-              : await startRealtimeSpeech(...input);
+            (useLocalInput || speech.speech === "cloud" || pcmPrefix?.length)
+          ) {
+            const controller = new AbortController();
+            voiceInputAbort.current = controller;
+            handle = await startLocalSpeech(
+              ...input,
+              undefined,
+              pcmPrefix,
+              controller.signal,
+            );
+          } else {
+            handle = await startRealtimeSpeech(...input);
+          }
           await handle.ready;
         }
         if (generation !== voiceGeneration.current) {
@@ -2822,13 +2905,8 @@ export const Classroom = ({
     source?: AbortSignal,
   ) => {
     source?.throwIfAborted();
-    await recordingsReady.current;
     const cloudRecording = currentSettings().speech === "cloud";
-    if (cloudRecording) {
-      await voiceRelease.current;
-      source?.throwIfAborted();
-    }
-    if (recorder.current) {
+    if (recorder.current || recordFinalization.current) {
       throw new Error(t("fcboard.a_recording_is_running_or_being_saved"));
     }
     narrator.current?.stop();
@@ -2845,17 +2923,6 @@ export const Classroom = ({
     ) {
       throw new Error(t("fcboard.stop_voice_input_before_recording"));
     }
-    if (handoff) {
-      duplexListening.current = false;
-      voiceGeneration.current++;
-      stopSpeech.current?.();
-      stopSpeech.current = null;
-      const previous = localSpeech.current;
-      localSpeech.current = null;
-      await previous?.cancel();
-      source?.throwIfAborted();
-      recordingVoiceCommand.current = true;
-    }
     transcript.current = [];
     recordUsesCloud.current = cloudRecording;
     recordingWakePrefix.current = false;
@@ -2868,11 +2935,28 @@ export const Classroom = ({
       createRecordingSpeakerMatcher(),
     );
     recorder.current = instance;
+    setMode(selectedMode);
     setRecordPhase("starting");
+    setPanel("record");
     try {
+      if (cloudRecording) {
+        await voiceRelease.current;
+      }
+      if (handoff) {
+        duplexListening.current = false;
+        voiceGeneration.current++;
+        voiceInputAbort.current?.abort();
+        voiceInputAbort.current = null;
+        stopSpeech.current?.();
+        stopSpeech.current = null;
+        const previous = localSpeech.current;
+        localSpeech.current = null;
+        await previous?.cancel();
+        recordingVoiceCommand.current = true;
+      }
       source?.throwIfAborted();
-      warmRecordingSpeech();
       await claimWakeMicrophone();
+      source?.throwIfAborted();
       await instance.start(selectedMode, () => {
         setRecording(false);
         if (recorder.current === instance && !stoppingRecording.current) {
@@ -2885,10 +2969,12 @@ export const Classroom = ({
     } catch (failure) {
       instance.dispose();
       recorder.current = null;
-      if (!listening && Capacitor.getPlatform() === "android") {
-        await NativeClassroom.voiceCaptureOwner({ claimed: false });
-      }
       setRecordPhase("idle");
+      if (!listening && Capacitor.getPlatform() === "android") {
+        void NativeClassroom.voiceCaptureOwner({ claimed: false }).catch(
+          recordingFailure,
+        );
+      }
       if (handoff) {
         recordingVoiceCommand.current = false;
         setListening(false);
@@ -2898,7 +2984,6 @@ export const Classroom = ({
       throw failure;
     }
     recordMode.current = selectedMode;
-    setMode(selectedMode);
     recordStarted.current = Date.now();
     recordPausedAt.current = undefined;
     recordPausedMs.current = 0;
@@ -2906,20 +2991,25 @@ export const Classroom = ({
     recordSpeechPausedForCommands.current = false;
     setRecordingPaused(false);
     setRecordPhase("recording");
-    setPanel("record");
     setRecording(true);
     setStatus(t("fcboard.recordingContinuesOffPanel"));
-    await (recordSpeechTask.current = startRecordingSpeech(instance));
+    recordSpeechTask.current =
+      startRecordingSpeech(instance).catch(recordingFailure);
   };
 
-  const stopRecording = async (source?: AbortSignal) => {
+  const finishRecording = async (source?: AbortSignal) => {
     source?.throwIfAborted();
     if (stoppingRecording.current || !recorder.current) {
       return;
     }
     stoppingRecording.current = true;
     setRecordPhase("stopping");
-    setPanel("record");
+    setRecording(false);
+    setActiveId("");
+    setPanel((current) => (current === "record" ? null : current));
+    if (recordingPanelVisible.current) {
+      returnFocus.current?.focus();
+    }
     const resumeListening =
       !!source && recordingVoiceCommand.current && !!voiceTurns.current;
     const cloudRecording = recordUsesCloud.current;
@@ -2967,7 +3057,6 @@ export const Classroom = ({
       const result = await (!cloudRecording && instance.native
         ? stopped.finally(finishTranscript)
         : stopped);
-      setRecording(false);
       const recordedLines = () => {
         const lines = [...transcript.current];
         return cloudRecording ? lines.sort((a, b) => a.time - b.time) : lines;
@@ -2981,8 +3070,8 @@ export const Classroom = ({
         summary: "",
         ...(cloudRecording ? { cloudTranscript: true } : {}),
       };
+      await recordingsReady.current;
       const saved = await persistRecords([item, ...recordsRef.current]);
-      setActiveId(item.id);
       setStatus(saved ? t("fcboard.recording_saved_to_this_device") : "");
       let exported = false;
       const exportRecording = async () => {
@@ -3073,6 +3162,7 @@ export const Classroom = ({
       throw failure;
     } finally {
       stoppingRecording.current = false;
+      lastRecordingPreview.current = undefined;
       recordSpeechPausedForCommands.current = false;
       setRecordingPaused(false);
       setRecordPhase("ready");
@@ -3084,6 +3174,14 @@ export const Classroom = ({
         );
       }
     }
+  };
+  const stopRecording = (source?: AbortSignal) => {
+    if (!recordFinalization.current) {
+      recordFinalization.current = finishRecording(source).finally(() => {
+        recordFinalization.current = undefined;
+      });
+    }
+    return recordFinalization.current;
   };
 
   const toggleRecordingPause = () => {
@@ -3431,6 +3529,7 @@ export const Classroom = ({
         "record.open",
         "Open the recording controls and inspect audio, video, transcripts and summaries; optional args.id. The user presses Start to begin microphone capture.",
         (args) => {
+          setRecordStartError("");
           if (!recorder.current) {
             setActiveId(typeof args.id === "string" ? args.id : "");
           }
@@ -3625,9 +3724,8 @@ export const Classroom = ({
           onClose={() => setExitOpen(false)}
           onExit={async (save, signal) => {
             signal.throwIfAborted();
-            if (recorder.current) {
-              await stopRecording();
-            }
+            await (recordFinalization.current ??
+              (recorder.current ? stopRecording() : undefined));
             if (save) {
               const result = (await classroomCommands.execute({
                 name: "board.export",
@@ -3746,9 +3844,19 @@ export const Classroom = ({
             busy={busy}
             controlBusy={recordControlPending}
             manualStart={settings.speech === "cloud"}
+            startError={recordStartError}
             onStart={(selectedMode) => {
               const source = classroomCommands.interactionSource;
-              void run(() => startRecording(selectedMode, source));
+              setRecordStartError("");
+              setError("");
+              setStatus("");
+              void startRecording(selectedMode, source).catch((failure) => {
+                if (
+                  !(failure instanceof Error && failure.name === "AbortError")
+                ) {
+                  setRecordStartError(errorMessage(failure));
+                }
+              });
             }}
             onStop={() => {
               void stopRecording(classroomCommands.interactionSource).catch(

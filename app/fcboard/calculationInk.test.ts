@@ -95,7 +95,7 @@ it("recognizes explicit endings while keeping the same pen pause", async () => {
   vi.useFakeTimers();
   for (const ink of [equals, vertical]) {
     expect(calculationInk(ink).complete).toBe(true);
-    expect(inkRecognitionDelay("calculation")).toBe(3000);
+    expect(inkRecognitionDelay("calculation")).toBe(2000);
     expect(vi.getTimerCount()).toBe(0);
   }
   expect(calculationInk(equals).strokes).toBe(equals);
@@ -105,7 +105,7 @@ it("recognizes explicit endings while keeping the same pen pause", async () => {
 it("retains fraction bars, single minus signs, and incomplete equals signs", () => {
   for (const ink of [fraction, equals.slice(0, -1), equals.slice(0, 2)]) {
     expect(calculationInk(ink)).toEqual({ complete: false, strokes: ink });
-    expect(inkRecognitionDelay("calculation")).toBe(3000);
+    expect(inkRecognitionDelay("calculation")).toBe(2000);
   }
 });
 

@@ -187,16 +187,36 @@ public final class BoardInputService extends Service implements InputManager.Inp
             device.supportsSource(InputDevice.SOURCE_STYLUS) || device.supportsSource(InputDevice.SOURCE_MOUSE) ||
             evdev != null && evdev.pointer(device);
     }
-    private static boolean thirdBoard(InputDevice device) {
-        return (device.getProductId() == 0xba50 || device.getProductId() == 0xba51) &&
-            device.getVendorId() == 0x0483 &&
-            "InfraredMultiTouch-61 Touch Device,94-50P".equals(NativeBoardKeys.pointerFamily(device.getName()));
+    private int[] peers(InputDevice source) {
+        List<InputDevice> group = new ArrayList<>();
+        for (InputDevice device : devices.values()) {
+            if (pointer(device) &&
+            NativeBoardKeys.pointerPeer(source.getName(), source.getVendorId(),
+                source.getProductId(), device.getName(), device.getVendorId(), device.getProductId())) {
+                group.add(device);
+            }
+        }
+        long direct = group.stream().filter(device -> device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+            device.getName().equals(NativeBoardKeys.pointerFamily(device.getName()))).count();
+        if (direct > 1) {
+            return source.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
+                ? new int[]{source.getId()} : new int[0];
+        }
+        return group.stream().mapToInt(InputDevice::getId).sorted().toArray();
     }
-    private int[] peers(InputDevice source, boolean bsd) {
-        return devices.values().stream().filter(this::pointer).filter(device ->
-            bsd ? thirdBoard(device) : NativeBoardKeys.pointerPeer(source.getName(), source.getVendorId(),
-                source.getProductId(), device.getName(), device.getVendorId(), device.getProductId()))
-            .mapToInt(InputDevice::getId).sorted().toArray();
+    private int[] sideboardPeers() {
+        int[] found = new int[0];
+        for (InputDevice device : devices.values()) {
+            if (!device.supportsSource(InputDevice.SOURCE_KEYBOARD) ||
+                    !NativeBoardKeys.hidPanel(device.getName(), device.getVendorId(), device.getProductId())) continue;
+            int[] group = peers(device);
+            if (group.length == 0) continue;
+            // A BSD key has no USB identity. Never lock an unrelated panel
+            // when several different panel groups could have sent the chord.
+            if (found.length != 0 && !Arrays.equals(found, group)) return new int[0];
+            found = group;
+        }
+        return found;
     }
     private void refresh() {
         devices.clear();
@@ -207,15 +227,15 @@ public final class BoardInputService extends Service implements InputManager.Inp
             }
         }
         routes.clear();
-        boolean hasThirdBoard = devices.values().stream().anyMatch(BoardInputService::thirdBoard);
+        int[] sideboard = sideboardPeers();
         for (InputDevice device : devices.values()) {
             String name = device.getName();
             int vendor = device.getVendorId(), product = device.getProductId();
-            boolean bsd = NativeBoardKeys.bsd(name, vendor, product) || hasThirdBoard && "qwerty".equals(name);
+            boolean bsd = NativeBoardKeys.bsd(name, vendor, product) || sideboard.length != 0 && "qwerty".equals(name);
             boolean merged = device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN);
             boolean hid = NativeBoardKeys.hidPanel(name, vendor, product);
             if (bsd || merged) {
-                int[] pointers = peers(device, true);
+                int[] pointers = hid ? peers(device) : sideboard;
                 for (int key = 400; key <= 414; key++) {
                     int scan = NativeBoardKeys.mergedPanelScan(key);
                     if (!bsd && scan == 0) continue;
@@ -224,7 +244,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
                 }
             }
             if (!hid) continue;
-            int[] pointers = peers(device, false);
+            int[] pointers = peers(device);
             routes.add(new Route(device.getId(), KeyEvent.KEYCODE_PAGE_UP, 0, GENERIC, "previous", false, pointers));
             routes.add(new Route(device.getId(), KeyEvent.KEYCODE_PAGE_DOWN, 0, GENERIC, "next", false, pointers));
             for (int key = KeyEvent.KEYCODE_0; key <= KeyEvent.KEYCODE_Z; key++) {
@@ -260,7 +280,9 @@ public final class BoardInputService extends Service implements InputManager.Inp
         for (Route route : routes) {
             InputDevice device = devices.get(route.device);
             if (device == null || route.bsd != bsd || !route.matches(route.device, key, scan, meta)) continue;
-            if (device.getName().equals(name) && device.getVendorId() == vendor && device.getProductId() == product) {
+            if (device.getVendorId() == vendor && device.getProductId() == product &&
+                    (device.getName().equals(name) || !bsd && device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
+                    NativeBoardKeys.pointerPeer(name, vendor, product, device.getName(), vendor, product))) {
                 dispatch(route, time);
                 break;
             }
@@ -269,11 +291,16 @@ public final class BoardInputService extends Service implements InputManager.Inp
     private void dispatch(Route route, long time) {
         if (!available(route)) return;
         boolean lock = isLock(route.action);
-        if (!keys.accept(lock ? "panelLock" : route.action, route.bsd, time)) return;
         if (!lock) {
+            if (!keys.accept(route.action, route.bsd, time)) return;
             send(callback -> callback.onAction(route.action));
             return;
         }
+        if (route.peers.length == 0) return;
+        boolean first = keys.accept("panelLock", route.bsd, time);
+        // The BSD and HID interfaces may report the same physical press in
+        // either order. Explicit lock/unlock wins over its toggle twin.
+        if (!first && "toggleLock".equals(route.action)) return;
         boolean next = "lock".equals(route.action) || "toggleLock".equals(route.action) && !hasLock(route.peers);
         for (int peer : route.peers) {
             if (next) locked.add(peer);

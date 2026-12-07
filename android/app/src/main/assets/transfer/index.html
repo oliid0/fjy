@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Fcboard</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        color: CanvasText;
+        background: Canvas;
+        font: 16px/1.55 system-ui, sans-serif;
+        --teal: #00796b;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        box-sizing: border-box;
+        width: min(100% - 2rem, 52rem);
+        margin: clamp(3rem, 12vh, 8rem) auto 2rem;
+        text-align: center;
+      }
+      h1 {
+        margin: 0 0 1.5rem;
+        font-size: clamp(1.75rem, 6vw, 2.25rem);
+        line-height: 1.25;
+      }
+      button,
+      a {
+        box-sizing: border-box;
+        border: 0;
+        border-radius: 0.6rem;
+        background: var(--teal);
+        color: #fff;
+        font: inherit;
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      button:hover,
+      a:hover {
+        background: #00695c;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 2px solid #18a28c;
+        outline-offset: 3px;
+      }
+      #send {
+        max-width: 25rem;
+        margin: 0 auto;
+      }
+      #upload {
+        width: 100%;
+        min-height: 3.75rem;
+        font-size: 1.125rem;
+      }
+      #pickers {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+        gap: 0.5rem;
+        margin-top: 0.625rem;
+      }
+      #pickers button {
+        min-height: 2.75rem;
+        padding: 0.5rem;
+        background: transparent;
+        color: CanvasText;
+        border: 1px solid #6d8e88;
+        font-size: 0.875rem;
+      }
+      #pickers button:hover {
+        border-color: #18a28c;
+      }
+      ul {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+        gap: 0.75rem;
+        margin: 1.25rem 0;
+        padding: 0;
+        list-style: none;
+        text-align: start;
+      }
+      li a {
+        min-height: 3.25rem;
+        padding: 0.75rem 1rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+      }
+      .name {
+        font-weight: 500;
+        overflow-wrap: anywhere;
+      }
+      .size {
+        flex: none;
+        color: #d6efeb;
+        font-size: 0.875rem;
+        white-space: nowrap;
+      }
+      progress {
+        width: min(100%, 25rem);
+        accent-color: var(--teal);
+      }
+      [role="status"] {
+        min-height: 1.5em;
+        margin: 1rem 0;
+        color: light-dark(#49564f, #c6d2ca);
+        overflow-wrap: anywhere;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1></h1>
+      <section id="send" hidden>
+        <button
+          type="button"
+          id="upload"
+          aria-controls="pickers"
+          aria-expanded="false"
+        ></button>
+        <div id="pickers" hidden></div>
+      </section>
+      <p role="status"></p>
+      <ul></ul>
+      <progress value="0" hidden></progress>
+    </main>
+    <script type="module" src="./page.js"></script>
+  </body>
+</html>

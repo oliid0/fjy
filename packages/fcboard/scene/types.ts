@@ -28,6 +28,7 @@ export type StaticCanvasRenderConfig = {
   canvasBackgroundColor: AppState["viewBackgroundColor"];
   projection?: SceneProjection;
   gizmoPreviewId?: string;
+  onGizmoRestored?: () => void;
   // extra options passed to the renderer
   // ---------------------------------------------------------------------------
   imageCache: AppClassProperties["imageCache"];

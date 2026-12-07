@@ -26,7 +26,7 @@ final class TranslationEngine implements AutoCloseable {
     }, "fcboard-translation"));
     private final ArrayDeque<Request> waiting = new ArrayDeque<>();
     private final Set<Request> active = new HashSet<>();
-    private final ModelPool<Translator> clients = new ModelPool<>(1, LocalInferenceService.IDLE_MS, key -> false);
+    private final ModelPool<Translator> clients = new ModelPool<>(1, LocalInferenceService.IDLE_MS);
     private final Runnable initializeSdk;
     private volatile boolean destroyed;
 

@@ -114,6 +114,9 @@ const StaticCanvas = (props: StaticCanvasProps) => {
           config,
           !props.synchronous && isRenderThrottlingEnabled(),
         );
+        if (props.synchronous) {
+          props.renderConfig.onGizmoRestored?.();
+        }
       }
     };
     paint();

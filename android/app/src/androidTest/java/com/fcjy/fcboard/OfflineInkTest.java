@@ -156,8 +156,9 @@ public class OfflineInkTest {
         }
     }
 
-    private static final class InkCall extends DigitalInkEngine.Call {
+    private static class InkCall extends DigitalInkEngine.Call {
         final CountDownLatch done = new CountDownLatch(1);
+        final CountDownLatch readStarted = new CountDownLatch(1);
         final AtomicReference<JSObject> result = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
         final AtomicReference<String> code = new AtomicReference<>();
@@ -168,7 +169,7 @@ public class OfflineInkTest {
             super(java.util.UUID.randomUUID().toString(), options.getString("language", "zh-Hani-CN"));
             this.options = options;
         }
-        @Override JSObject read() { return options; }
+        @Override JSObject read() { readStarted.countDown(); return options; }
         @Override public void resolve(JSObject value) { result.set(value); completions.incrementAndGet(); done.countDown(); }
         @Override public void reject(String message, String code, JSObject data) {
             error.set(message); this.code.set(code); errorData.set(data); completions.incrementAndGet(); done.countDown();
@@ -228,6 +229,26 @@ public class OfflineInkTest {
         assertEquals("mlkit-digital-ink-18.1.0", call.result.get().getString("engine"));
         assertEquals("十", call.result.get().getJSONArray("candidates").getString(0).trim());
         assertEquals(1, call.completions.get());
+    }
+
+    @Test public void selectionSearchWaitsForPendingPenRecognition() throws Exception {
+        try (ControlledInkEngine engine = new ControlledInkEngine(true, false)) {
+            InkCall search = new InkCall(chineseSelection()) {
+                @Override boolean selectionSearch() { return true; }
+            };
+            InkCall pen = new InkCall(chineseSelection());
+            engine.boardLoad(android.os.SystemClock.uptimeMillis() + 5000);
+            engine.recognize(search);
+            engine.recognize(pen);
+            engine.boardLoad(0);
+
+            assertTrue(pen.readStarted.await(5, TimeUnit.SECONDS));
+            assertFalse(search.readStarted.await(350, TimeUnit.MILLISECONDS));
+            engine.firstModel.trySetResult(true);
+
+            assertChineseResult(pen);
+            assertChineseResult(search);
+        }
     }
     @Test public void writingAreaRecognizesChineseThroughTheInkEngine() throws Exception {
         ControlledInkEngine plugin = new ControlledInkEngine(false, false);

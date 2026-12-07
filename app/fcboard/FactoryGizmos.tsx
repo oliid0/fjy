@@ -179,6 +179,8 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   });
   const [preview, setPreview] = useState<[number, number][]>([]);
   const [previewWidget, setPreviewWidget] = useState<Widget>();
+  const settleFrame = useRef(0);
+  const settling = useRef<Gesture | undefined>(undefined);
   const documentPreview = (id?: string) => {
     const element = window.document.querySelector(".fc-document-ink");
     if (id) {
@@ -249,16 +251,58 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     gesture.current = undefined;
     clearPreview(active);
   };
-  const clearPreview = (active?: Gesture, committed = false) => {
+  const clearPreview = (
+    active?: Gesture,
+    committed = false,
+    documentCommit?: Promise<unknown>,
+  ) => {
+    cancelAnimationFrame(settleFrame.current);
+    settleFrame.current = 0;
+    settling.current = undefined;
+    const hasPreview = active?.controls?.hasAttribute("data-gizmo-active");
     active?.controls?.setAttribute(
       "transform",
       transform(committed ? active.next : active.original),
     );
-    active?.controls?.removeAttribute("data-gizmo-active");
     setPreview([]);
-    setPreviewWidget(undefined);
-    api.setGizmoPreview?.();
-    documentPreview();
+    const settle = () => {
+      settleFrame.current = 0;
+      settling.current = undefined;
+      active?.controls?.removeAttribute("data-gizmo-active");
+      setPreviewWidget(undefined);
+    };
+    if (!committed || !active || !hasPreview) {
+      api.setGizmoPreview?.();
+      documentPreview();
+      settle();
+      return;
+    }
+    settling.current = active;
+    setPreviewWidget(active.next);
+    const restored = () => {
+      if (settling.current === active) {
+        settleFrame.current = requestAnimationFrame(settle);
+      }
+    };
+    if (view.document) {
+      void Promise.resolve(documentCommit)
+        .catch(() => {
+          active.controls?.setAttribute(
+            "transform",
+            transform(active.original),
+          );
+        })
+        .then(() => {
+          if (settling.current === active) {
+            documentPreview();
+            restored();
+          }
+        });
+    } else if (api.setGizmoPreview) {
+      api.setGizmoPreview(undefined, restored);
+    } else {
+      restored();
+    }
   };
   useEffect(() => {
     const refresh = () => {
@@ -475,8 +519,22 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       revision: classroomCommands.revision,
       sweep: 0,
     };
-    if (action !== "delete") {
-      setPreviewWidget(widget);
+    if (settling.current) {
+      const previous = settling.current;
+      settling.current = undefined;
+      cancelAnimationFrame(settleFrame.current);
+      settleFrame.current = 0;
+      if (previous.next.id === widget.id) {
+        if (view.document) {
+          documentPreview(widget.id);
+        } else {
+          api.setGizmoPreview?.(widget.id);
+        }
+      } else {
+        api.setGizmoPreview?.();
+        documentPreview();
+        setPreviewWidget(undefined);
+      }
     }
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -731,6 +789,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         if (isLine(active.action) || active.action === "drawArc") {
           setPreview([...active.points]);
         }
+        if (isLine(active.action) || active.action === "delete") {
+          return;
+        }
         const controls = active.controls;
         if (!controls?.hasAttribute("data-gizmo-active")) {
           setPreviewWidget(active.next);
@@ -763,6 +824,8 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     gesture.current = undefined;
     contacts.current.clear();
+    let committed = false;
+    let documentCommit: Promise<unknown> | undefined;
     try {
       if (active.action === "delete") {
         void classroomCommands
@@ -780,10 +843,12 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                   ? undefined
                   : active.before,
               onDocumentCommit: (pending) => {
+                documentCommit = pending;
                 void pending.catch((failure) => setError(String(failure)));
               },
             },
           );
+          committed = true;
         }
         if (isLine(active.action) || active.action === "drawArc") {
           ink(active.points);
@@ -792,7 +857,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     } catch (failure) {
       setError(String(failure));
     } finally {
-      clearPreview(active, true);
+      clearPreview(active, committed, documentCommit);
     }
   };
   handlers.current = { move, finish };

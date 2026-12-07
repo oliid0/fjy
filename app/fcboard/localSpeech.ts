@@ -1,6 +1,7 @@
 import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
+import type { PluginListenerHandle } from "@capacitor/core";
 import type { RecordingPCMSource } from "./nativeRecording";
 import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { TranscriptLine } from "./speech";
@@ -9,6 +10,17 @@ const engine = registerPlugin<{
   prepare(): Promise<void>;
   releaseIdle(): Promise<void>;
   start(options?: { separateSpeakers: boolean }): Promise<{ session: string }>;
+  startMicrophone(options: { id: string }): Promise<void>;
+  stopMicrophone(options: { id: string }): Promise<void>;
+  addListener(
+    event: "localMicrophone",
+    listener: (value: {
+      id: string;
+      pcm?: string;
+      rate?: number;
+      error?: string;
+    }) => void,
+  ): Promise<PluginListenerHandle>;
   push(options: {
     session: string;
     pcm: string;
@@ -291,8 +303,8 @@ export const startPCMSpeech = async (
             queuedCharacters -= pcm.length;
           });
       });
-      watchCapture();
       await opening;
+      watchCapture();
       return {
         ready,
         stop: (paused) => finish(false, paused),
@@ -492,7 +504,7 @@ const recordingSpeakerLine = (
   return speaker ? { ...line, speaker } : line;
 };
 
-export const startLocalSpeech = (
+export const startLocalSpeech = async (
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
   stream?: SpeechInput,
@@ -500,7 +512,9 @@ export const startLocalSpeech = (
   onInterim?: (line: TranscriptLine | null) => void,
   identifySpeaker?: RecordingSpeakerMatcher,
   pcmPrefix?: readonly string[],
+  signal?: AbortSignal,
 ) => {
+  signal?.throwIfAborted();
   const transport = identifySpeaker
     ? {
         start: () => engine.start({ separateSpeakers: true }),
@@ -508,14 +522,90 @@ export const startLocalSpeech = (
         stop: engine.stop,
       }
     : engine;
-  return startPCMSpeech(
-    transport,
-    (line) => onLine(recordingSpeakerLine(line, identifySpeaker)),
-    onError,
-    stream,
-    false,
-    onActivity,
-    onInterim,
-    { pcmPrefix },
-  );
+  const start = (input?: SpeechInput) =>
+    startPCMSpeech(
+      transport,
+      (line) => onLine(recordingSpeakerLine(line, identifySpeaker)),
+      onError,
+      input,
+      false,
+      onActivity,
+      onInterim,
+      { pcmPrefix },
+    );
+  if (stream || Capacitor.getPlatform() !== "android") {
+    return start(stream);
+  }
+  const id = crypto.randomUUID();
+  let receive: ((pcm: string, rate: number) => void) | undefined;
+  let cancelled = false;
+  let release: Promise<unknown> | undefined;
+  let handle: LocalSpeechHandle | undefined;
+  const listener = await engine.addListener("localMicrophone", (event) => {
+    if (event.id !== id || cancelled) {
+      return;
+    }
+    if (event.error) {
+      onError(event.error);
+      void handle?.cancel().catch(() => {});
+      void close();
+    } else if (event.pcm && event.rate) {
+      receive?.(event.pcm, event.rate);
+    }
+  });
+  const close = () => {
+    if (!release) {
+      cancelled = true;
+      receive = undefined;
+      signal?.removeEventListener("abort", abort);
+      release = Promise.allSettled([
+        listener.remove(),
+        engine.stopMicrophone({ id }),
+      ]);
+    }
+    return release;
+  };
+  const abort = () => {
+    void close();
+    void handle?.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    signal?.throwIfAborted();
+    handle = await start({
+      listenPCM(callback) {
+        receive = callback;
+        return () => void close();
+      },
+    });
+    signal?.throwIfAborted();
+    await engine.startMicrophone({ id });
+    if (cancelled) {
+      // The Android permission callback can finish after this session ended.
+      await engine.stopMicrophone({ id }).catch(() => {});
+      throw signal?.reason ?? new Error("Offline microphone stopped");
+    }
+    const active = handle;
+    return {
+      ready: active.ready,
+      async stop(paused?: boolean) {
+        try {
+          await active.stop(paused);
+        } finally {
+          await close();
+        }
+      },
+      async cancel() {
+        try {
+          await active.cancel();
+        } finally {
+          await close();
+        }
+      },
+    };
+  } catch (error) {
+    await close();
+    await handle?.cancel().catch(() => {});
+    throw error;
+  }
 };

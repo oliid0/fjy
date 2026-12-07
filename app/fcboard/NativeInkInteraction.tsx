@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   CaptureUpdateAction,
@@ -16,10 +17,19 @@ import { rainbowInkStops } from "@fcboard/element/rainbowInk";
 
 import type { FcboardElement } from "@fcboard/element/types";
 
-import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
+import type {
+  AppState,
+  FcboardImperativeAPI,
+  UIOptions,
+} from "@fcboard/fcboard/types";
 
 import { classroomCommands, executeBoardCommand } from "./commands";
 import { transformBoardElement } from "./canvasTransform";
+import {
+  currentTextInkLanguage,
+  handwritingBudget,
+  prepareDigitalInk,
+} from "./digitalInk";
 import { createNativeEraserBackend } from "./nativeEraser";
 import { createNativeSceneRenderer } from "./nativeScene";
 
@@ -39,12 +49,42 @@ type Contact = {
     anchorY: number;
   };
   points: [number, number, number][];
+  pointsBinary?: string;
+  cutsJson?: string;
   width: number;
   height: number;
   palm?: boolean;
   pointerType: string;
   nativeSequence?: number;
   cuts?: import("@fcboard/fcboard/eraser/stroke").NativeInkCut[];
+};
+const decodeContact = async (contact: Contact) => {
+  if (contact.pointsBinary) {
+    const bytes = atob(contact.pointsBinary);
+    if (bytes.length > 120000 * 12 || bytes.length % 12) {
+      throw new Error("Invalid native stroke samples");
+    }
+    const values = new DataView(new ArrayBuffer(12));
+    for (let offset = 0; offset < bytes.length; offset += 12) {
+      for (let i = 0; i < 12; i++) {
+        values.setUint8(i, bytes.charCodeAt(offset + i));
+      }
+      contact.points.push([
+        values.getFloat32(0, true),
+        values.getFloat32(4, true),
+        values.getFloat32(8, true),
+      ]);
+      if (offset && offset % (4096 * 12) === 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+    }
+    delete contact.pointsBinary;
+  }
+  if (contact.cutsJson) {
+    contact.cuts = JSON.parse(contact.cutsJson);
+    delete contact.cutsJson;
+  }
+  return contact;
 };
 type PenAppearance = {
   pen: string;
@@ -62,7 +102,6 @@ const ink = registerPlugin<{
     enabled: boolean;
     overlayPreview?: boolean;
     multiStroke: boolean;
-    recognitionEnabled: boolean;
     shortcutsEnabled: boolean;
     eraserMode: string;
     mode: "pen" | "select" | "regionErase" | "erase";
@@ -109,6 +148,10 @@ const ink = registerPlugin<{
   addListener(
     event: "panelLock",
     listener: (event: { locked: boolean }) => void,
+  ): Promise<{ remove(): Promise<void> }>;
+  addListener(
+    event: "boardVisible",
+    listener: () => void,
   ): Promise<{ remove(): Promise<void> }>;
   addListener(
     event: "shortcut",
@@ -177,12 +220,15 @@ export const NativeInkInteraction = ({
     let gizmosDirty = true;
     let uiBlocksInk = false;
     let inputReady = false;
+    let fallbackVisible: boolean | undefined;
     let startupReport: boolean | undefined;
-    const reportStartup = (fallback = false) => {
+    const reportStartup = () => {
+      const fallback = failed || fallbackVisible === true;
       if (
         !active ||
         startupReport === true ||
         startupReport === fallback ||
+        (!failed && (!inputReady || fallbackVisible === undefined)) ||
         api.getAppState().isLoading ||
         !document.querySelector(".fc-unified-toolbar")
       ) {
@@ -416,16 +462,22 @@ export const NativeInkInteraction = ({
           },
         });
       }
-      requestAnimationFrame(() => reportStartup(true));
+      requestAnimationFrame(reportStartup);
     };
-    const scene = createNativeSceneRenderer(api, fail);
+    const scene = createNativeSceneRenderer(api, fail, (fallback) => {
+      fallbackVisible = fallback;
+      reportStartup();
+    });
+    if (!scene) {
+      fallbackVisible = true;
+    }
     const sync = () => {
       frame = 0;
       if (!active) {
         return;
       }
       if (failed) {
-        reportStartup(true);
+        reportStartup();
         return;
       }
       const state = api.getAppState();
@@ -672,8 +724,6 @@ export const NativeInkInteraction = ({
         overlayPreview,
         enabled: enabled && !uiBlocksInk && blocked.length <= 512,
         multiStroke: !state.currentItemInkAssist && state.multiStroke !== false,
-        recognitionEnabled:
-          !!state.currentItemInkAssist || compositionBounds.size > 0,
         shortcutsEnabled:
           !uiBlocksInk &&
           !state.editingTextElement &&
@@ -849,7 +899,7 @@ export const NativeInkInteraction = ({
       }
     };
     const projectionTaps = new Map<string, Contact["points"][number]>();
-    const listener = ink.addListener("contact", (contact) => {
+    const projectionTap = (contact: Contact) => {
       if (contact.owner === api.id) {
         if (
           contact.phase === "start" &&
@@ -878,23 +928,38 @@ export const NativeInkInteraction = ({
           );
         }
       }
+    };
+    const deliverContact = async (contact: Contact, received: number) => {
+      projectionTap(contact);
+      await handleContact(contact, received);
+    };
+    const listener = ink.addListener("contact", (contact) => {
       // A crossed pen must settle between the surrounding eraser batches.
       // Unaffected writers and selection retain their synchronous entry path.
       if (
         contact.mode === "erase" ||
-        (contact.phase === "end" &&
-          (queuedContacts > 0 || contact.cuts?.length))
+        queuedContacts > 0 ||
+        contact.pointsBinary ||
+        contact.cutsJson ||
+        (contact.phase === "end" && contact.cuts?.length)
       ) {
         const received = generation;
         queuedContacts++;
         contactQueue = contactQueue
-          .then(() => handleContact(contact, received))
+          .then(async () => {
+            if (active && received === generation) {
+              const decoded = await decodeContact(contact);
+              if (active && received === generation) {
+                await deliverContact(decoded, received);
+              }
+            }
+          })
           .catch(fail)
           .finally(() => {
             queuedContacts--;
           });
       } else {
-        void handleContact(contact).catch(fail);
+        void deliverContact(contact, generation).catch(fail);
       }
     });
     const lockListener = ink.addListener("panelLock", (event) => {
@@ -902,7 +967,34 @@ export const NativeInkInteraction = ({
         setPanelLocked(event.locked);
       }
     });
+    let cancelWarmup: (() => void) | undefined;
+    const visibleListener = ink.addListener("boardVisible", () => {
+      const warm = async () => {
+        if (!active || document.hidden) {
+          return;
+        }
+        const { fast, busy } = await handwritingBudget();
+        if (active && !document.hidden && fast && !busy) {
+          prepareDigitalInk(currentTextInkLanguage());
+        }
+      };
+      if (typeof requestIdleCallback === "function") {
+        const callback = requestIdleCallback(() => void warm());
+        cancelWarmup = () => cancelIdleCallback(callback);
+      } else {
+        const timeout = setTimeout(() => void warm(), 0);
+        cancelWarmup = () => clearTimeout(timeout);
+      }
+    });
     let shortcutQueue = Promise.resolve();
+    let previousRedStyle:
+      | Pick<
+          AppState,
+          | "currentItemStrokeColor"
+          | "currentItemInkGradient"
+          | "currentItemInkAssist"
+        >
+      | undefined;
     const shortcutListener = ink.addListener("shortcut", (event) => {
       if (!event.action || event.owner !== api.id) {
         return;
@@ -919,10 +1011,37 @@ export const NativeInkInteraction = ({
             black: "#000000",
             white: "#ffffff",
           };
-          if (colors[event.action]) {
+          if (event.action === "red") {
+            const state = api.getAppState();
+            const restore =
+              previousRedStyle &&
+              state.currentItemStrokeColor === colors.red &&
+              !state.currentItemInkGradient &&
+              !state.currentItemInkAssist;
+            if (restore) {
+              api.updateScene({ appState: previousRedStyle });
+              previousRedStyle = undefined;
+            } else {
+              previousRedStyle = {
+                currentItemStrokeColor: state.currentItemStrokeColor,
+                currentItemInkGradient: state.currentItemInkGradient,
+                currentItemInkAssist: state.currentItemInkAssist,
+              };
+              api.updateScene({
+                appState: {
+                  currentItemStrokeColor: colors.red,
+                  currentItemInkGradient: undefined,
+                  currentItemInkAssist: undefined,
+                },
+              });
+            }
+            api.setActiveTool({ type: "freedraw" });
+          } else if (colors[event.action]) {
+            previousRedStyle = undefined;
             api.updateScene({
               appState: {
                 currentItemStrokeColor: colors[event.action],
+                currentItemInkGradient: undefined,
                 currentItemInkAssist: undefined,
               },
             });
@@ -1092,6 +1211,7 @@ export const NativeInkInteraction = ({
         "fc-native-selection-transform",
       );
       cancelAnimationFrame(frame);
+      cancelWarmup?.();
       observer.disconnect();
       stops.forEach((stop) => stop());
       removeEventListener("resize", scheduleUi);
@@ -1121,16 +1241,20 @@ export const NativeInkInteraction = ({
       void listener.then((handle) => handle.remove()).catch(() => {});
       void shortcutListener.then((handle) => handle.remove()).catch(() => {});
       void lockListener.then((handle) => handle.remove()).catch(() => {});
+      void visibleListener.then((handle) => handle.remove()).catch(() => {});
       void ink.remove({ owner: api.id }).catch(() => {});
     };
   }, [api]);
-  return panelLocked ? (
-    <div
-      className="fc-panel-touch-lock"
-      role="status"
-      aria-label={t("fcboard.touch_locked")}
-    >
-      {LockedIcon}
-    </div>
-  ) : null;
+  return panelLocked
+    ? createPortal(
+        <div
+          className="fc-panel-touch-lock"
+          role="status"
+          aria-label={t("fcboard.touch_locked")}
+        >
+          {LockedIcon}
+        </div>,
+        document.body,
+      )
+    : null;
 };

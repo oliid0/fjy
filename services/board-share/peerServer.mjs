@@ -1,11 +1,58 @@
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { clearInterval, setInterval } from "node:timers";
 
 import { WebSocketServer, WebSocket } from "ws";
+
+function localAddress(address) {
+  switch (isIP(address)) {
+    case 4: {
+      const [first, second] = address.split(".").map(Number);
+      return (
+        first === 10 ||
+        first === 127 ||
+        (first === 192 && second === 168) ||
+        (first === 172 && second >= 16 && second <= 31) ||
+        (first === 169 && second === 254)
+      );
+    }
+    case 6:
+      return (
+        address === "::1" ||
+        /^(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/i.test(address)
+      );
+    default:
+      return /^(?:[a-z0-9-]+\.)+local\.?$/i.test(address);
+  }
+}
+
+function lanDescription(sdp) {
+  return sdp
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      if (line.startsWith("a=candidate:")) {
+        const fields = line.split(/\s+/);
+        return fields[6] === "typ" &&
+          fields[7] === "host" &&
+          localAddress(fields[4])
+          ? [line]
+          : [];
+      }
+      const connection = /^(c=IN IP[46]) (\S+)$/.exec(line);
+      if (connection && !localAddress(connection[2])) {
+        return [
+          connection[1] === "c=IN IP6" ? "c=IN IP6 ::" : "c=IN IP4 0.0.0.0",
+        ];
+      }
+      const rtcp = /^a=rtcp:\d+ IN IP[46] (\S+)$/.exec(line);
+      return rtcp && !localAddress(rtcp[1]) ? [] : [line];
+    })
+    .join("\r\n");
+}
 
 /** Short-lived, two-party rooms relay SDP only. Media and file bytes stay on WebRTC. */
 function peerSignaling(originAllowed) {
@@ -108,7 +155,7 @@ function peerSignaling(originAllowed) {
             room.awaiting = !secret;
             deliver(secret ? room.guest : room.host, {
               kind: message.kind,
-              sdp: message.sdp,
+              sdp: lanDescription(message.sdp),
             });
           } catch {
             connection.close(1008);
@@ -135,11 +182,12 @@ const assets = new Map([
   ["peerPage.js", "text/javascript; charset=utf-8"],
   ["peerSignaling.js", "text/javascript; charset=utf-8"],
   ["fileTransferWire.js", "text/javascript; charset=utf-8"],
+  ["pageLanguage.js", "text/javascript; charset=utf-8"],
   ["projectionSender.js", "text/javascript; charset=utf-8"],
   ["projectionMessages.json", "application/json; charset=utf-8"],
 ]);
 
-export function createPeerServer({ directory, origins = [] }) {
+export function createPeerRoutes({ directory, origins = [] }) {
   const allowed = new Set([
     "https://localhost",
     "capacitor://localhost",
@@ -152,9 +200,9 @@ export function createPeerServer({ directory, origins = [] }) {
       headers.origin === `https://${headers.host}` ||
       allowed.has(headers.origin),
   );
-  const server = createServer((request, response) => {
-    const route = request.url?.split("?")[0];
-    if (route === "/peer/health" && request.method === "GET") {
+  const request = (message, response) => {
+    const route = message.url?.split("?")[0];
+    if (route === "/peer/health" && message.method === "GET") {
       response.writeHead(200, {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
@@ -164,7 +212,7 @@ export function createPeerServer({ directory, origins = [] }) {
     }
     const name = route?.startsWith("/peer/") && route.slice(6);
     const mime = assets.get(name);
-    if (!mime || request.method !== "GET") {
+    if (!mime || message.method !== "GET") {
       response.writeHead(404).end();
       return;
     }
@@ -187,11 +235,18 @@ export function createPeerServer({ directory, origins = [] }) {
       });
       stream.pipe(response);
     });
-  });
-  server.on("upgrade", (request, socket, head) => {
-    signaling.upgrade(request, socket, head, request.url?.split("?")[0]);
-  });
-  server.on("close", () => signaling.close());
+  };
+  const upgrade = (message, socket, head) => {
+    signaling.upgrade(message, socket, head, message.url?.split("?")[0]);
+  };
+  return { request, upgrade, close: signaling.close };
+}
+
+export function createPeerServer(options) {
+  const routes = createPeerRoutes(options);
+  const server = createServer(routes.request);
+  server.on("upgrade", routes.upgrade);
+  server.on("close", routes.close);
   return server;
 }
 

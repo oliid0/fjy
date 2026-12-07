@@ -348,7 +348,7 @@ const ProjectionSession = ({
           await nativeProjection.start({
             protocol,
             session,
-            origin: protocol === "web" ? peerEndpoint : undefined,
+            origin: protocol === "web" ? peerEndpoint() : undefined,
           });
         } catch (failure) {
           if (

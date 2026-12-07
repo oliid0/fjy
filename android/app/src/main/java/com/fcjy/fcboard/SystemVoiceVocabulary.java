@@ -99,11 +99,25 @@ final class SystemVoiceVocabulary {
         int max = audio.getStreamMaxVolume(stream);
         int step = Math.round((max - min) * amount / 100.0f);
         if (direction != 0 && (amount > 0 || percent == null)) step = Math.max(step, 1);
-        int target = direction == 0 ? min + step
-            : Math.max(min, Math.min(max, audio.getStreamVolume(stream) + direction * step));
+        int before = audio.getStreamVolume(stream);
+        int target = direction == 0 ? min + step : Math.max(min, Math.min(max, before + direction * step));
+        if (target == before) return SystemVoiceActions.Status.COMPLETED;
+        if (direction != 0 && percent == null) {
+            audio.adjustStreamVolume(stream, direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI);
+            if (waitForVolume(audio, stream, target)) return SystemVoiceActions.Status.COMPLETED;
+        }
         audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
-        return audio.getStreamVolume(stream) == target
+        return waitForVolume(audio, stream, target)
             ? SystemVoiceActions.Status.COMPLETED : SystemVoiceActions.Status.FAILED;
+    }
+
+    private static boolean waitForVolume(AudioManager audio, int stream, int target) {
+        for (int sample = 0; sample < 4; sample++) {
+            if (audio.getStreamVolume(stream) == target) return true;
+            if (sample < 3) android.os.SystemClock.sleep(40);
+        }
+        return false;
     }
 
     static int percentage(String value) {

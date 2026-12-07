@@ -7,89 +7,17 @@ import { gatherPeerIce, joinPeer } from "./peerSignaling.js";
 
 import { startProjectionPage } from "./projectionSender.js";
 
-const casting = await fetch(
-  new URL("./projectionMessages.json", import.meta.url),
-).then((response) => response.json());
+import { fileTransferMessages, pageLanguage } from "./pageLanguage.js";
 
-const keys = navigator.languages.length
-  ? navigator.languages
-  : [navigator.language];
-const language = keys
-  .flatMap((key) => {
-    const tag = key.toLowerCase();
-    if (tag in casting) {
-      return [tag];
-    }
-    if (/^zh(-|$)/.test(tag)) {
-      return [/hant|-(tw|hk|mo)$/.test(tag) ? "zh-tw" : "zh-cn"];
-    }
-    return [tag.split("-")[0]];
-  })
-  .find((key) => key in casting);
-const locale = language || "en";
-document.documentElement.lang = locale;
 const title = document.getElementById("title");
 const status = document.getElementById("status");
 const action = document.getElementById("action");
 const files = document.getElementById("files");
 const pickers = document.getElementById("pickers");
 const progress = document.getElementById("progress");
-const messages = {
-  en: {
-    upload: "Upload",
-    download: "Download",
-    title: "File transfer",
-    gallery: "Photo library",
-    camera: "Camera",
-    browse: "Choose files",
-    connecting: "Connecting to the whiteboard…",
-    waiting: "Waiting for the whiteboard to accept…",
-    ready: "Choose files to send to the whiteboard.",
-    done: "Files delivered.",
-    rejected: "The whiteboard declined the transfer.",
-    failed:
-      "Connection ended. Check that both devices are on the same network and scan the code again.",
-    receiving: "Receiving file…",
-    choose: "Choose a file to download.",
-  },
-  "zh-cn": {
-    upload: "上传",
-    download: "下载",
-    title: "文件快传",
-    gallery: "图库",
-    camera: "相机",
-    browse: "选择文件",
-    connecting: "正在连接白板…",
-    waiting: "正在等待白板确认接收…",
-    ready: "请选择要传到白板的文件。",
-    done: "文件已送达。",
-    rejected: "白板已拒绝本次传输。",
-    failed: "连接已结束。请确认两台设备在同一网络后重新扫码。",
-    receiving: "正在接收…",
-    choose: "请选择要下载的文件。",
-  },
-  "zh-tw": {
-    upload: "上傳",
-    download: "下載",
-    title: "檔案快傳",
-    gallery: "圖庫",
-    camera: "相機",
-    browse: "選擇檔案",
-    connecting: "正在連線至白板…",
-    waiting: "正在等待白板確認接收…",
-    ready: "請選擇要傳到白板的檔案。",
-    done: "檔案已送達。",
-    rejected: "白板已拒絕本次傳輸。",
-    failed: "連線已結束。請確認兩部裝置在同一網路後重新掃碼。",
-    receiving: "正在接收…",
-    choose: "請選擇要下載的檔案。",
-  },
-};
-const text =
-  messages[locale === "zh-hk" ? "zh-tw" : locale in messages ? locale : "en"];
+const text = pageLanguage(fileTransferMessages);
 
 async function startFiles(mode, room) {
-  document.title = title.textContent = text.title;
   status.textContent = text.connecting;
   const peer = new RTCPeerConnection({ iceServers: [] });
   const channel = peer.createDataChannel("files", { ordered: true });
@@ -330,12 +258,26 @@ window.addEventListener("hashchange", () => location.reload());
 
 const match = /^#(cast|upload|download)\/([a-f0-9]{32})$/.exec(location.hash);
 if (match?.[1] === "cast") {
-  document.title = title.textContent = casting[locale].title;
-  startProjectionPage(match[2], casting[locale]);
+  document.body.dataset.mode = "cast";
+  try {
+    const response = await fetch(
+      new URL("./projectionMessages.json", import.meta.url),
+    );
+    if (!response.ok) {
+      throw new Error("Projection languages are unavailable");
+    }
+    const strings = pageLanguage(await response.json());
+    document.title = title.textContent = strings.title;
+    startProjectionPage(match[2], strings);
+  } catch {
+    status.textContent = text.failed;
+  }
 } else if (match?.[1] === "upload" || match?.[1] === "download") {
+  document.title = title.textContent = text.title;
   void startFiles(match[1], match[2]).catch(() => {
     status.textContent = text.failed;
   });
 } else {
+  document.title = title.textContent = text.title;
   status.textContent = text.failed;
 }

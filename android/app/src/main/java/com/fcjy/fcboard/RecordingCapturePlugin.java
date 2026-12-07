@@ -5,13 +5,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.SurfaceTexture;
 import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.*;
 import android.util.Base64;
 import android.view.Surface;
-import android.view.SurfaceHolder;
-import android.view.SurfaceView;
+import android.view.TextureView;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import androidx.activity.result.ActivityResult;
@@ -40,8 +40,9 @@ public final class RecordingCapturePlugin extends Plugin {
     private PluginCall opening;
     private PluginCall changing;
     private boolean paused;
-    private SurfaceView monitor;
-    private int previewWidth, previewHeight;
+    private TextureView monitor;
+    private Surface monitorSurface;
+    private int previewWidth, previewHeight, previewSensorOrientation;
     private final Runnable expired = () -> {
         fail("Recording service did not respond");
         getContext().stopService(new Intent(getContext(), RecordingCaptureService.class));
@@ -163,27 +164,52 @@ public final class RecordingCapturePlugin extends Plugin {
             double scale = viewport > 0 ? getBridge().getWebView().getWidth() / viewport : 0;
             int width = (int) Math.round(rect.optDouble("width", 0) * scale);
             int height = (int) Math.round(rect.optDouble("height", 0) * scale);
-            if (width < 1 || height < 1) { closePreview(); call.resolve(); return; }
+            if (width < 1 || height < 1 || previewWidth < 1 || previewHeight < 1) {
+                closePreview();
+                call.resolve();
+                return;
+            }
             int[] board = new int[2], root = new int[2];
             getBridge().getWebView().getLocationInWindow(board);
             container.getLocationInWindow(root);
             if (monitor == null) {
-                monitor = new SurfaceView(getActivity());
-                monitor.setZOrderOnTop(true);
-                if (previewWidth > 0 && previewHeight > 0) {
-                    monitor.getHolder().setFixedSize(previewWidth, previewHeight);
-                }
-                monitor.getHolder().addCallback(new SurfaceHolder.Callback() {
-                    public void surfaceCreated(SurfaceHolder holder) { setPreview(holder.getSurface()); }
-                    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { }
-                    public void surfaceDestroyed(SurfaceHolder holder) { setPreview(null); }
+                monitor = new TextureView(getActivity());
+                monitor.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                    public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+                        if (previewWidth > 0 && previewHeight > 0) {
+                            texture.setDefaultBufferSize(previewWidth, previewHeight);
+                        }
+                        monitorSurface = new Surface(texture);
+                        setPreview(monitorSurface);
+                    }
+                    public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
+                    public void onSurfaceTextureUpdated(SurfaceTexture texture) { }
+                    public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                        releaseMonitorSurface();
+                        return true;
+                    }
                 });
-                container.addView(monitor, new FrameLayout.LayoutParams(width, height));
             }
-            FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(width, height);
-            place.leftMargin = board[0] - root[0] + (int) Math.round(rect.optDouble("x", 0) * scale);
-            place.topMargin = board[1] - root[1] + (int) Math.round(rect.optDouble("y", 0) * scale);
-            monitor.setLayoutParams(place);
+            // TextureView applies the sensor transform to the buffer. The
+            // view still needs the display rotation and a centered fit.
+            boolean sensorTurns = previewSensorOrientation % 180 != 0;
+            int contentWidth = sensorTurns ? previewHeight : previewWidth;
+            int contentHeight = sensorTurns ? previewWidth : previewHeight;
+            android.view.Display display = getBridge().getWebView().getDisplay();
+            int rotation = display == null ? 0 : display.getRotation() * 90;
+            boolean displayTurns = rotation % 180 != 0;
+            double fit = Math.min((double) width / (displayTurns ? contentHeight : contentWidth),
+                (double) height / (displayTurns ? contentWidth : contentHeight));
+            int fittedWidth = Math.max(1, (int) Math.round(contentWidth * fit));
+            int fittedHeight = Math.max(1, (int) Math.round(contentHeight * fit));
+            monitor.setRotation(-rotation);
+            FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(fittedWidth, fittedHeight);
+            place.leftMargin = board[0] - root[0] + (int) Math.round(rect.optDouble("x", 0) * scale)
+                + (width - fittedWidth) / 2;
+            place.topMargin = board[1] - root[1] + (int) Math.round(rect.optDouble("y", 0) * scale)
+                + (height - fittedHeight) / 2;
+            if (monitor.getParent() == null) container.addView(monitor, place);
+            else monitor.setLayoutParams(place);
             call.resolve();
         });
     }
@@ -199,7 +225,15 @@ public final class RecordingCapturePlugin extends Plugin {
             ViewGroup parent = (ViewGroup) monitor.getParent();
             if (parent != null) parent.removeView(monitor);
             monitor = null;
+            releaseMonitorSurface();
+        }
+    }
+
+    private void releaseMonitorSurface() {
+        if (monitorSurface != null) {
             setPreview(null);
+            monitorSurface.release();
+            monitorSurface = null;
         }
     }
 
@@ -214,6 +248,7 @@ public final class RecordingCapturePlugin extends Plugin {
             case RecordingCaptureService.READY:
                 previewWidth = data.getInt("previewWidth");
                 previewHeight = data.getInt("previewHeight");
+                previewSensorOrientation = data.getInt("previewSensorOrientation");
                 service = event.replyTo;
                 main.removeCallbacks(expired);
                 IBinder binder = service.getBinder();

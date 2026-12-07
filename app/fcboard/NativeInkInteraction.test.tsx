@@ -41,10 +41,12 @@ vi.mock("@capacitor/core", () => ({
   registerPlugin: () => ({
     ...backend,
     addListener: (
-      _event: string,
+      event: string,
       callback: (event: Record<string, unknown>) => void,
     ) => {
-      backend.listeners.add(callback);
+      if (event !== "boardVisible") {
+        backend.listeners.add(callback);
+      }
       return Promise.resolve({
         remove: async () => {
           backend.listeners.delete(callback);
@@ -97,7 +99,6 @@ it.each([
         enabled: true,
         mode: "pen",
         multiStroke: false,
-        recognitionEnabled: true,
       }),
     );
     act(() => api.updateScene({ appState: { multiStroke: false } }));
@@ -106,7 +107,6 @@ it.each([
         enabled: true,
         mode: "pen",
         multiStroke: false,
-        recognitionEnabled: true,
       }),
     );
     expect(api.getAppState().currentItemInkAssist).toBe(mode);
@@ -119,7 +119,6 @@ it.each([
       expect(backend.configure.mock.calls.at(-1)?.[0]).toMatchObject({
         mode: "pen",
         multiStroke: true,
-        recognitionEnabled: false,
       }),
     );
   },

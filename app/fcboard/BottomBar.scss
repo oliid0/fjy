@@ -837,6 +837,11 @@
           width: calc(34 * var(--fc-unit));
           height: calc(23 * var(--fc-unit));
         }
+        svg.fc-pen-type-glyph {
+          width: calc(25 * var(--fc-unit));
+          height: calc(25 * var(--fc-unit));
+          color: #434851;
+        }
       }
     }
   }

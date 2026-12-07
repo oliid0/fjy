@@ -10,15 +10,25 @@ final class NativeInputRouter {
     private final Map<NativeInkView,RectF> surfaces;
     private final Map<NativeInputStream,Map<Integer,NativeInkView>> captured=new HashMap<>();
     private final Set<NativeInputStream> boardGestures = new HashSet<>();
+    private static final class Provisional {
+        final int pointer;
+        float x,y,travel;
+        Provisional(MotionEvent event,int index){
+            pointer=event.getPointerId(index);x=event.getX(index);y=event.getY(index);
+        }
+        void move(float nextX,float nextY){travel+=(float)Math.hypot(nextX-x,nextY-y);x=nextX;y=nextY;}
+    }
+    private final Map<NativeInputStream,Provisional> provisional = new HashMap<>();
     NativeInputRouter(Map<NativeInkView,RectF> surfaces){this.surfaces=surfaces;}
-    void clear(){captured.clear();boardGestures.clear();}
+    void clear(){captured.clear();boardGestures.clear();provisional.clear();}
     void cancelDevice(int id){
         boardGestures.removeIf(stream -> stream.device == id);
+        provisional.keySet().removeIf(stream -> stream.device == id);
         Iterator<Map.Entry<NativeInputStream,Map<Integer,NativeInkView>>> entries=captured.entrySet().iterator();
         while(entries.hasNext()){
             Map.Entry<NativeInputStream,Map<Integer,NativeInkView>> entry=entries.next();
             if(entry.getKey().device!=id)continue;
-            for(NativeInkView view:new HashSet<>(entry.getValue().values()))view.cancelStream(entry.getKey());
+            for(NativeInkView view:new HashSet<>(entry.getValue().values()))view.submitCancel(entry.getKey());
             entries.remove();
         }
     }
@@ -32,17 +42,28 @@ final class NativeInputRouter {
             return false;
         }
         Map<Integer,NativeInkView> pointers=captured.get(stream);
+        Provisional firstFinger=provisional.get(stream);
+        if(firstFinger!=null){
+            int index=event.findPointerIndex(firstFinger.pointer);
+            if(index>=0){
+                for(int i=0;i<event.getHistorySize();i++)firstFinger.move(event.getHistoricalX(index,i),event.getHistoricalY(index,i));
+                firstFinger.move(event.getX(index),event.getY(index));
+            }
+        }
         if (action == MotionEvent.ACTION_POINTER_DOWN && pointers != null && event.getPointerCount() == 2) {
             int first = 1 - changed;
             NativeInkView owner = pointers.get(event.getPointerId(first));
             RectF box = surfaces.get(owner);
             if (box != null && box.contains(event.getX(changed), event.getY(changed))
-                    && owner.accepts(event,changed,box.left,box.top) && owner.allowsBoardGesture(event,first,changed)) {
+                    && firstFinger!=null && firstFinger.pointer==event.getPointerId(first)
+                    && owner.accepts(event,changed,box.left,box.top)
+                    && owner.provisionalFinger(event,changed,firstFinger.travel)) {
                 // WebView never saw the provisional finger. Give the existing
                 // board pan/zoom handler a DOWN, then the true second DOWN and
                 // all subsequent two- or multi-contact events in their order.
-                owner.cancelStream(stream);
+                owner.submitCancel(stream);
                 captured.remove(stream);
+                provisional.remove(stream);
                 boardGestures.add(stream);
                 MotionEvent down = subset(event,Collections.singletonList(first));
                 down.setAction(MotionEvent.ACTION_DOWN);
@@ -50,13 +71,17 @@ final class NativeInputRouter {
                 return false;
             }
         }
-        if(action==MotionEvent.ACTION_DOWN&&pointers!=null){for(NativeInkView view:new HashSet<>(pointers.values()))view.cancelStream(stream);captured.remove(stream);pointers=null;}
+        if(action==MotionEvent.ACTION_DOWN&&pointers!=null){for(NativeInkView view:new HashSet<>(pointers.values()))view.submitCancel(stream);captured.remove(stream);provisional.remove(stream);pointers=null;}
         if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN){
             if(pointers==null)pointers=new HashMap<>();
             for(Map.Entry<NativeInkView,RectF> entry:surfaces.entrySet()){
                 RectF box=entry.getValue();
                 if(box.contains(event.getX(changed),event.getY(changed))&&entry.getKey().accepts(event,changed,box.left,box.top)){
-                    pointers.put(event.getPointerId(changed),entry.getKey());captured.put(stream,pointers);break;
+                    NativeInkView view=entry.getKey();
+                    pointers.put(event.getPointerId(changed),view);captured.put(stream,pointers);
+                    if(action==MotionEvent.ACTION_DOWN&&view.provisionalFinger(event,changed,0))
+                        provisional.put(stream,new Provisional(event,changed));
+                    break;
                 }
             }
         }
@@ -70,7 +95,7 @@ final class NativeInputRouter {
                 int index = 1;
                 while (index < event.getPointerCount() && pointers.get(event.getPointerId(index)) == owner) index++;
                 if (index == event.getPointerCount()) {
-                    owner.handleTouchEvent(event, bounds.left, bounds.top);
+                    owner.submitTouch(event, bounds.left, bounds.top);
                     return true;
                 }
             }
@@ -84,10 +109,10 @@ final class NativeInputRouter {
         for(int i=0;i<event.getPointerCount();i++)if(!pointers.containsKey(event.getPointerId(i)))unowned.add(i);
         for(Map.Entry<NativeInkView,List<Integer>> group:groups.entrySet()){
             NativeInkView view=group.getKey();RectF bounds=surfaces.get(view);
-            if(group.getValue().size()==event.getPointerCount())view.handleTouchEvent(event,bounds.left,bounds.top);
+            if(group.getValue().size()==event.getPointerCount())view.submitTouch(event,bounds.left,bounds.top);
             else{
                 MotionEvent subset=subset(event,group.getValue());
-                try{view.handleTouchEvent(subset,bounds.left,bounds.top);}finally{subset.recycle();}
+                try{view.submitTouch(subset,bounds.left,bounds.top);}finally{subset.recycle();}
             }
         }
         // A toolbar/WebView pointer can share this exact MotionEvent with native
@@ -97,8 +122,12 @@ final class NativeInputRouter {
             MotionEvent remainder=subset(event,unowned);
             try{forward.accept(remainder);}finally{remainder.recycle();}
         }
-        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)captured.remove(stream);
-        else if(action==MotionEvent.ACTION_POINTER_UP)pointers.remove(event.getPointerId(changed));
+        if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){captured.remove(stream);provisional.remove(stream);}
+        else if(action==MotionEvent.ACTION_POINTER_UP){
+            int pointer=event.getPointerId(changed);
+            pointers.remove(pointer);
+            if(firstFinger!=null&&firstFinger.pointer==pointer)provisional.remove(stream);
+        }
         return !groups.isEmpty();
     }
     // MotionEvent.split is not part of the public SDK. Recreate only filtered

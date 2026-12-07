@@ -13,6 +13,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 
 import { Transfers } from "./transfers.mjs";
+import { createPeerRoutes } from "./peerServer.mjs";
 
 const LIMIT = 20 * 1024 * 1024;
 const validId = (value) =>
@@ -357,6 +358,10 @@ export function createShareServer(options) {
   if (!statSync(resolve(root, "index.html")).isFile()) {
     throw new Error("The packaged whiteboard index.html is missing");
   }
+  const peers = createPeerRoutes({
+    directory: process.env.FCBOARD_PEER_DIR || resolve(root, "peer"),
+    origins: options.origins,
+  });
   const rooms = new Map();
   const transfers = new Transfers(options.dataDir, options.totalBytes);
   const availableBytes = (current) =>
@@ -405,6 +410,10 @@ export function createShareServer(options) {
     new URL(request.url || "/", "http://localhost").pathname;
   const server = createServer(async (request, response) => {
     try {
+      if (route(request).startsWith("/peer/")) {
+        peers.request(request, response);
+        return;
+      }
       if (!originAllowed(request)) {
         throw fail(403, "Origin is not allowed");
       }
@@ -591,6 +600,10 @@ export function createShareServer(options) {
     perMessageDeflate: false,
   });
   server.on("upgrade", (request, socket, head) => {
+    if (route(request).startsWith("/peer/")) {
+      peers.upgrade(request, socket, head);
+      return;
+    }
     const match = /^\/(board|host)\/([a-f0-9]{32})$/.exec(route(request) || "");
     const room = match && rooms.get(match[2]);
     if (
@@ -726,6 +739,7 @@ export function createShareServer(options) {
     server,
     close: async () => {
       clearInterval(sweep);
+      peers.close();
       for (const room of rooms.values()) {
         room.stop();
       }

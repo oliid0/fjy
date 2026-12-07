@@ -17,7 +17,9 @@ public final class NativeScenePlugin extends Plugin {
     private static final long FIRST_FRAME_TIMEOUT_MS = 3500;
     private static final class Entry {
         NativeSceneView view;
-        long epoch, revision;
+        volatile long epoch;
+        long revision;
+        volatile boolean retired;
         boolean canonical, reported, presented;
         Runnable abortFirstFrame;
         PluginCall firstFrame;
@@ -25,13 +27,12 @@ public final class NativeScenePlugin extends Plugin {
     private final Handler main = new Handler(Looper.getMainLooper());
     private static final class State { NativeScene scene=new NativeScene();long epoch;State(long epoch){this.epoch=epoch;} }
     private FrameLayout layer;
-    private boolean closed;
+    private volatile boolean closed;
     private final Map<String,Entry> entries=new HashMap<>();
     private final Map<String,Long> epochs=new HashMap<>();
     private final Map<String,State> states=new HashMap<>();
     private final ExecutorService worker=Executors.newSingleThreadExecutor(r->new Thread(r,"native-scene-raster"));
     @Override public void load(){((MainActivity)getActivity()).setNativeScene(this);}
-    NativeSceneView scene(String owner){Entry entry=entries.get(owner);return entry==null?null:entry.view;}
     private void layer(){
         if(layer!=null)return;
         layer=new FrameLayout(getActivity());layer.setClipChildren(true);layer.setClipToPadding(true);
@@ -43,7 +44,7 @@ public final class NativeScenePlugin extends Plugin {
         Entry entry=entries.get(owner);
         if(entry==null){
             if(entries.size()>=5)throw new IllegalStateException("Too many native scenes");
-            layer();entry=new Entry();entry.view=new NativeSceneView(getActivity());entries.put(owner,entry);
+            layer();entry=new Entry();entry.view=new NativeSceneView(getActivity(),inkWork());entries.put(owner,entry);
             Entry target=entry;
             entry.view.whenPresented(() -> {
                 if (closed || entries.get(owner) != target) return;
@@ -55,6 +56,7 @@ public final class NativeScenePlugin extends Plugin {
         }
         return entry;
     }
+    private ScheduledExecutorService inkWork(){return ((MainActivity)getActivity()).inkWork;}
     private void finishFirstFrame(Entry entry, String error, String code) {
         PluginCall call = entry.firstFrame;
         if (call == null) return;
@@ -66,16 +68,16 @@ public final class NativeScenePlugin extends Plugin {
     }
     void setInput(String owner,NativeInkView input,FrameLayout.LayoutParams bounds){
         if(closed)throw new IllegalStateException("Native scene closed");
-        Entry entry=entry(owner);entry.view.setInput(input);input.setDisplay(entry.view);
+        Entry entry=entry(owner);
+        inkWork().execute(()->{if(!entry.retired){entry.view.setInput(input);input.setDisplay(entry.view);}});
         ViewGroup.LayoutParams old=entry.view.getLayoutParams();
         if(!(old instanceof FrameLayout.LayoutParams)||old.width!=bounds.width||old.height!=bounds.height||((FrameLayout.LayoutParams)old).leftMargin!=bounds.leftMargin||((FrameLayout.LayoutParams)old).topMargin!=bounds.topMargin)
             entry.view.setLayoutParams(new FrameLayout.LayoutParams(bounds));
     }
     void removeInput(String owner,NativeInkView input){
-        input.setDisplay(null);Entry entry=entries.get(owner);
-        if(entry==null||!entry.view.hasInput(input))return;
-        entry.view.setInput(null);
-        if(!entry.canonical){entries.remove(owner);layer.removeView(entry.view);}
+        Entry entry=entries.get(owner);
+        inkWork().execute(()->{input.setDisplay(null);if(entry!=null&&entry.view.hasInput(input))entry.view.setInput(null);});
+        if(entry!=null&&!entry.canonical){entry.retired=true;entries.remove(owner);layer.removeView(entry.view);}
     }
     @PluginMethod public void synchronize(PluginCall call){
         getActivity().runOnUiThread(()->{
@@ -96,10 +98,7 @@ public final class NativeScenePlugin extends Plugin {
                 bounds.leftMargin=Math.round(web[0]-origin[0]+x*scale);bounds.topMargin=Math.round(web[1]-origin[1]+y*scale);
                 ViewGroup.LayoutParams old=entry.view.getLayoutParams();
                 if(!(old instanceof FrameLayout.LayoutParams)||old.width!=bounds.width||old.height!=bounds.height||((FrameLayout.LayoutParams)old).leftMargin!=bounds.leftMargin||((FrameLayout.LayoutParams)old).topMargin!=bounds.topMargin)entry.view.setLayoutParams(bounds);
-                long received=entry.view.sequence();Entry target=entry;
-                List<NativeScene.Cut> eraseSamples=entry.view.erasureSamples(call.getData().optLong("eraseThrough",0));
-                Map<String,Map<Long,android.graphics.Bitmap>> masks = new HashMap<>();
-                NativeInkView input = entry.view.input();
+                Entry target=entry;
                 boolean waitForFirstFrame = !entry.presented;
                 if (waitForFirstFrame) {
                     finishFirstFrame(entry, "Native scene restarted", null);
@@ -109,41 +108,60 @@ public final class NativeScenePlugin extends Plugin {
                     main.postDelayed(entry.abortFirstFrame, FIRST_FRAME_TIMEOUT_MS);
                 }
                 worker.execute(()->{
-                    android.os.Trace.beginSection("NativeScene.synchronize");
-                    try{
-                        org.json.JSONArray updates = call.getData().getJSONArray("nodes");
-                        if (input != null) for (int i = 0; i < updates.length(); i++) {
-                            org.json.JSONObject update = updates.getJSONObject(i);
-                            if (!update.has("inkBirth")) continue;
-                            String id = update.getString("id");
-                            Map<Long,android.graphics.Bitmap> stroke = input.finishedMasks(id);
-                            if (stroke != null) masks.put(id, stroke);
-                        }
-                        State state=states.get(owner);if(state==null||state.epoch!=epoch){state=new State(epoch);states.put(owner,state);}
-                        NativeScene.Frame frame=state.scene.synchronize(call.getData(),scale,received,eraseSamples,masks);
-                        getActivity().runOnUiThread(()->{
-                            if (waitForFirstFrame && target.firstFrame != call) return;
-                            if (!closed && entries.get(owner) == target && target.epoch == epoch) {
-                                target.view.apply(frame);
-                                if (!target.reported) {
-                                    target.reported = true;
-                                    MainActivity.startup("scene.installed");
-                                }
-                            }
-                            if (!waitForFirstFrame) call.resolve();
-                        });
-                    } catch (Exception error) {
-                        String message = "Native scene unavailable: " + error.getMessage();
-                        if (waitForFirstFrame) main.post(() -> {
-                            if (target.firstFrame == call) finishFirstFrame(target, message, null);
-                        });
-                        else call.reject(message, error);
-                    }
-                    finally{android.os.Trace.endSection();}
+                    try {
+                        JSObject data=call.getData();
+                        JSObject payload=new JSObject(call.getString("payload",""));
+                        org.json.JSONArray updates=payload.getJSONArray("nodes");
+                        data.put("nodes",updates);
+                        if(payload.has("background"))data.put("background",payload.getString("background"));
+                        if(closed)return;
+                        inkWork().execute(()->collectScene(target,owner,epoch,scale,call,data,updates,waitForFirstFrame));
+                    } catch(Exception error){sceneError(target,call,waitForFirstFrame,error);}
                 });
             }catch(Exception error){call.reject(error.getMessage(),error);}
         });
     }
+    private void sceneError(Entry target,PluginCall call,boolean first,Exception error) {
+        String message="Native scene unavailable: "+error.getMessage();
+        if(first)main.post(()->{
+            if(target.firstFrame==call)finishFirstFrame(target,message,null);
+        });
+        else call.reject(message,error);
+    }
+
+    private void collectScene(Entry target,String owner,long epoch,float scale,PluginCall call,
+            JSObject data,org.json.JSONArray updates,boolean first) {
+        if(closed||target.retired||target.epoch!=epoch){if(!first)call.resolve();return;}
+        long received=target.view.sequence();
+        List<NativeScene.Cut> eraseSamples=target.view.erasureSamples(data.optLong("eraseThrough",0));
+        Map<String,Map<Long,android.graphics.Bitmap>> masks=new HashMap<>();
+        NativeInkView input=target.view.input();
+        if(input!=null)for(int i=0;i<updates.length();i++){
+            org.json.JSONObject update=updates.optJSONObject(i);
+            if(update==null||!update.has("inkBirth"))continue;
+            String id=update.optString("id");
+            Map<Long,android.graphics.Bitmap> stroke=input.finishedMasks(id);
+            if(stroke!=null)masks.put(id,stroke);
+        }
+        worker.execute(()->{
+            android.os.Trace.beginSection("NativeScene.synchronize");
+            try{
+                if(closed||target.retired||target.epoch!=epoch){if(!first)call.resolve();return;}
+                State state=states.get(owner);
+                if(state==null||state.epoch!=epoch){state=new State(epoch);states.put(owner,state);}
+                NativeScene.Frame frame=state.scene.synchronize(data,scale,received,eraseSamples,masks);
+                if(!closed)inkWork().execute(()->{
+                    if(!closed&&!target.retired&&target.epoch==epoch){
+                        target.view.apply(frame);
+                        if(!target.reported){target.reported=true;MainActivity.startup("scene.installed");}
+                    }
+                    if(!first)call.resolve();
+                });
+            }catch(Exception error){sceneError(target,call,first,error);}
+            finally{android.os.Trace.endSection();}
+        });
+    }
+
     @PluginMethod public void remove(PluginCall call){
         getActivity().runOnUiThread(()->{
             if(closed){call.resolve();return;}
@@ -152,10 +170,11 @@ public final class NativeScenePlugin extends Plugin {
             epochs.put(owner,epoch);
             Entry old = entries.remove(owner);
             if (old != null) {
+                old.retired = true;
                 finishFirstFrame(old, "Native scene removed", null);
                 layer.removeView(old.view);
             }
-            worker.execute(()->{State state=states.get(owner);if(state!=null&&state.epoch<=epoch)states.remove(owner);call.resolve();});
+            inkWork().execute(()->worker.execute(()->{State state=states.get(owner);if(state!=null&&state.epoch<=epoch)states.remove(owner);call.resolve();}));
         });
     }
     @Override protected void handleOnDestroy(){
@@ -163,7 +182,7 @@ public final class NativeScenePlugin extends Plugin {
         ((MainActivity)getActivity()).setNativeScene(null);
         entries.values().forEach(entry -> finishFirstFrame(entry, "Native scene closed", null));
         entries.clear();epochs.clear();
-        worker.execute(states::clear);worker.shutdown();
+        inkWork().execute(()->{worker.execute(states::clear);worker.shutdown();});
         if(layer!=null){((ViewGroup)layer.getParent()).removeView(layer);layer=null;}
     }
 }

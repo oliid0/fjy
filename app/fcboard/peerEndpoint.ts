@@ -1,4 +1,7 @@
-/** An installation can point both file transfer and projection at its own HTTPS ingress. */
-export const peerEndpoint =
-  import.meta.env.VITE_PEER_SIGNAL_ORIGIN ||
-  "https://episodes-sparc-phillips-fathers.trycloudflare.com";
+import { cloudShareAddress } from "./cloudShare";
+
+/** A deployment can use another trusted HTTPS signaling origin on its LAN. */
+export const peerEndpoint = () =>
+  cloudShareAddress(
+    import.meta.env.VITE_PEER_SIGNAL_ORIGIN || "https://101.96.199.53/",
+  );

@@ -20,11 +20,11 @@ export const selectMenu = async (page: Page, label: string) => {
       .click();
     return;
   }
-  await page.getByTestId("main-menu-trigger").click();
   if (label === "实时协作") {
-    await page.getByRole("menuitem", { name: "协同白板", exact: true }).click();
+    await page.getByRole("button", { name: "协同白板", exact: true }).click();
     return;
   }
+  await page.getByTestId("main-menu-trigger").click();
   if (!["白板设置", "AI 与语音设置"].includes(label)) {
     await page.getByRole("menuitem", { name: label, exact: true }).click();
     return;

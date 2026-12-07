@@ -2452,6 +2452,7 @@ class App extends React.Component<AppProps, AppState> {
                             nativeRenderer={this.nativeSceneRenderer}
                             synchronous={
                               !!this.gizmoPreviewId ||
+                              !!this.onGizmoRestored ||
                               (!!this.props.UIOptions.unifiedToolbar &&
                                 this.state.shouldCacheIgnoreZoom)
                             }
@@ -2481,6 +2482,7 @@ class App extends React.Component<AppProps, AppState> {
                               imageCache: this.imageCache,
                               projection: this.sceneProjection,
                               gizmoPreviewId: this.gizmoPreviewId,
+                              onGizmoRestored: this.onGizmoRestored,
                               isExporting: false,
                               renderGrid: isGridModeEnabled(this),
                               canvasBackgroundColor:
@@ -8033,13 +8035,8 @@ class App extends React.Component<AppProps, AppState> {
           60,
       ),
     );
-    const contacts = pointerSamples(event.nativeEvent);
-    const width = palm
-      ? Math.max(size, ...contacts.map((sample) => sample.width || 0))
-      : size;
-    const height = palm
-      ? Math.max(size * 1.2, ...contacts.map((sample) => sample.height || 0))
-      : size * 1.2;
+    const width = size;
+    const height = size * 1.2;
     let previous = viewportCoordsToSceneCoords(event, this.state);
     let changed = false;
     let finished = false;
@@ -9902,12 +9899,21 @@ class App extends React.Component<AppProps, AppState> {
   private nativeEraserBackend: NativeEraserBackend | null = null;
   private sceneProjection?: import("../scene/types").SceneProjection;
   private gizmoPreviewId?: string;
+  private onGizmoRestored?: () => void;
 
-  public setGizmoPreview = (id?: string) => {
-    if (this.gizmoPreviewId !== id) {
-      this.gizmoPreviewId = id;
-      this.triggerRender(true);
+  public setGizmoPreview = (id?: string, restored?: () => void) => {
+    if (this.gizmoPreviewId === id && !this.onGizmoRestored && !restored) {
+      return;
     }
+    this.gizmoPreviewId = id;
+    const acknowledge = () => {
+      if (this.onGizmoRestored === acknowledge) {
+        this.onGizmoRestored = undefined;
+        restored?.();
+      }
+    };
+    this.onGizmoRestored = restored ? acknowledge : undefined;
+    this.triggerRender(true);
   };
 
   public setSceneProjection = (

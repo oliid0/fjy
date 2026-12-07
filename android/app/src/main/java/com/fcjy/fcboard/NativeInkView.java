@@ -31,6 +31,9 @@ final class NativeInkView extends View {
     interface Events { void contact(JSObject event); }
     private final Events events;
     private final Executor publisher;
+    private final java.util.concurrent.ScheduledExecutorService worker;
+    private final NativeInkFrame.Producer overlayProducer;
+    private volatile NativeInkFrame overlayFrame;
     private final Picture eraserPicture;
     private final RectF eraserRect = new RectF();
     private final Map<NativeInputStream, Contact> active = new HashMap<>();
@@ -63,8 +66,6 @@ final class NativeInkView extends View {
             inputSpace = space;
         }
     }
-    private boolean recognitionEnabled;
-    synchronized void setRecognitionEnabled(boolean enabled){recognitionEnabled=enabled;}
     private RectF selection;
     private String selectionKey="";
     private float selectionMinScale=.1f;
@@ -72,6 +73,7 @@ final class NativeInkView extends View {
     synchronized void setSelection(org.json.JSONArray bounds,String key,float minimum,boolean resize){
         selectionKey=key;selectionMinScale=Math.max(.1f,Math.min(10,minimum));selectionResize=resize;
         selection=bounds==null?null:new RectF((float)bounds.optDouble(0),(float)bounds.optDouble(1),(float)bounds.optDouble(2),(float)bounds.optDouble(3));
+        publishHit();
     }
     private float x, y, scale = 1, width = 4, unit = 1, opacity = 1, palm = 36;
     private int color = Color.BLACK;
@@ -81,32 +83,53 @@ final class NativeInkView extends View {
     private java.util.function.Supplier<NativeSceneView> retainedScene=()->null;
     private boolean strokeErase=true;
     private volatile NativeSceneView display;
-    private boolean overlayPreview;
+    NativeSceneView displayScene(){return display;}
+    private volatile boolean overlayPreview;
     synchronized void setDisplay(NativeSceneView view){if(display!=view){display=view;requestRender();}}
     synchronized void setOverlayPreview(boolean enabled) {
         if (overlayPreview == enabled) return;
         cancel();
         overlayPreview = enabled;
-        setWillNotDraw(!enabled);
-        invalidate();
+        if(overlayProducer!=null){
+            overlayFrame=null;
+            if(enabled)resizeOverlay(getWidth(),getHeight());
+            else overlayProducer.resize(0,0,0,0);
+        }
+        if (worker != null) post(() -> { setWillNotDraw(!overlayPreview); invalidate(); });
+        else setWillNotDraw(!enabled);
+        requestRender();
     }
     private void requestRender(){
-        if (overlayPreview) postInvalidateOnAnimation();
+        if (overlayPreview && overlayProducer != null) overlayProducer.invalidate(null);
+        else if (overlayPreview) postInvalidateOnAnimation();
         else { NativeSceneView view=display;if(view!=null)view.requestRender(); }
     }
-    private final RectF eventDamage = new RectF();
-    private boolean dispatchingInput;
     private void requestRender(RectF bounds){
-        if (dispatchingInput) {
-            eventDamage.union(bounds);
-            return;
-        }
-        if (overlayPreview) postInvalidateOnAnimation();
+        if (overlayPreview && overlayProducer != null) overlayProducer.invalidate(bounds);
+        else if (overlayPreview) postInvalidateOnAnimation();
         else { NativeSceneView view=display;if(view!=null)view.requestRender(bounds); }
     }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        if (overlayPreview) paintCanvas(canvas);
+        NativeInkFrame frame = overlayFrame;
+        if (overlayPreview && frame != null) {
+            int save = canvas.save();
+            canvas.scale((float)getWidth() / frame.width, (float)getHeight() / frame.height);
+            frame.draw(canvas, new android.graphics.Rect(0, 0, frame.width, frame.height));
+            canvas.restoreToCount(save);
+        }
+    }
+    @Override protected void onSizeChanged(int width,int height,int oldWidth,int oldHeight){
+        super.onSizeChanged(width,height,oldWidth,oldHeight);
+        if(overlayProducer!=null&&overlayPreview){
+            overlayFrame=null;
+            resizeOverlay(width,height);
+        }
+    }
+    private void resizeOverlay(int width,int height){
+        overlayProducer.resize(width,height,
+            NativeInkFrame.bufferWidth(width,height,1920L*1080),
+            NativeInkFrame.bufferHeight(width,height,1920L*1080));
     }
     private NativeSplitInk splitInk;
     synchronized void setPersistent(boolean enabled){if(enabled&&splitInk==null)splitInk=new NativeSplitInk();else if(!enabled)splitInk=null;}
@@ -172,7 +195,13 @@ final class NativeInkView extends View {
     }
     NativeInkView(Context context, Events events) { this(context, events, Runnable::run); }
     NativeInkView(Context context, Events events, Executor publisher) {
-        super(context); setWillNotDraw(true); this.events = events; this.publisher = publisher;
+        this(context,events,publisher,null);
+    }
+    NativeInkView(Context context, Events events, Executor publisher, java.util.concurrent.ScheduledExecutorService worker) {
+        super(context); setWillNotDraw(true); this.events = events; this.publisher = publisher; this.worker=worker;
+        overlayProducer=worker==null?null:new NativeInkFrame.Producer(worker,this::paintCanvas,()->true,frame->{
+            if(overlayPreview){overlayFrame=frame;postInvalidateOnAnimation();}
+        });
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         try { eraserPicture = com.caverock.androidsvg.SVG.getFromResource(context, R.raw.factory_eraser).renderToPicture(); }
         catch (com.caverock.androidsvg.SVGParseException error) { throw new IllegalStateException("Native eraser vector cannot be loaded", error); }
@@ -187,7 +216,9 @@ final class NativeInkView extends View {
         this.appearance = appearance;
         this.thickAppearance = thick == null ? null : thick.optJSONObject("appearance");
         this.token = token; this.mode = mode; this.enabled = enabled; this.x = x; this.y = y; this.scale = scale; this.width = width; this.unit = unit; this.opacity = opacity;
-        if (overlayPreview && splitInk != null) setVisibility(enabled ? VISIBLE : INVISIBLE);
+        final int visibility=overlayPreview&&splitInk!=null&&!enabled?INVISIBLE:VISIBLE;
+        if(worker==null)setVisibility(visibility);
+        else post(() -> setVisibility(visibility));
         if(enabled&&!inputReported){inputReported=true;MainActivity.startup("input.enabled");}
         this.color = Color.parseColor(color); this.dashed = dashed; this.palm = palm; this.blocked.clear(); this.blocked.addAll(blocked);
         thickThreshold = thick == null ? 0 : threshold;
@@ -197,17 +228,43 @@ final class NativeInkView extends View {
             thickOpacity = (float)thick.optDouble("opacity", opacity); thickDashed = thick.optBoolean("dashed", dashed);
             if (!Float.isFinite(thickWidth + thickUnit + thickOpacity + thickThreshold) || thickWidth <= 0 || thickUnit <= 0 || thickOpacity < 0 || thickOpacity > 1) throw new IllegalArgumentException("Invalid native thick pen profile");
         }
+        publishHit();
     }
-    synchronized void setMultiStroke(boolean value) { multiStroke = value; }
+    synchronized void setMultiStroke(boolean value) { multiStroke = value; publishHit(); }
     private boolean blocked(float cssX, float cssY) { for (RectF rect : blocked) if (rect.contains(cssX, cssY)) return true; return false; }
-    synchronized boolean accepts(MotionEvent event,int index,float offsetX,float offsetY){
-        float cssX=x+(event.getX(index)-offsetX)/scale,cssY=y+(event.getY(index)-offsetY)/scale;
-        if(mode.equals("select")&&selection!=null){RectF hit=new RectF(selection);hit.inset(-20,-20);NativeSceneView scene=retainedScene.get();if(hit.contains(cssX,cssY)){
-            if(scene==null||!scene.canTransform(selectionKey))return false;
+    private static final class Hit {
+        final boolean enabled, selectionResize, multiStroke, palmEnabled;
+        final float x,y,scale,palm;
+        final String mode,selectionKey;
+        final List<RectF> blocked;
+        final RectF selection;
+        Hit(boolean enabled,float x,float y,float scale,String mode,List<RectF> blocked,RectF selection,
+            String selectionKey,boolean selectionResize,boolean multiStroke,boolean palmEnabled,float palm){
+            this.enabled=enabled;this.x=x;this.y=y;this.scale=scale;this.mode=mode;this.blocked=blocked;
+            this.selection=selection;this.selectionKey=selectionKey;this.selectionResize=selectionResize;
+            this.multiStroke=multiStroke;this.palmEnabled=palmEnabled;this.palm=palm;
+        }
+    }
+    private volatile Hit hit;
+    private void publishHit(){
+        hit=new Hit(enabled,x,y,scale,mode,
+            java.util.Collections.unmodifiableList(new ArrayList<>(blocked)),selection,selectionKey,
+            selectionResize,multiStroke,palmEnabled,palm);
+    }
+    boolean accepts(MotionEvent event,int index,float offsetX,float offsetY){
+        Hit state=hit;
+        if(state==null||!state.enabled||(event.getButtonState()&(MotionEvent.BUTTON_SECONDARY|MotionEvent.BUTTON_TERTIARY))!=0)return false;
+        float cssX=state.x+(event.getX(index)-offsetX)/state.scale,cssY=state.y+(event.getY(index)-offsetY)/state.scale;
+        RectF selection=state.selection;
+        if(state.mode.equals("select")&&selection!=null&&cssX>=selection.left-20&&cssX<selection.right+20&&cssY>=selection.top-20&&cssY<selection.bottom+20){
+            NativeSceneView scene=display;
+            if(scene==null&&worker==null)scene=retainedScene.get();
+            if(scene==null||!scene.canTransform(state.selectionKey))return false;
             boolean corner=(Math.abs(cssX-selection.left)<20||Math.abs(cssX-selection.right)<20)&&(Math.abs(cssY-selection.top)<20||Math.abs(cssY-selection.bottom)<20);
-            if(corner&&!selectionResize)return false;
-        }}
-        return enabled&&(event.getButtonState()&(MotionEvent.BUTTON_SECONDARY|MotionEvent.BUTTON_TERTIARY))==0&&!blocked(x+(event.getX(index)-offsetX)/scale,y+(event.getY(index)-offsetY)/scale);
+            if(corner&&!state.selectionResize)return false;
+        }
+        for(RectF box:state.blocked)if(box.contains(cssX,cssY))return false;
+        return true;
     }
     private boolean palm(MotionEvent event, int index) {
         int tool = event.getToolType(index);
@@ -215,11 +272,11 @@ final class NativeInkView extends View {
             && Math.min(event.getTouchMajor(index), event.getTouchMinor(index)) / scale >= palm;
     }
     private static NativeInputStream key(MotionEvent event, int index) { return new NativeInputStream(event, index); }
-    synchronized boolean allowsBoardGesture(MotionEvent event, int writer, int joining) {
-        Contact contact = active.get(key(event,writer));
-        return !multiStroke && mode.equals("pen") && contact != null && contact.mode.equals("pen")
-            && contact.travel < 40 * scale && event.getToolType(writer) == MotionEvent.TOOL_TYPE_FINGER
-            && event.getToolType(joining) == MotionEvent.TOOL_TYPE_FINGER && !(palmEnabled && palm(event,joining));
+    boolean provisionalFinger(MotionEvent event,int index,float travel){
+        Hit state=hit;
+        return state!=null&&!state.multiStroke&&state.mode.equals("pen")&&travel<40*state.scale
+            && event.getToolType(index)==MotionEvent.TOOL_TYPE_FINGER
+            && !(state.palmEnabled&&Math.min(event.getTouchMajor(index),event.getTouchMinor(index))/state.scale>=state.palm);
     }
     private boolean writing() { for (Contact contact : active.values()) if (contact.mode.equals("pen")) return true; return false; }
     private boolean erasing() { for (Contact contact : active.values()) if (contact.mode.equals("erase")) return true; return false; }
@@ -235,8 +292,8 @@ final class NativeInkView extends View {
         contact.pointerType = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? "pen" : tool == MotionEvent.TOOL_TYPE_MOUSE ? "mouse" : "touch";
         contact.major = event.getTouchMajor(index) / scale; contact.minor = event.getTouchMinor(index) / scale;
         if (erase) {
-            contact.major = temporary ? Math.max(eraserSize, contact.major) : eraserSize;
-            contact.minor = temporary ? Math.max(eraserSize * 1.2f, contact.minor) : eraserSize * 1.2f;
+            contact.major = eraserSize;
+            contact.minor = eraserSize * 1.2f;
         }
         boolean useThick = thickThreshold > 0 && Math.min(contact.major, contact.minor) >= thickThreshold;
         float penWidth = useThick ? thickWidth : width, penUnit = useThick ? thickUnit : unit;
@@ -346,18 +403,30 @@ final class NativeInkView extends View {
         emit(contact, "end", true);
     }
     synchronized void setRoutedInput() { routedInput = true; }
+    void submitTouch(MotionEvent event,float x,float y) {
+        if(worker==null){handleTouchEvent(event,x,y);return;}
+        if(worker.isShutdown())return;
+        MotionEvent retained=MotionEvent.obtain(event);
+        try{worker.execute(()->{
+            try{
+                long now=android.os.SystemClock.uptimeMillis(), delay=now-retained.getEventTime();
+                BoardPerformance.reportInputDelay(delay);
+                if(delay>=50&&now-lastInputReport>=1000){
+                    lastInputReport=now;
+                    android.util.Log.w("NativeInk", "Input age "+delay+" ms; pointers="+retained.getPointerCount());
+                }
+                handleTouchEvent(retained,x,y);
+            }finally{retained.recycle();}
+        });}catch(java.util.concurrent.RejectedExecutionException closing){retained.recycle();}
+    }
+    private long lastInputReport;
+    void submitCancel(NativeInputStream stream) {
+        if(worker==null)cancelStream(stream);
+        else if(!worker.isShutdown())worker.execute(()->cancelStream(stream));
+    }
     @Override public boolean onTouchEvent(MotionEvent event) { return !routedInput && handleTouchEvent(event, 0, 0); }
     synchronized boolean handleTouchEvent(MotionEvent event, float offsetX, float offsetY) {
-        dispatchingInput = true;
-        try {
-            return routeTouchEvent(event, offsetX, offsetY);
-        } finally {
-            dispatchingInput = false;
-            if (!eventDamage.isEmpty()) {
-                requestRender(eventDamage);
-                eventDamage.setEmpty();
-            }
-        }
+        return routeTouchEvent(event, offsetX, offsetY);
     }
     private boolean routeTouchEvent(MotionEvent event, float offsetX, float offsetY) {
         int action = event.getActionMasked(), index = event.getActionIndex();
@@ -383,9 +452,8 @@ final class NativeInkView extends View {
             if (erase && !candidate && erasing()) return ownedDevices.contains(device);
             if (!erase && mode.equals("pen") && !multiStroke && writing()) { ownedDevices.add(device); return true; }
             ownedDevices.add(device);
-            if (action == MotionEvent.ACTION_DOWN) requestUnbufferedDispatch(event);
             start(event, index, erase, temporary, candidate, offsetX, offsetY);
-            getParent().requestDisallowInterceptTouchEvent(true); return true;
+            return true;
         }
         if (action == MotionEvent.ACTION_MOVE) {
             for (int i = 0; i < event.getPointerCount(); i++) {
@@ -472,9 +540,6 @@ final class NativeInkView extends View {
             if (distance < .15f * scale) return;
             contact.travel += distance;
         }
-        if(recognitionEnabled&&contact.mode.equals("pen")){
-            ModelPool.inkActivity();
-        }
         if (contact.mode.equals("erase") && contact.strokeErase)
             eraseSample(contact,retainedScene.get(),first?px:contact.lastX,first?py:contact.lastY,px,py);
         // Quadratic centerlines stay inside their control points. Expand their
@@ -503,7 +568,9 @@ final class NativeInkView extends View {
     private void eraseSample(Contact contact, NativeSceneView scene, float fromX, float fromY, float px, float py) {
         Path cut=NativeSceneView.sweep(fromX,fromY,px,py,contact.major*scale,contact.minor*scale);
         RectF area=new RectF();cut.computeBounds(area,true);
-        if(scene!=null)contact.nativeSequence=scene.erase(contact.id,cut,area);
+        if(scene!=null)contact.nativeSequence=scene.enqueueErase(contact.id,cut,area);
+        // All the sweep segments in one MotionEvent share one presentation.
+        requestRender(area);
         if(splitInk!=null){splitInk.size(getWidth(),getHeight());splitInk.erase(contact.id,cut,area);}
         // A pen lifted before this sample may still be awaiting its scene frame.
         // Defer its mask work until presentation. If the scene installs it first,
@@ -582,16 +649,26 @@ final class NativeInkView extends View {
         // JSON encoding of a long lifted stroke must never occupy the input/UI thread.
         publisher.execute(() -> {
             JSArray points = new JSArray();
+            boolean packed = end-start>=64;
+            java.nio.ByteBuffer positions = packed
+                ? java.nio.ByteBuffer.allocate((end-start)*12).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                : null;
             for (int i = start; i < end; i++) {
                 float[] block = blocks[i / StrokePoints.BLOCK];
                 int offset = (i % StrokePoints.BLOCK) * 3;
-                points.put(new JSArray(java.util.Arrays.asList(block[offset], block[offset+1], block[offset+2])));
+                if(positions==null)points.put(new JSArray(java.util.Arrays.asList(block[offset], block[offset+1], block[offset+2])));
+                else positions.putFloat(block[offset]).putFloat(block[offset+1]).putFloat(block[offset+2]);
             }
             JSArray erased=new JSArray();
             for(InkCut cut:cuts)erased.put(new JSObject().put("gesture",cut.gesture).put("at",cut.at).put("width",cut.width/ratio).put("height",cut.height/ratio)
                 .put("path",new JSArray(java.util.Arrays.asList(new JSArray(java.util.Arrays.asList(originX+cut.fromX/ratio,originY+cut.fromY/ratio)),new JSArray(java.util.Arrays.asList(originX+cut.toX/ratio,originY+cut.toY/ratio))))));
-            events.contact(new JSObject().put("id", id).put("token", stamp).put("phase", phase).put("points", points)
-                .put("mode", kind).put("palm", temporary).put("width", major).put("height", minor).put("pointerType", pointerType).put("nativeSequence",sequence).put("transform",transform).put("cuts",erased));
+            JSObject message=new JSObject().put("id",id).put("token",stamp).put("phase",phase).put("points",points)
+                .put("mode",kind).put("palm",temporary).put("width",major).put("height",minor)
+                .put("pointerType",pointerType).put("nativeSequence",sequence).put("transform",transform);
+            if(positions!=null)message.put("pointsBinary",android.util.Base64.encodeToString(positions.array(),android.util.Base64.NO_WRAP));
+            if(cuts.size()<16)message.put("cuts",erased);
+            else message.put("cutsJson",erased.toString());
+            events.contact(message);
         });
     }
     synchronized void acknowledge(String id) {
@@ -664,7 +741,7 @@ final class NativeInkView extends View {
         }
         liftedCuts.clear();
         for (Contact contact : active.values()) {
-            draw(canvas, contact);
+            if (!canvas.quickReject(contact.bounds, Canvas.EdgeType.AA)) draw(canvas, contact);
             if (contact.mode.equals("erase") && contact.nativeSequence == 0 && !contact.awaitingFrame && contact.points.size() > contact.sent) {
                 contact.awaitingFrame = true; emit(contact, "move", false);
             }

@@ -46,7 +46,6 @@ export const quickTransfer = registerPlugin<{
   pick(): Promise<{ files?: (ReceivedFile & { uri: string })[] }>;
   qrStart(request: {
     session: string;
-    origin: string;
     mode: "upload" | "download";
     ids?: string[];
   }): Promise<{ url: string }>;
@@ -56,10 +55,6 @@ export const quickTransfer = registerPlugin<{
   save(request: { ids: string[] }): Promise<{ saved: boolean }>;
   document(request: { id: string }): Promise<NativeDocumentInput>;
   playback(request: { id: string; mime: string }): Promise<{ key: string }>;
-  addListener(
-    event: "qrStatus",
-    callback: (event: { session: string; offline: boolean }) => void,
-  ): Promise<PluginListenerHandle>;
   addListener(
     event: "transfer",
     callback: (event: TransferEvent) => void,

@@ -11,7 +11,13 @@ import { createNativeSceneRenderer } from "./nativeScene";
 import { classroomCommands } from "./commands";
 
 const native = vi.hoisted(() => ({ synchronize: vi.fn(), remove: vi.fn() }));
-vi.mock("@capacitor/core", () => ({ registerPlugin: () => native }));
+vi.mock("@capacitor/core", () => ({
+  registerPlugin: () => ({
+    remove: native.remove,
+    synchronize: ({ payload, ...options }: { payload: string }) =>
+      native.synchronize({ ...options, ...JSON.parse(payload) }),
+  }),
+}));
 beforeEach(() => {
   native.synchronize.mockReset().mockResolvedValue(undefined);
   native.remove.mockReset().mockResolvedValue(undefined);
@@ -125,17 +131,18 @@ it("hides and restores only the moving gizmo while the native canvas keeps rende
     });
     expect(document.documentElement).toHaveClass("fc-native-scene");
     const moved = newElementWith(ruler, { x: ruler.x + 40 });
-    await act(async () => {
+    const restored = vi.fn();
+    act(() => {
       api.updateScene({ elements: [moved, other] });
-      api.setGizmoPreview!();
+      api.setGizmoPreview!(undefined, restored);
     });
-    await waitFor(() =>
-      expect(
-        native.synchronize.mock.calls
-          .at(-1)?.[0]
-          .nodes.map((node: { id: string }) => node.id),
-      ).toEqual([ruler.id]),
-    );
+    expect(restored).not.toHaveBeenCalled();
+    await waitFor(() => expect(restored).toHaveBeenCalledTimes(1));
+    expect(
+      native.synchronize.mock.calls
+        .at(-1)?.[0]
+        .nodes.map((node: { id: string }) => node.id),
+    ).toEqual([ruler.id]);
     expect(document.documentElement).toHaveClass("fc-native-scene");
   } finally {
     act(() => controller.dispose());

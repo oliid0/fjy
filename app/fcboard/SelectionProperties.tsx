@@ -417,11 +417,30 @@ export const SelectionProperties = ({
                       setPanel(undefined);
                     }}
                   >
-                    {t(
-                      state.pinned
-                        ? "fcboard.unpin_board_object"
-                        : "fcboard.pin_board_object",
-                    )}
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d={
+                          state.pinned
+                            ? "M9 4h6m-5 0v5m4-5v3M4 4l16 16M10 13l-3 3v1h10m-5 0v5"
+                            : "M9 4h6m-5 0v6l-3 5v2h10v-2l-3-5V4m-2 13v5"
+                        }
+                      />
+                    </svg>
+                    <span>
+                      {t(
+                        state.pinned
+                          ? "fcboard.unpin_board_object"
+                          : "fcboard.pin_board_object",
+                      )}
+                    </span>
                   </button>
                 )}
                 {state.lock && (

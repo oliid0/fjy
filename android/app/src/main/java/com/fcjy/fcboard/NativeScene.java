@@ -430,8 +430,9 @@ final class NativeSceneView extends NativeCanvasView {
     private final Matrix selectionMatrix=new Matrix();
     private final Paint selectionPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private String selectionGesture="",selectionKey="";
+    private volatile String transformableSelection;
     synchronized boolean canTransform(){return selectionBounds!=null&&!selected.isEmpty();}
-    synchronized boolean canTransform(String key){return selectionKey.equals(key)&&canTransform();}
+    boolean canTransform(String key){return key.equals(transformableSelection);}
     private final Rect tileDestination = new Rect();
     private final Rect visibleTiles = new Rect();
     private final RectF selectionCoverage = new RectF();
@@ -456,20 +457,22 @@ final class NativeSceneView extends NativeCanvasView {
         requestRender(oldSelection);
     }
 
-    private NativeInkView input;
-    synchronized void setInput(NativeInkView view){if(input!=view){input=view;requestRender();}}
-    synchronized boolean hasInput(NativeInkView view){return input==view;}
-    synchronized NativeInkView input(){return input;}
+    private volatile NativeInkView input;
+    void setInput(NativeInkView view){if(input!=view){input=view;requestRender();}}
+    boolean hasInput(NativeInkView view){return input==view;}
+    NativeInkView input(){return input;}
     private boolean hasFrame;
-    private boolean framePainted;
-    private Runnable ready;
-    synchronized void whenPresented(Runnable callback){ready=callback;}
+    private final java.util.concurrent.atomic.AtomicReference<Runnable> ready = new java.util.concurrent.atomic.AtomicReference<>();
+    void whenPresented(Runnable callback){ready.set(callback);}
+    @Override protected boolean frameReady(){return hasFrame;}
     @Override protected void onFramePosted(){
-        Runnable callback;
-        synchronized(this){if(!framePainted)return;callback=ready;ready=null;}
+        Runnable callback=ready.getAndSet(null);
         if(callback!=null)post(callback);
     }
-    NativeSceneView(Context context){super(context);setFocusable(false);setClickable(false);clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));}
+    NativeSceneView(Context context){this(context,null);}
+    NativeSceneView(Context context,java.util.concurrent.ScheduledExecutorService work){
+        super(context,work);setFocusable(false);setClickable(false);clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+    }
     synchronized long sequence(){return sequence;}
     synchronized List<NativeScene.Cut> erasureSamples(long through){
         if (through <= 0) return Collections.emptyList();
@@ -479,17 +482,9 @@ final class NativeSceneView extends NativeCanvasView {
     }
     synchronized boolean contains(String id){return elements.contains(id);}
     void apply(NativeScene.Frame frame) {
+        install(frame);
         NativeInkView preview = input();
-        if (preview == null) {
-            install(frame);
-            return;
-        }
-        // Publish the tile delta and retire the corresponding lifted previews
-        // together, in the same input -> scene lock order as presentation.
-        synchronized (preview) {
-            install(frame);
-            preview.sceneCommitted(frame);
-        }
+        if (preview != null) preview.sceneCommitted(frame);
     }
     private synchronized void install(NativeScene.Frame frame){
         boolean repaintAll=frame.reset||frame.backgroundChanged||!selectionKey.equals(frame.selectionKey)||!selectionGesture.isEmpty();
@@ -497,6 +492,7 @@ final class NativeSceneView extends NativeCanvasView {
         hasFrame=true;
         Map<Long,NativeScene.Tile> previousIdle = selectedIdle;
         selected=frame.selected;selectedIdle=frame.selectedIdle;selectionBounds=frame.selectionBounds;selectionKey=frame.selectionKey;
+        transformableSelection=selectionBounds!=null&&!selected.isEmpty()?selectionKey:null;
         selectionCoverage.setEmpty();
         if (selectionBounds != null) selectionCoverage.set(selectionBounds);
         for (long cell : selected.keySet()) {
@@ -606,17 +602,19 @@ final class NativeSceneView extends NativeCanvasView {
         Path path = sweep(x1, y1, x2, y2, width, height);
         RectF bounds = new RectF();
         path.computeBounds(bounds,true);
-        return erase(gesture, path, bounds);
+        long result = enqueueErase(gesture, path, bounds);
+        requestRender(bounds);
+        return result;
     }
 
-    synchronized long erase(String gesture, Path path, RectF bounds){
+    synchronized long enqueueErase(String gesture, Path path, RectF bounds){
         backups.computeIfAbsent(gesture,k->new IdentityHashMap<>());
         NativeScene.Cut cut=new NativeScene.Cut(gesture,++sequence,path,bounds);cuts.add(cut);
         int left=Math.max(0,(int)Math.floor(bounds.left/NativeScene.SIZE)),top=Math.max(0,(int)Math.floor(bounds.top/NativeScene.SIZE));
         int right=Math.min((getWidth()-1)/NativeScene.SIZE,(int)Math.floor(bounds.right/NativeScene.SIZE)),bottom=Math.min((getHeight()-1)/NativeScene.SIZE,(int)Math.floor(bounds.bottom/NativeScene.SIZE));
         for(int row=top;row<=bottom;row++)for(int col=left;col<=right;col++){long key=NativeScene.key(col,row);cutsByCell.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cut);
             if(tiles.containsKey(key)) queueCut(key, cut);}
-        requestRender(bounds);return sequence;
+        return sequence;
     }
     synchronized void finishErase(String gesture){backups.remove(gesture);}
     synchronized void cancelErase(String gesture){
@@ -647,27 +645,12 @@ final class NativeSceneView extends NativeCanvasView {
     }
     @Override protected void paintCanvas(Canvas canvas){
         paintPendingCuts();
-        NativeInkView preview;
-        synchronized(this){preview=input;}
-        if(preview==null){synchronized(this){paintScene(canvas);}return;}
-        // Match input -> scene lock order used by real eraser dispatch. One
-        // buffer contains canonical ink, pending handoff and every live contact;
-        // translucent pens cannot double-darken across independent surfaces.
-        // Record one consistent handoff while locked. Surface recording and
-        // submission must not hold the lock used by MotionEvent dispatch.
-        Picture frame = new Picture();
-        Canvas recording = frame.beginRecording(canvas.getWidth(), canvas.getHeight());
-        recording.clipRect(canvas.getClipBounds());
-        synchronized(preview){
-            synchronized(this){paintScene(recording);}
-            preview.paintCanvas(recording);
-        }
-        frame.endRecording();
-        canvas.drawPicture(frame);
+        paintScene(canvas);
+        NativeInkView preview=input;
+        if(preview!=null)preview.paintCanvas(canvas);
     }
     private void paintScene(Canvas canvas){
-        framePainted=hasFrame;
-        canvas.drawColor(backgroundColor);
+        canvas.drawColor(backgroundColor, PorterDuff.Mode.SRC);
         if(background!=null)canvas.drawBitmap(background,null,new RectF(0,0,getWidth(),getHeight()),image);
         if (!canvas.getClipBounds(visibleTiles)) return;
         int size = NativeScene.SIZE;

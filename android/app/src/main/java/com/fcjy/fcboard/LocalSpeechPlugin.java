@@ -1,23 +1,34 @@
 package com.fcjy.fcboard;
 
+import android.Manifest;
 import android.util.Base64;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-@CapacitorPlugin(name = "FcboardLocalSpeech")
+@CapacitorPlugin(name = "FcboardLocalSpeech", permissions = {
+    @Permission(alias = "microphone", strings = Manifest.permission.RECORD_AUDIO)
+})
 public class LocalSpeechPlugin extends Plugin {
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private final java.util.concurrent.ExecutorService microphoneWorker = Executors.newSingleThreadExecutor(
+        task -> new Thread(task, "fcboard-microphone-control"));
     private WorkerBinding bound;
     private ScheduledFuture<?> idle;
     private String session;
     private volatile boolean closed;
+    private RecordingAudio microphone;
+    private volatile String microphoneId;
 
     private ILocalSpeech connect() throws Exception {
         if (bound == null) bound = new WorkerBinding(getContext(), LocalSpeechService.class);
@@ -54,6 +65,62 @@ public class LocalSpeechPlugin extends Plugin {
     }
     @PluginMethod public void prepare(PluginCall call) {
         request(call, service -> { service.prepare(); return new JSObject(); });
+    }
+    @PluginMethod public void startMicrophone(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) microphonePermission(call);
+        else requestPermissionForAlias("microphone", call, "microphonePermission");
+    }
+
+    @PermissionCallback private void microphonePermission(PluginCall call) {
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            call.reject("Microphone permission is required");
+            return;
+        }
+        microphoneWorker.execute(() -> {
+            String id = call.getString("id", "");
+            if (closed || id.isEmpty() || microphone != null) {
+                call.reject("Microphone is already in use");
+                return;
+            }
+            ByteArrayOutputStream buffered = new ByteArrayOutputStream(3840);
+            try {
+                microphoneId = id;
+                microphone = new RecordingAudio(getContext(), null, pcm -> {
+                    buffered.write(pcm, 0, pcm.length);
+                    if (buffered.size() < 3200) return;
+                    String data = Base64.encodeToString(buffered.toByteArray(), Base64.NO_WRAP);
+                    buffered.reset();
+                    microphoneEvent(id, new JSObject().put("pcm", data).put("rate", RecordingAudio.RATE));
+                }, error -> microphoneEvent(id, new JSObject().put("error", error.getMessage())));
+                call.resolve();
+            } catch (Exception failed) {
+                microphoneId = null;
+                call.reject("Offline microphone could not start", failed);
+            }
+        });
+    }
+
+    private void microphoneEvent(String id, JSObject event) {
+        getActivity().runOnUiThread(() -> {
+            if (id.equals(microphoneId)) notifyListeners("localMicrophone", event.put("id", id));
+        });
+    }
+
+    @PluginMethod public void stopMicrophone(PluginCall call) {
+        if(closed){call.resolve();return;}
+        microphoneWorker.execute(() -> {
+            try {
+                if (microphoneId != null && microphoneId.equals(call.getString("id"))) closeMicrophone();
+                call.resolve();
+            } catch (RuntimeException failure) { call.reject("Offline microphone could not stop",failure); }
+        });
+    }
+
+    private void closeMicrophone() {
+        microphoneId = null;
+        RecordingAudio input = microphone;
+        microphone = null;
+        if (input != null) input.close();
     }
     @PluginMethod public void start(PluginCall call) {
         request(call, service -> {
@@ -102,6 +169,8 @@ public class LocalSpeechPlugin extends Plugin {
 
     @Override protected void handleOnDestroy() {
         closed = true;
+        microphoneWorker.execute(this::closeMicrophone);
+        microphoneWorker.shutdown();
         worker.execute(this::disconnect);
         worker.shutdown();
     }

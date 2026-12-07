@@ -17,6 +17,7 @@ final class FactoryPageExport {
         DOCUMENT_PDF("pdf", "application/pdf"),
         WORD("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
         WORD_TEMPLATE("dotx", "application/vnd.openxmlformats-officedocument.wordprocessingml.template"),
+        PRESENTATION("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
         SHEET("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
         MACRO_SHEET("xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12"),
         BINARY_SHEET("xls", "application/vnd.ms-excel"),

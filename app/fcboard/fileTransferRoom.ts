@@ -25,27 +25,19 @@ export const openFileTransferRoom = async (
     return hostFileTransfer({
       ...options,
       outgoing,
-      origin: peerEndpoint,
+      origin: peerEndpoint(),
       writer: transferWriter,
     });
   }
   const session = crypto.randomUUID();
-  const passed = quickTransfer.addListener("qrStatus", (event) => {
-    if (event.session === session && !options.signal.aborted) {
-      options.fail(event.offline);
-    }
-  });
   const close = () => {
-    void passed.then((listener) => listener.remove()).catch(() => {});
     void quickTransfer.qrClose({ session }).catch(() => {});
   };
   options.signal.addEventListener("abort", close, { once: true });
   try {
-    await passed;
     options.signal.throwIfAborted();
     const { url } = await quickTransfer.qrStart({
       session,
-      origin: peerEndpoint,
       mode: options.outgoing ? "download" : "upload",
       ids: options.outgoing?.map(({ file }) => file.id),
     });

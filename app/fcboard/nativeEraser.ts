@@ -15,23 +15,12 @@ import type {
 } from "@fcboard/element/types";
 
 const plugin = registerPlugin<{
-  synchronize(options: {
-    owner: string;
-    updates: unknown[];
-    removals: string[];
-  }): Promise<void>;
-  erase(options: {
-    owner: string;
-    updates: unknown[];
-    removals: string[];
-    path: number[][];
-    width: number;
-    height: number;
-  }): Promise<{
+  synchronize(options: { owner: string; payload: string }): Promise<void>;
+  erase(options: { owner: string; payload: string }): Promise<{
     patches: { id: string; pieces: number[][][]; nibHit: boolean }[];
   }>;
   release(options: { owner: string }): Promise<void>;
-  clip(options: { stroke: unknown; cuts: unknown[] }): Promise<{
+  clip(options: { payload: string }): Promise<{
     pieces: number[][][];
     nibHit: boolean;
   }>;
@@ -56,23 +45,25 @@ export const createNativeEraserBackend = (owner: string) => {
   const clip: NativeInkClipBackend = async (element, cuts) => {
     const geometry = prepareNativeEraseStroke(element);
     const result = await plugin.clip({
-      stroke: {
-        id: element.id,
-        cap: geometry.cap,
-        brush: geometry.brush,
-        brushAngle: geometry.brushAngle,
-        samples: geometry.samples.map((p, i) => [
-          p.x,
-          p.y,
-          p.pressure,
-          p.distance,
-          p.brushWidth,
-          geometry.sources[i],
-        ]),
-        nibOutline: geometry.nibOutline.map((p) => [p.x, p.y]),
-        nibSource: element.points.length - 1,
-      },
-      cuts: [...cuts],
+      payload: JSON.stringify({
+        stroke: {
+          id: element.id,
+          cap: geometry.cap,
+          brush: geometry.brush,
+          brushAngle: geometry.brushAngle,
+          samples: geometry.samples.map((p, i) => [
+            p.x,
+            p.y,
+            p.pressure,
+            p.distance,
+            p.brushWidth,
+            geometry.sources[i],
+          ]),
+          nibOutline: geometry.nibOutline.map((p) => [p.x, p.y]),
+          nibSource: element.points.length - 1,
+        },
+        cuts,
+      }),
     });
     return restoreEraseFragments(element, decodePieces(result.pieces), {
       ...geometry,
@@ -158,8 +149,10 @@ export const createNativeEraserBackend = (owner: string) => {
       indexing = plugin
         .synchronize({
           owner,
-          updates: [...entries.values()].map((entry) => entry.payload),
-          removals,
+          payload: JSON.stringify({
+            updates: [...entries.values()].map((entry) => entry.payload),
+            removals,
+          }),
         })
         .then(() => {
           if (epoch === stamp) {
@@ -276,11 +269,13 @@ export const createNativeEraserBackend = (owner: string) => {
     removed.clear();
     const result = await plugin.erase({
       owner,
-      updates,
-      removals,
-      path: path.map((p) => [p.x, p.y]),
-      width,
-      height,
+      payload: JSON.stringify({
+        updates,
+        removals,
+        path: path.map((p) => [p.x, p.y]),
+        width,
+        height,
+      }),
     });
     if (epoch !== stamp) {
       return [];

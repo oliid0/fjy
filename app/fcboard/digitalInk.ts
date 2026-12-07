@@ -11,6 +11,7 @@ import type { HandwritingPacks } from "./languagePacks";
 
 export type InkPoint = [number, number];
 export type InkInput = InkPoint[][];
+export type InkPurpose = "selection-search";
 export type InkRegion = {
   left: number;
   top: number;
@@ -19,13 +20,14 @@ export type InkRegion = {
 };
 export const digitalInkEngine = registerPlugin<{
   recognize(options: {
-    strokes: InkInput;
+    payload: string;
     language: string;
     id?: string;
-    writingArea?: { width: number; height: number };
+    selectionSearch?: boolean;
   }): Promise<{ candidates: string[]; engine: string }>;
   cancel(options: { id: string }): Promise<void>;
-  prepare(options: { language: string }): Promise<void>;
+  prepare(options: { language: string }): Promise<{ prepared: boolean }>;
+  status(): Promise<{ fast: boolean; busy: boolean }>;
   listPacks(): Promise<HandwritingPacks>;
   downloadPack(options: { tag: string }): Promise<HandwritingPacks>;
   deletePack(options: { tag: string }): Promise<HandwritingPacks>;
@@ -36,17 +38,48 @@ export const digitalInkEngine = registerPlugin<{
 }>("FcboardDigitalInk");
 
 const preparedLanguages = new Map<string, number>();
+const preparingLanguages = new Set<string>();
+const defaultBudget = { fast: false, busy: false };
+let budget = defaultBudget;
+let checkedAt = -Infinity;
+let budgetRequest: Promise<typeof defaultBudget> | undefined;
+
+export const handwritingBudget = () => {
+  if (!hasDigitalInk() || performance.now() - checkedAt < 750) {
+    return Promise.resolve(budget);
+  }
+  if (!budgetRequest) {
+    budgetRequest = Promise.resolve()
+      .then(() => digitalInkEngine.status())
+      .then((current) => (budget = current ?? defaultBudget))
+      .catch(() => (budget = defaultBudget))
+      .finally(() => {
+        checkedAt = performance.now();
+        budgetRequest = undefined;
+      });
+  }
+  return budgetRequest;
+};
+
+export const fastHandwriting = () => budget.fast && !budget.busy;
+
 export const prepareDigitalInk = (language: string) => {
   if (
     !hasDigitalInk() ||
+    preparingLanguages.has(language) ||
     (preparedLanguages.get(language) ?? -Infinity) > Date.now() - 7500
   ) {
     return;
   }
-  preparedLanguages.set(language, Date.now());
-  void digitalInkEngine.prepare({ language }).catch(() => {
-    preparedLanguages.delete(language);
-  });
+  preparingLanguages.add(language);
+  void handwritingBudget()
+    .then(async ({ busy }) => {
+      if (!busy && (await digitalInkEngine.prepare({ language })).prepared) {
+        preparedLanguages.set(language, Date.now());
+      }
+    })
+    .catch(() => {})
+    .finally(() => preparingLanguages.delete(language));
 };
 
 export const recognizeNativeInk = (
@@ -54,6 +87,7 @@ export const recognizeNativeInk = (
     strokes: InkInput;
     language: string;
     writingArea?: { width: number; height: number };
+    purpose?: InkPurpose;
   },
   signal: AbortSignal,
 ) => {
@@ -70,7 +104,17 @@ export const recognizeNativeInk = (
       };
       signal.addEventListener("abort", abort, { once: true });
       void digitalInkEngine
-        .recognize({ ...options, id })
+        .recognize({
+          language: options.language,
+          id,
+          ...(options.purpose === "selection-search" && {
+            selectionSearch: true,
+          }),
+          payload: JSON.stringify({
+            strokes: options.strokes,
+            writingArea: options.writingArea,
+          }),
+        })
         .then((result) => {
           signal.throwIfAborted();
           preparedLanguages.set(options.language, Date.now());
@@ -201,6 +245,7 @@ export const recognizeDigitalInk = async (
   kind: "text" | "math",
   languageHint?: string,
   writingArea?: { width: number; height: number },
+  purpose?: InkPurpose,
 ) => {
   signal.throwIfAborted();
   const language = languageHint || currentTextInkLanguage();
@@ -211,6 +256,7 @@ export const recognizeDigitalInk = async (
         strokes,
         language: kind === "math" ? "en-US" : language,
         ...(writingArea && { writingArea }),
+        purpose,
       },
       signal,
     );

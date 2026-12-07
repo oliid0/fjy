@@ -11,6 +11,7 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { contentViewport } from "./board";
 import { savePageFiles } from "./boardFile";
+import { liveVideoSourceStyle, paintLiveVideo } from "./liveVideo";
 import {
   captureVisualizerPhoto,
   composeVisualizerPhotos,
@@ -51,6 +52,7 @@ export const Visualizer = ({
 }) => {
   const root = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const liveCanvas = useRef<HTMLCanvasElement>(null);
   const operation = useRef<AbortController | undefined>(undefined);
   const [fullscreen, setFullscreen] = useState(false);
   const [gallery, setGallery] = useState(false);
@@ -103,11 +105,13 @@ export const Visualizer = ({
 
   useEffect(() => {
     const element = video.current;
-    if (gallery || !element || !cameraNeeded) {
+    const canvas = liveCanvas.current;
+    if (gallery || !element || !canvas || !cameraNeeded) {
       return;
     }
     let active = true;
     let stream: MediaStream | undefined;
+    let stopPainting: (() => void) | undefined;
     const stop = () => stream?.getTracks().forEach((track) => track.stop());
     const unavailable = () => {
       if (active) {
@@ -133,6 +137,11 @@ export const Visualizer = ({
         });
         element.srcObject = stream;
         await element.play();
+        if (active) {
+          stopPainting = paintLiveVideo(element, canvas, () =>
+            setCamera("ready"),
+          );
+        }
       } catch {
         stop();
         unavailable();
@@ -141,6 +150,7 @@ export const Visualizer = ({
     void start();
     return () => {
       active = false;
+      stopPainting?.();
       stop();
       element.srcObject = null;
     };
@@ -464,8 +474,10 @@ export const Visualizer = ({
                       muted
                       playsInline
                       autoPlay
-                      onPlaying={() => setCamera("ready")}
+                      style={liveVideoSourceStyle}
+                      aria-hidden="true"
                     />
+                    <canvas ref={liveCanvas} aria-hidden="true" />
                     {camera !== "ready" && (
                       <div
                         className="fc-visualizer-message"

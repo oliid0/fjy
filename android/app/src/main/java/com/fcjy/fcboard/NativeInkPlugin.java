@@ -31,7 +31,6 @@ public class NativeInkPlugin extends Plugin {
     private int[] lockedDevices = new int[0];
     private final android.util.SparseBooleanArray interrupted = new android.util.SparseBooleanArray();
     private MainActivity activity() { return (MainActivity)getActivity(); }
-    void boardVisible() { notifyListeners("boardVisible", new JSObject(), true); }
     private java.util.concurrent.ScheduledExecutorService work(){return activity().inkWork;}
     @Override public void load() {
         activity().setInkInput(this);

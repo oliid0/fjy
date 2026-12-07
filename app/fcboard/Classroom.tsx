@@ -2046,20 +2046,24 @@ export const Classroom = ({
         !voiceTurns.current.inputPending() &&
         !voicePlaying.current &&
         !duplexSpeech.current?.busy(),
-      respond: (outcomes, signal) =>
-        duplexListening.current
-          ? respondToVoiceTaskResults(
-              outcomes,
-              voiceConversation.current,
-              signal,
-            )
-          : Promise.resolve(
-              voiceStatusWords(
-                outcomes.some((outcome) => outcome.error)
-                  ? "failed"
-                  : "completed",
-              ),
-            ),
+      respond: async (outcomes, signal) => {
+        if (duplexListening.current) {
+          return respondToVoiceTaskResults(
+            outcomes,
+            voiceConversation.current,
+            signal,
+          );
+        }
+        if (outcomes.some((outcome) => outcome.error)) {
+          return voiceStatusWords("failed");
+        }
+        return (
+          outcomes
+            .map((outcome) => outcome.narration)
+            .filter(Boolean)
+            .join("\n") || voiceStatusWords("completed")
+        );
+      },
       speak: async (text, signal, claim) => {
         if (!duplexListening.current) {
           signal.throwIfAborted();

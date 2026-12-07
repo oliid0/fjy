@@ -26,7 +26,6 @@ class DigitalInkEngine implements AutoCloseable {
         final String language;
         Call(String id, String language) { this.id = id; this.language = language; }
         abstract JSObject read() throws Exception;
-        boolean selectionSearch() { return false; }
         abstract void resolve(JSObject value);
         abstract void reject(String message, String code, JSObject data);
     }
@@ -86,12 +85,11 @@ class DigitalInkEngine implements AutoCloseable {
     private static final class Request {
         final Call call;
         final String language;
-        final boolean warm, pen;
+        final boolean warm;
         final AtomicBoolean settled = new AtomicBoolean();
         final long deadline = android.os.SystemClock.elapsedRealtime() + 120000;
         Request(Call call, boolean warm) {
             this.call = call; this.language = call.language; this.warm = warm;
-            pen = !warm && !call.selectionSearch();
         }
     }
     private static final class Ready {
@@ -250,7 +248,7 @@ class DigitalInkEngine implements AutoCloseable {
 
     private void submitRequest(Call call, boolean warm) {
         Request request = new Request(call, warm);
-        if (pending.size() >= (request.pen ? 16 : 15)) {
+        if (pending.size() >= (warm ? 15 : 16)) {
             call.reject("Offline handwriting queue is full; try a smaller selection", "HANDWRITING_INFERENCE_FAILED", null);
             return;
         }
@@ -267,7 +265,7 @@ class DigitalInkEngine implements AutoCloseable {
             waitForModel(request, null, null);
             return;
         }
-        if (android.os.SystemClock.uptimeMillis() < boardBusyUntil || !request.pen && penPending()) {
+        if (android.os.SystemClock.uptimeMillis() < boardBusyUntil) {
             worker.schedule(() -> dispatch(request, () -> readRequest(request)), 250, TimeUnit.MILLISECONDS);
             return;
         }
@@ -325,20 +323,14 @@ class DigitalInkEngine implements AutoCloseable {
         catch (RejectedExecutionException ignored) { /* Closing. */ }
     }
 
-    private boolean penPending() {
-        return pending.stream().anyMatch(request -> request.pen && !request.settled.get());
-    }
-
     private Ready nextReady(boolean limited) {
-        Ready warmup = null, search = null;
+        Ready warmup = null;
         for (Ready job : ready) {
-            if (job.request.pen) return job;
-            if (job.request.warm && warmup == null) warmup = job;
-            if (!job.request.warm && search == null) search = job;
+            if (!job.request.warm) return job;
+            if (warmup == null) warmup = job;
         }
-        // Optional work leaves every slot available until queued pen work has finished.
-        if (running != 0 || penPending()) return null;
-        return !limited && warmup != null ? warmup : search;
+        if (limited || running != 0 || pending.stream().anyMatch(request -> !request.warm)) return null;
+        return warmup;
     }
 
     private void drain() {

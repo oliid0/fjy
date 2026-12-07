@@ -7,16 +7,48 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void fullRepaintYieldsToPendingInputBeforePublishing() throws Exception {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+        CountDownLatch entered = new CountDownLatch(1), resume = new CountDownLatch(1), published = new CountDownLatch(1);
+        AtomicInteger tiles = new AtomicInteger();
+        AtomicBoolean inputConsumed = new AtomicBoolean(), publishedAfterInput = new AtomicBoolean();
+        try {
+            NativeInkFrame.Producer producer = new NativeInkFrame.Producer(worker, canvas -> {
+                if (tiles.getAndIncrement() != 0) return;
+                entered.countDown();
+                try { resume.await(3, TimeUnit.SECONDS); }
+                catch (InterruptedException closing) { Thread.currentThread().interrupt(); }
+                android.os.SystemClock.sleep(8);
+            }, () -> true, frame -> {
+                publishedAfterInput.set(inputConsumed.get());
+                published.countDown();
+            });
+            int edge = NativeScene.SIZE;
+            producer.resize(6 * edge, edge, 6 * edge, edge);
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            worker.execute(() -> inputConsumed.set(true));
+            resume.countDown();
+            assertTrue(published.await(3, TimeUnit.SECONDS));
+            assertTrue(publishedAfterInput.get());
+            assertEquals(6, tiles.get());
+        } finally {
+            resume.countDown();
+            worker.shutdownNow();
+        }
+    }
+
     @Test public void disjointPointerDamageReusesUntouchedTilesAndKeepsPreviousFrame() throws Exception {
         ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
         try{

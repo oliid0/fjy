@@ -122,8 +122,7 @@ public final class DigitalInkPlugin extends Plugin {
             if(closed){call.reject("Offline handwriting recognition closed");return;}
             String id=call.getString("id",UUID.randomUUID().toString());
             String language=call.getString("language","zh-Hani-CN");
-            boolean selectionSearch=call.getBoolean("selectionSearch",false);
-            boolean pen=kind==DigitalInkService.RECOGNIZE&&!selectionSearch;
+            boolean prepare=kind==DigitalInkService.PREPARE;
             if(kind==DigitalInkService.PREPARE&&(inputBehind()||performance().resourcesLimited())){
                 call.resolve(new JSObject().put("prepared",false));return;
             }
@@ -131,7 +130,7 @@ public final class DigitalInkPlugin extends Plugin {
                     value->value.language.equals(language)&&(value.operation==DigitalInkService.PREPARE||value.operation==DigitalInkService.RECOGNIZE))){
                 call.resolve(new JSObject().put("prepared",false));return;
             }
-            if(pending.size()>=(pen?16:15)||pending.containsKey(id)){
+            if(pending.size()>=(prepare?15:16)||pending.containsKey(id)){
                 call.reject("Offline handwriting queue is full","HANDWRITING_INFERENCE_FAILED");return;
             }
             if(idle!=null)idle.cancel(false);
@@ -142,7 +141,6 @@ public final class DigitalInkPlugin extends Plugin {
                 args.putString("id",id);
                 args.putString("language",language);
                 args.putString("tag",call.getString("tag",""));
-                args.putBoolean("selectionSearch",selectionSearch);
                 args.putLong("boardBusyUntil",BoardPerformance.inputBusyUntil());
                 message.setData(args);
                 message.replyTo=replies;

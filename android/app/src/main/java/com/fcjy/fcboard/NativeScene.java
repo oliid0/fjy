@@ -487,7 +487,13 @@ final class NativeSceneView extends NativeCanvasView {
         if (preview != null) preview.sceneCommitted(frame);
     }
     private synchronized void install(NativeScene.Frame frame){
-        boolean repaintAll=frame.reset||frame.backgroundChanged||!selectionKey.equals(frame.selectionKey)||!selectionGesture.isEmpty();
+        boolean repaintAll=frame.reset||frame.backgroundChanged;
+        RectF selectionDamage=null;
+        if(!repaintAll&&(!selectionKey.equals(frame.selectionKey)||!selectionGesture.isEmpty())){
+            selectionDamage=new RectF(selectionCoverage);
+            selectionMatrix.mapRect(oldSelection,selectionCoverage);
+            selectionDamage.union(oldSelection);
+        }
         if(frame.reset){tiles.clear();pendingCuts.clear();elements.clear();if(hasFrame){cuts.clear();cutsByCell.clear();backups.clear();}}
         hasFrame=true;
         Map<Long,NativeScene.Tile> previousIdle = selectedIdle;
@@ -521,7 +527,18 @@ final class NativeSceneView extends NativeCanvasView {
         }
         if (frame.eraseThrough > 0) retireCuts(cut -> cut.sequence <= frame.eraseThrough);
         if(repaintAll)requestRender();
-        else for(NativeScene.Tile tile:frame.tiles.values())requestRender(new RectF(tile.x,tile.y,tile.x+NativeScene.SIZE,tile.y+NativeScene.SIZE));
+        else {
+            if(selectionDamage!=null){
+                selectionDamage.union(selectionCoverage);
+                selectionMatrix.mapRect(newSelection,selectionCoverage);
+                selectionDamage.union(newSelection);
+                if(!selectionDamage.isEmpty()){
+                    selectionDamage.inset(-7,-7);
+                    requestRender(selectionDamage);
+                }
+            }
+            for(NativeScene.Tile tile:frame.tiles.values())requestRender(new RectF(tile.x,tile.y,tile.x+NativeScene.SIZE,tile.y+NativeScene.SIZE));
+        }
     }
     private void retireCuts(java.util.function.Predicate<NativeScene.Cut> predicate) {
         cuts.removeIf(predicate);

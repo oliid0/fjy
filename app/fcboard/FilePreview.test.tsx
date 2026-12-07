@@ -254,6 +254,11 @@ it("exposes live original-document ink, applies peer text through the actual edi
   try {
     pointer("pointerdown", 100, 100);
     pointer("pointermove", 160, 130);
+    await waitFor(() =>
+      expect(documentSharing.current()?.ink[0]?.points.length).toBeGreaterThan(
+        1,
+      ),
+    );
     const live = documentSharing.current()!;
     expect(live.file.name).toBe("slide.pptx");
     expect(live.draft).toBe(live.ink[0].id);
@@ -1414,7 +1419,7 @@ it("waits for the full calculation pause after a courseware equals sign", async 
   pointer("pointerup", 210, 115);
   pointer("pointerdown", 180, 125);
   pointer("pointerup", 210, 125);
-  await act(async () => vi.advanceTimersByTimeAsync(2999));
+  await act(async () => vi.advanceTimersByTimeAsync(1999));
   expect(recognize).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   const { ink } = classroomCommands.read("document") as {

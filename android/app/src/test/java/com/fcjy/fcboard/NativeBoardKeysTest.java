@@ -43,6 +43,12 @@ public class NativeBoardKeysTest {
         assertTrue(NativeBoardKeys.pointerPeer(keyboard, 0x0483, 0xba50, touch + " Stylus", 0x0483, 0xba50));
         assertFalse(NativeBoardKeys.pointerPeer(keyboard, 0x0483, 0xba50, "Dazzle Touch UART", 0, 0));
         assertFalse(NativeBoardKeys.pointerPeer(keyboard, 0x0483, 0xba50, touch, 0x0483, 0xba51));
+        assertTrue(NativeBoardKeys.pointerPeer("New Panel Keyboard", 0x4321, 0x20,
+            "New Panel Touchscreen", 0x4321, 0x20));
+        assertTrue(NativeBoardKeys.pointerPeer("New Panel Keyboard", 0x4321, 0x20,
+            "New Panel Stylus", 0x4321, 0x20));
+        assertFalse(NativeBoardKeys.pointerPeer("New Panel Keyboard", 0x4321, 0x20,
+            "Another Panel Touchscreen", 0x4321, 0x20));
     }
     @Test public void mirroredChannelsExecuteOnceInEitherArrivalOrderWithoutDroppingFastRealPresses() {
         NativeBoardKeys keys = new NativeBoardKeys();

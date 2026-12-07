@@ -6,6 +6,7 @@ import java.util.Map;
 /** Protocol decoding runs outside the application process. Keys become semantic
  * actions here; no keyboard event or hardware mapping reaches the WebView. */
 final class NativeBoardKeys {
+    private static final String[] INTERFACES = {" keyboard", " mouse", " stylus", " touchscreen", " touch screen", " pen"};
     private static final class Press {
         final boolean bsd;
         final long time;
@@ -50,12 +51,11 @@ final class NativeBoardKeys {
     }
     static String pointerFamily(String name) {
         if (name == null) return "";
-        int suffix = name.lastIndexOf(' ');
-        if (suffix > 0) {
-            String last = name.substring(suffix + 1);
-            if (last.equals("Keyboard") || last.equals("Mouse") || last.equals("Stylus")) return name.substring(0, suffix);
+        String normalized = name.trim().toLowerCase(java.util.Locale.ROOT);
+        for (String suffix : INTERFACES) {
+            if (normalized.endsWith(suffix)) return normalized.substring(0, normalized.length() - suffix.length()).trim();
         }
-        return name;
+        return normalized;
     }
     static boolean pointerPeer(String keyboard, int vendor, int product,
             String pointer, int pointerVendor, int pointerProduct) {

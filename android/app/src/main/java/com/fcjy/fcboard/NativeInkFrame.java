@@ -92,9 +92,15 @@ final class NativeInkFrame {
                 if (left >= right || top >= bottom) return;
                 for (int row = top; row < bottom; row++) dirty.set(row * columns + left, row * columns + right);
             }
+            schedule();
+        }
+
+        private void schedule() {
             if (!scheduled && !worker.isShutdown()) {
                 scheduled = true;
-                long delay = Math.max(0, lastCapture + frameIntervalMs - android.os.SystemClock.uptimeMillis());
+                long now = android.os.SystemClock.uptimeMillis();
+                int interval = now < BoardPerformance.inputBusyUntil() ? Math.max(24, frameIntervalMs) : frameIntervalMs;
+                long delay = Math.max(0, lastCapture + interval - now);
                 try { worker.schedule(this::render, delay, TimeUnit.MILLISECONDS); }
                 catch (java.util.concurrent.RejectedExecutionException closing) { scheduled = false; }
             }
@@ -105,8 +111,7 @@ final class NativeInkFrame {
             final int w, h, logicalWidth, logicalHeight, columns, stamp;
             final Bitmap[] tiles;
             synchronized (this) {
-                scheduled = false;
-                if (dirty.isEmpty() || !ready.getAsBoolean()) return;
+                if (dirty.isEmpty() || !ready.getAsBoolean()) { scheduled = false; return; }
                 lastCapture = android.os.SystemClock.uptimeMillis();
                 regions = dirty;
                 dirty = new BitSet();
@@ -120,7 +125,15 @@ final class NativeInkFrame {
                     ? new Bitmap[columns * ((h + TILE - 1) / TILE)]
                     : previous.tiles.clone();
             }
-            Rect damage = new Rect();
+            renderTiles(regions, w, h, logicalWidth, logicalHeight, columns, stamp, tiles, new Rect());
+        }
+
+        private void renderTiles(BitSet regions, int w, int h, int logicalWidth, int logicalHeight,
+                int columns, int stamp, Bitmap[] tiles, Rect damage) {
+            synchronized (this) {
+                if (stamp != generation) { scheduled = false; if (!dirty.isEmpty()) schedule(); return; }
+            }
+            long deadline = android.os.SystemClock.uptimeMillis() + 6;
             for (int index = regions.nextSetBit(0); index >= 0; index = regions.nextSetBit(index + 1)) {
                 int left = (index % columns) * TILE;
                 int top = (index / columns) * TILE;
@@ -133,11 +146,23 @@ final class NativeInkFrame {
                 paint.accept(canvas);
                 tiles[index] = tile;
                 damage.union(left, top, right, bottom);
+                regions.clear(index);
+                if (!regions.isEmpty() && android.os.SystemClock.uptimeMillis() >= deadline) {
+                    // Input already queued on this worker can run between tile slices.
+                    try {
+                        worker.execute(() -> renderTiles(regions, w, h, logicalWidth, logicalHeight,
+                            columns, stamp, tiles, damage));
+                    } catch (java.util.concurrent.RejectedExecutionException closing) { /* Worker shutdown. */ }
+                    return;
+                }
             }
             synchronized (this) {
-                if (stamp != generation) return;
-                previous = new NativeInkFrame(w, h, tiles, damage, ready.getAsBoolean());
-                publish.accept(previous);
+                if (stamp == generation) {
+                    previous = new NativeInkFrame(w, h, tiles, damage, ready.getAsBoolean());
+                    publish.accept(previous);
+                }
+                scheduled = false;
+                if (!dirty.isEmpty()) schedule();
             }
         }
     }

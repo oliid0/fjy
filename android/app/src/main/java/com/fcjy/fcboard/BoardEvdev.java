@@ -42,7 +42,11 @@ final class BoardEvdev implements AutoCloseable {
         int vendor = device.getVendorId(), product = device.getProductId();
         return keyboardNodes.contains(signature(name, vendor, product)) ||
             !bsd && NativeBoardKeys.hidPanel(name, vendor, product) &&
-            keyboardNodes.contains(signature(NativeBoardKeys.pointerFamily(name) + " Keyboard", vendor, product));
+            keyboardNodes.stream().anyMatch(node -> {
+                int split = node.indexOf('\n');
+                return split >= 0 && node.substring(split).equals("\n" + vendor + "\n" + product) &&
+                    NativeBoardKeys.pointerFamily(name).equals(NativeBoardKeys.pointerFamily(node.substring(0, split)));
+            });
     }
     boolean pointer(InputDevice device) {
         return pointerNodes.contains(signature(device.getName(), device.getVendorId(), device.getProductId()));

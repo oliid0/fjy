@@ -401,7 +401,7 @@ it("uses the mode saved on the contact's ink rather than the other pen's selecte
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(2999);
+      await vi.advanceTimersByTimeAsync(1999);
     });
     expect(recognize).not.toHaveBeenCalled();
     await act(async () => {

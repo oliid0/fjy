@@ -874,11 +874,6 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             "text",
             undefined,
             strokes,
-            undefined,
-            false,
-            undefined,
-            undefined,
-            "selection-search",
           );
           if (known && strokes.length && !rasterRead) {
             // SelectCacheLayer.searchOperation appends editable text to local ink recognition.

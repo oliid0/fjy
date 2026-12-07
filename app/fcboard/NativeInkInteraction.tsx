@@ -25,11 +25,6 @@ import type {
 
 import { classroomCommands, executeBoardCommand } from "./commands";
 import { transformBoardElement } from "./canvasTransform";
-import {
-  currentTextInkLanguage,
-  handwritingBudget,
-  prepareDigitalInk,
-} from "./digitalInk";
 import { createNativeEraserBackend } from "./nativeEraser";
 import { createNativeSceneRenderer } from "./nativeScene";
 
@@ -148,10 +143,6 @@ const ink = registerPlugin<{
   addListener(
     event: "panelLock",
     listener: (event: { locked: boolean }) => void,
-  ): Promise<{ remove(): Promise<void> }>;
-  addListener(
-    event: "boardVisible",
-    listener: () => void,
   ): Promise<{ remove(): Promise<void> }>;
   addListener(
     event: "shortcut",
@@ -967,25 +958,6 @@ export const NativeInkInteraction = ({
         setPanelLocked(event.locked);
       }
     });
-    let cancelWarmup: (() => void) | undefined;
-    const visibleListener = ink.addListener("boardVisible", () => {
-      const warm = async () => {
-        if (!active || document.hidden) {
-          return;
-        }
-        const { fast, busy } = await handwritingBudget();
-        if (active && !document.hidden && fast && !busy) {
-          prepareDigitalInk(currentTextInkLanguage());
-        }
-      };
-      if (typeof requestIdleCallback === "function") {
-        const callback = requestIdleCallback(() => void warm());
-        cancelWarmup = () => cancelIdleCallback(callback);
-      } else {
-        const timeout = setTimeout(() => void warm(), 0);
-        cancelWarmup = () => clearTimeout(timeout);
-      }
-    });
     let shortcutQueue = Promise.resolve();
     let previousRedStyle:
       | Pick<
@@ -1211,7 +1183,6 @@ export const NativeInkInteraction = ({
         "fc-native-selection-transform",
       );
       cancelAnimationFrame(frame);
-      cancelWarmup?.();
       observer.disconnect();
       stops.forEach((stop) => stop());
       removeEventListener("resize", scheduleUi);
@@ -1241,7 +1212,6 @@ export const NativeInkInteraction = ({
       void listener.then((handle) => handle.remove()).catch(() => {});
       void shortcutListener.then((handle) => handle.remove()).catch(() => {});
       void lockListener.then((handle) => handle.remove()).catch(() => {});
-      void visibleListener.then((handle) => handle.remove()).catch(() => {});
       void ink.remove({ owner: api.id }).catch(() => {});
     };
   }, [api]);

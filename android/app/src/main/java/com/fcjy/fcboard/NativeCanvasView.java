@@ -130,10 +130,8 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
                 }, 32);
             } else schedule();
         }
-        if (first) {
-            onFramePosted();
-            MainActivity.startup("surface.posted");
-        }
+        if (posted && frame.ready) onFramePosted();
+        if (first) MainActivity.startup("surface.posted");
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {

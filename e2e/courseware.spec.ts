@@ -167,9 +167,13 @@ for (const name of [
       ).toHaveAttribute("contenteditable", "true");
       const menus = wordTitle.getByRole("menubar").locator("button");
       await expect(menus).toHaveCount(3);
-      expect((await menus.first().boundingBox())!.x).toBeGreaterThan(
-        (await mode.boundingBox())!.x,
-      );
+      const menuBox = (await menus.first().boundingBox())!;
+      const modeBox = (await mode.boundingBox())!;
+      expect(
+        Math.abs(
+          menuBox.y + menuBox.height / 2 - (modeBox.y + modeBox.height / 2),
+        ),
+      ).toBeLessThan(1);
       await expect(wordTitle.getByText(name, { exact: true })).toHaveCount(0);
     } else {
       await expect(

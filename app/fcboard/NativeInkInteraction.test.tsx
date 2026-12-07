@@ -41,12 +41,10 @@ vi.mock("@capacitor/core", () => ({
   registerPlugin: () => ({
     ...backend,
     addListener: (
-      event: string,
+      _event: string,
       callback: (event: Record<string, unknown>) => void,
     ) => {
-      if (event !== "boardVisible") {
-        backend.listeners.add(callback);
-      }
+      backend.listeners.add(callback);
       return Promise.resolve({
         remove: async () => {
           backend.listeners.delete(callback);
@@ -732,7 +730,9 @@ it("acknowledges empty native eraser batches before lift and falls back visibly 
   await waitFor(() =>
     expect(backend.synchronize.mock.calls.at(-1)![0].eraseThrough).toBe(2),
   );
-  expect(backend.synchronize.mock.calls.at(-1)![0].nodes).toEqual([]);
+  expect(
+    JSON.parse(backend.synchronize.mock.calls.at(-1)![0].payload).nodes,
+  ).toEqual([]);
   backend.erase.mockRejectedValueOnce(new Error("native geometry unavailable"));
   await act(async () =>
     backend.listeners.forEach((listener) =>

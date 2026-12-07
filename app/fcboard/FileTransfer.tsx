@@ -182,7 +182,13 @@ function HistoryRow({
   );
 }
 
-const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
+const TransferWindow = ({
+  visible,
+  dismiss,
+}: {
+  visible: boolean;
+  dismiss: (keepSession: boolean) => void;
+}) => {
   const { t, langCode } = useI18n();
   const text = (key: TransferText) => t(`fcboard.transfer.${key}`);
   const [view, setView] = useState<"receive" | "history" | "send">("receive");
@@ -241,7 +247,7 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
     if (event.kind === "progress") {
       setProgress(event);
     } else if (event.kind === "received") {
-      if (receiveEnabled.current) {
+      if (receiveEnabled.current && visible) {
         setRecent((files) => [...files, event.file]);
       }
       setHistory((files) => (files ? [event.file, ...files] : files));
@@ -298,7 +304,8 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
     };
   }, [nearby]);
 
-  const discover = nearby && (enabled || view === "send");
+  const scanning = visible && view === "send";
+  const discover = nearby && (enabled || scanning);
   useEffect(() => {
     if (!nearby) {
       return;
@@ -310,9 +317,9 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
       try {
         await quickTransfer.start({
           receiving: enabled,
-          discovering: view === "send",
+          discovering: scanning,
         });
-        if (!stopped) {
+        if (!stopped && scanning) {
           const { peers } = await quickTransfer.peers();
           if (!stopped) {
             setPeers(peers);
@@ -344,7 +351,7 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [discover, enabled, nearby, view]);
+  }, [discover, enabled, nearby, scanning]);
 
   const mode =
     view === "send"
@@ -505,6 +512,13 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
     setSelected(undefined);
     setPinFor(undefined);
   };
+  const close = () => {
+    setRecent([]);
+    if (view === "history") {
+      navigate("receive");
+    }
+    dismiss(enabled || mode === "download");
+  };
   const remove = (files: ReceivedFile[]) =>
     perform(async () => {
       await deleteTransfers(files);
@@ -545,7 +559,7 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
               };
         await classroomCommands.execute({ name: "files.openTransfer", args });
         if (mounted.current) {
-          dismiss();
+          close();
         }
       } finally {
         if (mounted.current) {
@@ -629,12 +643,15 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
       value={value.size ? value.offset : undefined}
     />
   );
+  if (!visible) {
+    return null;
+  }
   return (
     <MaterialPanel
       centered
       open={!opening}
       keepMounted
-      onDismiss={dismiss}
+      onDismiss={close}
       className="fc-share-qr-dialog fc-file-transfer"
       aria-label={text(view === "receive" ? "title" : view)}
     >
@@ -663,7 +680,7 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
             () => setSelected(selected ? undefined : []),
             busy || !history?.length,
           )}
-        {icon(t("buttons.close"), CloseIcon, dismiss)}
+        {icon(t("buttons.close"), CloseIcon, close)}
         {view === "history" && selected && (
           <>
             {icon(
@@ -900,14 +917,19 @@ const TransferWindow = ({ dismiss }: { dismiss: () => void }) => {
 };
 
 export const FileTransfer = () => {
-  const [open, setOpen] = useState(false);
+  const [window, setWindow] = useState<"open" | "hidden">();
   useEffect(
     () =>
       classroomCommands.register("files.transfer", "@internal", () => {
-        setOpen(true);
+        setWindow("open");
         return { open: true };
       }),
     [],
   );
-  return open ? <TransferWindow dismiss={() => setOpen(false)} /> : null;
+  return window ? (
+    <TransferWindow
+      visible={window === "open"}
+      dismiss={(keepSession) => setWindow(keepSession ? "hidden" : undefined)}
+    />
+  ) : null;
 };

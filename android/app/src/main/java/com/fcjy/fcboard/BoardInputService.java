@@ -124,7 +124,10 @@ public final class BoardInputService extends Service implements InputManager.Inp
                     for (Route route : routes) {
                         if (!route.matches(device, key, scan, modifiers)) continue;
                         InputDevice physical = devices.get(device);
-                        if (physical == null || evdev == null || !evdev.owns(physical, key, route.bsd)) {
+                        if (physical == null || evdev == null || !evdev.owns(physical, key, route.bsd) ||
+                                devices.values().stream().anyMatch(peer -> peer.getId() != device &&
+                                    peer.getVendorId() == physical.getVendorId() && peer.getProductId() == physical.getProductId() &&
+                                    peer.getName().equals(physical.getName()))) {
                             dispatch(route, time);
                         }
                         break;
@@ -191,13 +194,13 @@ public final class BoardInputService extends Service implements InputManager.Inp
         List<InputDevice> group = new ArrayList<>();
         for (InputDevice device : devices.values()) {
             if (pointer(device) &&
-            NativeBoardKeys.pointerPeer(source.getName(), source.getVendorId(),
-                source.getProductId(), device.getName(), device.getVendorId(), device.getProductId())) {
+                (device.getId() == source.getId() || NativeBoardKeys.pointerPeer(source.getName(), source.getVendorId(),
+                    source.getProductId(), device.getName(), device.getVendorId(), device.getProductId()))) {
                 group.add(device);
             }
         }
-        long direct = group.stream().filter(device -> device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) &&
-            device.getName().equals(NativeBoardKeys.pointerFamily(device.getName()))).count();
+        long direct = group.stream().filter(device -> device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)).count();
+        if (direct == 0) return new int[0];
         if (direct > 1) {
             return source.supportsSource(InputDevice.SOURCE_TOUCHSCREEN)
                 ? new int[]{source.getId()} : new int[0];
@@ -232,19 +235,19 @@ public final class BoardInputService extends Service implements InputManager.Inp
             String name = device.getName();
             int vendor = device.getVendorId(), product = device.getProductId();
             boolean bsd = NativeBoardKeys.bsd(name, vendor, product) || sideboard.length != 0 && "qwerty".equals(name);
-            boolean merged = device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN);
-            boolean hid = NativeBoardKeys.hidPanel(name, vendor, product);
+            boolean keyboard = device.supportsSource(InputDevice.SOURCE_KEYBOARD);
+            boolean merged = keyboard && device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN);
+            int[] pointers = keyboard && !bsd ? peers(device) : new int[0];
             if (bsd || merged) {
-                int[] pointers = hid ? peers(device) : sideboard;
                 for (int key = 400; key <= 414; key++) {
                     int scan = NativeBoardKeys.mergedPanelScan(key);
                     if (!bsd && scan == 0) continue;
                     String action = NativeBoardKeys.vendorAction(key);
-                    routes.add(new Route(device.getId(), key, bsd ? 0 : scan, GENERIC, action, true, pointers));
+                    routes.add(new Route(device.getId(), key, bsd ? 0 : scan, GENERIC, action, true,
+                        bsd ? sideboard : pointers));
                 }
             }
-            if (!hid) continue;
-            int[] pointers = peers(device);
+            if (pointers.length == 0) continue;
             routes.add(new Route(device.getId(), KeyEvent.KEYCODE_PAGE_UP, 0, GENERIC, "previous", false, pointers));
             routes.add(new Route(device.getId(), KeyEvent.KEYCODE_PAGE_DOWN, 0, GENERIC, "next", false, pointers));
             for (int key = KeyEvent.KEYCODE_0; key <= KeyEvent.KEYCODE_Z; key++) {
@@ -277,16 +280,23 @@ public final class BoardInputService extends Service implements InputManager.Inp
     private void fromLinux(String name, int vendor, int product, int key, int scan, int meta, long time) {
         if (!hostForeground) return;
         boolean bsd = NativeBoardKeys.bsd(name, vendor, product) || "qwerty".equals(name);
+        Route exact = null, companion = null;
+        boolean ambiguousCompanion = false;
         for (Route route : routes) {
             InputDevice device = devices.get(route.device);
             if (device == null || route.bsd != bsd || !route.matches(route.device, key, scan, meta)) continue;
-            if (device.getVendorId() == vendor && device.getProductId() == product &&
-                    (device.getName().equals(name) || !bsd && device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
-                    NativeBoardKeys.pointerPeer(name, vendor, product, device.getName(), vendor, product))) {
-                dispatch(route, time);
-                break;
+            if (device.getVendorId() != vendor || device.getProductId() != product) continue;
+            if (device.getName().equals(name)) {
+                if (exact != null && exact.device != route.device) return;
+                exact = route;
+            } else if (!bsd && device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
+                    NativeBoardKeys.pointerPeer(name, vendor, product, device.getName(), vendor, product)) {
+                if (companion != null && companion.device != route.device) ambiguousCompanion = true;
+                companion = route;
             }
         }
+        if (exact != null) dispatch(exact, time);
+        else if (companion != null && !ambiguousCompanion) dispatch(companion, time);
     }
     private void dispatch(Route route, long time) {
         if (!available(route)) return;

@@ -123,19 +123,3 @@ it("skips speculative warmup under pressure and allows it again after recovery",
     time.mockRestore();
   }
 });
-
-it("marks selection search for lower-priority recognition", async () => {
-  native.recognize.mockClear().mockResolvedValue({
-    candidates: ["word"],
-    engine: "mlkit",
-  });
-  await expect(
-    recognizeNativeInk(
-      { strokes: [[[0, 0]]], language: "en-US", purpose: "selection-search" },
-      new AbortController().signal,
-    ),
-  ).resolves.toMatchObject({ candidates: ["word"] });
-  expect(native.recognize).toHaveBeenCalledWith(
-    expect.objectContaining({ language: "en-US", selectionSearch: true }),
-  );
-});

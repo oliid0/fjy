@@ -42,7 +42,6 @@ public final class DigitalInkService extends Service {
         listener=reply;
         AtomicReference<ParcelFileDescriptor> input=new AtomicReference<>(args.getParcelable("strokes"));
         DigitalInkEngine.Call call=new DigitalInkEngine.Call(id,args.getString("language","zh-Hani-CN")){
-            @Override boolean selectionSearch(){return args.getBoolean("selectionSearch");}
             @Override JSObject read() throws Exception {
                 String inline=args.getString("payload");
                 if(inline!=null)return new JSObject(inline);

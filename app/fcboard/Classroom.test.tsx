@@ -1020,7 +1020,7 @@ describe("selection-driven classroom controls", () => {
           await act(async () => {
             await vi.advanceTimersByTimeAsync(450);
           });
-          expect(system).toHaveBeenLastCalledWith({ text });
+          expect(system).toHaveBeenLastCalledWith({ text, deviceOnly: true });
           expect(
             view.container.querySelector(".fc-voice-caption"),
           ).toHaveTextContent(t("fcboard.voice_opened"));
@@ -3490,15 +3490,15 @@ describe("selection-driven classroom controls", () => {
         duration: 12,
       };
     });
-    vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
-      async (onLine) => ({
+    const speech = vi
+      .spyOn(localSpeech, "startLocalSpeech")
+      .mockImplementation(async (onLine) => ({
         stop: async () => {
           order.push("speech");
           onLine({ time: 10, text: "F=ma" });
         },
         cancel: vi.fn(),
-      }),
-    );
+      }));
     const exported = vi
       .spyOn(recordingExport, "autoSaveRecording")
       .mockResolvedValue({ saved: true });
@@ -3516,6 +3516,9 @@ describe("selection-driven classroom controls", () => {
           name: "record.start",
           args: { mode: "screen" },
         });
+      });
+      await waitFor(() => expect(speech).toHaveBeenCalledTimes(1));
+      await act(async () => {
         await classroomCommands.execute({ name: "record.stop" });
       });
       expect(order).toEqual(["media", "speech"]);
@@ -3535,6 +3538,15 @@ describe("selection-driven classroom controls", () => {
         }),
       );
       expect(JSON.stringify(chat.mock.calls[0][0])).toContain("F=ma");
+      expect(
+        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
+      ).toBeNull();
+      await act(async () => {
+        await classroomCommands.execute({
+          name: "record.open",
+          args: { id: saved[0].id },
+        });
+      });
       expect(
         screen.getByRole("button", { name: t("buttons.saveAs") }),
       ).toBeEnabled();
@@ -3664,11 +3676,10 @@ describe("selection-driven classroom controls", () => {
         screen.getByRole("button", { name: t("fcboard.stop_recording") }),
       );
       await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
-      await waitFor(() =>
-        expect(
-          screen.getByRole("dialog", { name: t("fcboard.recording") }),
-        ).toBeVisible(),
-      );
+      expect(
+        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
+      ).toBeNull();
+      await waitFor(async () => expect(await loadRecordings()).toHaveLength(1));
     } finally {
       view.unmount();
       await saveRecordings([]);

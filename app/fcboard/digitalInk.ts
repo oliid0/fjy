@@ -11,7 +11,6 @@ import type { HandwritingPacks } from "./languagePacks";
 
 export type InkPoint = [number, number];
 export type InkInput = InkPoint[][];
-export type InkPurpose = "selection-search";
 export type InkRegion = {
   left: number;
   top: number;
@@ -23,7 +22,6 @@ export const digitalInkEngine = registerPlugin<{
     payload: string;
     language: string;
     id?: string;
-    selectionSearch?: boolean;
   }): Promise<{ candidates: string[]; engine: string }>;
   cancel(options: { id: string }): Promise<void>;
   prepare(options: { language: string }): Promise<{ prepared: boolean }>;
@@ -87,7 +85,6 @@ export const recognizeNativeInk = (
     strokes: InkInput;
     language: string;
     writingArea?: { width: number; height: number };
-    purpose?: InkPurpose;
   },
   signal: AbortSignal,
 ) => {
@@ -107,9 +104,6 @@ export const recognizeNativeInk = (
         .recognize({
           language: options.language,
           id,
-          ...(options.purpose === "selection-search" && {
-            selectionSearch: true,
-          }),
           payload: JSON.stringify({
             strokes: options.strokes,
             writingArea: options.writingArea,
@@ -245,7 +239,6 @@ export const recognizeDigitalInk = async (
   kind: "text" | "math",
   languageHint?: string,
   writingArea?: { width: number; height: number },
-  purpose?: InkPurpose,
 ) => {
   signal.throwIfAborted();
   const language = languageHint || currentTextInkLanguage();
@@ -256,7 +249,6 @@ export const recognizeDigitalInk = async (
         strokes,
         language: kind === "math" ? "en-US" : language,
         ...(writingArea && { writingArea }),
-        purpose,
       },
       signal,
     );

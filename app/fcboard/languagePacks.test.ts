@@ -58,13 +58,13 @@ it("uses the unified language's handwriting model and preserves explicit math an
     "Tag",
   ]);
   expect(backend.recognize).toHaveBeenLastCalledWith({
-    strokes,
+    payload: JSON.stringify({ strokes }),
     language: "de-DE",
     id: expect.any(String),
   });
   await recognizeDigitalInk(strokes, signal, "math");
   expect(backend.recognize).toHaveBeenLastCalledWith({
-    strokes,
+    payload: JSON.stringify({ strokes }),
     language: "en-US",
     id: expect.any(String),
   });
@@ -74,13 +74,13 @@ it("uses the unified language's handwriting model and preserves explicit math an
   });
   await recognizeDigitalInk(strokes, signal, "text");
   expect(backend.recognize).toHaveBeenLastCalledWith({
-    strokes,
+    payload: JSON.stringify({ strokes }),
     language: "de-DE",
     id: expect.any(String),
   });
   await recognizeDigitalInk(strokes, signal, "text", "zh-Hani-CN");
   expect(backend.recognize).toHaveBeenLastCalledWith({
-    strokes,
+    payload: JSON.stringify({ strokes }),
     language: "zh-Hani-CN",
     id: expect.any(String),
   });

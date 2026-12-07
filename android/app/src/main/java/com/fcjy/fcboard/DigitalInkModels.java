@@ -51,14 +51,18 @@ final class DigitalInkModels {
             File parent = output.getParentFile();
             if (!parent.isDirectory() && !parent.mkdirs()) { throw new IllegalStateException("Cannot create model directory"); }
             File pending = new File(output.getPath() + ".pending");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream input = context.getAssets().open("digital-ink/" + path);
                  FileOutputStream target = new FileOutputStream(pending)) {
                 byte[] buffer = new byte[65536];
                 int count;
-                while ((count = input.read(buffer)) != -1) { target.write(buffer, 0, count); }
+                while ((count = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, count);
+                    target.write(buffer, 0, count);
+                }
                 target.getFD().sync();
             }
-            if (!valid(pending, item) || !pending.renameTo(output)) {
+            if (pending.length() != item.getLong("size") || !checksum(digest).equals(expected) || !pending.renameTo(output)) {
                 pending.delete();
                 throw new IllegalStateException("Offline handwriting model is incomplete: " + output.getName());
             }
@@ -105,8 +109,12 @@ final class DigitalInkModels {
             byte[] buffer = new byte[65536]; int count;
             while ((count = input.read(buffer)) != -1) { digest.update(buffer, 0, count); }
         }
-        StringBuilder hash = new StringBuilder();
+        return checksum(digest).equals(item.getString("sha256"));
+    }
+
+    private static String checksum(MessageDigest digest) {
+        StringBuilder hash = new StringBuilder(64);
         for (byte value : digest.digest()) { hash.append(String.format(java.util.Locale.ROOT, "%02x", value & 255)); }
-        return hash.toString().equals(item.getString("sha256"));
+        return hash.toString();
     }
 }

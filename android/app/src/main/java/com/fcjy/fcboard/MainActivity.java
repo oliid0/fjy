@@ -60,7 +60,6 @@ public class MainActivity extends BridgeActivity {
             getWindow().getDecorView().post(() -> {
                 if (isDestroyed()) return;
                 boardInput().start();
-                if (inkInput != null) inkInput.boardVisible();
             });
         }
         if (startupReleased && startupSplash != null) {

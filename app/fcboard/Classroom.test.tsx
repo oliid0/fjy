@@ -3538,9 +3538,11 @@ describe("selection-driven classroom controls", () => {
         }),
       );
       expect(JSON.stringify(chat.mock.calls[0][0])).toContain("F=ma");
-      expect(
-        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
-      ).toBeNull();
+      const recordings = screen.getByRole("dialog", {
+        name: t("fcboard.recording"),
+      });
+      expect(recordings).toBeVisible();
+      expect(within(recordings).getByRole("listitem")).toBeVisible();
       await act(async () => {
         await classroomCommands.execute({
           name: "record.open",

@@ -290,12 +290,9 @@ final class NativeInkView extends View {
         if(contact.mode.equals("pen"))contact.elementId=contact.id;
         int tool = event.getToolType(index);
         contact.pointerType = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? "pen" : tool == MotionEvent.TOOL_TYPE_MOUSE ? "mouse" : "touch";
-        if (erase) {
-            contact.major = eraserSize;
-            contact.minor = eraserSize * 1.2f;
-        }
-        boolean useThick = !erase && thickThreshold > 0 &&
-            Math.min(event.getTouchMajor(index), event.getTouchMinor(index)) / scale >= thickThreshold;
+        contact.major = erase ? eraserSize : event.getTouchMajor(index) / scale;
+        contact.minor = erase ? eraserSize * 1.2f : event.getTouchMinor(index) / scale;
+        boolean useThick = !erase && thickThreshold > 0 && Math.min(contact.major, contact.minor) >= thickThreshold;
         float penWidth = useThick ? thickWidth : width, penUnit = useThick ? thickUnit : unit;
         contact.paint.setColor(useThick ? thickColor : color);
         contact.paint.setAlpha(Math.round((useThick ? thickOpacity : opacity) * Color.alpha(useThick ? thickColor : color)));

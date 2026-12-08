@@ -664,24 +664,26 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
   const visible = views.find((record) => record.id === activeId);
   return (
     <Suspense fallback={null}>
-      <QuizLibrary
-        open={libraryOpen && captureCount === 0}
-        records={views}
-        loading={loading}
-        exporting={exporting}
-        error={storageError}
-        onClose={() => setLibraryOpen(false)}
-        onNew={() => {
-          setLibraryOpen(false);
-          setAsking(true);
-        }}
-        onOpen={showRecord}
-        onCancel={cancelRecords}
-        onDelete={removeRecords}
-        onExport={(ids) => {
-          void exportRecords(ids);
-        }}
-      />
+      {libraryOpen && (
+        <QuizLibrary
+          open={captureCount === 0}
+          records={views}
+          loading={loading}
+          exporting={exporting}
+          error={storageError}
+          onClose={() => setLibraryOpen(false)}
+          onNew={() => {
+            setLibraryOpen(false);
+            setAsking(true);
+          }}
+          onOpen={showRecord}
+          onCancel={cancelRecords}
+          onDelete={removeRecords}
+          onExport={(ids) => {
+            void exportRecords(ids);
+          }}
+        />
+      )}
       {composerRequested && (
         <QuizComposer
           open={asking}

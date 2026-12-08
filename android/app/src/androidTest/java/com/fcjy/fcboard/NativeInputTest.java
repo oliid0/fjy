@@ -80,6 +80,8 @@ public class NativeInputTest {
             assertEquals(2,events.size());
             assertEquals("end",events.get(1).optString("phase"));
             assertEquals("pen",events.get(1).optString("mode"));
+            assertEquals(2,events.get(0).optDouble("width"),.001);
+            assertEquals(2,events.get(0).optDouble("height"),.001);
         });
     }
     @Test public void fiveContinuousFingersKeepEveryPixelAcrossTilesHistoryAndAnotherFingerLift() {

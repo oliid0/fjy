@@ -123,10 +123,7 @@ export const Visualizer = ({
       try {
         stream = await navigator.mediaDevices.getUserMedia({
           audio: false,
-          video: {
-            facingMode: { ideal: "user" },
-            aspectRatio: { ideal: 4 / 3 },
-          },
+          video: { facingMode: { ideal: "user" } },
         });
         if (!active) {
           stop();
@@ -136,13 +133,12 @@ export const Visualizer = ({
           track.addEventListener("ended", unavailable, { once: true });
         });
         element.srcObject = stream;
+        stopPainting = paintLiveVideo(element, canvas, () =>
+          setCamera("ready"),
+        );
         await element.play();
-        if (active) {
-          stopPainting = paintLiveVideo(element, canvas, () =>
-            setCamera("ready"),
-          );
-        }
       } catch {
+        stopPainting?.();
         stop();
         unavailable();
       }
@@ -477,7 +473,11 @@ export const Visualizer = ({
                       style={liveVideoSourceStyle}
                       aria-hidden="true"
                     />
-                    <canvas ref={liveCanvas} aria-hidden="true" />
+                    <canvas
+                      ref={liveCanvas}
+                      hidden={camera !== "ready"}
+                      aria-hidden="true"
+                    />
                     {camera !== "ready" && (
                       <div
                         className="fc-visualizer-message"

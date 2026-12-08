@@ -168,9 +168,8 @@ public class NativeInkPlugin extends Plugin {
     }
     @PluginMethod public void ready(PluginCall call){
         getActivity().runOnUiThread(()->{
-            String owner=call.getString("owner","");boolean fallback=call.getBoolean("fallback",false);
-            if(owner.isEmpty()||!fallback&&!surfaces.containsKey(owner)){call.reject("Native input is not configured");return;}
-            ((MainActivity)getActivity()).boardReady(owner,fallback);call.resolve();
+            activity().boardReady();
+            call.resolve();
         });
     }
     @PluginMethod public void checkpoint(PluginCall call){work().execute(()->publisher.execute(call::resolve));}

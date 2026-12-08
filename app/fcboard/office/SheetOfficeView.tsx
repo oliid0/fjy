@@ -786,7 +786,7 @@ export const SheetOfficeView = ({
         setFormulaHost(formulaMount);
         const toolsMount = doc.createElement("div");
         toolsMount.className = "fc-sheet-tools";
-        toolbar.append(toolsMount);
+        pane.sheet.toolbar.btns.el.append(toolsMount);
         setToolsHost(toolsMount);
       }
       engine.current = pane;

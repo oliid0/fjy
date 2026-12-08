@@ -660,6 +660,11 @@ final class NativeSceneView extends NativeCanvasView {
         if (localCuts != null) for (NativeScene.Cut cut : localCuts) clear(tile, cut);
         tile.compose();
     }
+    @Override protected Integer uniformColor() {
+        NativeInkView preview = input;
+        return background == null && tiles.isEmpty() && selected.isEmpty() &&
+            (preview == null || preview.hasNoPreview()) ? backgroundColor : null;
+    }
     @Override protected void paintCanvas(Canvas canvas){
         paintPendingCuts();
         paintScene(canvas);
@@ -678,7 +683,7 @@ final class NativeSceneView extends NativeCanvasView {
                 if (shown == null) shown = tiles.get(cell);
                 if (shown == null || shown.parts.isEmpty()) continue;
                 tileDestination.set(shown.x, shown.y, shown.x + size, shown.y + size);
-                canvas.drawBitmap(shown.pixels(), null, tileDestination, null);
+                canvas.drawBitmap(shown.pixels(), null, tileDestination, image);
             }
         }
         int saved=canvas.save();canvas.concat(selectionMatrix);

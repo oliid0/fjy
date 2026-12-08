@@ -102,7 +102,8 @@ public class BoardFilePlugin extends Plugin {
             else if(kind!=FactoryPageExport.Kind.CSV) {
                 try(java.util.zip.ZipFile office=new java.util.zip.ZipFile(staged)) {
                     String required = (kind==FactoryPageExport.Kind.WORD || kind==FactoryPageExport.Kind.WORD_TEMPLATE) ? "word/document.xml"
-                        : kind==FactoryPageExport.Kind.OPEN_SHEET ? "content.xml" : "xl/workbook.xml";
+                        : kind==FactoryPageExport.Kind.OPEN_SHEET ? "content.xml"
+                        : kind==FactoryPageExport.Kind.PRESENTATION ? "ppt/presentation.xml" : "xl/workbook.xml";
                     if(office.getEntry(required)==null ||
                             (kind!=FactoryPageExport.Kind.OPEN_SHEET && office.getEntry("[Content_Types].xml")==null))
                         throw new IOException("Invalid Office document");

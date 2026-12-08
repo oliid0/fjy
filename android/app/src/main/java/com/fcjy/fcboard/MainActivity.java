@@ -14,57 +14,46 @@ public class MainActivity extends BridgeActivity {
             task -> new Thread(task, "native-ink-state"));
     final AppVisualControl visualControl = new AppVisualControl(this);
     private SplashScreenViewProvider startupSplash;
-    private final java.util.Set<String> presentedScenes = new java.util.HashSet<>();
-    private String startupOwner = "";
-    private boolean startupWebReady, startupFallback, startupReleased;
+    private boolean startupPending, startupReleased;
     private final Runnable startupVisualTimeout = () -> {
-        if (isFinishing() || isDestroyed() || startupWebReady) return;
-        startupWebReady = true;
+        if (isFinishing() || isDestroyed() || startupReleased) return;
         startup("web.visual-timeout");
         releaseStartup();
     };
     boolean isBoardUsable() { return startupReleased; }
 
-    void nativeScenePresented(String owner) {
-        presentedScenes.add(owner);
-        releaseStartup();
-    }
-    void boardReady(String owner, boolean fallback) {
-        if (startupReleased) return;
-        startupOwner = owner;
-        startupFallback = fallback;
-        if (startupWebReady) {
-            releaseStartup();
-            return;
-        }
+    void boardReady() {
+        if (startupPending || startupReleased) return;
+        startupPending = true;
         android.webkit.WebView web = getBridge().getWebView();
-        web.removeCallbacks(startupVisualTimeout);
         web.postDelayed(startupVisualTimeout, 1200);
-        // The DOM signal follows toolbar commit and input configuration. Wait
-        // for Chromium's visual state too, so removing the logo exposes that frame.
+        // The browser canvas and toolbar are usable while the native surface
+        // is still preparing its first frame.
         web.postVisualStateCallback(0, new android.webkit.WebView.VisualStateCallback() {
             @Override public void onComplete(long requestId) {
                 web.postOnAnimation(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     web.removeCallbacks(startupVisualTimeout);
-                    startupWebReady = true;
                     releaseStartup();
                 });
             }
         });
     }
     private void releaseStartup() {
-        if (!startupReleased && startupWebReady && (startupFallback || presentedScenes.contains(startupOwner))) {
+        if (!startupReleased) {
             startupReleased = true;
             startup("board.usable");
             getWindow().getDecorView().post(() -> {
-                if (isDestroyed()) return;
-                boardInput().start();
+                if (!isDestroyed()) boardInput().start();
             });
         }
+        removeStartupSplash();
+    }
+    private void removeStartupSplash() {
         if (startupReleased && startupSplash != null) {
             startupSplash.remove();
             startupSplash = null;
+            reportFullyDrawn();
         }
     }
     static void startup(String phase) {
@@ -157,7 +146,7 @@ public class MainActivity extends BridgeActivity {
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         // Retain the actual launch view while the board renders underneath;
         // a keep-on-screen pre-draw predicate would prevent that rendering.
-        splash.setOnExitAnimationListener(view -> { startupSplash = view; releaseStartup(); });
+        splash.setOnExitAnimationListener(view -> { startupSplash = view; removeStartupSplash(); });
         WebViewRecovery.install(this);
         // Native toolbar labels are 6sp / 6.7dp. WebView defaults to an 8px minimum.
         // https://developer.android.com/reference/android/webkit/WebSettings#setMinimumFontSize(int)

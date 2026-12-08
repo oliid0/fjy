@@ -122,12 +122,14 @@ body > div {
 .fc-sheet-tools {
   display: flex;
   flex: none;
-  margin-inline-start: auto;
+  align-items: center;
   gap: 4px;
-  padding-inline-end: 5px;
+  padding-inline: 4px 5px;
 }
 .fc-sheet-zoom {
   display: flex;
+  flex: none;
+  gap: 2px;
 }
 .fc-sheet-tools .fc-sheet-zoom button:nth-child(2) {
   width: auto;
@@ -135,6 +137,8 @@ body > div {
 }
 .fc-sheet-tools button {
   display: grid;
+  box-sizing: border-box;
+  flex: none;
   place-items: center;
   width: 26px;
   height: 26px;

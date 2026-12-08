@@ -13,6 +13,7 @@ import {
   languagePenSource,
 } from "./localTranslation";
 import { columnCalculation } from "./columnCalculation";
+import { calculationInk } from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import {
   currentTextInkLanguage,
@@ -202,8 +203,11 @@ const fastInkPause: typeof inkPause = {
   language: 1700,
 };
 
-export const inkRecognitionDelay = (mode: InkAssistMode) => {
+export const inkRecognitionDelay = (mode: InkAssistMode, ink?: InkInput) => {
   void handwritingBudget();
+  if (mode === "calculation" && ink && calculationInk(ink).complete) {
+    return 200;
+  }
   return (fastHandwriting() ? fastInkPause : inkPause)[mode];
 };
 

@@ -89,7 +89,7 @@ type PenAppearance = {
   gradient?: { colors: readonly string[]; size: number; x: number; y: number };
 };
 const ink = registerPlugin<{
-  ready(options: { owner: string; fallback: boolean }): Promise<void>;
+  ready(): Promise<void>;
   configure(options: {
     owner: string;
     token: string;
@@ -210,26 +210,22 @@ export const NativeInkInteraction = ({
     let gizmoBounds: number[][] = [];
     let gizmosDirty = true;
     let uiBlocksInk = false;
-    let inputReady = false;
-    let fallbackVisible: boolean | undefined;
-    let startupReport: boolean | undefined;
-    const reportStartup = () => {
-      const fallback = failed || fallbackVisible === true;
+    let nativeSceneVisible = false;
+    let startupReported = false;
+    const reportStartup = (state: AppState) => {
       if (
         !active ||
-        startupReport === true ||
-        startupReport === fallback ||
-        (!failed && (!inputReady || fallbackVisible === undefined)) ||
-        api.getAppState().isLoading ||
+        startupReported ||
+        state.isLoading ||
+        !state.width ||
+        !state.height ||
         !document.querySelector(".fc-unified-toolbar")
       ) {
         return;
       }
-      startupReport = fallback;
-      void ink.ready({ owner: api.id, fallback }).catch((error) => {
-        if (startupReport === fallback) {
-          startupReport = undefined;
-        }
+      startupReported = true;
+      void ink.ready().catch((error) => {
+        startupReported = false;
         console.error("[startup-ready]", error);
       });
     };
@@ -453,25 +449,21 @@ export const NativeInkInteraction = ({
           },
         });
       }
-      requestAnimationFrame(reportStartup);
     };
     const scene = createNativeSceneRenderer(api, fail, (fallback) => {
-      fallbackVisible = fallback;
-      reportStartup();
+      const visible = !fallback;
+      if (nativeSceneVisible !== visible) {
+        nativeSceneVisible = visible;
+        schedule();
+      }
     });
-    if (!scene) {
-      fallbackVisible = true;
-    }
     const sync = () => {
       frame = 0;
-      if (!active) {
-        return;
-      }
-      if (failed) {
-        reportStartup();
-        return;
-      }
       const state = api.getAppState();
+      reportStartup(state);
+      if (!active || failed) {
+        return;
+      }
       if (!state.width || !state.height) {
         return;
       }
@@ -713,7 +705,11 @@ export const NativeInkInteraction = ({
         token,
         inputSpace: configuredSurface,
         overlayPreview,
-        enabled: enabled && !uiBlocksInk && blocked.length <= 512,
+        enabled:
+          enabled &&
+          (nativeSceneVisible || overlayPreview) &&
+          !uiBlocksInk &&
+          blocked.length <= 512,
         multiStroke: !state.currentItemInkAssist && state.multiStroke !== false,
         shortcutsEnabled:
           !uiBlocksInk &&
@@ -773,16 +769,10 @@ export const NativeInkInteraction = ({
       };
       const signature = JSON.stringify(options);
       if (signature === previous) {
-        if (inputReady) {
-          reportStartup();
-        }
         return;
       }
       previous = signature;
-      void ink.configure(options).then(() => {
-        inputReady = true;
-        reportStartup();
-      }, fail);
+      void ink.configure(options).catch(fail);
     };
     const schedule = () => {
       if (!frame) {

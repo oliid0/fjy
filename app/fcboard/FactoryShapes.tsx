@@ -686,20 +686,6 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
                 })
               }
             />
-            <button
-              type="button"
-              aria-label={t("labels.fill")}
-              aria-pressed={filled}
-              onClick={() =>
-                api.updateScene({
-                  appState: {
-                    whiteboardShapeStyle: { color, fill: !filled },
-                  },
-                })
-              }
-            >
-              <FactoryShapeIcon index={20} />
-            </button>
           </div>
         </div>
       </ToolbarExtras>

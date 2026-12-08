@@ -7,6 +7,7 @@ import { liveVideoSourceStyle, paintLiveVideo } from "./liveVideo";
 import { timestamp } from "./recording";
 import { isStoredRecordingTrack, recordingBridge } from "./recordingBridge";
 
+import type { CSSProperties } from "react";
 import type { Recording } from "./recording";
 import type { RecordingTrack } from "./recordingBridge";
 
@@ -145,6 +146,18 @@ export const RecordingPlayback = ({
   const cameraCanvas = useRef<HTMLCanvasElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [swapped, setSwapped] = useState(false);
+  const [primaryRatio, setPrimaryRatio] = useState(16 / 9);
+  const [secondaryRatio, setSecondaryRatio] = useState(16 / 9);
+  const mainRatio = swapped ? secondaryRatio : primaryRatio;
+  const insetRatio = swapped ? primaryRatio : secondaryRatio;
+  const readRatio = (
+    video: HTMLVideoElement,
+    setRatio: (value: number) => void,
+  ) => {
+    if (video.videoWidth && video.videoHeight) {
+      setRatio(video.videoWidth / video.videoHeight);
+    }
+  };
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [full, setFull] = useState(false);
@@ -370,10 +383,27 @@ export const RecordingPlayback = ({
         <div
           className="fc-recording-video-pair"
           data-swapped={swapped || undefined}
+          style={
+            {
+              "--fc-recording-ratio": mainRatio,
+              "--fc-recording-inset-ratio": insetRatio,
+              "--fc-recording-inset-width": `${Math.min(
+                30,
+                (36 * insetRatio) / mainRatio,
+              )}%`,
+            } as CSSProperties
+          }
         >
           <video
             className={recording ? "fc-recording-primary" : undefined}
             {...attributes}
+            onLoadedMetadata={(event) => {
+              attributes.onLoadedMetadata();
+              readRatio(event.currentTarget, setPrimaryRatio);
+            }}
+            onResize={(event) =>
+              readRatio(event.currentTarget, setPrimaryRatio)
+            }
             style={!recording ? liveVideoSourceStyle : undefined}
             poster={recording?.thumbnail}
             muted={!recording}
@@ -405,7 +435,13 @@ export const RecordingPlayback = ({
                 autoPlay={!recording}
                 playsInline
                 preload="metadata"
-                onLoadedMetadata={() => sync(playing, true)}
+                onLoadedMetadata={(event) => {
+                  readRatio(event.currentTarget, setSecondaryRatio);
+                  sync(playing, true);
+                }}
+                onResize={(event) =>
+                  readRatio(event.currentTarget, setSecondaryRatio)
+                }
                 onError={attributes.onError}
                 style={!recording ? liveVideoSourceStyle : undefined}
               />

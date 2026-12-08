@@ -84,21 +84,29 @@ const mathNeighbors = (input: InkInput, column: boolean) => {
     .sort((a, b) => a - b);
   const height = heights[Math.floor(heights.length / 2)] ?? 0;
   const horizontalGap = Math.max(12, height * 0.5);
-  const arithmeticGlyphGap = Math.max(horizontalGap, height * 0.8);
   const rowGap = Math.max(8, height * (column ? 0.9 : 0.35));
   const adjacent = (a: typeof bounds[number], b: typeof bounds[number]) => {
     const widthA = a.right - a.left;
     const widthB = b.right - b.left;
-    const glyphSpacing =
-      column &&
-      Math.min(widthA, widthB) <= height * 0.4 &&
-      Math.max(widthA, widthB) <= height;
-    const gap = glyphSpacing ? arithmeticGlyphGap : horizontalGap;
+    // Operators and individual variables/digits can be spaced almost a
+    // glyph apart. Long strokes still use the ordinary region boundary.
+    const gap =
+      Math.max(widthA, widthB) <= height * 1.4
+        ? Math.max(horizontalGap, height, Math.min(widthA, widthB) * 1.2)
+        : horizontalGap;
+    const overlappingBars =
+      a.bottom - a.top <= 4 &&
+      b.bottom - b.top <= 4 &&
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) >=
+        Math.max(widthA, widthB) * 0.65;
+    const verticalGap = overlappingBars
+      ? Math.max(rowGap, Math.min(widthA, widthB) * 0.45)
+      : rowGap;
     return (
       a.left <= b.right + gap &&
       a.right >= b.left - gap &&
-      a.top <= b.bottom + rowGap &&
-      a.bottom >= b.top - rowGap
+      a.top <= b.bottom + verticalGap &&
+      a.bottom >= b.top - verticalGap
     );
   };
   return { bounds, adjacent };

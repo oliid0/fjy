@@ -41,8 +41,8 @@ export const captureVisualizerPhoto = async (video: HTMLVideoElement) => {
   if (!videoWidth || !videoHeight) {
     throw new Error("Camera frame unavailable");
   }
-  const width = Math.min(videoWidth, Math.floor((videoHeight * 4) / 3));
-  const height = Math.min(videoHeight, Math.floor((videoWidth * 3) / 4));
+  const width = videoWidth;
+  const height = videoHeight;
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
@@ -50,17 +50,7 @@ export const captureVisualizerPhoto = async (video: HTMLVideoElement) => {
   if (!context) {
     throw new Error("Canvas unavailable");
   }
-  context.drawImage(
-    video,
-    (videoWidth - width) / 2,
-    (videoHeight - height) / 2,
-    width,
-    height,
-    0,
-    0,
-    width,
-    height,
-  );
+  context.drawImage(video, 0, 0, width, height);
   return {
     id: crypto.randomUUID(),
     capturedAt: Date.now(),

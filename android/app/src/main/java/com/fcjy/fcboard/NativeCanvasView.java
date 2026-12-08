@@ -37,13 +37,14 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         setFocusable(false);
         tier = new BoardPerformance.Monitor(context).tier;
         producer = worker == null ? null : new NativeInkFrame.Producer(
-            worker, this::paintCanvas, this::frameReady, this::publish);
+            worker, this::paintCanvas, this::frameReady, this::uniformColor, this::publish);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         getHolder().addCallback(this);
     }
 
     protected abstract void paintCanvas(Canvas canvas);
     protected boolean frameReady() { return true; }
+    protected Integer uniformColor() { return null; }
     protected void onFramePosted() { }
 
     final void requestRender() { requestRender(null); }
@@ -86,17 +87,14 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         NativeInkFrame frame;
         Surface target;
         Rect area;
-        boolean hasPresented;
         synchronized (lifecycle) {
             if (stamp != generation || surface == null || latest == null) return;
             target = surface;
             frame = latest;
             area = new Rect(dirty);
-            hasPresented = !firstPost;
             dirty.setEmpty();
         }
         boolean posted = false;
-        long began = android.os.SystemClock.uptimeMillis();
         android.os.Trace.beginSection("NativeInk.present");
         try {
             Canvas canvas = target.lockCanvas(area);
@@ -104,7 +102,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
                 // Android may expand the requested dirty rectangle. Draw every
                 // tile in the actual canvas clip from this complete snapshot.
                 canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.SRC);
-                if (canvas.getClipBounds(area)) frame.draw(canvas, area);
+                if (canvas.getClipBounds(area)) frame.draw(canvas, area, null);
             } finally {
                 target.unlockCanvasAndPost(canvas);
             }
@@ -113,7 +111,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             android.util.Log.w("NativeInk", "Surface presentation unavailable", unavailable);
         } finally {
             android.os.Trace.endSection();
-            if (hasPresented) BoardPerformance.reportInputDelay(android.os.SystemClock.uptimeMillis() - began);
         }
         boolean first = false;
         synchronized (lifecycle) {

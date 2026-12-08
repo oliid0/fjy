@@ -453,13 +453,20 @@
 
 .fc-recording-video-pair {
   position: relative;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: min(36vh, 300px);
-  max-height: 39cqh;
-  min-height: 112px;
+  --fc-recording-height: min(36vh, 300px);
+  --fc-recording-picture-ratio: var(--fc-recording-ratio, 1.777778);
+  width: min(
+    100%,
+    calc(var(--fc-recording-height) * var(--fc-recording-picture-ratio))
+  );
+  aspect-ratio: var(--fc-recording-picture-ratio);
+  max-height: var(--fc-recording-height);
   isolation: isolate;
-  background: #24272a;
+  @supports (height: 1cqh) {
+    --fc-recording-height: 39cqh;
+  }
+  margin-inline: auto;
+  background: transparent;
 
   video,
   canvas {
@@ -476,10 +483,10 @@
   .fc-recording-secondary,
   &[data-swapped] .fc-recording-primary {
     inset: auto 2% 4% auto;
-    width: 29%;
-    height: 32%;
+    width: var(--fc-recording-inset-width, 29%);
+    height: auto;
+    aspect-ratio: var(--fc-recording-inset-ratio, 1.777778);
     object-fit: contain;
-    border: 1px solid #fff9;
     border-radius: 8px;
     z-index: 1;
   }
@@ -496,8 +503,9 @@
   .fc-recording-swap {
     position: absolute;
     inset: auto 2% 4% auto;
-    width: 29%;
-    height: 32%;
+    width: var(--fc-recording-inset-width, 29%);
+    height: auto;
+    aspect-ratio: var(--fc-recording-inset-ratio, 1.777778);
     min-height: 0;
     padding: 0;
     background: transparent;
@@ -515,10 +523,9 @@
   border-radius: 0;
 
   .fc-recording-video-pair {
-    flex: 1 1 auto;
-    max-height: none;
-    min-height: 0;
-    aspect-ratio: auto;
+    --fc-recording-height: calc(100vh - 56px);
+    margin: auto;
+    flex: 0 1 auto;
   }
 }
 
@@ -785,8 +792,9 @@
   [data-combined]:not([data-swapped]) .fc-recording-live-native-surface,
   [data-combined][data-swapped] .fc-recording-live-screen {
     inset: auto 2% 4% auto;
-    width: 30%;
-    height: 35%;
+    width: var(--fc-recording-inset-width, 30%);
+    height: auto;
+    aspect-ratio: var(--fc-recording-inset-ratio, 1.777778);
     border-radius: 8px;
     z-index: 1;
   }

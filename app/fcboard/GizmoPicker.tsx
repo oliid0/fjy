@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { OverflowLabel } from "@fcboard/fcboard/components/OverflowLabel";
 import ButtonBase from "@mui/material/ButtonBase";
 import ClickAwayListener from "@mui/material/ClickAwayListener";
 import Paper from "@mui/material/Paper";
@@ -51,7 +52,7 @@ export const GizmoPicker = ({
           }}
         >
           <FactoryIcon name="ruler" />
-          <span>{t("fcboard.geometry_tools")}</span>
+          <OverflowLabel>{t("fcboard.geometry_tools")}</OverflowLabel>
         </ButtonBase>
         <Popper
           open={!!anchor}

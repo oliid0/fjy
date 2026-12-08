@@ -49,7 +49,6 @@ public final class NativeScenePlugin extends Plugin {
             entry.view.whenPresented(() -> {
                 if (closed || entries.get(owner) != target) return;
                 target.presented = true;
-                ((MainActivity)getActivity()).nativeScenePresented(owner);
                 finishFirstFrame(target, null, null);
             });
             layer.addView(entry.view);

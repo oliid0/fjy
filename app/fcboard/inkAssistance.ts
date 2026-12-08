@@ -349,10 +349,11 @@ export const observeInkAssistance = (
       selectionSignature(
         api.getSceneElements().filter((element) => sourceIds.has(element.id)),
       ) === signature;
+    const sourceInk = boardInk(source);
     requests.reserve(
       request,
       source.map((element) => element.id),
-      boardInk(source),
+      sourceInk,
       mode,
       current,
       mode === "language" ? retainLanguageInk() : undefined,
@@ -432,7 +433,7 @@ export const observeInkAssistance = (
             return;
           }
           const [leftEdge, , rightEdge] = getCommonBounds(source);
-          const strokes = boardInk(source);
+          const strokes = sourceInk;
           const result = await recognizeInkContent(
             mode,
             async () =>
@@ -707,7 +708,7 @@ export const observeInkAssistance = (
             onBusy(requests.busy);
           });
       },
-      inkRecognitionDelay(mode),
+      inkRecognitionDelay(mode, sourceInk),
     );
     // A batched native/multi-writer scene can contain several completed regions.
     // Reserve all independent work now; no region waits for another model to end.

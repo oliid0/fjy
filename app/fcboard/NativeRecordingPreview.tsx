@@ -5,6 +5,8 @@ import { t } from "@fcboard/fcboard/i18n";
 import { nativeRecording } from "./nativeRecording";
 import { timestamp } from "./recording";
 
+import type { CSSProperties } from "react";
+
 export const NativeRecordingPreview = ({
   id,
   camera,
@@ -19,10 +21,15 @@ export const NativeRecordingPreview = ({
   paused: boolean;
 }) => {
   const frame = useRef<HTMLDivElement>(null);
+  const screenImage = useRef<HTMLImageElement>(null);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const [image, setImage] = useState<string>();
   const [swapped, setSwapped] = useState(false);
+  const [screenRatio, setScreenRatio] = useState(16 / 9);
+  const [cameraRatio, setCameraRatio] = useState(16 / 9);
+  const mainRatio = screen && !swapped ? screenRatio : cameraRatio;
+  const insetRatio = swapped ? screenRatio : cameraRatio;
   useEffect(() => {
     if (!screen) {
       return;
@@ -66,6 +73,15 @@ export const NativeRecordingPreview = ({
     }
     let raf = 0;
     let last = "";
+    let active = true;
+    const listener = nativeRecording.addListener(
+      "recordingCameraFormat",
+      (format) => {
+        if (active && format.id === id && format.aspect > 0) {
+          setCameraRatio(format.aspect);
+        }
+      },
+    );
     const position = () => {
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(() => {
@@ -92,16 +108,39 @@ export const NativeRecordingPreview = ({
               viewport: innerWidth,
             }
           : undefined;
-        const signature = JSON.stringify(bounds) || "hidden";
+        const inset = view.parentElement?.hasAttribute("data-swapped")
+          ? screenImage.current?.getBoundingClientRect()
+          : undefined;
+        const occlusion =
+          bounds && inset?.width && inset.height
+            ? {
+                x: inset.left,
+                y: inset.top,
+                width: inset.width,
+                height: inset.height,
+                viewport: innerWidth,
+              }
+            : undefined;
+        const signature = JSON.stringify({ bounds, occlusion });
         if (signature === last) {
           return;
         }
         last = signature;
-        void nativeRecording.preview({ id, bounds }).catch(() => {});
+        void nativeRecording
+          .preview({ id, bounds, occlusion })
+          .then((format) => {
+            if (active && format?.aspect && format.aspect > 0) {
+              setCameraRatio(format.aspect);
+            }
+          })
+          .catch(() => {});
       });
     };
     const observer = new ResizeObserver(position);
     observer.observe(view);
+    if (view.parentElement) {
+      observer.observe(view.parentElement);
+    }
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     // Dragging a tool window changes its position without changing its size.
@@ -112,11 +151,16 @@ export const NativeRecordingPreview = ({
     }
     const pair = view.parentElement;
     if (pair) {
-      windowObserver.observe(pair, { attributeFilter: ["data-swapped"] });
+      windowObserver.observe(pair, {
+        attributeFilter: ["data-swapped", "style"],
+        childList: true,
+      });
     }
     position();
     return () => {
+      active = false;
       cancelAnimationFrame(raf);
+      void listener.then((handle) => handle.remove()).catch(() => {});
       observer.disconnect();
       windowObserver.disconnect();
       window.removeEventListener("resize", position);
@@ -131,9 +175,29 @@ export const NativeRecordingPreview = ({
         className="fc-recording-video-pair fc-recording-live-camera-view"
         data-swapped={swapped || undefined}
         data-combined={!!(screen && camera) || undefined}
+        style={
+          {
+            "--fc-recording-ratio": mainRatio,
+            "--fc-recording-inset-ratio": insetRatio,
+            "--fc-recording-inset-width": `${Math.min(
+              30,
+              (36 * insetRatio) / mainRatio,
+            )}%`,
+          } as CSSProperties
+        }
       >
         {screen && image && (
-          <img className="fc-recording-live-screen" src={image} alt="" />
+          <img
+            className="fc-recording-live-screen"
+            ref={screenImage}
+            src={image}
+            alt=""
+            onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+              if (naturalWidth && naturalHeight) {
+                setScreenRatio(naturalWidth / naturalHeight);
+              }
+            }}
+          />
         )}
         {camera && (
           <div className="fc-recording-live-native-surface" ref={frame} />

@@ -71,8 +71,8 @@ const pens = [
   ["dashed", "dashed_pen", "penDashedBody", "penNormalNib"],
   ["rainbow", "rainbow_pen", "penRainbowBody", "penNormalNib"],
   ["function", "function_pen", "penShapeBody", "penNormalNib"],
-  ["calculation", "calculation_pen", "penTextBody", "penNormalNib"],
-  ["language", "language_pen", "penTextBody", "penNormalNib"],
+  ["calculation", "calculation_pen", "penCalculationBody", "penNormalNib"],
+  ["language", "language_pen", "penLanguageBody", "penNormalNib"],
 ] as const;
 const colors = [
   "#f3f3f3",
@@ -87,13 +87,6 @@ const colors = [
   "#fe09fd",
   "#0b24fe",
 ];
-
-const penGlyphs: Partial<Record<typeof pens[number][0], string>> = {
-  text: "M4 5h16M12 5v14M9 19h6M4 5v3m16-3v3",
-  calculation: "M4 7h7M7.5 3.5v7M14 6l5 5m0-5-5 5M4 17h7m3-1h6m-6 4h6",
-  language:
-    "M3 5h12M9 3v2m4 0c-1.1 5-4.8 8.5-10 10m3-7c1.6 2.7 3.7 4.5 6 5m.5 7L17 10l4.5 10m-7.5-3h6",
-};
 
 /** The preview geometry and pressure envelope follow PenPreviewView.java. */
 const PenPreview = ({
@@ -317,28 +310,8 @@ export const FactoryPenSettings = ({
               className="fc-native-pen-graphic"
               style={{ color: state.currentItemStrokeColor }}
             >
-              {penGlyphs[mode] ? (
-                <svg
-                  className="fc-pen-type-glyph"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d={penGlyphs[mode]} />
-                </svg>
-              ) : (
-                <>
-                  <FactoryIcon
-                    name={nib}
-                    gradient={state.currentItemInkGradient}
-                  />
-                  <FactoryIcon name={body} />
-                </>
-              )}
+              <FactoryIcon name={nib} gradient={state.currentItemInkGradient} />
+              <FactoryIcon name={body} />
             </span>
             <OverflowLabel>{t(`fcboard.${label}`)}</OverflowLabel>
           </button>

@@ -122,7 +122,7 @@ it.each([
   },
 );
 
-it("reports toolbar readiness only after input configuration succeeds, once per owner", async () => {
+it("reports the visible toolbar while native configuration is pending, once per owner", async () => {
   await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
   const api = window.h.app.api;
   window.h.state.width = 1000;
@@ -136,14 +136,8 @@ it("reports toolbar readiness only after input configuration succeeds, once per 
   );
   render(<NativeInkInteraction api={api} />);
   await waitFor(() => expect(backend.configure).toHaveBeenCalled());
-  expect(backend.ready).not.toHaveBeenCalled();
+  await waitFor(() => expect(backend.ready).toHaveBeenCalledWith());
   await act(async () => configured());
-  await waitFor(() =>
-    expect(backend.ready).toHaveBeenCalledWith({
-      owner: api.id,
-      fallback: false,
-    }),
-  );
   act(() => api.updateScene({ appState: { currentItemOpacity: 60 } }));
   expect(backend.ready).toHaveBeenCalledTimes(1);
 });
@@ -184,12 +178,7 @@ it("releases startup into the visible error/fallback path when native configurat
   await waitFor(() =>
     expect(api.getAppState().errorMessage).toBe("surface unavailable"),
   );
-  await waitFor(() =>
-    expect(backend.ready).toHaveBeenCalledWith({
-      owner: api.id,
-      fallback: true,
-    }),
-  );
+  await waitFor(() => expect(backend.ready).toHaveBeenCalledWith());
 });
 it("routes sideboard semantic buttons and leaves focused text input out of native shortcuts", async () => {
   await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);

@@ -104,6 +104,12 @@ final class MediaWindow {
     private int width;
     private int height;
 
+    private final Player.Listener cameraLayout = new Player.Listener() {
+        @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
+            placePair();
+        }
+    };
+
     private final Runnable hideRecordingControls = () -> {
         if (!seekDragging) setControlsVisible(false);
     };
@@ -136,10 +142,11 @@ final class MediaWindow {
         if (camera != null) {
             camera.setPlayer(cameraPlayer);
             root.addView(camera, new FrameLayout.LayoutParams(-1, -1));
-            root.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-                if (r - l != oldR - oldL || b - t != oldB - oldT) placePair();
-            });
+            cameraPlayer.addListener(cameraLayout);
         }
+        if (embedded) root.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (r - l != oldR - oldL || b - t != oldB - oldT) placePair();
+        });
         if (!embedded) bindVideoGestures();
         else if (camera == null) video.setOnClickListener(this::tapRecordingVideo);
 
@@ -316,19 +323,39 @@ final class MediaWindow {
         return (PlayerView) activity.getLayoutInflater().inflate(R.layout.recording_video_surface, root, false);
     }
 
+    private FrameLayout.LayoutParams fittedVideo(Player source, int width, int height) {
+        androidx.media3.common.VideoSize size = source.getVideoSize();
+        float ratio = size.width > 0 && size.height > 0 && size.pixelWidthHeightRatio > 0
+            ? size.width * size.pixelWidthHeightRatio / size.height : 16f / 9f;
+        int fittedWidth = Math.min(width, Math.max(1, Math.round(height * ratio)));
+        int fittedHeight = Math.max(1, Math.round(fittedWidth / ratio));
+        return new FrameLayout.LayoutParams(fittedWidth, fittedHeight, Gravity.TOP | Gravity.LEFT);
+    }
+
     private void placePair() {
-        if (camera == null) return;
+        if (!embedded || root.getWidth() <= 0 || root.getHeight() <= 0) return;
         PlayerView main = swapped ? camera : video;
-        PlayerView inset = swapped ? video : camera;
-        int availableHeight = Math.max(1, root.getHeight());
-        FrameLayout.LayoutParams mainBounds = new FrameLayout.LayoutParams(-1, availableHeight);
-        FrameLayout.LayoutParams insetBounds = new FrameLayout.LayoutParams(
-            Math.max(1, Math.round(root.getWidth() * .29f)), Math.max(1, Math.round(availableHeight * .31f)),
-            Gravity.BOTTOM | Gravity.RIGHT);
-        insetBounds.bottomMargin = dp(42);
-        insetBounds.rightMargin = dp(8);
+        FrameLayout.LayoutParams mainBounds = fittedVideo(swapped ? cameraPlayer : player,
+            root.getWidth(), root.getHeight());
+        mainBounds.leftMargin = (root.getWidth() - mainBounds.width) / 2;
+        mainBounds.topMargin = (root.getHeight() - mainBounds.height) / 2;
         main.setLayoutParams(mainBounds);
+        if (camera == null) return;
+        PlayerView inset = swapped ? video : camera;
+        FrameLayout.LayoutParams insetBounds = fittedVideo(swapped ? player : cameraPlayer,
+            Math.max(1, Math.round(mainBounds.width * .30f)),
+            Math.max(1, Math.round(mainBounds.height * .36f)));
+        int gap = Math.min(dp(8), Math.min(mainBounds.width, mainBounds.height) / 12);
+        insetBounds.leftMargin = mainBounds.leftMargin + mainBounds.width - insetBounds.width - gap;
+        insetBounds.topMargin = mainBounds.topMargin + mainBounds.height - insetBounds.height - gap;
         inset.setLayoutParams(insetBounds);
+        main.setClipToOutline(false);
+        inset.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(8));
+            }
+        });
+        inset.setClipToOutline(true);
         main.setOnClickListener(this::tapRecordingVideo);
         main.setContentDescription(null);
         inset.setContentDescription(label("swap", "Swap camera and screen"));
@@ -377,7 +404,10 @@ final class MediaWindow {
         root.removeCallbacks(tick);
         root.removeCallbacks(hideRecordingControls);
         video.setPlayer(null);
-        if (camera != null) camera.setPlayer(null);
+        if (camera != null) {
+            cameraPlayer.removeListener(cameraLayout);
+            camera.setPlayer(null);
+        }
         dialog.setOnDismissListener(null);
         dialog.dismiss();
     }
@@ -390,7 +420,11 @@ final class MediaWindow {
     }
 
     void fitVideo(androidx.media3.common.VideoSize size) {
-        if (embedded || size.width <= 0 || size.height <= 0 || width <= 0 || height <= 0) return;
+        if (embedded) {
+            placePair();
+            return;
+        }
+        if (size.width <= 0 || size.height <= 0 || width <= 0 || height <= 0) return;
         float ratio = size.width * size.pixelWidthHeightRatio / size.height;
         int fitWidth = Math.min(width, Math.max(1, Math.round(height * ratio)));
         int fitHeight = Math.max(1, Math.round(fitWidth / ratio));

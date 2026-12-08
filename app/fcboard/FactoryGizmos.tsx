@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
@@ -61,6 +61,7 @@ type Gesture = {
   revision: number;
   lastAngle?: number;
   sweep: number;
+  previewRequested?: boolean;
   pinch?: { span: number };
   viewport: { x: number; y: number; scale: number };
   controls: Element | null;
@@ -198,16 +199,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       }
     }
   };
-  const previewId = previewWidget?.id;
-  useLayoutEffect(() => {
-    if (previewId) {
-      if (view.document) {
-        documentPreview(previewId);
-      } else {
-        api.setGizmoPreview?.(previewId);
-      }
-    }
-  }, [api, previewId, view.document]);
   const [error, setError] = useState("");
   const [pressed, setPressed] = useState("");
   const contacts = useRef(new Map<number, [number, number]>());
@@ -466,7 +457,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     const active = gesture.current;
     if (active) {
       if (
-        widget.kind !== "protractor" ||
+        (widget.kind !== "protractor" && widget.kind !== "compass") ||
         action !== "move" ||
         active.original.id !== widget.id ||
         contacts.current.has(event.pointerId) ||
@@ -608,7 +599,11 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         ),
       );
       active.pinch.span = Math.max(1, span);
-      const center = gizmoPoint(base, 180, 180);
+      const [pivotX, pivotY] = gizmoLayout(
+        base.kind,
+        base.params.stretchX,
+      ).pivot;
+      const center = gizmoPoint(base, pivotX, pivotY);
       const radians = (base.params.rotation * Math.PI) / 180;
       active.next = {
         ...base,
@@ -616,10 +611,10 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         position: {
           x:
             center[0] -
-            size * (180 * Math.cos(radians) - 180 * Math.sin(radians)),
+            size * (pivotX * Math.cos(radians) - pivotY * Math.sin(radians)),
           y:
             center[1] -
-            size * (180 * Math.sin(radians) + 180 * Math.cos(radians)),
+            size * (pivotX * Math.sin(radians) + pivotY * Math.cos(radians)),
         },
       };
     } else if (isLine(active.action)) {
@@ -794,7 +789,23 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         }
         const controls = active.controls;
         if (!controls?.hasAttribute("data-gizmo-active")) {
-          setPreviewWidget(active.next);
+          if (active.previewRequested) {
+            return;
+          }
+          active.previewRequested = true;
+          const show = () => {
+            if (gesture.current === active) {
+              setPreviewWidget(active.next);
+            }
+          };
+          if (view.document) {
+            documentPreview(active.next.id);
+            show();
+          } else if (api.setGizmoPreview) {
+            api.setGizmoPreview(active.next.id, show);
+          } else {
+            show();
+          }
         } else if (
           active.action === "move" ||
           (active.original.kind !== "protractor" &&
@@ -1191,18 +1202,18 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                     onPointerDown={(event) => begin(event, widget, "move")}
                   />
                 ) : widget.kind === "compass" ? (
-                  <rect
-                    x={-40 * compass.dp}
-                    y={compass.hinge[1] - (38.4 + 10 + 46.08) * compass.dp}
-                    width={compass.radius + 80 * compass.dp}
-                    height={
-                      300 -
-                      compass.hinge[1] +
-                      (38.4 + 10 + 46.08 + 40) * compass.dp
-                    }
-                    fill="transparent"
+                  <path
+                    d={`M 0 300 L ${compass.hinge[0]} ${compass.hinge[1]} L ${compass.radius} 300`}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={Math.max(
+                      36 * compass.dp,
+                      32 / (view.scale * widget.params.size),
+                    )}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                     style={{
-                      pointerEvents: "auto",
+                      pointerEvents: "stroke",
                       cursor: "move",
                       touchAction: "none",
                     }}

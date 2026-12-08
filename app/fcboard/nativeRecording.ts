@@ -31,11 +31,19 @@ export const nativeRecording = registerPlugin<{
     id: string;
     action: "stop" | "pause" | "resume" | "discard";
   }): Promise<void>;
-  preview(args: { id: string; bounds?: MediaBounds }): Promise<void>;
+  preview(args: {
+    id: string;
+    bounds?: MediaBounds;
+    occlusion?: MediaBounds;
+  }): Promise<{ aspect?: number }>;
   acknowledge(args: { id: string }): Promise<void>;
   addListener(
     name: "recordingAudio",
     listener: (event: { id: string; pcm: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    name: "recordingCameraFormat",
+    listener: (event: { id: string; aspect: number }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     name: "recordingFinished",

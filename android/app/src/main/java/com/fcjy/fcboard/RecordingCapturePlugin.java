@@ -41,6 +41,11 @@ public final class RecordingCapturePlugin extends Plugin {
     private PluginCall changing;
     private boolean paused;
     private TextureView monitor;
+    private String previewOwner;
+    private JSObject previewBounds;
+    private JSObject previewOcclusion;
+    private FrameLayout previewLayer;
+    private final Rect previewHole = new Rect();
     private Surface monitorSurface;
     private int previewWidth, previewHeight, previewSensorOrientation;
     private final Runnable expired = () -> {
@@ -153,65 +158,105 @@ public final class RecordingCapturePlugin extends Plugin {
 
     @PluginMethod public void preview(PluginCall call) {
         main.post(() -> {
+            String owner = call.getString("id", "");
             JSObject rect = call.getObject("bounds");
-            if (rect == null || id == null || !id.equals(call.getString("id")) || !hasCamera()) {
-                if (id != null && id.equals(call.getString("id"))) closePreview();
-                call.resolve();
-                return;
+            if (RecordingPackage.validId(owner) && (id == null || id.equals(owner))) {
+                if (rect != null) {
+                    previewOwner = owner;
+                    previewBounds = rect;
+                    previewOcclusion = call.getObject("occlusion");
+                    placePreview();
+                } else if (owner.equals(previewOwner)) {
+                    previewOwner = null;
+                    previewBounds = null;
+                    previewOcclusion = null;
+                    closePreview();
+                }
             }
-            ViewGroup container = getActivity().findViewById(android.R.id.content);
-            double viewport = rect.optDouble("viewport", 0);
-            double scale = viewport > 0 ? getBridge().getWebView().getWidth() / viewport : 0;
-            int width = (int) Math.round(rect.optDouble("width", 0) * scale);
-            int height = (int) Math.round(rect.optDouble("height", 0) * scale);
-            if (width < 1 || height < 1 || previewWidth < 1 || previewHeight < 1) {
-                closePreview();
-                call.resolve();
-                return;
-            }
-            int[] board = new int[2], root = new int[2];
-            getBridge().getWebView().getLocationInWindow(board);
-            container.getLocationInWindow(root);
-            if (monitor == null) {
-                monitor = new TextureView(getActivity());
-                monitor.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-                    public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
-                        if (previewWidth > 0 && previewHeight > 0) {
-                            texture.setDefaultBufferSize(previewWidth, previewHeight);
-                        }
-                        monitorSurface = new Surface(texture);
-                        setPreview(monitorSurface);
-                    }
-                    public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
-                    public void onSurfaceTextureUpdated(SurfaceTexture texture) { }
-                    public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-                        releaseMonitorSurface();
-                        return true;
-                    }
-                });
-            }
-            // TextureView applies the sensor transform to the buffer. The
-            // view still needs the display rotation and a centered fit.
-            boolean sensorTurns = previewSensorOrientation % 180 != 0;
-            int contentWidth = sensorTurns ? previewHeight : previewWidth;
-            int contentHeight = sensorTurns ? previewWidth : previewHeight;
-            android.view.Display display = getBridge().getWebView().getDisplay();
-            int rotation = display == null ? 0 : display.getRotation() * 90;
-            boolean displayTurns = rotation % 180 != 0;
-            double fit = Math.min((double) width / (displayTurns ? contentHeight : contentWidth),
-                (double) height / (displayTurns ? contentWidth : contentHeight));
-            int fittedWidth = Math.max(1, (int) Math.round(contentWidth * fit));
-            int fittedHeight = Math.max(1, (int) Math.round(contentHeight * fit));
-            monitor.setRotation(-rotation);
-            FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(fittedWidth, fittedHeight);
-            place.leftMargin = board[0] - root[0] + (int) Math.round(rect.optDouble("x", 0) * scale)
-                + (width - fittedWidth) / 2;
-            place.topMargin = board[1] - root[1] + (int) Math.round(rect.optDouble("y", 0) * scale)
-                + (height - fittedHeight) / 2;
-            if (monitor.getParent() == null) container.addView(monitor, place);
-            else monitor.setLayoutParams(place);
-            call.resolve();
+            call.resolve(new JSObject().put("aspect", previewAspect()));
         });
+    }
+
+    private double previewAspect() {
+        if (previewWidth <= 0 || previewHeight <= 0) return 0;
+        android.view.Display display = getBridge().getWebView().getDisplay();
+        int rotation = display == null ? 0 : display.getRotation() * 90;
+        boolean turns = (previewSensorOrientation + rotation) % 180 != 0;
+        return turns ? (double) previewHeight / previewWidth : (double) previewWidth / previewHeight;
+    }
+
+    private void placePreview() {
+        JSObject rect = previewBounds;
+        if (rect == null || id == null || !id.equals(previewOwner) || !hasCamera() ||
+                previewWidth < 1 || previewHeight < 1) return;
+        ViewGroup container = getActivity().findViewById(android.R.id.content);
+        double viewport = rect.optDouble("viewport", 0);
+        double scale = viewport > 0 ? getBridge().getWebView().getWidth() / viewport : 0;
+        int width = (int) Math.round(rect.optDouble("width", 0) * scale);
+        int height = (int) Math.round(rect.optDouble("height", 0) * scale);
+        if (width < 1 || height < 1) {
+            closePreview();
+            return;
+        }
+        int[] board = new int[2], root = new int[2];
+        getBridge().getWebView().getLocationInWindow(board);
+        container.getLocationInWindow(root);
+        if (monitor == null) {
+            previewLayer = new FrameLayout(getActivity()) {
+                @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+                    int saved = canvas.save();
+                    if (!previewHole.isEmpty()) canvas.clipOutRect(previewHole);
+                    super.dispatchDraw(canvas);
+                    canvas.restoreToCount(saved);
+                }
+            };
+            container.addView(previewLayer, new FrameLayout.LayoutParams(-1, -1));
+            monitor = new TextureView(getActivity());
+            monitor.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+                    if (previewWidth > 0 && previewHeight > 0) {
+                        texture.setDefaultBufferSize(previewWidth, previewHeight);
+                    }
+                    monitorSurface = new Surface(texture);
+                    setPreview(monitorSurface);
+                }
+                public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
+                public void onSurfaceTextureUpdated(SurfaceTexture texture) { }
+                public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                    releaseMonitorSurface();
+                    return true;
+                }
+            });
+        }
+        // TextureView applies the sensor transform to the buffer. The
+        // view still needs the display rotation and a centered fit.
+        boolean sensorTurns = previewSensorOrientation % 180 != 0;
+        int contentWidth = sensorTurns ? previewHeight : previewWidth;
+        int contentHeight = sensorTurns ? previewWidth : previewHeight;
+        android.view.Display display = getBridge().getWebView().getDisplay();
+        int rotation = display == null ? 0 : display.getRotation() * 90;
+        boolean displayTurns = rotation % 180 != 0;
+        double fit = Math.min((double) width / (displayTurns ? contentHeight : contentWidth),
+            (double) height / (displayTurns ? contentWidth : contentHeight));
+        int fittedWidth = Math.max(1, (int) Math.round(contentWidth * fit));
+        int fittedHeight = Math.max(1, (int) Math.round(contentHeight * fit));
+        monitor.setRotation(-rotation);
+        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(fittedWidth, fittedHeight);
+        place.leftMargin = board[0] - root[0] + (int) Math.round(rect.optDouble("x", 0) * scale)
+            + (width - fittedWidth) / 2;
+        place.topMargin = board[1] - root[1] + (int) Math.round(rect.optDouble("y", 0) * scale)
+            + (height - fittedHeight) / 2;
+        if (previewOcclusion == null) {
+            previewHole.setEmpty();
+        } else {
+            int left = board[0] - root[0] + (int)Math.round(previewOcclusion.optDouble("x") * scale);
+            int top = board[1] - root[1] + (int)Math.round(previewOcclusion.optDouble("y") * scale);
+            previewHole.set(left, top, left + (int)Math.round(previewOcclusion.optDouble("width") * scale),
+                top + (int)Math.round(previewOcclusion.optDouble("height") * scale));
+        }
+        if (monitor.getParent() == null) previewLayer.addView(monitor, place);
+        else monitor.setLayoutParams(place);
+        previewLayer.invalidate();
     }
 
     private void setPreview(Surface surface) {
@@ -221,10 +266,12 @@ public final class RecordingCapturePlugin extends Plugin {
     }
 
     private void closePreview() {
-        if (monitor != null) {
-            ViewGroup parent = (ViewGroup) monitor.getParent();
-            if (parent != null) parent.removeView(monitor);
+        if (previewLayer != null) {
+            ViewGroup parent = (ViewGroup) previewLayer.getParent();
+            if (parent != null) parent.removeView(previewLayer);
+            previewLayer = null;
             monitor = null;
+            previewHole.setEmpty();
             releaseMonitorSurface();
         }
     }
@@ -245,10 +292,15 @@ public final class RecordingCapturePlugin extends Plugin {
         }
         if (id == null || !id.equals(data.getString("id"))) return true;
         switch (event.what) {
-            case RecordingCaptureService.READY:
+            case RecordingCaptureService.CAMERA_FORMAT:
                 previewWidth = data.getInt("previewWidth");
                 previewHeight = data.getInt("previewHeight");
                 previewSensorOrientation = data.getInt("previewSensorOrientation");
+                service = event.replyTo;
+                placePreview();
+                notifyListeners("recordingCameraFormat", new JSObject().put("id", id).put("aspect", previewAspect()));
+                break;
+            case RecordingCaptureService.READY:
                 service = event.replyTo;
                 main.removeCallbacks(expired);
                 IBinder binder = service.getBinder();
@@ -324,6 +376,10 @@ public final class RecordingCapturePlugin extends Plugin {
         paused = false;
         main.removeCallbacks(expired);
         closePreview();
+        previewOwner = null;
+        previewBounds = null;
+        previewOcclusion = null;
+        previewWidth = previewHeight = previewSensorOrientation = 0;
         if (changing != null) changing.reject("Recording stopped");
         changing = null;
         opening = null;

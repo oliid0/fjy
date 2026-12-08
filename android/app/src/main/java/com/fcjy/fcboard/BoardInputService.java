@@ -207,19 +207,38 @@ public final class BoardInputService extends Service implements InputManager.Inp
         }
         return group.stream().mapToInt(InputDevice::getId).sorted().toArray();
     }
+    private NativeBoardKeys.HidLayout layout(InputDevice device) {
+        String name = device.getName();
+        int vendor = device.getVendorId(), product = device.getProductId();
+        NativeBoardKeys.HidLayout layout = NativeBoardKeys.hidLayout(name, vendor, product);
+        // InputReader can combine touch and keys under the unsuffixed name.
+        if (layout == null && device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN) &&
+                device.supportsSource(InputDevice.SOURCE_KEYBOARD)) {
+            layout = NativeBoardKeys.hidLayout(name + " Keyboard", vendor, product);
+        }
+        return layout;
+    }
+
     private int[] sideboardPeers() {
-        int[] found = new int[0];
+        int[] companion = new int[0], alternate = new int[0];
+        boolean multipleAlternate = false;
         for (InputDevice device : devices.values()) {
+            NativeBoardKeys.HidLayout layout = layout(device);
             if (!device.supportsSource(InputDevice.SOURCE_KEYBOARD) ||
-                    !NativeBoardKeys.hidPanel(device.getName(), device.getVendorId(), device.getProductId())) continue;
+                    layout == null || layout == NativeBoardKeys.HidLayout.COMPACT) continue;
             int[] group = peers(device);
             if (group.length == 0) continue;
-            // A BSD key has no USB identity. Never lock an unrelated panel
-            // when several different panel groups could have sent the chord.
-            if (found.length != 0 && !Arrays.equals(found, group)) return new int[0];
-            found = group;
+            // The UART keys are mirrored by the 94-50P. Pair them to that
+            // group's USB pointers before considering a unique alternate.
+            if (layout == NativeBoardKeys.HidLayout.BSD_COMPANION) {
+                if (companion.length != 0 && !Arrays.equals(companion, group)) return new int[0];
+                companion = group;
+            } else {
+                multipleAlternate |= alternate.length != 0 && !Arrays.equals(alternate, group);
+                alternate = group;
+            }
         }
-        return found;
+        return companion.length != 0 ? companion : multipleAlternate ? new int[0] : alternate;
     }
     private void refresh() {
         devices.clear();
@@ -234,24 +253,27 @@ public final class BoardInputService extends Service implements InputManager.Inp
         for (InputDevice device : devices.values()) {
             String name = device.getName();
             int vendor = device.getVendorId(), product = device.getProductId();
-            boolean bsd = NativeBoardKeys.bsd(name, vendor, product) || sideboard.length != 0 && "qwerty".equals(name);
+            NativeBoardKeys.HidLayout layout = layout(device);
+            boolean bsd = NativeBoardKeys.bsd(name, vendor, product);
+            boolean alias = sideboard.length != 0 && NativeBoardKeys.bsdAlias(name, vendor, product);
             boolean keyboard = device.supportsSource(InputDevice.SOURCE_KEYBOARD);
-            boolean merged = keyboard && device.supportsSource(InputDevice.SOURCE_TOUCHSCREEN);
-            int[] pointers = keyboard && !bsd ? peers(device) : new int[0];
-            if (bsd || merged) {
+            boolean external = android.os.Build.VERSION.SDK_INT >= 29 ? device.isExternal() : vendor != 0;
+            int[] pointers = keyboard && (layout != null || external && !bsd && !alias)
+                ? peers(device) : new int[0];
+            if (bsd || alias || layout == NativeBoardKeys.HidLayout.TOUCH_PLANET && pointers.length != 0) {
                 for (int key = 400; key <= 414; key++) {
                     int scan = NativeBoardKeys.mergedPanelScan(key);
                     if (!bsd && scan == 0) continue;
-                    String action = NativeBoardKeys.vendorAction(key);
-                    routes.add(new Route(device.getId(), key, bsd ? 0 : scan, GENERIC, action, true,
-                        bsd ? sideboard : pointers));
+                    routes.add(new Route(device.getId(), key, bsd ? 0 : scan, GENERIC,
+                        NativeBoardKeys.vendorAction(key), true, bsd || alias ? sideboard : pointers));
                 }
             }
             if (pointers.length == 0) continue;
             routes.add(new Route(device.getId(), KeyEvent.KEYCODE_PAGE_UP, 0, GENERIC, "previous", false, pointers));
             routes.add(new Route(device.getId(), KeyEvent.KEYCODE_PAGE_DOWN, 0, GENERIC, "next", false, pointers));
+            if (layout == null) continue;
             for (int key = KeyEvent.KEYCODE_0; key <= KeyEvent.KEYCODE_Z; key++) {
-                String action = NativeBoardKeys.compact(name) ? NativeBoardKeys.compactChordAction(key) : NativeBoardKeys.chordAction(key);
+                String action = NativeBoardKeys.chordAction(layout, key);
                 if (action != null) routes.add(new Route(device.getId(), key, 0, CHORD, action, false, pointers));
             }
         }
@@ -263,7 +285,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
         else publishRoutes();
     }
     private boolean available(Route route) {
-        return hostForeground && (shortcuts || isLock(route.action) && hasLock(route.peers));
+        return hostForeground && (shortcuts || isLock(route.action) && route.peers.length != 0);
     }
     private boolean hasLock(int[] peers) {
         for (int peer : peers) if (locked.contains(peer)) return true;
@@ -279,7 +301,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
     }
     private void fromLinux(String name, int vendor, int product, int key, int scan, int meta, long time) {
         if (!hostForeground) return;
-        boolean bsd = NativeBoardKeys.bsd(name, vendor, product) || "qwerty".equals(name);
+        boolean bsd = NativeBoardKeys.mergedPanelKey(key, scan);
         Route exact = null, companion = null;
         boolean ambiguousCompanion = false;
         for (Route route : routes) {
@@ -289,8 +311,10 @@ public final class BoardInputService extends Service implements InputManager.Inp
             if (device.getName().equals(name)) {
                 if (exact != null && exact.device != route.device) return;
                 exact = route;
-            } else if (!bsd && device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
-                    NativeBoardKeys.pointerPeer(name, vendor, product, device.getName(), vendor, product)) {
+            } else if (bsd
+                    ? NativeBoardKeys.bsd(name, vendor, product) && NativeBoardKeys.bsdAlias(device.getName(), vendor, product)
+                    : device.supportsSource(InputDevice.SOURCE_KEYBOARD) &&
+                        NativeBoardKeys.pointerPeer(name, vendor, product, device.getName(), vendor, product)) {
                 if (companion != null && companion.device != route.device) ambiguousCompanion = true;
                 companion = route;
             }
@@ -302,12 +326,12 @@ public final class BoardInputService extends Service implements InputManager.Inp
         if (!available(route)) return;
         boolean lock = isLock(route.action);
         if (!lock) {
-            if (!keys.accept(route.action, route.bsd, time)) return;
+            if (!keys.accept(Arrays.toString(route.peers) + route.action, route.bsd, time)) return;
             send(callback -> callback.onAction(route.action));
             return;
         }
         if (route.peers.length == 0) return;
-        boolean first = keys.accept("panelLock", route.bsd, time);
+        boolean first = keys.accept(Arrays.toString(route.peers) + "panelLock", route.bsd, time);
         // The BSD and HID interfaces may report the same physical press in
         // either order. Explicit lock/unlock wins over its toggle twin.
         if (!first && "toggleLock".equals(route.action)) return;

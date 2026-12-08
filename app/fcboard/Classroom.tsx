@@ -2933,7 +2933,7 @@ export const Classroom = ({
     recordingSpeakers.current.clear();
     setInterimTranscript(null);
     setElapsed(0);
-    const instance = new BoardRecorder();
+    const instance = new BoardRecorder(selectedMode);
     offlineRecordingSpeakers.current.set(
       instance,
       createRecordingSpeakerMatcher(),

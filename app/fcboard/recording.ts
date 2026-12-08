@@ -116,6 +116,12 @@ export class BoardRecorder {
 
   private microphone?: MediaStream;
 
+  constructor(mode?: RecordingMode) {
+    if (mode && Capacitor.getPlatform() === "android") {
+      this.native = new NativeRecording(mode);
+    }
+  }
+
   get audioStream() {
     return this.microphone;
   }
@@ -135,7 +141,9 @@ export class BoardRecorder {
     microphone?: MediaStream,
   ) {
     if (Capacitor.getPlatform() === "android") {
-      this.native = new NativeRecording(mode);
+      if (this.native?.mode !== mode) {
+        this.native = new NativeRecording(mode);
+      }
       return this.native.start(onStopped);
     }
     if (

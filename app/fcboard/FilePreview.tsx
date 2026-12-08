@@ -435,8 +435,15 @@ export const FilePreview = ({
     if (!fullscreen || !window) {
       return;
     }
+    const root = document.documentElement;
     window.setAttribute("data-office-fullscreen", "");
-    return () => window.removeAttribute("data-office-fullscreen");
+    root.setAttribute("data-fc-office-fullscreen", "");
+    return () => {
+      window.removeAttribute("data-office-fullscreen");
+      if (!document.querySelector(".fc-tool-window[data-office-fullscreen]")) {
+        root.removeAttribute("data-fc-office-fullscreen");
+      }
+    };
   }, [fullscreen]);
   useLayoutEffect(() => {
     const view = dialog.current;
@@ -3542,10 +3549,11 @@ export const FilePreview = ({
           sourceIds.includes(stroke.id),
         ),
       ) === signature;
+    const sourceInk = source.map((stroke) => stroke.points);
     requests.reserve(
       request,
       sourceIds,
-      source.map((stroke) => stroke.points),
+      sourceInk,
       assistMode,
       current,
       assistMode === "language" ? retainLanguageInk() : undefined,
@@ -3623,7 +3631,7 @@ export const FilePreview = ({
             sourceIds.forEach((id) => recognized.current.add(id));
             return;
           }
-          const strokes = source.map((stroke) => stroke.points);
+          const strokes = sourceInk;
           const result = await recognizeInkContent(
             assistMode,
             async () =>
@@ -3831,7 +3839,7 @@ export const FilePreview = ({
             requests.finish(request, failedRecognition.current.has(requestKey)),
           );
       },
-      inkRecognitionDelay(assistMode),
+      inkRecognitionDelay(assistMode, sourceInk),
     );
     if (pending.some((stroke) => requests.available(stroke.id))) {
       setAssistPass((pass) => pass + 1);

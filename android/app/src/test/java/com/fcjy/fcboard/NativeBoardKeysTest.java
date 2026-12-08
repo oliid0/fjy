@@ -5,36 +5,44 @@ import static org.junit.Assert.*;
 
 public class NativeBoardKeysTest {
     @Test public void matchesOnlyTheCapturedDeviceCapabilities() {
-        assertTrue(NativeBoardKeys.hidPanel("InfraredMultiTouch-61 Touch Device,94-50P Keyboard", 0x0483, 0xba51));
-        assertTrue(NativeBoardKeys.hidPanel("InfraredMultiTouch-61 Touch Device,86-60P Keyboard", 0x0483, 0xba51));
-        assertFalse(NativeBoardKeys.hidPanel("InfraredMultiTouch-61 Touch Device,94-50P", 0x0483, 0xba51));
+        assertNull(NativeBoardKeys.hidLayout("InfraredMultiTouch-61 Touch Device,94-50P", 0x0483, 0xba51));
+        assertNull(NativeBoardKeys.hidLayout("Other Keyboard", 0x0483, 0xba51));
         assertTrue(NativeBoardKeys.mergedPanelKey(406, 206));
         assertTrue(NativeBoardKeys.mergedPanelKey(407, 209));
+        assertTrue(NativeBoardKeys.mergedPanelKey(414, 230));
         assertFalse(NativeBoardKeys.mergedPanelKey(406, 209));
         assertFalse(NativeBoardKeys.mergedPanelKey(7, 206));
         assertTrue(NativeBoardKeys.bsd("BSD_UartTouch", 0, 0));
+        assertTrue(NativeBoardKeys.bsdAlias("qwerty", 0, 0));
+        assertFalse(NativeBoardKeys.bsdAlias("qwerty", 0x0483, 0xba51));
         assertTrue(NativeBoardKeys.bsd("BSD_TouchScreen", 0x003f, 0));
         assertFalse(NativeBoardKeys.bsd("Other keyboard", 0x003f, 0));
         assertFalse(NativeBoardKeys.bsd("BSD_TouchScreen", 0x1234, 0));
-        assertTrue(NativeBoardKeys.hidPanel("TouchPlanet ETDV3 Keyboard", 0x0483, 0xba50));
-        assertTrue(NativeBoardKeys.hidPanel("TouchPlanet ETDV3", 0x0483, 0xba50));
-        assertFalse(NativeBoardKeys.hidPanel("TouchPlanet ETDV3", 0x0483, 0x1234));
+        assertEquals(NativeBoardKeys.HidLayout.TOUCH_PLANET,
+            NativeBoardKeys.hidLayout("TouchPlanet ETDV3 Keyboard", 0x0483, 0xba50));
+        assertEquals(NativeBoardKeys.HidLayout.TOUCH_PLANET,
+            NativeBoardKeys.hidLayout("TouchPlanet ETDV3", 0, 0));
+        assertNull(NativeBoardKeys.hidLayout("TouchPlanet ETDV3", 0x0483, 0x1234));
     }
     @Test public void capturedButtonsFollowEachPanelLayout() {
-        assertTrue(NativeBoardKeys.hidPanel("InfraredMultiTouch-61 Touch Device,99-20P Keyboard", 0x0483, 0xba50));
-        int[] keys = {7, 29, 30, 31, 14, 15, 16};
-        String[] actions = {"split", "tip", "red", "new", "toggleLock", "save", "share"};
-        for (int i = 0; i < keys.length; i++) assertEquals(actions[i], NativeBoardKeys.chordAction(keys[i]));
-        assertEquals("signal", NativeBoardKeys.chordAction(32));
-        assertTrue(NativeBoardKeys.compact("InfraredMultiTouch-61 Touch Device,99-60P Keyboard"));
-        assertFalse(NativeBoardKeys.compact("InfraredMultiTouch-61 Touch Device,99-20P Keyboard"));
-        assertFalse(NativeBoardKeys.compact("InfraredMultiTouch-61 Touch Device,94-50P Keyboard"));
-        assertEquals("red", NativeBoardKeys.compactChordAction(14));
-        assertEquals("new", NativeBoardKeys.compactChordAction(10));
-        assertEquals("toggleLock", NativeBoardKeys.compactChordAction(11));
-        assertNull(NativeBoardKeys.compactChordAction(7));
-        assertNull(NativeBoardKeys.compactChordAction(29));
-        assertNull(NativeBoardKeys.chordAction(10)); // The old unobserved 3 mapping is gone.
+        NativeBoardKeys.HidLayout full = NativeBoardKeys.hidLayout(
+            "InfraredMultiTouch-61 Touch Device,99-20P Keyboard", 0x0483, 0xba51);
+        NativeBoardKeys.HidLayout compact = NativeBoardKeys.hidLayout(
+            "InfraredMultiTouch-61 Touch Device,99-60P Keyboard", 0x0483, 0xba51);
+        NativeBoardKeys.HidLayout companion = NativeBoardKeys.hidLayout(
+            "InfraredMultiTouch-61 Touch Device,94-50P Keyboard", 0x0483, 0xba51);
+        int[] keys = {7, 29, 30, 31, 14, 15, 16, 32};
+        String[] actions = {"split", "tip", "red", "new", "toggleLock", "save", "share", "signal"};
+        for (int i = 0; i < keys.length; i++) assertEquals(actions[i], NativeBoardKeys.chordAction(full, keys[i]));
+        assertEquals("red", NativeBoardKeys.chordAction(compact, 14));
+        assertEquals("new", NativeBoardKeys.chordAction(compact, 10));
+        assertEquals("toggleLock", NativeBoardKeys.chordAction(compact, 11));
+        assertNull(NativeBoardKeys.chordAction(compact, 7));
+        assertNull(NativeBoardKeys.chordAction(compact, 29));
+        assertNull(NativeBoardKeys.chordAction(full, 10));
+        assertEquals("toggleLock", NativeBoardKeys.chordAction(companion, 14));
+        assertEquals("red", NativeBoardKeys.chordAction(companion, 10));
+        assertEquals("new", NativeBoardKeys.chordAction(companion, 11));
     }
     @Test public void locksOnlyThePointerInterfaceOfTheSamePanel() {
         String keyboard = "InfraredMultiTouch-61 Touch Device,99-20P Keyboard";

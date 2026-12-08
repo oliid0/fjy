@@ -26,7 +26,7 @@ import java.util.UUID;
 
 /** The display compositor and the camera feed encoder surfaces directly. */
 public final class RecordingCaptureService extends Service {
-    static final int READY = 1, PCM = 2, FINISHED = 3, FAILED = 4, CHANGED = 5;
+    static final int READY = 1, PCM = 2, FINISHED = 3, FAILED = 4, CHANGED = 5, CAMERA_FORMAT = 6;
     static final int STOP = 10, PAUSE = 11, RESUME = 12, DISCARD = 13, PREVIEW = 14;
     private HandlerThread thread;
     private Handler capture;
@@ -59,7 +59,7 @@ public final class RecordingCaptureService extends Service {
     private final Runnable startDeadline = () -> fail(new IOException("Recording capture did not start"));
     private final Runnable storageCheck = this::checkStorage;
     private final Runnable previewUpdate = () -> {
-        if (device != null && started && !finishing) configureCamera(true);
+        if (device != null && !finishing) configureCamera(started);
     };
 
     @Override public void onCreate() {
@@ -234,10 +234,11 @@ public final class RecordingCaptureService extends Service {
         previewSensorOrientation = sensor == null ? 0 : sensor;
         boolean front = Integer.valueOf(CameraCharacteristics.LENS_FACING_FRONT).equals(specs.get(CameraCharacteristics.LENS_FACING));
         int orientation = (previewSensorOrientation + (front ? rotation : -rotation) + 360) % 360;
-        cameraFile = storage().start(getCacheDir());
-        camera = recorder(cameraFile, size, frameRate == null ? wanted : frameRate.getUpper(),
-            lowRam || hasScreen() ? 550000 : 1500000, orientation);
-        cameraInput = camera.getSurface();
+        Bundle format = new Bundle();
+        format.putInt("previewWidth", cameraPreviewSize.getWidth());
+        format.putInt("previewHeight", cameraPreviewSize.getHeight());
+        format.putInt("previewSensorOrientation", previewSensorOrientation);
+        event(CAMERA_FORMAT, format);
         manager.openCamera(selected, new CameraDevice.StateCallback() {
             @Override public void onOpened(CameraDevice opened) {
                 if (finishing) { opened.close(); return; }
@@ -253,6 +254,10 @@ public final class RecordingCaptureService extends Service {
                 fail(new IOException("Camera disconnected: " + error));
             }
         }, capture);
+        cameraFile = storage().start(getCacheDir());
+        camera = recorder(cameraFile, size, frameRate == null ? wanted : frameRate.getUpper(),
+            lowRam || hasScreen() ? 550000 : 1500000, orientation);
+        cameraInput = camera.getSurface();
     }
 
     @SuppressWarnings("deprecation")
@@ -306,13 +311,7 @@ public final class RecordingCaptureService extends Service {
             started = true;
             capture.removeCallbacks(startDeadline);
             capture.postDelayed(storageCheck, 15000);
-            Bundle ready = new Bundle();
-            if (cameraPreviewSize != null) {
-                ready.putInt("previewWidth", cameraPreviewSize.getWidth());
-                ready.putInt("previewHeight", cameraPreviewSize.getHeight());
-                ready.putInt("previewSensorOrientation", previewSensorOrientation);
-            }
-            event(READY, ready);
+            event(READY, new Bundle());
         } catch (IOException | RuntimeException failure) { fail(failure); }
     }
 
@@ -346,7 +345,7 @@ public final class RecordingCaptureService extends Service {
                     if (preview != null) preview.release();
                     preview = data.getParcelable("surface");
                     capture.removeCallbacks(previewUpdate);
-                    capture.postDelayed(previewUpdate, 100);
+                    capture.postDelayed(previewUpdate, preview == null ? 100 : 0);
                     break;
                 case PAUSE:
                 case RESUME:

@@ -1,5 +1,5 @@
 import { t } from "@fcboard/fcboard/i18n";
-import { all, create } from "mathjs";
+import { create, parseDependencies } from "mathjs";
 
 import { sampleCurve } from "./curveSampling";
 
@@ -12,7 +12,7 @@ import { continuousMathRange } from "./mathDomain";
 import type { CurveView } from "./curveSampling";
 
 let math: ReturnType<typeof create>;
-const parser = () => (math ||= create(all));
+const parser = () => (math ||= create(parseDependencies));
 
 export const normalizeExpression = (text: string) =>
   text

@@ -1,11 +1,11 @@
-import { all, create } from "mathjs";
+import { create, parseDependencies } from "mathjs";
 
 import { scientificFunctions } from "./mathFunctions";
 import { calculationNotation } from "./mathNotation";
 
 let calculator: ReturnType<typeof create>;
 const calculationEngine = () =>
-  (calculator ||= create(all, {
+  (calculator ||= create(parseDependencies, {
     number: "BigNumber",
     precision: 64,
     relTol: 1e-60,

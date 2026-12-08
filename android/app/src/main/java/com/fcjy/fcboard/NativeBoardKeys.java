@@ -1,5 +1,7 @@
 package com.fcjy.fcboard;
 
+import android.view.KeyEvent;
+
 import java.util.HashMap;
 import java.util.Map;
 
@@ -17,37 +19,60 @@ final class NativeBoardKeys {
         return product == 0 && (vendor == 0x003f && "BSD_TouchScreen".equals(name)
             || vendor == 0 && "BSD_UartTouch".equals(name));
     }
-    static boolean hidPanel(String name, int vendor, int product) {
-        return vendor == 0x0483 && (product == 0xba50 || product == 0xba51)
-            && name != null && (name.startsWith("TouchPlanet ETDV3")
-                || name.startsWith("InfraredMultiTouch-61 Touch Device,") && name.endsWith(" Keyboard"));
+    enum HidLayout {
+        FULL, COMPACT, BSD_COMPANION, TOUCH_PLANET
     }
-    static String chordAction(int key) {
-        switch (key) {
-            case android.view.KeyEvent.KEYCODE_0: return "split";
-            case android.view.KeyEvent.KEYCODE_A: return "tip";
-            case android.view.KeyEvent.KEYCODE_B: return "red";
-            case android.view.KeyEvent.KEYCODE_C: return "new";
-            case android.view.KeyEvent.KEYCODE_7: return "toggleLock";
-            case android.view.KeyEvent.KEYCODE_8: return "save";
-            case android.view.KeyEvent.KEYCODE_9: return "share";
-            case android.view.KeyEvent.KEYCODE_D: return "signal";
+
+    static HidLayout hidLayout(String name, int vendor, int product) {
+        if (name == null) return null;
+        String family = pointerFamily(name);
+        if (family.equals("touchplanet etdv3") &&
+                (vendor == 0x0483 && (product == 0xba50 || product == 0xba51) || vendor == 0 && product == 0)) {
+            return HidLayout.TOUCH_PLANET;
+        }
+        if (vendor != 0x0483 || (product != 0xba50 && product != 0xba51) || !name.endsWith(" Keyboard")) {
+            return null;
+        }
+        switch (family) {
+            case "infraredmultitouch-61 touch device,99-20p":
+            case "infraredmultitouch-61 touch device,86-60p": return HidLayout.FULL;
+            case "infraredmultitouch-61 touch device,99-60p": return HidLayout.COMPACT;
+            case "infraredmultitouch-61 touch device,94-50p": return HidLayout.BSD_COMPANION;
             default: return null;
         }
     }
-    static String compactChordAction(int key) {
-        if (key == android.view.KeyEvent.KEYCODE_7) return "red";
-        if (key == android.view.KeyEvent.KEYCODE_3) return "new";
-        if (key == android.view.KeyEvent.KEYCODE_4) return "toggleLock";
-        if (key == android.view.KeyEvent.KEYCODE_8) return "save";
-        if (key == android.view.KeyEvent.KEYCODE_9) return "share";
-        if (key == android.view.KeyEvent.KEYCODE_D) return "signal";
-        return null;
+
+    static boolean bsdAlias(String name, int vendor, int product) {
+        return vendor == 0 && product == 0 && "qwerty".equals(name);
     }
-    static boolean compact(String name) {
-        // Physical layouts with no split/tip button report the red button as 7,
-        // new as 3 and lock as 4. TouchPlanet ETDV3 uses the complete layout.
-        return "InfraredMultiTouch-61 Touch Device,99-60P Keyboard".equals(name);
+
+    static String chordAction(HidLayout layout, int key) {
+        switch (key) {
+            case KeyEvent.KEYCODE_8: return "save";
+            case KeyEvent.KEYCODE_9: return "share";
+            case KeyEvent.KEYCODE_D: return "signal";
+            default: break;
+        }
+        // The 94-50P reports 3 with BSD red and 4 with BSD new. Its two
+        // explicit BSD lock events share HID 7. The 99-60P uses different chords.
+        if (layout == HidLayout.BSD_COMPANION) {
+            if (key == KeyEvent.KEYCODE_3) return "red";
+            if (key == KeyEvent.KEYCODE_4) return "new";
+            return key == KeyEvent.KEYCODE_7 ? "toggleLock" : null;
+        }
+        if (layout == HidLayout.COMPACT) {
+            if (key == KeyEvent.KEYCODE_7) return "red";
+            if (key == KeyEvent.KEYCODE_3) return "new";
+            return key == KeyEvent.KEYCODE_4 ? "toggleLock" : null;
+        }
+        switch (key) {
+            case KeyEvent.KEYCODE_0: return "split";
+            case KeyEvent.KEYCODE_A: return "tip";
+            case KeyEvent.KEYCODE_B: return "red";
+            case KeyEvent.KEYCODE_C: return "new";
+            case KeyEvent.KEYCODE_7: return "toggleLock";
+            default: return null;
+        }
     }
     static String pointerFamily(String name) {
         if (name == null) return "";
@@ -69,7 +94,10 @@ final class NativeBoardKeys {
     static int mergedPanelScan(int key) {
         switch (key) {
             case 400: return 198;
+            case 401: return 199;
+            case 402: return 202;
             case 403: return 203;
+            case 404: return 204;
             case 405: return 205;
             case 406: return 206;
             case 407: return 209;
@@ -79,6 +107,7 @@ final class NativeBoardKeys {
             case 411: return 216;
             case 412: return 218;
             case 413: return 219;
+            case 414: return 230;
             default: return 0;
         }
     }

@@ -393,15 +393,13 @@ export const RecordingPanel = (props: {
               );
             })}
           </div>
-          {live &&
-          props.recording &&
-          props.nativeCapture &&
-          props.mode !== "audio" ? (
+          {live && props.nativeCapture && props.mode !== "audio" ? (
             <NativeRecordingPreview
               id={props.nativeCapture.id}
               camera={props.mode === "camera" || props.mode === "combined"}
               screen={
-                props.mode === "screen" || props.mode === "combined"
+                props.recording &&
+                (props.mode === "screen" || props.mode === "combined")
                   ? props.boardPreview
                   : undefined
               }

@@ -1,3 +1,4 @@
+import { OverflowLabel } from "@fcboard/fcboard/components/OverflowLabel";
 import { getLanguage, t, useI18n } from "@fcboard/fcboard/i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
@@ -559,7 +560,7 @@ export const InsertMenu = ({ api }: { api: FcboardImperativeAPI }) => {
       }
     >
       <FactoryIcon name={toolbarItems[kind].icon} />
-      <span>{t(`fcboard.${toolbarItems[kind].label}`)}</span>
+      <OverflowLabel>{t(`fcboard.${toolbarItems[kind].label}`)}</OverflowLabel>
     </button>
   );
   return (

@@ -403,6 +403,9 @@ final class WebResourceDialog extends VisualDialog {
         search.setOnClickListener(view -> submit.run());
         form.addView(search, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)));
         root.addView(form);
+        android.widget.HorizontalScrollView tabViewport = new android.widget.HorizontalScrollView(context);
+        tabViewport.setFillViewport(true);
+        tabViewport.setHorizontalScrollBarEnabled(false);
         LinearLayout tabs = new LinearLayout(context);
         tabs.setPadding(dp(8), 0, dp(8), dp(4));
         for (BrowserTab tab : BrowserTab.values()) {
@@ -410,10 +413,14 @@ final class WebResourceDialog extends VisualDialog {
             button.setText(text.getString(tab.label));
             button.setSingleLine(true);
             button.setOnClickListener(view -> openBrowserTab(tab));
-            tabs.addView(button, new LinearLayout.LayoutParams(0, dp(36), 1));
+            button.setMinimumWidth(dp(96));
+            tabs.addView(button, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36), 1));
             browserTabs.put(tab, button);
         }
-        root.addView(tabs);
+        tabViewport.addView(tabs, new android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(tabViewport, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT));
         updateBrowserTabs();
     }
 

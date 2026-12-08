@@ -34,7 +34,9 @@ final class NativeInkView extends View {
     private final java.util.concurrent.ScheduledExecutorService worker;
     private final NativeInkFrame.Producer overlayProducer;
     private volatile NativeInkFrame overlayFrame;
-    private final Picture eraserPicture;
+    private final Paint overlaySampling = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private Picture eraserPicture;
+    private boolean eraserArtFailed;
     private final RectF eraserRect = new RectF();
     private final Map<NativeInputStream, Contact> active = new HashMap<>();
     private final Set<NativeInputStream> ownedDevices = new HashSet<>();
@@ -115,7 +117,7 @@ final class NativeInkView extends View {
         if (overlayPreview && frame != null) {
             int save = canvas.save();
             canvas.scale((float)getWidth() / frame.width, (float)getHeight() / frame.height);
-            frame.draw(canvas, new android.graphics.Rect(0, 0, frame.width, frame.height));
+            frame.draw(canvas, new android.graphics.Rect(0, 0, frame.width, frame.height), overlaySampling);
             canvas.restoreToCount(save);
         }
     }
@@ -203,8 +205,6 @@ final class NativeInkView extends View {
             if(overlayPreview){overlayFrame=frame;postInvalidateOnAnimation();}
         });
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        try { eraserPicture = com.caverock.androidsvg.SVG.getFromResource(context, R.raw.factory_eraser).renderToPicture(); }
-        catch (com.caverock.androidsvg.SVGParseException error) { throw new IllegalStateException("Native eraser vector cannot be loaded", error); }
         selectionFill.setColor(Color.argb(128,3,136,236)); regionFill.setColor(Color.argb(48, 255, 0, 0)); setFocusable(false);
     }
     synchronized void configure(String token, boolean enabled, float x, float y, float scale, float width, float unit, float opacity, String color, boolean dashed, float palm, List<RectF> blocked, org.json.JSONObject thick, float threshold, String mode, boolean palmEnabled, float eraserSize, org.json.JSONObject appearance) {
@@ -726,6 +726,9 @@ final class NativeInkView extends View {
         }
         ownedDevices.remove(device);
     }
+    synchronized boolean hasNoPreview() {
+        return active.isEmpty() && pending.isEmpty() && splitInk == null;
+    }
     protected synchronized void paintCanvas(Canvas canvas) {
         int scope=canvas.save();
         if (overlayPreview) for(RectF box:blocked)canvas.clipOutRect((box.left-x)*scale,(box.top-y)*scale,(box.right-x)*scale,(box.bottom-y)*scale);
@@ -753,7 +756,18 @@ final class NativeInkView extends View {
         if (contact.mode.equals("erase")) {
             float halfWidth = contact.major * scale / 2, halfHeight = contact.minor * scale / 2;
             eraserRect.set(contact.lastX - halfWidth, contact.lastY - halfHeight, contact.lastX + halfWidth, contact.lastY + halfHeight);
-            canvas.drawPicture(eraserPicture, eraserRect); return;
+            if (eraserPicture == null && !eraserArtFailed) {
+                try {
+                    eraserPicture = com.caverock.androidsvg.SVG.getFromResource(
+                        getContext(), R.raw.factory_eraser).renderToPicture();
+                } catch (com.caverock.androidsvg.SVGParseException error) {
+                    eraserArtFailed = true;
+                    android.util.Log.w("NativeInk", "Could not load eraser vector", error);
+                }
+            }
+            if (eraserPicture != null) canvas.drawPicture(eraserPicture, eraserRect);
+            else canvas.drawRoundRect(eraserRect, 6, 6, contact.paint);
+            return;
         }
         if ((contact.mode.equals("regionErase") || contact.mode.equals("select")) && contact.points.size() >= 3) {
             canvas.drawPath(contact.path, contact.mode.equals("select") ? selectionFill : regionFill);

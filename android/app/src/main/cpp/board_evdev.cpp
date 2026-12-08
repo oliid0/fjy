@@ -23,6 +23,7 @@ struct Device {
     std::string name;
     input_id id;
     bool bsd;
+    bool vendorKeys;
     bool keyEvents;
     bool pointer;
     KeyBits keys{};
@@ -70,10 +71,13 @@ void openBoard(const std::string &path, Devices &devices) {
     const bool bsd = (id.vendor == 0 && id.product == 0 && deviceName == "BSD_UartTouch") ||
         (id.vendor == 0x003f && id.product == 0 && deviceName == "BSD_TouchScreen") ||
         (deviceName == "qwerty" && bit(keys, 198) && (bit(keys, 206) || bit(keys, 209)));
-    const bool boardFamily = id.vendor == 0x0483 && (id.product == 0xba50 || id.product == 0xba51) &&
-        (deviceName.rfind("TouchPlanet ETDV3", 0) == 0 ||
-         deviceName.rfind("InfraredMultiTouch-61 Touch Device,", 0) == 0);
+    const bool knownUsb = id.vendor == 0x0483 && (id.product == 0xba50 || id.product == 0xba51);
+    const bool touchPlanet = deviceName.rfind("TouchPlanet ETDV3", 0) == 0 &&
+        (knownUsb || (id.vendor == 0 && id.product == 0));
+    const bool boardFamily = touchPlanet ||
+        (knownUsb && deviceName.rfind("InfraredMultiTouch-61 Touch Device,", 0) == 0);
     const bool hid = boardFamily && bit(keys, KEY_LEFTCTRL) && bit(keys, KEY_LEFTALT) && bit(keys, KEY_LEFTMETA);
+    const bool vendorKeys = bsd || (touchPlanet && bit(keys, 198) && (bit(keys, 206) || bit(keys, 209)));
     KeyBits axes{};
     KeyBits relative{};
     const bool absolute = ioctl(fd, EVIOCGBIT(EV_ABS, axes.size()), axes.data()) >= 0 &&
@@ -83,12 +87,12 @@ void openBoard(const std::string &path, Devices &devices) {
     const bool mouse = ioctl(fd, EVIOCGBIT(EV_REL, relative.size()), relative.data()) >= 0 &&
         bit(relative, REL_X) && bit(relative, REL_Y) && bit(keys, BTN_LEFT);
     const bool pointer = boardFamily && (absolute || mouse);
-    if (!hid && !bsd && !pointer) {
+    if (!hid && !vendorKeys && !pointer) {
         close(fd);
         return;
     }
-    devices.push_back({fd, path, deviceName, id, bsd, hid || bsd, pointer});
-    if (hid || bsd) sampleKeys(devices.back());
+    devices.push_back({fd, path, deviceName, id, bsd, vendorKeys, hid || vendorKeys, pointer});
+    if (hid || vendorKeys) sampleKeys(devices.back());
 }
 
 }  // namespace
@@ -176,9 +180,10 @@ Java_com_fcjy_fcboard_BoardEvdev_poll(JNIEnv *env, jobject reader, jlong handle)
             const bool chord = (bit(device.keys, KEY_LEFTCTRL) || bit(device.keys, KEY_RIGHTCTRL)) &&
                 (bit(device.keys, KEY_LEFTALT) || bit(device.keys, KEY_RIGHTALT)) &&
                 (bit(device.keys, KEY_LEFTMETA) || bit(device.keys, KEY_RIGHTMETA));
+            const bool vendorKey = device.vendorKeys && ((event.code >= 198 && event.code <= 219) || event.code == 230);
             const char *key = device.bsd ? nullptr : label(event.code);
-            if (device.bsd ? event.code < 198 || event.code > 219
-                           : key == nullptr || (!chord && event.code != KEY_PAGEUP && event.code != KEY_PAGEDOWN)) continue;
+            if (key == nullptr ? !vendorKey
+                               : !chord && event.code != KEY_PAGEUP && event.code != KEY_PAGEDOWN) continue;
             jstring name = env->NewStringUTF(device.name.c_str());
             jstring action = key == nullptr ? nullptr : env->NewStringUTF(key);
             env->CallVoidMethod(reader, deliver, name, static_cast<jint>(device.id.vendor),

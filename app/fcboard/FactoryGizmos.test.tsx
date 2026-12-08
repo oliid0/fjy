@@ -397,6 +397,23 @@ it("opens both added native gizmos from the original toolbox page and draws a co
     expect(circle.points.length).toBeGreaterThanOrEqual(360);
     expect(circle.points.at(-1)![0]).toBeCloseTo(0);
     expect(circle.points.at(-1)![1]).toBeCloseTo(0);
+    const saved = readWidgets(api)[0];
+    const moving = group.querySelector('path[stroke="transparent"]')!;
+    const hinge = gizmoPoint(saved, ...compassGeometry(saved).hinge);
+    pointer(moving, "pointerdown", ...hinge);
+    pointer(moving, "pointermove", hinge[0] + 32, hinge[1] + 18);
+    pointer(moving, "pointerup", hinge[0] + 32, hinge[1] + 18);
+    expect(readWidgets(api)[0].position.x).toBeCloseTo(saved.position.x + 32);
+    await act(async () => {
+      await classroomCommands.execute({
+        name: "tools.insert",
+        args: { kind: "compass" },
+      });
+    });
+    expect(
+      readWidgets(api).filter(({ kind }) => kind === "compass"),
+    ).toHaveLength(1);
+
     await act(async () => {
       await classroomCommands.execute({ name: "tools.open" });
     });

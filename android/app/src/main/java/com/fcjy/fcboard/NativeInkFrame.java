@@ -2,13 +2,16 @@ package com.fcjy.fcboard;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** A frame owns immutable output tiles. Input never waits for a surface buffer. */
 final class NativeInkFrame {
@@ -28,7 +31,7 @@ final class NativeInkFrame {
         columns = (width + TILE - 1) / TILE;
     }
 
-    void draw(Canvas canvas, Rect area) {
+    void draw(Canvas canvas, Rect area, Paint sampling) {
         int right = Math.min(area.right, width);
         int bottom = Math.min(area.bottom, height);
         Rect destination = new Rect();
@@ -36,8 +39,8 @@ final class NativeInkFrame {
             for (int x = Math.max(0, area.left) / TILE; x * TILE < right; x++) {
                 Bitmap tile = tiles[y * columns + x];
                 if (tile != null) {
-                    destination.set(x*TILE,y*TILE,x*TILE+tile.getWidth(),y*TILE+tile.getHeight());
-                    canvas.drawBitmap(tile,null,destination,null);
+                    destination.set(x * TILE, y * TILE, Math.min(width, (x + 1) * TILE), Math.min(height, (y + 1) * TILE));
+                    canvas.drawBitmap(tile, null, destination, sampling);
                 }
             }
         }
@@ -48,18 +51,26 @@ final class NativeInkFrame {
         private final Consumer<Canvas> paint;
         private final BooleanSupplier ready;
         private final Consumer<NativeInkFrame> publish;
+        private final Supplier<Integer> uniformColor;
         private int viewWidth, viewHeight, width, height, generation;
         private boolean scheduled;
         private int frameIntervalMs = 16;
         private long lastCapture;
         private BitSet dirty = new BitSet();
+        private final Rect damage = new Rect();
         private NativeInkFrame previous;
 
         Producer(ScheduledExecutorService worker, Consumer<Canvas> paint, BooleanSupplier ready,
                 Consumer<NativeInkFrame> publish) {
+            this(worker, paint, ready, () -> null, publish);
+        }
+
+        Producer(ScheduledExecutorService worker, Consumer<Canvas> paint, BooleanSupplier ready,
+                Supplier<Integer> uniformColor, Consumer<NativeInkFrame> publish) {
             this.worker = worker;
             this.paint = paint;
             this.ready = ready;
+            this.uniformColor = uniformColor;
             this.publish = publish;
         }
 
@@ -82,15 +93,19 @@ final class NativeInkFrame {
             if (width <= 0 || height <= 0 || viewWidth <= 0 || viewHeight <= 0) return;
             int columns = (width + TILE - 1) / TILE;
             int rows = (height + TILE - 1) / TILE;
-            if (area == null) dirty.set(0, columns * rows);
-            else {
-                // Include the antialias fringe and every cell touched by the draw.
-                int left = Math.max(0, (int)Math.floor(area.left * width / viewWidth - 1) / TILE);
-                int right = Math.min(columns, ((int)Math.ceil(area.right * width / viewWidth + 1) + TILE - 1) / TILE);
-                int top = Math.max(0, (int)Math.floor(area.top * height / viewHeight - 1) / TILE);
-                int bottom = Math.min(rows, ((int)Math.ceil(area.bottom * height / viewHeight + 1) + TILE - 1) / TILE);
+            if (area == null) {
+                dirty.set(0, columns * rows);
+                damage.set(0, 0, width, height);
+            } else {
+                int left = Math.max(0, (int)Math.floor(area.left * width / viewWidth - 1));
+                int right = Math.min(width, (int)Math.ceil(area.right * width / viewWidth + 1));
+                int top = Math.max(0, (int)Math.floor(area.top * height / viewHeight - 1));
+                int bottom = Math.min(height, (int)Math.ceil(area.bottom * height / viewHeight + 1));
                 if (left >= right || top >= bottom) return;
-                for (int row = top; row < bottom; row++) dirty.set(row * columns + left, row * columns + right);
+                damage.union(left, top, right, bottom);
+                for (int row = top / TILE; row <= (bottom - 1) / TILE; row++) {
+                    dirty.set(row * columns + left / TILE, row * columns + (right - 1) / TILE + 1);
+                }
             }
             schedule();
         }
@@ -110,11 +125,14 @@ final class NativeInkFrame {
             final BitSet regions;
             final int w, h, logicalWidth, logicalHeight, columns, stamp;
             final Bitmap[] tiles;
+            final Rect frameDamage;
             synchronized (this) {
                 if (dirty.isEmpty() || !ready.getAsBoolean()) { scheduled = false; return; }
                 lastCapture = android.os.SystemClock.uptimeMillis();
                 regions = dirty;
                 dirty = new BitSet();
+                frameDamage = new Rect(damage);
+                damage.setEmpty();
                 stamp = generation;
                 w = width;
                 h = height;
@@ -125,7 +143,18 @@ final class NativeInkFrame {
                     ? new Bitmap[columns * ((h + TILE - 1) / TILE)]
                     : previous.tiles.clone();
             }
-            renderTiles(regions, w, h, logicalWidth, logicalHeight, columns, stamp, tiles, new Rect());
+            Integer color = uniformColor.get();
+            if (color != null) {
+                Bitmap tile = null;
+                if (color != android.graphics.Color.TRANSPARENT) {
+                    tile = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+                    tile.eraseColor(color);
+                }
+                Arrays.fill(tiles, tile);
+                publishFrame(w, h, stamp, tiles, frameDamage);
+            } else {
+                renderTiles(regions, w, h, logicalWidth, logicalHeight, columns, stamp, tiles, frameDamage);
+            }
         }
 
         private void renderTiles(BitSet regions, int w, int h, int logicalWidth, int logicalHeight,
@@ -145,7 +174,6 @@ final class NativeInkFrame {
                 canvas.scale((float)w / logicalWidth, (float)h / logicalHeight);
                 paint.accept(canvas);
                 tiles[index] = tile;
-                damage.union(left, top, right, bottom);
                 regions.clear(index);
                 if (!regions.isEmpty() && android.os.SystemClock.uptimeMillis() >= deadline) {
                     // Input already queued on this worker can run between tile slices.
@@ -156,6 +184,10 @@ final class NativeInkFrame {
                     return;
                 }
             }
+            publishFrame(w, h, stamp, tiles, damage);
+        }
+
+        private void publishFrame(int w, int h, int stamp, Bitmap[] tiles, Rect damage) {
             synchronized (this) {
                 if (stamp == generation) {
                     previous = new NativeInkFrame(w, h, tiles, damage, ready.getAsBoolean());

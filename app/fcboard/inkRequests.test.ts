@@ -300,3 +300,42 @@ it("keeps a second function and its superscript separate from the previous row",
     ),
   ).toEqual(strokes.slice(2));
 });
+
+it.each(["function", "calculation"])(
+  "keeps spaced equations and both equals strokes in one %s request",
+  (mode) => {
+    const points: InkInput = [
+      [
+        [20, 40],
+        [36, 80],
+      ],
+      [
+        [66, 48],
+        [94, 48],
+      ],
+      [
+        [66, 61],
+        [94, 61],
+      ],
+      [
+        [125, 40],
+        [147, 78],
+      ],
+      [
+        [146, 40],
+        [125, 78],
+      ],
+    ];
+    const strokes = points.map((stroke, id) => ({ id: String(id), stroke }));
+    const requests = new InkRequests();
+    const left = new AbortController();
+    const id = (item: typeof strokes[number]) => item.id;
+    const ink = (items: readonly typeof strokes[number][]) =>
+      items.map(({ stroke }) => stroke);
+    requests.reserve(left, [strokes[0].id], ink(strokes.slice(0, 1)), mode);
+    requests.start(left);
+    requests.finish(left, true);
+    expect(requests.source(strokes, mode, id, ink)).toEqual(strokes);
+    expect(left.signal.aborted).toBe(true);
+  },
+);

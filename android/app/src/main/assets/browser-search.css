@@ -11,7 +11,8 @@
   display: none !important;
 }
 
-#results > .c-result:has([data-tuiguang], .ec-tuiguang, a[href*="/baidu.php"]) {
+#results > [data-fc-ad],
+#content_left > [data-fc-ad] {
   display: none !important;
 }
 

@@ -309,7 +309,8 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: calc(58 * var(--fc-unit));
+  width: 100%;
+  max-width: calc(58 * var(--fc-unit));
   height: calc(58 * var(--fc-unit));
   min-width: 0;
   min-height: 0;
@@ -836,11 +837,6 @@
         svg:last-child {
           width: calc(34 * var(--fc-unit));
           height: calc(23 * var(--fc-unit));
-        }
-        svg.fc-pen-type-glyph {
-          width: calc(25 * var(--fc-unit));
-          height: calc(25 * var(--fc-unit));
-          color: #434851;
         }
       }
     }

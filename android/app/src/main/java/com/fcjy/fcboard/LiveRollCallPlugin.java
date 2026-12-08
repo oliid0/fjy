@@ -90,6 +90,7 @@ public class LiveRollCallPlugin extends Plugin {
             stage = new FrameLayout(getActivity());
             previewView = new PreviewView(getActivity());
             previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE);
+            previewView.setScaleType(PreviewView.ScaleType.FIT_CENTER);
             stage.addView(previewView);
             box = new View(getActivity());
             GradientDrawable border = new GradientDrawable();
@@ -139,7 +140,6 @@ public class LiveRollCallPlugin extends Plugin {
             analysis = new ImageAnalysis.Builder().setTargetResolution(new Size(640, 480))
                 .setTargetRotation(previewView.getDisplay().getRotation())
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build();
-            detector = new FaceFrames(getContext());
             analysis.setAnalyzer(ContextCompat.getMainExecutor(getActivity()), frame -> analyze(call, frame));
             provider.bindToLifecycle(getActivity(), camera, new UseCaseGroup.Builder()
                 .setViewPort(previewView.getViewPort()).addUseCase(preview).addUseCase(analysis).build());
@@ -153,6 +153,7 @@ public class LiveRollCallPlugin extends Plugin {
             return;
         }
         try {
+            if (detector == null) detector = new FaceFrames(getContext());
             FaceFrames frames = detector;
             com.google.android.gms.tasks.Tasks.call(encoder, () -> frames.detect(frame))
                 .addOnCompleteListener(task -> {

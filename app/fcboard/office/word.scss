@@ -8,12 +8,14 @@
   min-height: 0;
   overflow: hidden;
 
-  [data-testid="editor-toolbar"] {
+  .ep-root [data-testid="editor-toolbar"] {
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
     min-height: 36px;
     min-width: 0;
     padding-inline: 6px;
@@ -29,7 +31,7 @@
     }
   }
 
-  [data-testid="title-bar"] {
+  .ep-root [data-testid="title-bar"] {
     display: contents;
 
     > div:first-child {
@@ -41,6 +43,7 @@
 
       > div {
         display: flex;
+        order: 1;
         flex: none;
         align-items: center;
         padding: 0;
@@ -54,7 +57,7 @@
     }
   }
 
-  [data-testid="formatting-bar"] {
+  .ep-root [data-testid="formatting-bar"] {
     display: flex;
     flex: none;
     flex-wrap: nowrap;

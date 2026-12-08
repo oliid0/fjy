@@ -1,3 +1,4 @@
+import { OverflowLabel } from "@fcboard/fcboard/components/OverflowLabel";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 import { useEffect, useRef, useState } from "react";
 import ButtonBase from "@mui/material/ButtonBase";
@@ -363,8 +364,11 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
     return change({ choice: choices[values[0] % choices.length] }, widget.id);
   };
   const insert = async (kind: WidgetKind) => {
+    const existing = factoryGizmoKinds.has(kind)
+      ? readWidgets(api).find((item) => item.kind === kind)
+      : undefined;
     const widget: Widget = {
-      id: crypto.randomUUID(),
+      id: existing?.id ?? crypto.randomUUID(),
       kind,
       params: widgetDefaults(),
       position: classroomCommands.has("document.widget")
@@ -850,7 +854,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       <FactoryIcon
         name={kind as "ruler" | "protractor" | "compass" | "setSquare"}
       />
-      <span>{t(`fcboard.${teachingTools[kind]}`)}</span>
+      <OverflowLabel>{t(`fcboard.${teachingTools[kind]}`)}</OverflowLabel>
     </ButtonBase>
   );
   const actionButton = ([label, command, icon]: readonly [
@@ -894,7 +898,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       }}
     >
       {icon}
-      <span>{label}</span>
+      <OverflowLabel>{label}</OverflowLabel>
     </ButtonBase>
   );
   const entries = Object.entries(teachingTools).filter(([kind]) =>
@@ -936,11 +940,11 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       }}
     >
       {factoryTools[tool].icon}
-      <span>
+      <OverflowLabel>
         {factoryPending === tool
           ? t("fcboard.opening")
           : t(`fcboard.${factoryTools[tool].label}`)}
-      </span>
+      </OverflowLabel>
     </ButtonBase>
   );
   return (

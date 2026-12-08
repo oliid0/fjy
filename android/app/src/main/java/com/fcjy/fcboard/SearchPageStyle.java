@@ -45,7 +45,19 @@ final class SearchPageStyle {
             "if(!parent)return false;if(!document.getElementById('fcboard-browser-style')){" +
             "var s=document.createElement('style');s.id='fcboard-browser-style';s.textContent=css;parent.appendChild(s);}" +
             "return true;}if(!put()){var observer=new MutationObserver(function(){if(put())observer.disconnect();});" +
-            "observer.observe(document,{childList:true,subtree:true});}})(" + JSONObject.quote(css) + ");";
+            "observer.observe(document,{childList:true,subtree:true});}" +
+            "if(!/(^|\\.)baidu\\.com$/.test(location.hostname)||window.__fcSearchAds)return;" +
+            "window.__fcSearchAds=true;var scheduled=false;" +
+            "function hideAds(){scheduled=false;document.querySelectorAll('#results > *,#content_left > *').forEach(function(card){" +
+            "if(card.hasAttribute('data-fc-ad'))return;" +
+            "var hint=(card.textContent||'').trim();" +
+            "if(card.matches('[data-tuiguang],.ec_wise_ad,[tpl^=ecom]')||" +
+            "card.querySelector('[data-tuiguang],.ec-tuiguang,.ec_wise_ad,[tpl^=ecom],a[href*=\"/baidu.php\"]')||" +
+            "hint.indexOf('搜索结果涉及价格仅作参考')===0||/(^|[\\n\\r])\\s*(广告|商业推广)\\s*$/.test(hint)){" +
+            "card.setAttribute('data-fc-ad','');}});}" +
+            "function refresh(){if(!scheduled){scheduled=true;requestAnimationFrame(hideAds);}}" +
+            "new MutationObserver(refresh).observe(document,{childList:true,subtree:true,characterData:true});" +
+            "refresh();})(" + JSONObject.quote(css) + ");";
     }
 
     static void apply(WebView view, String css, Runnable ready) {

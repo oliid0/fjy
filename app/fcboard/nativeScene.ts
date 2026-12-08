@@ -527,6 +527,7 @@ export const createNativeSceneRenderer = (
         selectedLayer === selection
       ) {
         activate();
+        config.renderConfig.onGizmoRestored?.();
         return;
       }
       const nodes: NativeNode[] = [];

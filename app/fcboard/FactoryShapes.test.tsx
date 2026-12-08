@@ -197,7 +197,7 @@ it("keeps the drag position at zoom, cancels without objects, and copies a flat 
   }
 });
 
-it("uses the chosen fill and factory hidden edges, and retains cube unfolding metadata", async () => {
+it("uses the selected outline and factory hidden edges, and retains cube unfolding metadata", async () => {
   const { api, view, choose, surface, close } = await setup();
   try {
     fireEvent.click(
@@ -205,13 +205,15 @@ it("uses the chosen fill and factory hidden edges, and retains cube unfolding me
         name: t("fcboard.pen_colour_color", { color: "#f90000" }),
       }),
     );
-    fireEvent.click(view.getByRole("button", { name: t("labels.fill") }));
+    expect(
+      view.queryByRole("button", { name: t("labels.fill") }),
+    ).not.toBeInTheDocument();
     choose("pentagon");
     pointer(surface(), "pointerdown", 200, 200);
     pointer(surface(), "pointermove", 400, 400);
     pointer(surface(), "pointerup", 400, 400);
     expect(api.getSceneElements()[0]).toMatchObject({
-      backgroundColor: "#f90000",
+      backgroundColor: "transparent",
       strokeColor: "#f90000",
     });
     choose("hemisphere");

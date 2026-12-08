@@ -4,6 +4,8 @@
 #include <linux/input.h>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/system_properties.h>
+#include <cstring>
 #include <unistd.h>
 
 #include <algorithm>
@@ -96,6 +98,17 @@ void openBoard(const std::string &path, Devices &devices) {
 }
 
 }  // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_fcjy_fcboard_BoardEvdev_readVendorDualScreen(JNIEnv *, jclass) {
+    const prop_info *property = __system_property_find("persist.sys.customer.hw");
+    if (property == nullptr) return JNI_FALSE;
+    bool dualScreen = false;
+    __system_property_read_callback(property, [](void *result, const char *, const char *value, uint32_t) {
+        *static_cast<bool *>(result) = std::strcmp(value, "14") == 0;
+    }, &dualScreen);
+    return dualScreen ? JNI_TRUE : JNI_FALSE;
+}
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_fcjy_fcboard_BoardEvdev_create(JNIEnv *, jclass) {

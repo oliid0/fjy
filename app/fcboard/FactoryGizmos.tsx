@@ -1203,6 +1203,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                   />
                 ) : widget.kind === "compass" ? (
                   <path
+                    data-gizmo-body="compass"
                     d={`M 0 300 L ${compass.hinge[0]} ${compass.hinge[1]} L ${compass.radius} 300`}
                     fill="none"
                     stroke="transparent"

@@ -170,21 +170,23 @@ export const NativeRecordingPreview = ({
   }, [camera, id]);
 
   return (
-    <div className="fc-recording-player fc-recording-live-camera">
+    <div
+      className="fc-recording-player fc-recording-live-camera"
+      style={
+        {
+          "--fc-recording-ratio": mainRatio,
+          "--fc-recording-inset-ratio": insetRatio,
+          "--fc-recording-inset-width": `${Math.min(
+            30,
+            (36 * insetRatio) / mainRatio,
+          )}%`,
+        } as CSSProperties
+      }
+    >
       <div
         className="fc-recording-video-pair fc-recording-live-camera-view"
         data-swapped={swapped || undefined}
         data-combined={!!(screen && camera) || undefined}
-        style={
-          {
-            "--fc-recording-ratio": mainRatio,
-            "--fc-recording-inset-ratio": insetRatio,
-            "--fc-recording-inset-width": `${Math.min(
-              30,
-              (36 * insetRatio) / mainRatio,
-            )}%`,
-          } as CSSProperties
-        }
       >
         {screen && image && (
           <img

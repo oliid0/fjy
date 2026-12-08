@@ -1405,7 +1405,7 @@ it("plots neighboring courseware functions independently when the calculation pe
   ).toBe(true);
 });
 
-it("waits for the full calculation pause after a courseware equals sign", async () => {
+it("recognizes a complete courseware calculation after the short equals pause", async () => {
   const recognize = vi
     .spyOn(ocr, "recognizeHandwriting")
     .mockResolvedValue("11+11=");
@@ -1419,7 +1419,7 @@ it("waits for the full calculation pause after a courseware equals sign", async 
   pointer("pointerup", 210, 115);
   pointer("pointerdown", 180, 125);
   pointer("pointerup", 210, 125);
-  await act(async () => vi.advanceTimersByTimeAsync(1999));
+  await act(async () => vi.advanceTimersByTimeAsync(199));
   expect(recognize).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   const { ink } = classroomCommands.read("document") as {

@@ -11,7 +11,10 @@ import androidx.core.splashscreen.SplashScreenViewProvider;
 public class MainActivity extends BridgeActivity {
     final java.util.concurrent.ScheduledExecutorService inkWork =
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
-            task -> new Thread(task, "native-ink-state"));
+            task -> new Thread(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY);
+                task.run();
+            }, "native-ink-state"));
     final AppVisualControl visualControl = new AppVisualControl(this);
     private SplashScreenViewProvider startupSplash;
     private boolean startupPending, startupReleased;
@@ -43,6 +46,9 @@ public class MainActivity extends BridgeActivity {
         if (!startupReleased) {
             startupReleased = true;
             startup("board.usable");
+            getWindow().getDecorView().postDelayed(() -> {
+                if (!isDestroyed()) ((FcboardApplication) getApplication()).loadEmoji();
+            }, 1600);
             getWindow().getDecorView().post(() -> {
                 if (!isDestroyed()) boardInput().start();
             });
@@ -96,7 +102,12 @@ public class MainActivity extends BridgeActivity {
         NativeInkPlugin input = inkInput;
         if (input != null && input.blocksPointer(event)) return true;
         visualControl.physicalTouch(getWindow(), event);
-        if (input != null && input.dispatchInput(event, this::windowTouch)) return true;
+        if (input != null && input.dispatchInput(event, this::windowTouch)) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                getWindow().getDecorView().requestUnbufferedDispatch(event);
+            }
+            return true;
+        }
         return windowTouch(event);
     }
     boolean blocksPanelPointer(MotionEvent event) {
@@ -108,6 +119,8 @@ public class MainActivity extends BridgeActivity {
     }
     private static volatile boolean foreground;
     static boolean isForeground() { return foreground; }
+    @Override public void onStart() { super.onStart(); boardInput().setVisible(true); }
+    @Override public void onStop() { boardInput().setVisible(false); super.onStop(); }
     @Override public void onResume() {
         super.onResume();
         foreground = true;

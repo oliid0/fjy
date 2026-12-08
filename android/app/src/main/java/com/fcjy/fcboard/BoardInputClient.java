@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -33,12 +34,12 @@ final class BoardInputClient {
     private final Set<Long> pending = new HashSet<>();
     private final Set<Long> captured = new HashSet<>();
     private IBoardInput remote;
-    private boolean started, foreground, shortcuts, healthy;
-    private int generation, lockRevision;
+    private boolean started, visible, foreground, shortcuts, healthy, panelLocked;
+    private int generation;
     private int[] routes = EMPTY, locked = EMPTY;
     private long sequence;
     private Consumer<String> actions;
-    private Consumer<int[]> locks;
+    private BiConsumer<Boolean, int[]> locks;
     private IntConsumer removed;
     private Consumer<JSObject> pen;
     private JSObject penState = penStatus(false, -1, "");
@@ -58,14 +59,9 @@ final class BoardInputClient {
 
     private void subscribe(IBoardInput service, boolean reset) {
         int ticket = ++generation;
-        int revision = lockRevision;
         trySend(service, target -> {
-            if (reset) target.setHostState(false, false);
+            if (reset) target.setHostState(false, false, false);
             target.setListener(callback(ticket));
-            int[] snapshot = target.lockedDevices();
-            ui.post(() -> {
-                if (!reset && ticket == generation && revision == lockRevision) applyLocks(snapshot);
-            });
         });
         sendState();
     }
@@ -93,24 +89,30 @@ final class BoardInputClient {
         disconnected();
         ui.postDelayed(() -> bind(true), 500);
     }
-    void setInkListeners(Consumer<String> actions, Consumer<int[]> locks, IntConsumer removed) {
+    void setInkListeners(Consumer<String> actions, BiConsumer<Boolean, int[]> locks, IntConsumer removed) {
         this.actions = actions;
         this.locks = locks;
         this.removed = removed;
-        if (locks != null) locks.accept(locked);
+        if (locks != null) locks.accept(panelLocked, locked);
     }
     void setPenListener(Consumer<JSObject> listener) {
         pen = listener;
         if (pen != null) pen.accept(penState);
     }
     JSObject penSnapshot() { return penState; }
+    void setVisible(boolean value) {
+        if (visible == value) return;
+        visible = value;
+        if (!visible) applyLocks(false, EMPTY);
+        sendState();
+    }
     void setForeground(boolean value) {
         if (foreground == value) return;
         foreground = value;
         if (!value) {
             pending.clear();
             captured.clear();
-            applyLocks(EMPTY);
+            applyLocks(panelLocked && locked.length == 0, EMPTY);
         }
         sendState();
     }
@@ -120,8 +122,8 @@ final class BoardInputClient {
         sendState();
     }
     private void sendState() {
-        boolean active = foreground, enabled = shortcuts;
-        trySend(remote, target -> target.setHostState(active, enabled));
+        boolean shown = visible, active = foreground, enabled = shortcuts;
+        trySend(remote, target -> target.setHostState(shown, active, enabled));
     }
 
     private interface DeviceCall { void send(IBoardInput target) throws RemoteException; }
@@ -142,7 +144,7 @@ final class BoardInputClient {
         captured.clear();
         routes = EMPTY;
         healthy = false;
-        applyLocks(EMPTY);
+        applyLocks(false, EMPTY);
         publishPen(penStatus(false, -1, ""));
     }
 
@@ -155,7 +157,7 @@ final class BoardInputClient {
             @Override public void onKeyRoutes(int[] next) {
                 post(() -> { routes = next; healthy = true; });
             }
-            @Override public void onLocksChanged(int[] devices) { post(() -> applyLocks(devices)); }
+            @Override public void onLocksChanged(boolean locked, int[] devices) { post(() -> applyLocks(locked, devices)); }
             @Override public void onDeviceRemoved(int id) {
                 post(() -> { if (removed != null) removed.accept(id); });
             }
@@ -170,22 +172,22 @@ final class BoardInputClient {
             }
         };
     }
-    private void applyLocks(int[] next) {
-        lockRevision++;
+    private void applyLocks(boolean state, int[] next) {
+        panelLocked = visible && state;
         locked = foreground ? next : EMPTY;
-        if (locks != null) locks.accept(locked);
+        if (locks != null) locks.accept(panelLocked, locked);
         ui.removeCallbacks(checkLockedService);
-        if (locked.length != 0) ui.postDelayed(checkLockedService, DEADLINE_MS);
+        if (panelLocked) ui.postDelayed(checkLockedService, DEADLINE_MS);
     }
     private final Runnable checkLockedService = new Runnable() {
         @Override public void run() {
-            if (locked.length == 0 || !healthy) return;
+            if (!panelLocked || !healthy) return;
             long seq = ++sequence;
             if (trySend(remote, target -> target.ping(seq))) {
                 expectAck(seq);
                 ui.postDelayed(this, DEADLINE_MS);
             } else {
-                applyLocks(EMPTY);
+                applyLocks(false, EMPTY);
             }
         }
     };
@@ -196,7 +198,7 @@ final class BoardInputClient {
                 routes = EMPTY;
                 healthy = false;
                 pending.clear();
-                applyLocks(EMPTY);
+                applyLocks(false, EMPTY);
                 subscribe(remote, true);
             }
         }, DEADLINE_MS);

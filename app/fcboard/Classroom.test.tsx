@@ -3677,8 +3677,8 @@ describe("selection-driven classroom controls", () => {
       );
       await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
       expect(
-        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
-      ).toBeNull();
+        screen.getByRole("dialog", { name: t("fcboard.recording") }),
+      ).toBeVisible();
       await waitFor(async () => expect(await loadRecordings()).toHaveLength(1));
     } finally {
       view.unmount();
@@ -3724,8 +3724,8 @@ describe("selection-driven classroom controls", () => {
       );
       await waitFor(() => expect(stop).toHaveBeenCalledTimes(1));
       expect(
-        screen.queryByRole("dialog", { name: t("fcboard.recording") }),
-      ).not.toBeInTheDocument();
+        screen.getByRole("dialog", { name: t("fcboard.recording") }),
+      ).toBeVisible();
       expect(await loadRecordings()).toHaveLength(0);
       await act(async () => finish());
       await waitFor(async () =>

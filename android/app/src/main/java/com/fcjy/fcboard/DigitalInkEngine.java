@@ -169,7 +169,8 @@ class DigitalInkEngine implements AutoCloseable {
             call.reject("Handwriting changed", "HANDWRITING_INFERENCE_CANCELLED", null);
         } else {
             android.util.Log.w("FcboardInk", "Recognition failed for " + call.language, error);
-            call.reject("Offline handwriting recognition failed: " + error.getMessage(), "HANDWRITING_INFERENCE_FAILED", null);
+            call.reject("Offline handwriting recognition failed: " +
+                (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()), "HANDWRITING_INFERENCE_FAILED", null);
         }
     }
     private void succeed(Request request, JSObject value) {
@@ -219,7 +220,9 @@ class DigitalInkEngine implements AutoCloseable {
         DigitalInkRecognitionModelIdentifier identifier = DigitalInkRecognitionModelIdentifier.fromLanguageTag(language);
         if (identifier == null) throw new IllegalStateException("Unsupported handwriting model");
         DigitalInkRecognitionModel model = DigitalInkRecognitionModel.builder(identifier).build();
-        if (verifiedLanguages.contains(language)) return Tasks.forResult(model);
+        // The local installer verifies bytes and registers the bundled model.
+        // Listing remote download state can block on the catalog before recognition.
+        if (DigitalInkPacks.bundled(language) || verifiedLanguages.contains(language)) return Tasks.forResult(model);
         long revision = languageRevisions.getOrDefault(language, 0L);
         // ML Kit 18.1 registers all 725 catalog groups on its first process use.
         // On slow storage that exceeds 20s even with all bundled bytes present.
@@ -263,10 +266,6 @@ class DigitalInkEngine implements AutoCloseable {
                 return;
             }
             waitForModel(request, null, null);
-            return;
-        }
-        if (android.os.SystemClock.uptimeMillis() < boardBusyUntil) {
-            worker.schedule(() -> dispatch(request, () -> readRequest(request)), 250, TimeUnit.MILLISECONDS);
             return;
         }
         JSObject data = request.call.read();
@@ -338,8 +337,8 @@ class DigitalInkEngine implements AutoCloseable {
         boolean limited = underPressure();
         boolean inputBehind = android.os.SystemClock.uptimeMillis() < boardBusyUntil;
         ready.removeIf(job -> job.request.settled.get());
-        while (!inputBehind && running < (limited ? 1 : limit) && !ready.isEmpty()) {
-            Ready next = nextReady(limited);
+        while (running < (limited ? 1 : limit) && !ready.isEmpty()) {
+            Ready next = nextReady(limited || inputBehind);
             if (next == null) break;
             ready.remove(next);
             if (android.os.SystemClock.elapsedRealtime() >= next.request.deadline) {

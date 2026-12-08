@@ -14,11 +14,9 @@ public final class BoardPerformanceTest {
         assertEquals(BoardPerformance.Tier.FAST, BoardPerformance.tier(8 * GIB, false, 8));
     }
 
-    @Test public void fastTierKeepsFullResolutionAndWarmerModels() {
+    @Test public void fastTierKeepsWarmerModels() {
         BoardPerformance.Tier fast = BoardPerformance.Tier.FAST;
         BoardPerformance.Tier limited = BoardPerformance.Tier.LIMITED;
-        assertEquals(3840L * 2160, fast.pixels);
-        assertEquals(1920L * 1080, limited.pixels);
         assertTrue(fast.handwritingIdleMs > limited.handwritingIdleMs);
         assertTrue(fast.recognitionSlots > limited.recognitionSlots);
     }

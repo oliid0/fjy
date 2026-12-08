@@ -56,7 +56,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
     private final Map<Integer, InputDevice> devices = new HashMap<>();
     private final List<Route> routes = new ArrayList<>();
     private final Set<Integer> locked = new HashSet<>();
-    private volatile int[] lockSnapshot = new int[0];
+    private boolean firmwareLocked;
     private volatile Handler worker;
     private HandlerThread thread;
     private InputManager input;
@@ -64,6 +64,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
     private boolean shortcuts;
     private boolean discovered;
     private BoardEvdev evdev;
+    private NativeBoardMode boardMode;
     private final BroadcastReceiver attached = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             post(() -> { discovered = false; discoverPen(); });
@@ -87,7 +88,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
             event.send(client);
         } catch (RemoteException disconnected) {
             client = null;
-            reset();
+            reset(true);
         }
     }
     private void post(Runnable run) {
@@ -100,23 +101,24 @@ public final class BoardInputService extends Service implements InputManager.Inp
             post(() -> {
                 client = listener;
                 publishRoutes();
-                send(callback -> callback.onLocksChanged(lockSnapshot));
+                sendLocks();
                 pen.accept(SkizzePenService.snapshot());
             });
         }
-        @Override public void setHostState(boolean foreground, boolean enabled) {
+        @Override public void setHostState(boolean visible, boolean foreground, boolean enabled) {
             post(() -> {
                 hostForeground = foreground;
+                boardMode.foreground(visible);
                 shortcuts = foreground && enabled;
                 if (foreground) discoverPen();
                 else {
                     discovered = false;
-                    reset();
+                    reset(!visible);
                 }
+                if (foreground) sendLocks();
                 publishRoutes();
             });
         }
-        @Override public int[] lockedDevices() { return lockSnapshot; }
         @Override public void keyDown(long sequence, int device, int key, int scan, int modifiers, long time) {
             post(() -> {
                 try {
@@ -144,6 +146,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
 
     @Override public void onCreate() {
         super.onCreate();
+        boardMode = new NativeBoardMode(getApplicationContext());
         thread = new HandlerThread("board-input");
         thread.start();
         worker = new Handler(thread.getLooper());
@@ -172,17 +175,18 @@ public final class BoardInputService extends Service implements InputManager.Inp
             SkizzePenService.failure(failure.toString());
         }
     }
-    private void reset() {
+    private void reset(boolean clearFirmwareLock) {
         keys.reset();
-        if (!locked.isEmpty()) {
+        boolean changed = !locked.isEmpty() || clearFirmwareLock && firmwareLocked;
+        if (clearFirmwareLock) firmwareLocked = false;
+        if (changed) {
             locked.clear();
-            publishLocks();
+            sendLocks();
         }
     }
-    private void publishLocks() {
-        lockSnapshot = locked.stream().mapToInt(Integer::intValue).sorted().toArray();
-        send(callback -> callback.onLocksChanged(lockSnapshot));
-        publishRoutes();
+    private void sendLocks() {
+        int[] pointers = locked.stream().mapToInt(Integer::intValue).sorted().toArray();
+        send(callback -> callback.onLocksChanged(firmwareLocked || pointers.length != 0, pointers));
     }
 
     private boolean pointer(InputDevice device) {
@@ -281,11 +285,21 @@ public final class BoardInputService extends Service implements InputManager.Inp
         for (Route route : routes) {
             for (int peer : route.peers) knownPeers.add(peer);
         }
-        if (locked.retainAll(knownPeers)) publishLocks();
+        if (locked.retainAll(knownPeers)) sendLocks();
         else publishRoutes();
     }
     private boolean available(Route route) {
-        return hostForeground && (shortcuts || isLock(route.action) && route.peers.length != 0);
+        return hostForeground && (shortcuts || isLock(route.action) &&
+            (route.peers.length != 0 || firmwareLock(route)));
+    }
+    private boolean firmwareLock(Route route) {
+        if (!boardMode.mapsSharedTouch()) return false;
+        InputDevice source = devices.get(route.device);
+        if (source == null) return false;
+        if (route.bsd) return true;
+        NativeBoardKeys.HidLayout layout = layout(source);
+        return layout == NativeBoardKeys.HidLayout.BSD_COMPANION ||
+            layout == NativeBoardKeys.HidLayout.TOUCH_PLANET;
     }
     private boolean hasLock(int[] peers) {
         for (int peer : peers) if (locked.contains(peer)) return true;
@@ -330,24 +344,30 @@ public final class BoardInputService extends Service implements InputManager.Inp
             send(callback -> callback.onAction(route.action));
             return;
         }
-        if (route.peers.length == 0) return;
-        boolean first = keys.accept(Arrays.toString(route.peers) + "panelLock", route.bsd, time);
+        boolean sharedTouch = firmwareLock(route);
+        if (route.peers.length == 0 && !sharedTouch) return;
+        String group = sharedTouch ? "bsd" : Arrays.toString(route.peers);
+        boolean first = keys.accept(group + "panelLock", route.bsd, time);
         // The BSD and HID interfaces may report the same physical press in
         // either order. Explicit lock/unlock wins over its toggle twin.
         if (!first && "toggleLock".equals(route.action)) return;
-        boolean next = "lock".equals(route.action) || "toggleLock".equals(route.action) && !hasLock(route.peers);
-        for (int peer : route.peers) {
+        boolean previous = sharedTouch ? firmwareLocked : hasLock(route.peers);
+        boolean next = "lock".equals(route.action) || "toggleLock".equals(route.action) && !previous;
+        // On BSD dual-screen firmware the 406/407 keys report the controller's
+        // lock. Main and panel contacts can share one Android device ID.
+        if (sharedTouch) firmwareLocked = next;
+        else for (int peer : route.peers) {
             if (next) locked.add(peer);
             else locked.remove(peer);
         }
-        publishLocks();
+        sendLocks();
     }
 
     @Override public void onInputDeviceAdded(int id) { refresh(); }
     @Override public void onInputDeviceChanged(int id) { refresh(); }
     @Override public void onInputDeviceRemoved(int id) {
         send(callback -> callback.onDeviceRemoved(id));
-        if (locked.remove(id)) publishLocks();
+        if (locked.remove(id)) sendLocks();
         refresh();
     }
     @Override public void onDestroy() {
@@ -355,10 +375,11 @@ public final class BoardInputService extends Service implements InputManager.Inp
         SkizzePenService.unlisten(pen);
         unregisterReceiver(attached);
         post(() -> {
+            boardMode.foreground(false);
             if (evdev != null) evdev.close();
             if (input != null) input.unregisterInputDeviceListener(this);
             client = null;
-            reset();
+            reset(true);
         });
         worker = null;
         thread.quitSafely();

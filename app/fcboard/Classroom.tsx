@@ -3010,10 +3010,6 @@ export const Classroom = ({
     setRecordPhase("stopping");
     setRecording(false);
     setActiveId("");
-    setPanel((current) => (current === "record" ? null : current));
-    if (recordingPanelVisible.current) {
-      returnFocus.current?.focus();
-    }
     const resumeListening =
       !!source && recordingVoiceCommand.current && !!voiceTurns.current;
     const cloudRecording = recordUsesCloud.current;
@@ -3186,6 +3182,13 @@ export const Classroom = ({
       });
     }
     return recordFinalization.current;
+  };
+
+  const stopRecordingFromControls = () => {
+    setPanel("record");
+    void stopRecording(classroomCommands.interactionSource).catch(
+      recordingFailure,
+    );
   };
 
   const toggleRecordingPause = () => {
@@ -3782,11 +3785,7 @@ export const Classroom = ({
           onPause={() => {
             void toggleRecordingPause()?.catch(recordingFailure);
           }}
-          onStop={() => {
-            void stopRecording(classroomCommands.interactionSource).catch(
-              recordingFailure,
-            );
-          }}
+          onStop={stopRecordingFromControls}
           onRestore={() => setPanel("record")}
         />
       )}
@@ -3862,11 +3861,7 @@ export const Classroom = ({
                 }
               });
             }}
-            onStop={() => {
-              void stopRecording(classroomCommands.interactionSource).catch(
-                recordingFailure,
-              );
-            }}
+            onStop={stopRecordingFromControls}
             onPause={() => {
               void toggleRecordingPause()?.catch(recordingFailure);
             }}

@@ -29,6 +29,7 @@ public class NativeInkPlugin extends Plugin {
     // Locks are owned by the device worker. Only its published snapshot and the
     // interrupted gesture tails are used in the native motion hot path.
     private int[] lockedDevices = new int[0];
+    private boolean panelLocked;
     private final android.util.SparseBooleanArray interrupted = new android.util.SparseBooleanArray();
     private MainActivity activity() { return (MainActivity)getActivity(); }
     private java.util.concurrent.ScheduledExecutorService work(){return activity().inkWork;}
@@ -68,8 +69,9 @@ public class NativeInkPlugin extends Plugin {
         inputRouter.cancelDevice(id);
         activity().cancelPanelWindowTouch(id);
     }
-    private void applyLocks(int[] next) {
-        boolean changed = (lockedDevices.length == 0) != (next.length == 0);
+    private void applyLocks(boolean locked, int[] next) {
+        boolean changed = panelLocked != locked;
+        panelLocked = locked;
         int[] previous = lockedDevices;
         lockedDevices = next;
         for (int id : next) {
@@ -78,7 +80,7 @@ public class NativeInkPlugin extends Plugin {
             inputRouter.cancelDevice(id);
             activity().cancelPanelWindowTouch(id);
         }
-        if (changed) notifyListeners("panelLock", new JSObject().put("locked", next.length != 0), true);
+        if (changed) notifyListeners("panelLock", new JSObject().put("locked", locked), true);
     }
     private void shortcut(String action) {
         for (Map.Entry<String, Boolean> surface : shortcutSurfaces.entrySet()) {

@@ -33,6 +33,11 @@ final class BoardEvdev implements AutoCloseable {
             return null;
         }
     }
+    static boolean vendorDualScreen() {
+        try { return readVendorDualScreen(); }
+        catch (LinkageError unavailable) { return false; }
+    }
+    private static native boolean readVendorDualScreen();
     private static String signature(String name, int vendor, int product) {
         return name + "\n" + vendor + "\n" + product;
     }

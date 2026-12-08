@@ -21,8 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Callback {
     private final Object lifecycle = new Object();
     private final NativeInkFrame.Producer producer;
-    private final BoardPerformance.Tier tier;
-    private final Rect dirty = new Rect();
+    private boolean awaitingPresentation;
     private HandlerThread displayThread;
     private Handler display;
     private Surface surface;
@@ -35,7 +34,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         super(context);
         setWillNotDraw(true);
         setFocusable(false);
-        tier = new BoardPerformance.Monitor(context).tier;
         producer = worker == null ? null : new NativeInkFrame.Producer(
             worker, this::paintCanvas, this::frameReady, this::uniformColor, this::publish);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
@@ -56,12 +54,12 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         super.onSizeChanged(width, height, oldWidth, oldHeight);
         if (producer == null || width <= 0 || height <= 0) return;
         android.view.Display screen = getDisplay();
-        if (tier == BoardPerformance.Tier.FAST && screen != null && screen.getRefreshRate() > 0) {
+        if (screen != null && screen.getRefreshRate() > 0) {
             producer.setFrameInterval(Math.max(8, Math.min(16, Math.round(1000 / screen.getRefreshRate()))));
         }
         getHolder().setFixedSize(
-            NativeInkFrame.bufferWidth(width, height, tier.pixels),
-            NativeInkFrame.bufferHeight(width, height, tier.pixels));
+            NativeInkFrame.bufferWidth(width, height, NativeInkFrame.SURFACE_PIXELS),
+            NativeInkFrame.bufferHeight(width, height, NativeInkFrame.SURFACE_PIXELS));
         int outputWidth, outputHeight;
         synchronized (lifecycle) { outputWidth = bufferWidth; outputHeight = bufferHeight; }
         producer.resize(width, height, outputWidth, outputHeight);
@@ -71,13 +69,13 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         synchronized (lifecycle) {
             if (surface == null || frame.width != bufferWidth || frame.height != bufferHeight) return;
             latest = frame;
-            dirty.union(frame.damage);
+            awaitingPresentation = true;
             schedule();
         }
     }
 
     private void schedule() {
-        if (scheduled || display == null || surface == null || latest == null || dirty.isEmpty()) return;
+        if (scheduled || display == null || surface == null || latest == null || !awaitingPresentation) return;
         scheduled = true;
         long stamp = generation;
         display.post(() -> present(stamp));
@@ -86,23 +84,21 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
     private void present(long stamp) {
         NativeInkFrame frame;
         Surface target;
-        Rect area;
         synchronized (lifecycle) {
             if (stamp != generation || surface == null || latest == null) return;
             target = surface;
             frame = latest;
-            area = new Rect(dirty);
-            dirty.setEmpty();
+            awaitingPresentation = false;
         }
         boolean posted = false;
         android.os.Trace.beginSection("NativeInk.present");
         try {
-            Canvas canvas = target.lockCanvas(area);
+            Canvas canvas = target.lockHardwareCanvas();
             try {
-                // Android may expand the requested dirty rectangle. Draw every
-                // tile in the actual canvas clip from this complete snapshot.
+                // The hardware back buffer is not preserved. Unchanged tiles
+                // retain their bitmap identities and can reuse GPU textures.
                 canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.SRC);
-                if (canvas.getClipBounds(area)) frame.draw(canvas, area, null);
+                frame.draw(canvas, new Rect(0, 0, frame.width, frame.height), null);
             } finally {
                 target.unlockCanvasAndPost(canvas);
             }
@@ -121,7 +117,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
                 firstPost = false;
             }
             if (!posted) {
-                dirty.set(0, 0, frame.width, frame.height);
+                awaitingPresentation = true;
                 display.postDelayed(() -> {
                     synchronized (lifecycle) { if (stamp == generation) schedule(); }
                 }, 32);
@@ -159,7 +155,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             bufferWidth = width;
             bufferHeight = height;
             latest = null;
-            dirty.setEmpty();
+            awaitingPresentation = false;
         }
         producer.resize(getWidth(), getHeight(), width, height);
         producer.invalidate(null);
@@ -179,7 +175,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             surface = null;
             latest = null;
             scheduled = false;
-            dirty.setEmpty();
+            awaitingPresentation = false;
         }
     }
 }

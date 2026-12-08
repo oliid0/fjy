@@ -206,7 +206,13 @@ for (const width of [390, 1920]) {
       const group = page.locator(`[data-gizmo="${before.id}"]`);
       await expect(group).toBeVisible();
       const body = group
-        .locator(kind === "setSquare" ? ":scope > polygon" : ":scope > rect")
+        .locator(
+          kind === "compass"
+            ? '[data-gizmo-body="compass"]'
+            : kind === "setSquare"
+            ? ":scope > polygon"
+            : ":scope > rect",
+        )
         .first();
       const box = (await body.boundingBox())!;
       const scale = await page.evaluate(

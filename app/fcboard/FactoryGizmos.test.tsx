@@ -398,7 +398,7 @@ it("opens both added native gizmos from the original toolbox page and draws a co
     expect(circle.points.at(-1)![0]).toBeCloseTo(0);
     expect(circle.points.at(-1)![1]).toBeCloseTo(0);
     const saved = readWidgets(api)[0];
-    const moving = group.querySelector('path[stroke="transparent"]')!;
+    const moving = group.querySelector('[data-gizmo-body="compass"]')!;
     const hinge = gizmoPoint(saved, ...compassGeometry(saved).hinge);
     pointer(moving, "pointerdown", ...hinge);
     pointer(moving, "pointermove", hinge[0] + 32, hinge[1] + 18);

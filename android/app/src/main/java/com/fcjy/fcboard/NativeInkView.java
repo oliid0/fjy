@@ -291,7 +291,7 @@ final class NativeInkView extends View {
         int tool = event.getToolType(index);
         contact.pointerType = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? "pen" : tool == MotionEvent.TOOL_TYPE_MOUSE ? "mouse" : "touch";
         contact.major = event.getTouchMajor(index) / scale; contact.minor = event.getTouchMinor(index) / scale;
-        if (erase) {
+        if (erase && !temporary) {
             contact.major = eraserSize;
             contact.minor = eraserSize * 1.2f;
         }

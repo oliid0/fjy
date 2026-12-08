@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+
 import { createPortal } from "react-dom";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
@@ -22,6 +23,8 @@ import type {
   FcboardImperativeAPI,
   UIOptions,
 } from "@fcboard/fcboard/types";
+
+import { prepareDigitalInk } from "./digitalInk";
 
 import { classroomCommands, executeBoardCommand } from "./commands";
 import { transformBoardElement } from "./canvasTransform";
@@ -212,6 +215,7 @@ export const NativeInkInteraction = ({
     let uiBlocksInk = false;
     let nativeSceneVisible = false;
     let startupReported = false;
+    let warmInk = 0;
     const reportStartup = (state: AppState) => {
       if (
         !active ||
@@ -224,10 +228,21 @@ export const NativeInkInteraction = ({
         return;
       }
       startupReported = true;
-      void ink.ready().catch((error) => {
-        startupReported = false;
-        console.error("[startup-ready]", error);
-      });
+      void ink
+        .ready()
+        .then(() => {
+          if (active) {
+            warmInk = window.setTimeout(() => {
+              if (!document.hidden) {
+                prepareDigitalInk("en-US");
+              }
+            }, 2400);
+          }
+        })
+        .catch((error) => {
+          startupReported = false;
+          console.error("[startup-ready]", error);
+        });
     };
     const contacts = new Map<
       string,
@@ -1167,6 +1182,7 @@ export const NativeInkInteraction = ({
     schedule();
     return () => {
       active = false;
+      window.clearTimeout(warmInk);
       refreshProfile.current = undefined;
       generation++;
       document.documentElement.classList.remove(

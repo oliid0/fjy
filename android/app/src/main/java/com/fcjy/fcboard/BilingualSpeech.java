@@ -74,7 +74,9 @@ final class BilingualSpeech {
             config.getModelConfig().setBpeVocab(dir + "bpe.vocab");
             config.getModelConfig().setModelType("zipformer");
             config.getModelConfig().setTokens(dir + "tokens.txt");
-            config.getModelConfig().setNumThreads(FcboardApplication.constrainedDevice(context) ? 1 : 2);
+            // The recording producer must stay ahead of the serial decoder on
+            // larger multi-core boards, including 4 GB Android panels.
+            config.getModelConfig().setNumThreads(Runtime.getRuntime().availableProcessors() >= 4 ? 2 : 1);
             recognizer = new OnlineRecognizer(context.getAssets(), config);
             return recognizer;
         }

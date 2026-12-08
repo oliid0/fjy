@@ -9,6 +9,22 @@ public final class FcboardApplication extends Application implements Configurati
     @NonNull @Override public Configuration getWorkManagerConfiguration() {
         return new Configuration.Builder().build();
     }
+    private boolean emojiRequested;
+    synchronized void loadEmoji() {
+        if (emojiRequested) return;
+        emojiRequested = true;
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            try {
+                androidx.emoji2.text.EmojiCompat.Config config = androidx.emoji2.text.DefaultEmojiCompatConfig.create(this);
+                if (config == null) return;
+                config.setMetadataLoadStrategy(androidx.emoji2.text.EmojiCompat.LOAD_STRATEGY_MANUAL);
+                androidx.emoji2.text.EmojiCompat.init(config).load();
+            } catch (RuntimeException unavailable) {
+                android.util.Log.w("FcboardStartup", "Optional system emoji font unavailable", unavailable);
+            }
+        }, "fcboard-emoji").start();
+    }
     private BilingualSpeech.Model speechModel;
     synchronized BilingualSpeech.Model speechModel() {
         if (speechModel == null) speechModel = new BilingualSpeech.Model(this);

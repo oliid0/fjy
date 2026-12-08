@@ -3,6 +3,7 @@ package com.fcjy.fcboard;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
@@ -10,9 +11,10 @@ import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.os.*;
 import android.util.Base64;
+import android.view.Gravity;
 import android.view.Surface;
 import android.view.TextureView;
-import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
@@ -189,7 +191,9 @@ public final class RecordingCapturePlugin extends Plugin {
         JSObject rect = previewBounds;
         if (rect == null || id == null || !id.equals(previewOwner) || !hasCamera() ||
                 previewWidth < 1 || previewHeight < 1) return;
-        ViewGroup container = getActivity().findViewById(android.R.id.content);
+        WindowManager windows = getActivity().getWindowManager();
+        IBinder token = getBridge().getWebView().getWindowToken();
+        if (token == null || getActivity().isFinishing()) return;
         double viewport = rect.optDouble("viewport", 0);
         double scale = viewport > 0 ? getBridge().getWebView().getWidth() / viewport : 0;
         int width = (int) Math.round(rect.optDouble("width", 0) * scale);
@@ -198,9 +202,24 @@ public final class RecordingCapturePlugin extends Plugin {
             closePreview();
             return;
         }
-        int[] board = new int[2], root = new int[2];
-        getBridge().getWebView().getLocationInWindow(board);
-        container.getLocationInWindow(root);
+        int[] board = new int[2];
+        getBridge().getWebView().getLocationOnScreen(board);
+        int x = (int) Math.round(rect.optDouble("x", 0) * scale);
+        int y = (int) Math.round(rect.optDouble("y", 0) * scale);
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+        // The combined recording stores the camera track independently. Keep
+        // its monitor out of the display projection so replay shows one copy.
+        if (hasScreen()) flags |= WindowManager.LayoutParams.FLAG_SECURE;
+        WindowManager.LayoutParams window = new WindowManager.LayoutParams(width, height,
+            WindowManager.LayoutParams.TYPE_APPLICATION_PANEL, flags, PixelFormat.TRANSLUCENT);
+        window.token = token;
+        window.gravity = Gravity.TOP | Gravity.LEFT;
+        window.x = board[0] + x;
+        window.y = board[1] + y;
+        window.setTitle("Fcboard camera monitor");
         if (monitor == null) {
             previewLayer = new FrameLayout(getActivity()) {
                 @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
@@ -210,7 +229,6 @@ public final class RecordingCapturePlugin extends Plugin {
                     canvas.restoreToCount(saved);
                 }
             };
-            container.addView(previewLayer, new FrameLayout.LayoutParams(-1, -1));
             monitor = new TextureView(getActivity());
             monitor.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
                 public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
@@ -242,21 +260,25 @@ public final class RecordingCapturePlugin extends Plugin {
         int fittedHeight = Math.max(1, (int) Math.round(contentHeight * fit));
         monitor.setRotation(-rotation);
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(fittedWidth, fittedHeight);
-        place.leftMargin = board[0] - root[0] + (int) Math.round(rect.optDouble("x", 0) * scale)
-            + (width - fittedWidth) / 2;
-        place.topMargin = board[1] - root[1] + (int) Math.round(rect.optDouble("y", 0) * scale)
-            + (height - fittedHeight) / 2;
+        place.leftMargin = (width - fittedWidth) / 2;
+        place.topMargin = (height - fittedHeight) / 2;
         if (previewOcclusion == null) {
             previewHole.setEmpty();
         } else {
-            int left = board[0] - root[0] + (int)Math.round(previewOcclusion.optDouble("x") * scale);
-            int top = board[1] - root[1] + (int)Math.round(previewOcclusion.optDouble("y") * scale);
+            int left = (int) Math.round(previewOcclusion.optDouble("x") * scale) - x;
+            int top = (int) Math.round(previewOcclusion.optDouble("y") * scale) - y;
             previewHole.set(left, top, left + (int)Math.round(previewOcclusion.optDouble("width") * scale),
                 top + (int)Math.round(previewOcclusion.optDouble("height") * scale));
         }
         if (monitor.getParent() == null) previewLayer.addView(monitor, place);
         else monitor.setLayoutParams(place);
-        previewLayer.invalidate();
+        try {
+            if (previewLayer.getParent() == null) windows.addView(previewLayer, window);
+            else windows.updateViewLayout(previewLayer, window);
+            previewLayer.invalidate();
+        } catch (WindowManager.BadTokenException | IllegalArgumentException unavailable) {
+            closePreview();
+        }
     }
 
     private void setPreview(Surface surface) {
@@ -267,8 +289,9 @@ public final class RecordingCapturePlugin extends Plugin {
 
     private void closePreview() {
         if (previewLayer != null) {
-            ViewGroup parent = (ViewGroup) previewLayer.getParent();
-            if (parent != null) parent.removeView(previewLayer);
+            if (previewLayer.getParent() != null) {
+                getActivity().getWindowManager().removeViewImmediate(previewLayer);
+            }
             previewLayer = null;
             monitor = null;
             previewHole.setEmpty();

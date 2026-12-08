@@ -773,11 +773,22 @@
 }
 
 .fc-recording-live-camera {
-  align-self: stretch;
+  --fc-recording-live-height: min(36vh, 300px);
+  @supports (height: 1cqh) {
+    --fc-recording-live-height: 39cqh;
+  }
+  align-self: center;
+  width: min(
+    100%,
+    calc(var(--fc-recording-live-height) * var(--fc-recording-ratio))
+  );
+  background: transparent;
   text-align: center;
 
   .fc-recording-live-camera-view {
-    position: relative;
+    width: 100%;
+    border-radius: inherit;
+    overflow: hidden;
   }
 
   .fc-recording-live-screen,

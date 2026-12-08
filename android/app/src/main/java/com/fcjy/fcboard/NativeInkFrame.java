@@ -15,6 +15,7 @@ import java.util.function.Supplier;
 
 /** A frame owns immutable output tiles. Input never waits for a surface buffer. */
 final class NativeInkFrame {
+    static final long SURFACE_PIXELS = 3840L * 2160;
     private static final int TILE = NativeScene.SIZE;
     final int width, height;
     final Rect damage;
@@ -114,8 +115,7 @@ final class NativeInkFrame {
             if (!scheduled && !worker.isShutdown()) {
                 scheduled = true;
                 long now = android.os.SystemClock.uptimeMillis();
-                int interval = now < BoardPerformance.inputBusyUntil() ? Math.max(24, frameIntervalMs) : frameIntervalMs;
-                long delay = Math.max(0, lastCapture + interval - now);
+                long delay = Math.max(0, lastCapture + frameIntervalMs - now);
                 try { worker.schedule(this::render, delay, TimeUnit.MILLISECONDS); }
                 catch (java.util.concurrent.RejectedExecutionException closing) { scheduled = false; }
             }

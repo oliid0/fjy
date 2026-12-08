@@ -31,7 +31,10 @@ public final class NativeScenePlugin extends Plugin {
     private final Map<String,Entry> entries=new HashMap<>();
     private final Map<String,Long> epochs=new HashMap<>();
     private final Map<String,State> states=new HashMap<>();
-    private final ExecutorService worker=Executors.newSingleThreadExecutor(r->new Thread(r,"native-scene-raster"));
+    private final ExecutorService worker=Executors.newSingleThreadExecutor(task -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        task.run();
+    }, "native-scene-raster"));
     @Override public void load(){((MainActivity)getActivity()).setNativeScene(this);}
     private void layer(){
         if(layer!=null)return;

@@ -253,7 +253,7 @@ public class OfflineInkTest {
 
     @Test public void pendingModelCheckDoesNotBlockLaterRecognitionAndRetainsTheMissingPackCode() throws Exception {
         ControlledInkEngine plugin = new ControlledInkEngine(true, false);
-        InkCall first = new InkCall(chineseSelection());
+        InkCall first = new InkCall(chineseSelection().put("language", "fr-FR"));
         InkCall second = new InkCall(chineseSelection().put("language", "en-US"));
         try {
             plugin.recognize(first);
@@ -264,7 +264,7 @@ public class OfflineInkTest {
             plugin.firstModel.setResult(false);
             assertTrue(first.done.await(5, TimeUnit.SECONDS));
             assertEquals("HANDWRITING_MODEL_REQUIRED", first.code.get());
-            assertEquals("zh-Hani-CN", first.errorData.get().getString("tag"));
+            assertEquals("fr-FR", first.errorData.get().getString("tag"));
             assertEquals(1, first.completions.get());
         } finally {
             plugin.firstModel.trySetResult(false);

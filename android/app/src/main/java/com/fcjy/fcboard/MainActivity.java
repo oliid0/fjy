@@ -63,7 +63,9 @@ public class MainActivity extends BridgeActivity {
         }
     }
     static void startup(String phase) {
+        android.os.Trace.beginSection("FcboardStartup." + phase);
         android.util.Log.i("FcboardStartup",phase+" processMs="+(android.os.SystemClock.uptimeMillis()-android.os.Process.getStartUptimeMillis()));
+        android.os.Trace.endSection();
     }
     private volatile NativeInkPlugin inkInput;
     BoardInputClient boardInput() { return ((FcboardApplication)getApplication()).boardInput(); }

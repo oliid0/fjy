@@ -20,17 +20,26 @@ import static org.junit.Assert.*;
 /** Real Android Views/MotionEvent/Canvas; no WebView or mocked renderer. */
 @RunWith(AndroidJUnit4.class)
 public class NativeInputTest {
-    @Test public void broadHandbackKeepsItsActualFootprintInExplicitAndCircleEraseModes() {
+    @Test public void handbackUsesTheConfiguredFootprintInEveryToolMode() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
-            for(String mode:new String[]{"erase","regionErase"}){
+            for(String mode:new String[]{"pen","erase","regionErase"}){
                 List<JSObject> events=new ArrayList<>();NativeInkView view=surface(events,mode);
-                motion(view,MotionEvent.ACTION_DOWN,11,1,100,110,80,80);
-                motion(view,MotionEvent.ACTION_UP,11,1,100,110,90,90);
-                assertEquals("erase",events.get(0).optString("mode"));
-                assertTrue(events.get(0).optBoolean("palm"));
-                assertEquals(100,events.get(0).optDouble("width"),.001);
-                assertEquals(110,events.get(0).optDouble("height"),.001);
-                assertEquals("end",events.get(events.size()-1).optString("phase"));
+                for(int size:new int[]{24,144}){
+                    view.configure(mode,true,0,0,1,4,1,1,"#ff0000",false,36,
+                        Collections.emptyList(),null,0,mode,true,size,null);
+                    motion(view,MotionEvent.ACTION_DOWN,11,1,100,110,60,80);
+                    motion(view,MotionEvent.ACTION_MOVE,11,1,100,110,90,80);
+                    motion(view,MotionEvent.ACTION_UP,11,1,100,110,90,80);
+                    assertEquals("start",events.get(0).optString("phase"));
+                    assertEquals("end",events.get(events.size()-1).optString("phase"));
+                    for(JSObject event:events){
+                        assertEquals("erase",event.optString("mode"));
+                        assertTrue(event.optBoolean("palm"));
+                        assertEquals(size,event.optDouble("width"),.001);
+                        assertEquals(size*1.2,event.optDouble("height"),.001);
+                    }
+                    events.clear();
+                }
             }
         });
     }

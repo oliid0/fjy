@@ -1,0 +1,176 @@
+package com.fcjy.fcboard;
+
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.opengl.EGL14;
+import android.opengl.EGLConfig;
+import android.opengl.EGLContext;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLSurface;
+import android.opengl.GLES20;
+import android.opengl.GLUtils;
+import android.view.Surface;
+import androidx.annotation.OptIn;
+import androidx.media3.common.util.GlProgram;
+import androidx.media3.common.util.GlUtil;
+import androidx.media3.common.util.UnstableApi;
+import java.nio.FloatBuffer;
+import java.util.ArrayDeque;
+import java.util.BitSet;
+
+/** Owns the ink surface's OpenGL context on its presentation thread. */
+@OptIn(markerClass = UnstableApi.class)
+final class NativeInkOutput {
+    private static final int EGL_BUFFER_AGE_EXT = 0x313D;
+    private static final int DAMAGE_HISTORY = 8;
+    private final Surface target;
+    private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
+    private EGLContext context = EGL14.EGL_NO_CONTEXT;
+    private EGLSurface window = EGL14.EGL_NO_SURFACE;
+    private GlProgram program;
+    private FloatBuffer vertices;
+    private boolean bufferAgeSupported;
+    private final int[] bufferAge = new int[1];
+    private final ArrayDeque<BitSet> history = new ArrayDeque<>(DAMAGE_HISTORY);
+    private int width, height, baseColor;
+    private Bitmap[] uploaded = new Bitmap[0];
+    private int[] textures = new int[0];
+
+    NativeInkOutput(Surface target) { this.target = target; }
+
+    private void initialize() throws GlUtil.GlException {
+        display = GlUtil.getDefaultEglDisplay();
+        EGLConfig[] configurations = new EGLConfig[1];
+        int[] count = new int[1];
+        GlUtil.checkGlException(EGL14.eglChooseConfig(display, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888,
+            0, configurations, 0, 1, count, 0) && count[0] > 0, "Ink surface requires RGBA8888");
+        EGLConfig configuration = configurations[0];
+        context = EGL14.eglCreateContext(display, configuration, EGL14.EGL_NO_CONTEXT,
+            new int[]{EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE}, 0);
+        GlUtil.checkGlException(!EGL14.EGL_NO_CONTEXT.equals(context), "Unable to create ink context");
+        window = EGL14.eglCreateWindowSurface(display, configuration, target, new int[]{EGL14.EGL_NONE}, 0);
+        GlUtil.checkGlException(!EGL14.EGL_NO_SURFACE.equals(window), "Unable to attach ink surface");
+        GlUtil.checkGlException(EGL14.eglMakeCurrent(display, window, window, context), "Unable to bind ink surface");
+        String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
+        bufferAgeSupported = extensions != null && (" " + extensions + " ").contains(" EGL_EXT_buffer_age ");
+        program = new GlProgram(
+            "attribute vec2 point; attribute vec2 coord; varying vec2 uv; void main() { uv = coord; gl_Position = vec4(point, 0., 1.); }",
+            "precision mediump float; varying vec2 uv; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, uv); }");
+        vertices = GlUtil.createBuffer(new float[]{
+            -1, -1, 0, 1, 1, -1, 1, 1,
+            -1,  1, 0, 0, 1,  1, 1, 0,
+        });
+        int point = program.getAttributeArrayLocationAndEnable("point");
+        int coordinate = program.getAttributeArrayLocationAndEnable("coord");
+        GLES20.glVertexAttribPointer(point, 2, GLES20.GL_FLOAT, false, 16, vertices);
+        vertices.position(2);
+        GLES20.glVertexAttribPointer(coordinate, 2, GLES20.GL_FLOAT, false, 16, vertices);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glUniform1i(program.getUniformLocation("image"), 0);
+        GLES20.glDisable(GLES20.GL_DITHER);
+    }
+
+    void present(NativeInkFrame frame) throws GlUtil.GlException {
+        if (program == null) initialize();
+        boolean resized = width != frame.width || height != frame.height;
+        if (resized) {
+            GLES20.glDeleteTextures(textures.length, textures, 0);
+            textures = new int[frame.tileCount()];
+            uploaded = new Bitmap[frame.tileCount()];
+            width = frame.width;
+            height = frame.height;
+            history.clear();
+        }
+        BitSet changed = new BitSet(textures.length);
+        if (resized || frame.baseColor != baseColor) changed.set(0, textures.length);
+        else for (int index = 0; index < textures.length; index++) {
+            if (frame.tileAt(index) != uploaded[index]) changed.set(index);
+        }
+        int age = surfaceBufferAge();
+        BitSet damage = (BitSet)changed.clone();
+        if (age <= 0 || age > history.size() + 1) damage.set(0, textures.length);
+        else {
+            int olderFrames = age - 1;
+            for (BitSet previous : history) {
+                if (olderFrames-- == 0) break;
+                damage.or(previous);
+            }
+        }
+        boolean full = damage.cardinality() == textures.length;
+        int color = frame.baseColor;
+        float alpha = Color.alpha(color) / 255f;
+        GLES20.glClearColor(Color.red(color) * alpha / 255, Color.green(color) * alpha / 255,
+            Color.blue(color) * alpha / 255, alpha);
+        if (full) GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        for (int index = damage.nextSetBit(0); index >= 0; index = damage.nextSetBit(index + 1)) {
+            int left = (index % frame.columns) * NativeInkFrame.TILE;
+            int top = (index / frame.columns) * NativeInkFrame.TILE;
+            int tileWidth = Math.min(NativeInkFrame.TILE, width - left);
+            int tileHeight = Math.min(NativeInkFrame.TILE, height - top);
+            int bottom = height - top - tileHeight;
+            Bitmap tile = frame.tileAt(index);
+            if (tile == null) {
+                if (textures[index] != 0) {
+                    GLES20.glDeleteTextures(1, textures, index);
+                    textures[index] = 0;
+                    uploaded[index] = null;
+                }
+                if (!full) {
+                    GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+                    GLES20.glScissor(left, bottom, tileWidth, tileHeight);
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+                    GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
+                }
+                continue;
+            }
+            if (textures[index] == 0) {
+                textures[index] = GlUtil.createTexture(tile);
+            } else {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[index]);
+                if (tile != uploaded[index]) GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tile);
+            }
+            uploaded[index] = tile;
+            GLES20.glViewport(left, bottom, tileWidth, tileHeight);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+        }
+        GlUtil.checkGlError();
+        if (!EGL14.eglSwapBuffers(display, window)) {
+            GlUtil.checkEglException("Unable to post ink frame");
+            throw new GlUtil.GlException("Unable to post ink frame");
+        }
+        baseColor = color;
+        if (history.size() == DAMAGE_HISTORY) history.removeLast();
+        history.addFirst(changed);
+    }
+
+    private int surfaceBufferAge() {
+        if (!bufferAgeSupported) return 0;
+        if (EGL14.eglQuerySurface(display, window, EGL_BUFFER_AGE_EXT, bufferAge, 0)) return bufferAge[0];
+        EGL14.eglGetError();
+        return 0;
+    }
+
+    void reset() {
+        if (!EGL14.EGL_NO_DISPLAY.equals(display)) {
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
+            if (!EGL14.EGL_NO_SURFACE.equals(window)) EGL14.eglDestroySurface(display, window);
+            if (!EGL14.EGL_NO_CONTEXT.equals(context)) EGL14.eglDestroyContext(display, context);
+            EGL14.eglReleaseThread();
+            EGL14.eglTerminate(display);
+        }
+        display = EGL14.EGL_NO_DISPLAY;
+        context = EGL14.EGL_NO_CONTEXT;
+        window = EGL14.EGL_NO_SURFACE;
+        program = null;
+        vertices = null;
+        uploaded = new Bitmap[0];
+        textures = new int[0];
+        history.clear();
+        width = height = 0;
+    }
+
+    void release() {
+        reset();
+        target.release();
+    }
+}

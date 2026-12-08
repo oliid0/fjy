@@ -123,8 +123,6 @@ for (const viewport of [
     await widget.getByRole("button", { name: "停止录制", exact: true }).click();
     const detail = page.locator(".fc-recordings");
     await expect(widget).toBeHidden();
-    await expect(detail).toBeHidden();
-    await selectMenu(page, "课堂录制");
     await expect(detail).toBeVisible();
     await detail.locator(".fc-recording-entry").first().click();
     await expect(detail.locator("audio")).toHaveAttribute("src", /^blob:/);

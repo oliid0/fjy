@@ -3,8 +3,12 @@ package com.fcjy.fcboard;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.SystemClock;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
@@ -19,6 +23,66 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void nativeOutputKeepsUpdatedTilesAlignedAndClearsRetiredTiles() throws Exception {
+        int edge = NativeInkFrame.TILE;
+        int width = edge + 20;
+        Rect area = new Rect(0, 0, width, edge);
+        Bitmap left = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+        Bitmap updated = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+        Bitmap right = Bitmap.createBitmap(20, edge, Bitmap.Config.ARGB_8888);
+        left.eraseColor(Color.BLUE);
+        android.graphics.Paint paint = new android.graphics.Paint();
+        paint.setColor(Color.RED);
+        new Canvas(left).drawRect(0, 0, edge, edge / 2f, paint);
+        updated.eraseColor(Color.GREEN);
+        right.eraseColor(Color.YELLOW);
+        try (ImageReader reader = ImageReader.newInstance(width, edge, PixelFormat.RGBA_8888, 2)) {
+            NativeInkOutput output = new NativeInkOutput(reader.getSurface());
+            try {
+                output.present(new NativeInkFrame(width, edge, new Bitmap[]{left, null}, Color.WHITE, area, true));
+                try (Image image = nextImage(reader)) {
+                    assertPixel(image, 8, 8, Color.RED);
+                    assertPixel(image, 8, edge - 8, Color.BLUE);
+                    assertPixel(image, edge + 8, 8, Color.WHITE);
+                }
+                output.present(new NativeInkFrame(width, edge, new Bitmap[]{updated, right}, Color.WHITE, area, true));
+                try (Image image = nextImage(reader)) {
+                    assertPixel(image, 8, 8, Color.GREEN);
+                    assertPixel(image, edge + 8, 8, Color.YELLOW);
+                }
+                output.present(new NativeInkFrame(width, edge, new Bitmap[]{null, right}, Color.WHITE, area, true));
+                try (Image image = nextImage(reader)) {
+                    assertPixel(image, 8, 8, Color.WHITE);
+                    assertPixel(image, edge + 8, 8, Color.YELLOW);
+                }
+            } finally {
+                output.release();
+            }
+        } finally {
+            left.recycle();
+            updated.recycle();
+            right.recycle();
+        }
+    }
+
+    private static Image nextImage(ImageReader reader) {
+        long deadline = SystemClock.uptimeMillis() + 3000;
+        do {
+            Image image = reader.acquireNextImage();
+            if (image != null) return image;
+            SystemClock.sleep(5);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("No native ink frame arrived");
+    }
+
+    private static void assertPixel(Image image, int x, int y, int argb) {
+        Image.Plane plane = image.getPlanes()[0];
+        java.nio.ByteBuffer bytes = plane.getBuffer();
+        int index = y * plane.getRowStride() + x * plane.getPixelStride();
+        assertEquals(argb, Color.argb(bytes.get(index + 3) & 255, bytes.get(index) & 255,
+            bytes.get(index + 1) & 255, bytes.get(index + 2) & 255));
+    }
+
     @Test public void uniformFirstFrameKeepsPixelsWhenTheFirstStrokeDamagesOneTile() throws Exception {
         ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
         try {
@@ -99,18 +163,25 @@ public class NativeInkFrameTest {
             int edge=NativeScene.SIZE;
             LinkedBlockingQueue<NativeInkFrame> frames=new LinkedBlockingQueue<>();
             AtomicInteger color=new AtomicInteger(Color.RED), tiles=new AtomicInteger();
+            AtomicBoolean presentationAvailable = new AtomicBoolean(true);
             NativeInkFrame.Producer producer=new NativeInkFrame.Producer(worker,
-                canvas->{tiles.incrementAndGet();canvas.drawColor(color.get());},()->true,frames::add);
+                canvas->{tiles.incrementAndGet();canvas.drawColor(color.get());},()->true,
+                () -> null,frames::add,presentationAvailable::get);
             producer.resize(3*edge,edge,3*edge,edge);
             NativeInkFrame before=frames.poll(3,TimeUnit.SECONDS);
             assertNotNull(before);
             assertEquals(3,tiles.getAndSet(0));
 
+            presentationAvailable.set(false);
             worker.execute(()->{
                 color.set(Color.BLUE);
                 producer.invalidate(new RectF(3,3,9,9));
                 producer.invalidate(new RectF(2*edge+3,3,2*edge+9,9));
             });
+            assertNull(frames.poll(120, TimeUnit.MILLISECONDS));
+            assertEquals(0,tiles.get());
+            presentationAvailable.set(true);
+            producer.presentationStarted();
             NativeInkFrame after=frames.poll(3,TimeUnit.SECONDS);
             assertNotNull(after);
             assertEquals(2,tiles.get());

@@ -52,21 +52,7 @@ const StaticCanvas = (props: StaticCanvasProps) => {
   useLayoutEffect(() => {
     props.canvas.style.width = `${props.appState.width}px`;
     props.canvas.style.height = `${props.appState.height}px`;
-    props.canvas.width =
-      nativeCanvas.current || emptySolid
-        ? 1
-        : props.appState.width * props.scale;
-    props.canvas.height =
-      nativeCanvas.current || emptySolid
-        ? 1
-        : props.appState.height * props.scale;
-  }, [
-    emptySolid,
-    props.appState.height,
-    props.appState.width,
-    props.canvas,
-    props.scale,
-  ]);
+  }, [props.appState.height, props.appState.width, props.canvas]);
 
   useLayoutEffect(() => {
     const wrapper = wrapperRef.current;
@@ -180,6 +166,8 @@ const areEqual = (
     prevProps.nativeRenderer !== nextProps.nativeRenderer ||
     prevProps.sceneNonce !== nextProps.sceneNonce ||
     prevProps.scale !== nextProps.scale ||
+    (prevProps.appState as AppState).isLoading !==
+      (nextProps.appState as AppState).isLoading ||
     // we need to memoize on elementsMap because they may have renewed
     // even if sceneNonce didn't change (e.g. we filter elements out based
     // on appState)

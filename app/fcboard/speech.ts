@@ -96,9 +96,10 @@ export const startSystemSpeech = async (
 
 export const transcribe = async (
   track: RecordingTrack,
+  settings = currentSettings(),
+  provider = settings.transcription,
 ): Promise<TranscriptLine[]> => {
-  const settings = currentSettings();
-  const endpoint = customSpeechInput(settings);
+  const endpoint = customSpeechInput(settings, provider);
   if (!endpoint) {
     throw new Error(
       t("fcboard.configure_a_compatible_audio_transcription_endpoint"),

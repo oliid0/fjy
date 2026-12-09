@@ -112,8 +112,11 @@ export const nativeSceneNode = (
   if (
     !isNonDeletedElement(element) ||
     !config.elementsMap.has(element.id) ||
-    (config.renderConfig.gizmoPreviewId &&
-      element.customData?.fcWidget?.id === config.renderConfig.gizmoPreviewId)
+    (element.customData?.fcWidget &&
+      (element.customData.fcWidget.id === config.renderConfig.gizmoPreviewId ||
+        config.renderConfig.nativeGizmoIds?.has(
+          element.customData.fcWidget.id,
+        )))
   ) {
     return;
   }
@@ -329,6 +332,7 @@ export const createNativeSceneRenderer = (
   api: FcboardImperativeAPI,
   onError: (error: unknown) => void,
   onVisible?: (fallback: boolean) => void,
+  deferWebPaintUntilFirstFrame = false,
 ) => {
   if (!api.onSceneMutation || !api.registerNativeSceneRenderer) {
     return;
@@ -336,6 +340,7 @@ export const createNativeSceneRenderer = (
   let alive = true;
   let failed = false;
   let ready = false;
+  let presented = false;
   let awaitingRender = false;
   let busy = false;
   let scheduled = false;
@@ -413,6 +418,9 @@ export const createNativeSceneRenderer = (
       busy ||
       awaitingRender ||
       !config ||
+      (deferWebPaintUntilFirstFrame &&
+        !presented &&
+        api.getAppState().isLoading) ||
       !config.appState.width ||
       !config.appState.height ||
       !!config.renderConfig.projection ||
@@ -512,6 +520,7 @@ export const createNativeSceneRenderer = (
         }
         if (!ready) {
           ready = true;
+          presented = true;
           document.documentElement.classList.add("fc-native-scene");
           stopRenderer.invalidate();
           onVisible?.(false);
@@ -664,12 +673,16 @@ export const createNativeSceneRenderer = (
   const stopRenderer = api.registerNativeSceneRenderer((config) => {
     const previousGizmo = latest?.renderConfig.gizmoPreviewId;
     const nextGizmo = config.renderConfig.gizmoPreviewId;
-    if (previousGizmo !== nextGizmo) {
+    const previousNative = latest?.renderConfig.nativeGizmoIds;
+    const nextNative = config.renderConfig.nativeGizmoIds;
+    if (previousGizmo !== nextGizmo || previousNative !== nextNative) {
       for (const [id, element] of sources) {
         const widget = element.customData?.fcWidget?.id;
         if (
           widget &&
-          (widget === previousGizmo || widget === nextGizmo) &&
+          (widget === previousGizmo ||
+            widget === nextGizmo ||
+            !!previousNative?.has(widget) !== !!nextNative?.has(widget)) &&
           !dirty.has(id)
         ) {
           dirty.set(id, -1);
@@ -689,7 +702,7 @@ export const createNativeSceneRenderer = (
       return false;
     }
     queue();
-    return ready && !failed;
+    return !failed && (ready || (deferWebPaintUntilFirstFrame && !presented));
   });
   const stopDocument = classroomCommands.watch("document", () => {
     if (classroomCommands.has("document.draw")) {

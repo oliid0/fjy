@@ -23,7 +23,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-/** Offline handwriting models and their catalog are loaded only in :ai_compute. */
+/** Dispatches handwriting to the board's background model service. */
 @CapacitorPlugin(name = "FcboardDigitalInk")
 public final class DigitalInkPlugin extends Plugin {
     private final ScheduledExecutorService ipc=Executors.newSingleThreadScheduledExecutor(
@@ -31,7 +31,7 @@ public final class DigitalInkPlugin extends Plugin {
     private final Map<String,Pending> pending=new LinkedHashMap<>();
     private WorkerBinding binding;
     private Messenger remote;
-    private ScheduledFuture<?> idle, health;
+    private ScheduledFuture<?> health;
     private BoardPerformance.Monitor performance;
     private volatile boolean closed;
     private static final class Pending {
@@ -71,10 +71,6 @@ public final class DigitalInkPlugin extends Plugin {
     }
     private void reportLoad(){
         if(closed||remote==null)return;
-        if(performance().resourcesLimited()&&pending.isEmpty()){
-            disconnect();
-            return;
-        }
         Message load=Message.obtain(null,DigitalInkService.BOARD_LOAD);
         load.getData().putLong("boardBusyUntil",BoardPerformance.inputBusyUntil());
         try{remote.send(load);}catch(RemoteException disconnected){lost();}
@@ -94,16 +90,10 @@ public final class DigitalInkPlugin extends Plugin {
             }
         }catch(org.json.JSONException invalid){
             if(request!=null)request.call.reject("Invalid handwriting response",invalid);
-        }finally{scheduleIdle();}
-    }
-    private void scheduleIdle(){
-        if(idle!=null)idle.cancel(false);
-        if(remote!=null&&pending.isEmpty()&&!closed)idle=ipc.schedule(this::disconnect,
-            performance().resourcesLimited()?0:performance().tier.handwritingIdleMs,TimeUnit.MILLISECONDS);
+        }
     }
     private void disconnect(){
         if(health!=null)health.cancel(false);
-        if(idle!=null)idle.cancel(false);
         if(binding!=null)binding.close();
         binding=null;
         remote=null;
@@ -133,7 +123,6 @@ public final class DigitalInkPlugin extends Plugin {
             if(pending.size()>=(prepare?15:16)||pending.containsKey(id)){
                 call.reject("Offline handwriting queue is full","HANDWRITING_INFERENCE_FAILED");return;
             }
-            if(idle!=null)idle.cancel(false);
             try{
                 Messenger destination=connect();
                 Message message=Message.obtain(null,kind);
@@ -152,7 +141,6 @@ public final class DigitalInkPlugin extends Plugin {
             }catch(Exception error){
                 call.reject("Offline handwriting could not start","HANDWRITING_INFERENCE_FAILED",error);
                 if(remote==null||error instanceof RemoteException)lost();
-                scheduleIdle();
             }
         });
     }
@@ -185,7 +173,6 @@ public final class DigitalInkPlugin extends Plugin {
             try{remote.send(message);}catch(RemoteException disconnected){lost();}
         }
         request.call.reject(reason,code);
-        scheduleIdle();
     }
 
     @PluginMethod public void status(PluginCall call){
@@ -208,7 +195,6 @@ public final class DigitalInkPlugin extends Plugin {
     @Override protected void handleOnDestroy(){
         closed=true;
         ipc.execute(()->{
-            if(idle!=null)idle.cancel(false);
             for(String id:pending.keySet().toArray(new String[0]))cancel(id,"Offline handwriting recognition closed","HANDWRITING_INFERENCE_CANCELLED");
             disconnect();
         });

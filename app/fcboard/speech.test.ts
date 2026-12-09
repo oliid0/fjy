@@ -41,14 +41,14 @@ describe("Android system speech", () => {
       cancel: offline.cancel,
     });
   });
-  it("falls back to bilingual recognition when Android has no system provider", async () => {
-    await setLanguage(languages.find((lang) => lang.code === "en")!);
+  it("requires an installed system provider without loading the offline model", async () => {
     native.available.mockResolvedValue({ available: false });
-    const stop = await startSystemSpeech(vi.fn(), vi.fn());
-    expect(offline.start).toHaveBeenCalled();
+    await expect(startSystemSpeech(vi.fn(), vi.fn())).rejects.toThrow(
+      t("fcboard.install_system_speech"),
+    );
     expect(native.start).not.toHaveBeenCalled();
-    stop();
-    expect(offline.cancel).toHaveBeenCalled();
+    expect(native.requestPermissions).not.toHaveBeenCalled();
+    expect(offline.start).not.toHaveBeenCalled();
   });
   it("keeps explicit offline recognition even with a saved cloud speech key", () => {
     saveSettings(
@@ -65,19 +65,6 @@ describe("Android system speech", () => {
     await expect(startSystemSpeech(vi.fn(), vi.fn())).rejects.toThrow(
       t("fcboard.allow_microphone_and_speech_recognition_access"),
     );
-  });
-  it("executes only one final offline command and ignores text after cancellation", async () => {
-    native.available.mockResolvedValue({ available: false });
-    const result = vi.fn();
-    const stop = await startSystemSpeech(result, vi.fn());
-    const deliver = offline.start.mock.calls.at(-1)![0];
-    deliver({ time: 0, text: "画一个圆" });
-    deliver({ time: 1, text: "重复尾句" });
-    expect(result).toHaveBeenCalledTimes(1);
-    expect(offline.stop).toHaveBeenCalled();
-    stop();
-    deliver({ time: 2, text: "过期指令" });
-    expect(result).toHaveBeenCalledTimes(1);
   });
   it("passes only final recognition results to the command handler", async () => {
     native.start.mockResolvedValue({ matches: ["帮我画个立方体"] });
@@ -104,17 +91,22 @@ describe("Android system speech", () => {
     expect(result).not.toHaveBeenCalled();
     expect(native.stop).toHaveBeenCalled();
   });
-  it("falls back once when an installed system service cannot actually start", async () => {
-    native.start.mockRejectedValue({ code: "speech-11" });
-    const result = vi.fn();
-    const stop = await startSystemSpeech(result, vi.fn());
-    for (let i = 0; i < 12; i++) {
+  it("reports a broken system provider without switching to offline recognition", async () => {
+    native.start.mockRejectedValue({
+      code: "speech-11",
+      message: "Service unavailable",
+    });
+    const error = vi.fn();
+    const stop = await startSystemSpeech(vi.fn(), error);
+    for (let i = 0; i < 4; i++) {
       await Promise.resolve();
     }
-    expect(offline.start).toHaveBeenCalledTimes(1);
-    const deliver = offline.start.mock.calls.at(-1)![0];
-    deliver({ time: 0, text: "画一个圆" });
-    expect(result).toHaveBeenCalledWith("画一个圆");
+    expect(offline.start).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(
+      t("fcboard.speech_recognition_failed_error", {
+        error: "Service unavailable",
+      }),
+    );
     stop();
   });
   it("restarts after a quiet continuous interval without opening another microphone", async () => {
@@ -158,7 +150,7 @@ it.each(["auto", "ja-JP"])(
     saveSettings(
       {
         ...defaults,
-        speech: "custom",
+        transcription: "custom",
         speechEndpoint: "https://voice.example.test/transcribe",
         speechLanguage,
       },
@@ -182,7 +174,7 @@ it("keeps audio upload away from a configured custom text-to-speech endpoint", a
   saveSettings(
     {
       ...defaults,
-      speech: "custom",
+      transcription: "custom",
       speechEndpoint: "https://speech.test/v1/audio/speech",
       speechModel: "tts-1",
     },

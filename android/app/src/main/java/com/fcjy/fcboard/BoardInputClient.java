@@ -59,16 +59,13 @@ final class BoardInputClient {
 
     private void subscribe(IBoardInput service, boolean reset) {
         int ticket = ++generation;
+        boolean shown = visible;
         trySend(service, target -> {
-            if (reset) target.setHostState(false, false, false);
+            // Retire stale shortcuts without remapping the visible firmware touch surface.
+            if (reset) target.setHostState(shown, false, false);
             target.setListener(callback(ticket));
         });
         sendState();
-    }
-    void start() {
-        if (started) return;
-        started = true;
-        bind(false);
     }
     private void bind(boolean replace) {
         bindings.execute(() -> {
@@ -103,6 +100,11 @@ final class BoardInputClient {
     void setVisible(boolean value) {
         if (visible == value) return;
         visible = value;
+        if (visible && !started) {
+            // Firmware touch mapping follows the Activity even before ink or WebView is ready.
+            started = true;
+            bind(false);
+        }
         if (!visible) applyLocks(false, EMPTY);
         sendState();
     }
@@ -120,6 +122,9 @@ final class BoardInputClient {
         if (shortcuts == value) return;
         shortcuts = value;
         sendState();
+    }
+    void recheckTouchMapping() {
+        if (visible && foreground) trySend(remote, IBoardInput::recheckTouchMapping);
     }
     private void sendState() {
         boolean shown = visible, active = foreground, enabled = shortcuts;

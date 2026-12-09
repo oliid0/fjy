@@ -11,6 +11,8 @@ import {
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
+import type { FcboardTextElement } from "@fcboard/element/types";
+
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { currentSettings, SETTINGS_CHANGED } from "./settings";
@@ -104,6 +106,12 @@ export const observeInkAssistance = (
   const settled = new Set<string>();
   const writing = new Map<string, Parameters<typeof boardInk>[0][number]>();
   const requests = new InkRequests();
+  let recentTextLine:
+    | {
+        lastBounds: readonly [number, number, number, number];
+        parts: Map<string, number>;
+      }
+    | undefined;
   const provisionalResults = new Map<
     string,
     {
@@ -127,6 +135,9 @@ export const observeInkAssistance = (
       state.activeTool.type === "freedraw"
         ? inkAssistMode(state.currentItemInkAssist)
         : undefined;
+    if (selectedPen !== "text") {
+      recentTextLine = undefined;
+    }
     if (previousPen && previousPen !== selectedPen) {
       requests.flush(previousPen);
     }
@@ -227,6 +238,7 @@ export const observeInkAssistance = (
       recognitionLocale = nextLocale;
       api.getSceneElements().forEach((element) => seen.add(element.id));
       requests.cancelAll();
+      recentTextLine = undefined;
       onBusy(requests.busy);
       previous = "";
       return;
@@ -281,6 +293,7 @@ export const observeInkAssistance = (
         seen.has(element.id) ||
         (committedOnly && !settled.has(element.id)) ||
         element.customData?.fcGenerated ||
+        element.customData?.fcAngleTarget ||
         element.customData?.fcLanguage ||
         element.customData?.fcWrittenText
       ) {
@@ -391,24 +404,28 @@ export const observeInkAssistance = (
               const group = parent.groupIds.at(-1) || parent.id;
               api.updateScene({
                 elements: [
-                  ...scene
-                    .filter((item) => !ids.has(item.id))
-                    .map((item) =>
-                      item.id === parent.id
-                        ? newElementWith(item, {
-                            groupIds: [...new Set([...item.groupIds, group])],
-                          })
-                        : item,
-                    ),
-                  ...convertToFcboardElements(
-                    angle.shapes.map((shape) => ({
-                      ...shape,
+                  ...scene.map((item) =>
+                    item.id === parent.id || ids.has(item.id)
+                      ? newElementWith(item, {
+                          groupIds: [...new Set([...item.groupIds, group])],
+                          ...(ids.has(item.id) && {
+                            customData: {
+                              ...item.customData,
+                              fcAngleTarget: parent.id,
+                            },
+                          }),
+                        })
+                      : item,
+                  ),
+                  ...convertToFcboardElements([
+                    {
+                      ...angle.label,
                       strokeColor: source[0].strokeColor,
                       strokeWidth: source[0].strokeWidth,
                       groupIds: [group],
                       customData: { fcAngleTarget: parent.id },
-                    })),
-                  ),
+                    },
+                  ]),
                 ],
                 captureUpdate: CaptureUpdateAction.IMMEDIATELY,
               });
@@ -559,7 +576,7 @@ export const observeInkAssistance = (
             }
             return;
           }
-          const [left, top] = getCommonBounds(source);
+          const [left, top, right, bottom] = getCommonBounds(source);
           const style = {
             strokeColor: source[0].strokeColor,
             strokeWidth: source[0].strokeWidth,
@@ -624,7 +641,50 @@ export const observeInkAssistance = (
               });
               return;
             }
-            insertText(
+            if (right <= left || bottom <= top) {
+              return;
+            }
+            const singleLine =
+              selectedPen === "text" && !result.text.includes("\n");
+            const prior = singleLine ? recentTextLine : undefined;
+            let continuation: FcboardTextElement[] = [];
+            if (prior) {
+              const [x, y, end, baseline] = prior.lastBounds;
+              const adjacent =
+                (left >= x && right > end) || (left < x && right <= end);
+              if (
+                adjacent &&
+                top < baseline &&
+                bottom > y &&
+                extendsInkRequest(
+                  {
+                    ink: [
+                      [
+                        [x, y],
+                        [end, baseline],
+                      ],
+                    ],
+                    mode: "text",
+                  },
+                  sourceInk,
+                )
+              ) {
+                const matched = api
+                  .getSceneElements()
+                  .flatMap((element) =>
+                    element.type === "text" &&
+                    element.strokeColor === source[0].strokeColor &&
+                    element.opacity === source[0].opacity &&
+                    prior.parts.get(element.id) === element.versionNonce
+                      ? [element]
+                      : [],
+                  );
+                if (matched.length === prior.parts.size) {
+                  continuation = matched;
+                }
+              }
+            }
+            const ids = insertText(
               api,
               result.text,
               { x: left, y: top },
@@ -635,8 +695,26 @@ export const observeInkAssistance = (
                 mode: "replace",
                 fitInk: true,
                 sourceLines: result.text.split("\n").length,
+                matchFontOf: continuation,
               },
             );
+            if (singleLine) {
+              const lineIds = new Set([
+                ...continuation.map(({ id }) => id),
+                ...ids,
+              ]);
+              recentTextLine = {
+                lastBounds: [left, top, right, bottom],
+                parts: new Map(
+                  api
+                    .getSceneElements()
+                    .filter((element) => lineIds.has(element.id))
+                    .map(({ id, versionNonce }) => [id, versionNonce]),
+                ),
+              };
+            } else {
+              recentTextLine = undefined;
+            }
             return;
           }
           const converted = result.sourceIndices
@@ -845,6 +923,7 @@ export const observeInkAssistance = (
   });
   const invalidate = classroomCommands.onInvalidate(() => {
     provisionalResults.clear();
+    recentTextLine = undefined;
     settled.clear();
     writing.clear();
     requests.cancelAll();
@@ -860,6 +939,7 @@ export const observeInkAssistance = (
     if (active !== board) {
       board = active;
       provisionalResults.clear();
+      recentTextLine = undefined;
       settled.clear();
       writing.clear();
       requests.cancelAll();

@@ -657,6 +657,7 @@ export const registerBoardAgents = (
         if (entry.task.state === "running") {
           entry.request.abort();
           entry.task.state = "cancelled";
+          entry.task.finishedAt = Date.now();
           changed();
         }
         return { ...entry.task };

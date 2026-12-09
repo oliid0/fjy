@@ -16,8 +16,11 @@ export type PenPreferences = Pick<
   | "whiteboardPenTip"
   | "whiteboardPenTips"
   | "whiteboardDualPen"
+  | "whiteboardRedThickPen"
   | "whiteboardThickThreshold"
 >;
+
+export const thickRed = "#d71e1e";
 
 /** HPenSettingWindow selects a profile to edit; HTool chooses one per contact. */
 export const switchWhiteboardTip = (
@@ -73,7 +76,10 @@ export const contactPenPreferences = <T extends PenPreferences>(
 ): T => {
   const threshold = state.whiteboardThickThreshold ?? device?.thickThreshold;
   if (
-    !(state.whiteboardDualPen ?? device?.dualPen) ||
+    !(
+      state.whiteboardRedThickPen ||
+      (state.whiteboardDualPen ?? device?.dualPen)
+    ) ||
     !threshold ||
     !Number.isFinite(threshold) ||
     threshold <= 0
@@ -82,7 +88,13 @@ export const contactPenPreferences = <T extends PenPreferences>(
   }
   const size = Math.min(contact.width, contact.height);
   const tip = Number.isFinite(size) && size >= threshold ? "thick" : "fine";
-  return { ...state, ...switchWhiteboardTip(state, tip) };
+  return {
+    ...state,
+    ...switchWhiteboardTip(state, tip),
+    ...(tip === "thick" && state.whiteboardRedThickPen
+      ? { currentItemStrokeColor: thickRed, currentItemInkGradient: undefined }
+      : {}),
+  };
 };
 
 /** One calibrated style for the main canvas and courseware's normalized coordinates. */

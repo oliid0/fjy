@@ -18,7 +18,12 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   saveSettings(
-    { ...defaults, speech: "cloud", speechKey: "speech-key" },
+    {
+      ...defaults,
+      speech: "local",
+      transcription: "cloud",
+      speechKey: "speech-key",
+    },
     false,
   );
   platform.native = true;
@@ -47,26 +52,21 @@ it("prefers cloud, drains final words on stop and ignores late callbacks", async
   expect(offline).not.toHaveBeenCalled();
 });
 
-it("falls back after an unavailable cloud start without reporting a spurious failure", async () => {
-  vi.spyOn(cloud, "startCloudSpeech").mockRejectedValue(
-    new Error("cloud unavailable"),
-  );
-  const localHandle = capture();
-  const offline = vi
-    .spyOn(local, "startLocalSpeech")
-    .mockResolvedValue(localHandle);
-  const error = vi.fn();
-  const handle = await startRealtimeSpeech(vi.fn(), error);
-  expect(offline).toHaveBeenCalledTimes(1);
-  expect(error).not.toHaveBeenCalled();
-  await handle.cancel();
-  expect(localHandle.cancel).toHaveBeenCalledTimes(1);
-});
-
-it("carries the recording's anonymous speaker matcher to local fallback without changing the cloud request", async () => {
+it("reports a failed cloud transcription without starting the local model", async () => {
   const start = vi
     .spyOn(cloud, "startCloudSpeech")
     .mockRejectedValue(new Error("Unauthorized"));
+  const offline = vi.spyOn(local, "startLocalSpeech");
+  await expect(startRealtimeSpeech(vi.fn(), vi.fn())).rejects.toThrow(
+    "Unauthorized",
+  );
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(offline).not.toHaveBeenCalled();
+});
+
+it("uses the local speaker matcher only when transcription is set to local", async () => {
+  saveSettings({ ...defaults, speech: "cloud", transcription: "local" }, false);
+  const start = vi.spyOn(cloud, "startCloudSpeech");
   const offline = vi
     .spyOn(local, "startLocalSpeech")
     .mockResolvedValue(capture());
@@ -78,66 +78,42 @@ it("carries the recording's anonymous speaker matcher to local fallback without 
     undefined,
     undefined,
     undefined,
-    true,
+    false,
     identify,
   );
-  expect(start.mock.calls[0][5]).toBe(true);
+  expect(start).not.toHaveBeenCalled();
   expect(offline.mock.calls[0][5]).toBe(identify);
   await handle.stop();
 });
 
-it("releases a broken cloud session before one local restart, retaining the recording stream and time origin", async () => {
+it("reconnects cloud transcription on the same stream and keeps the recording clock", async () => {
   let now = 10000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
-  const cloudHandle = capture();
-  const localHandle = capture();
+  const first = capture();
+  const next = capture();
   const start = vi
     .spyOn(cloud, "startCloudSpeech")
-    .mockResolvedValueOnce(cloudHandle)
-    .mockRejectedValueOnce(new Error("network unavailable"));
-  const offline = vi
-    .spyOn(local, "startLocalSpeech")
-    .mockResolvedValue(localHandle);
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce(next);
+  const offline = vi.spyOn(local, "startLocalSpeech");
   const lines = vi.fn();
-  const error = vi.fn();
-  const activity = vi.fn();
-  const interim = vi.fn();
   const stream = {} as MediaStream;
-  const handle = await startRealtimeSpeech(
-    lines,
-    error,
-    stream,
-    activity,
-    interim,
-  );
-  start.mock.calls[0][0]({ time: 2, text: "cloud words" });
+  const handle = await startRealtimeSpeech(lines, vi.fn(), stream);
+  start.mock.calls[0][0]({ time: 2, text: "before reconnect" });
   now += 5000;
-  start.mock.calls[0][1]("network lost");
-  start.mock.calls[0][1]("duplicate error");
-  await vi.waitFor(() => expect(offline).toHaveBeenCalledTimes(1));
-  expect(cloudHandle.cancel).toHaveBeenCalledTimes(1);
-  expect(start).toHaveBeenCalledTimes(2);
-  expect(offline.mock.calls[0][2]).toBe(stream);
+  start.mock.calls[0][1]("WebSocket connection closed");
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2));
+  expect(first.cancel).toHaveBeenCalledTimes(1);
+  expect(start.mock.calls[1][2]).toBe(stream);
+  expect(offline).not.toHaveBeenCalled();
   start.mock.calls[0][0]({ time: 9, text: "stale cloud" });
-  start.mock.calls[0][3]?.();
-  start.mock.calls[0][4]?.({ time: 9, text: "stale cloud partial" });
-  offline.mock.calls[0][4]?.({ time: 0.5, text: "offline partial" });
-  expect(interim.mock.calls.map(([line]) => line)).toEqual([
-    null,
-    null,
-    { time: 5.5, text: "offline partial" },
-  ]);
-  offline.mock.calls[0][0]({ time: 1, text: "offline words" });
+  start.mock.calls[1][0]({ time: 1, text: "after reconnect" });
   expect(lines.mock.calls.map(([line]) => line)).toEqual([
-    { time: 2, text: "cloud words" },
-    { time: 6, text: "offline words" },
+    { time: 2, text: "before reconnect" },
+    { time: 6, text: "after reconnect" },
   ]);
-  expect(activity).not.toHaveBeenCalled();
-  expect(error).not.toHaveBeenCalled();
   await handle.stop();
-  expect(localHandle.stop).toHaveBeenCalledTimes(1);
-  offline.mock.calls[0][4]?.({ time: 10, text: "late partial" });
-  expect(interim).toHaveBeenLastCalledWith(null);
+  expect(next.stop).toHaveBeenCalledTimes(1);
 });
 
 it("does not reopen a microphone when cancelled during a delayed cloud failure cleanup", async () => {
@@ -165,23 +141,14 @@ it("does not reopen a microphone when cancelled during a delayed cloud failure c
   expect(lines).not.toHaveBeenCalled();
 });
 
-it.each(["local", "cloud"] as const)(
-  "starts offline immediately with %s selected and no keys",
-  async (speech) => {
-    saveSettings({ ...defaults, speech }, false);
-    const localHandle = capture();
-    const offline = vi
-      .spyOn(local, "startLocalSpeech")
-      .mockResolvedValue(localHandle);
-    const start = vi.spyOn(cloud, "startCloudSpeech");
-    const error = vi.fn();
-    const handle = await startRealtimeSpeech(vi.fn(), error);
-    offline.mock.calls[0][1]("local microphone lost");
-    expect(error).toHaveBeenCalledWith("local microphone lost");
-    expect(start).not.toHaveBeenCalled();
-    await handle.cancel();
-  },
-);
+it("requires a key for cloud transcription even when real-time voice is local", async () => {
+  saveSettings({ ...defaults, speech: "local", transcription: "cloud" }, false);
+  const offline = vi.spyOn(local, "startLocalSpeech");
+  const start = vi.spyOn(cloud, "startCloudSpeech");
+  await expect(startRealtimeSpeech(vi.fn(), vi.fn())).rejects.toThrow();
+  expect(start).not.toHaveBeenCalled();
+  expect(offline).not.toHaveBeenCalled();
+});
 
 it("keeps reopening healthy but idle cloud sessions instead of exhausting a lifetime retry counter", async () => {
   vi.useFakeTimers();

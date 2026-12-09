@@ -32,6 +32,29 @@ public class NativeInputRouterTest {
             assertEquals(350,rightEvents.get(1).optJSONArray("points").optJSONArray(0).optDouble(0),0);
         });
     }
+    @Test public void independentTouchDevicesUseTheSameNativeWritingPath() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> ink = new ArrayList<>();
+            NativeInkView canvas = surface(ink, 0);
+            NativeInputRouter router = new NativeInputRouter(
+                Collections.singletonMap(canvas, new RectF(0, 0, 300, 200)));
+            long time = 110;
+            for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP}) {
+                for (int device : new int[]{88, 99}) {
+                    MotionEvent sample = event(action, 1, time, device);
+                    sample.setLocation(action == MotionEvent.ACTION_DOWN ? 30 : 90, device == 88 ? 40 : 120);
+                    try { assertTrue(router.dispatch(sample)); } finally { sample.recycle(); }
+                }
+                time += 10;
+            }
+            assertEquals(4, ink.size());
+            for (int index = 0; index < 2; index++) {
+                assertEquals("end", ink.get(index + 2).optString("phase"));
+                assertEquals(ink.get(index).optString("id"), ink.get(index + 2).optString("id"));
+            }
+            assertNotEquals(ink.get(0).optString("id"), ink.get(1).optString("id"));
+        });
+    }
     @Test public void webPointerReceivesItsUpWhileAnotherPointerWritesNatively(){
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             List<JSObject> ink=new ArrayList<>();NativeInkView right=surface(ink,300);
@@ -52,6 +75,42 @@ public class NativeInputRouterTest {
         MotionEvent.PointerCoords[] points={new MotionEvent.PointerCoords(),new MotionEvent.PointerCoords()};original.getPointerCoords(0,points[0]);original.getPointerCoords(1,points[1]);points[1].x=370;points[1].pressure=.9f;original.addBatch(120,points,0);
         MotionEvent filtered=NativeInputRouter.subset(original,Collections.singletonList(1));
         try{assertEquals(88,filtered.getDeviceId());assertEquals(InputDevice.SOURCE_TOUCHSCREEN,filtered.getSource());assertEquals(100,filtered.getDownTime());assertEquals(7,filtered.getPointerId(0));assertEquals(1,filtered.getHistorySize());assertEquals(350,filtered.getHistoricalX(0),0);assertEquals(370,filtered.getX(),0);assertEquals(.9f,filtered.getPressure(),.001f);}finally{filtered.recycle();original.recycle();}
+    }
+    @Test public void straightedgePaintsProjectedBatchedSamplesDuringAnotherFingerStroke() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> ink = new ArrayList<>();
+            NativeInkView view = surface(ink, 0);
+            MotionEvent guideDown = event(MotionEvent.ACTION_DOWN, 1, 110);
+            MotionEvent otherDown = event(MotionEvent.ACTION_POINTER_DOWN | (1 << 8), 2, 120);
+            MotionEvent other = NativeInputRouter.subset(otherDown, Collections.singletonList(1));
+            MotionEvent move = event(MotionEvent.ACTION_MOVE, 1, 130);
+            MotionEvent up = event(MotionEvent.ACTION_UP, 1, 150);
+            Bitmap preview = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
+            try {
+                view.submitStraightedge(guideDown, 0, MotionEvent.ACTION_DOWN, 50, 100, 1, 0);
+                view.handleTouchEvent(other, 80, 0);
+                move.setLocation(120, 82);
+                move.addBatch(140, 180, 89, .9f, .8f, 0);
+                view.submitStraightedge(move, 0, MotionEvent.ACTION_MOVE, 180, 100, 1, 0);
+                view.paintCanvas(new Canvas(preview));
+                assertTrue(Color.alpha(preview.getPixel(130, 100)) > 0);
+                assertEquals(0, Color.alpha(preview.getPixel(130, 75)));
+                assertEquals(2, ink.size());
+
+                view.submitStraightedge(up, 0, MotionEvent.ACTION_UP, 250, 100, 1, 0);
+                assertEquals(3, ink.size());
+                JSObject result = ink.get(2);
+                assertEquals("end", result.optString("phase"));
+                assertEquals(ink.get(0).optString("id"), result.optString("id"));
+                org.json.JSONArray points = result.optJSONArray("points");
+                assertEquals(4, points.length());
+                assertEquals(120, points.optJSONArray(1).optDouble(0), .001);
+                assertEquals(100, points.optJSONArray(1).optDouble(1), .001);
+                assertEquals(.9, points.optJSONArray(2).optDouble(2), .001);
+            } finally {
+                guideDown.recycle(); otherDown.recycle(); other.recycle(); move.recycle(); up.recycle(); preview.recycle();
+            }
+        });
     }
     @Test public void nativeSplitInkRemainsAfterLiftAndErasesBeforeAnyJavascriptReply(){
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{

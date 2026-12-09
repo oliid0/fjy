@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { t } from "@fcboard/fcboard/i18n";
 
 import { recognitionPattern } from "./recognitionVocabulary";
 
@@ -11,7 +12,7 @@ import type { LocalSpeechHandle, SpeechInput } from "./localSpeech";
 import type { RecordingSpeakerMatcher } from "./recordingSpeakers";
 import type { TranscriptLine } from "./speech";
 
-/** A failed cloud session is released before the offline engine takes the microphone. */
+/** Recording and dictation use the selected transcription engine. */
 export const startRealtimeSpeech = async (
   onLine: (line: TranscriptLine) => void,
   onError: (message: string) => void,
@@ -72,12 +73,12 @@ export const startRealtimeSpeech = async (
           !recognitionPattern("realtimeSpeech_0").test(
             error instanceof Error ? error.message : String(error),
           );
+        if (!retryCloud) {
+          throw error;
+        }
         try {
-          await open(retryCloud);
+          await open(true);
         } catch (failure) {
-          if (!retryCloud) {
-            throw failure;
-          }
           await recover(current, failure);
         }
       }
@@ -106,10 +107,10 @@ export const startRealtimeSpeech = async (
       }
     };
     attempt.opening = Promise.resolve().then(async () => {
-      // Browser fallback uses its speech API; the Android fallback is the bundled model.
+      // The browser's system mode uses its speech API.
       if (
         !cloud &&
-        currentSettings().speech !== "local" &&
+        currentSettings().transcription !== "local" &&
         !Capacitor.isNativePlatform()
       ) {
         const stop = await startSystemSpeech(
@@ -154,10 +155,16 @@ export const startRealtimeSpeech = async (
       attempt.connectedAt = Date.now();
     });
   };
-  const cloud =
-    (separateSpeakers || currentSettings().speech === "cloud") &&
-    !!currentSettings().speechKey.trim() &&
-    navigator.onLine !== false;
+  const settings = currentSettings();
+  const cloud = settings.transcription === "cloud";
+  if (cloud && !settings.speechKey.trim()) {
+    throw new Error(
+      t("fcboard.enter_your_doubao_speech_api_key_in_voice_settings"),
+    );
+  }
+  if (cloud && navigator.onLine === false) {
+    throw new Error(t("fcboard.search_offline"));
+  }
   transition = open(cloud);
   try {
     await transition;

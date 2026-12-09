@@ -33,6 +33,7 @@ const backend = vi.hoisted(() => ({
   acknowledge: vi.fn(),
   release: vi.fn(),
   synchronize: vi.fn(),
+  updateToolbar: vi.fn(),
   erase: vi.fn(),
   listeners: new Set<(event: Record<string, unknown>) => void>(),
 }));
@@ -61,6 +62,7 @@ beforeEach(() => {
   backend.acknowledge.mockReset().mockResolvedValue(undefined);
   backend.release.mockReset().mockResolvedValue(undefined);
   backend.synchronize.mockReset().mockResolvedValue(undefined);
+  backend.updateToolbar.mockReset().mockResolvedValue(undefined);
   backend.erase.mockReset().mockResolvedValue({ patches: [] });
 });
 afterEach(() => {
@@ -122,7 +124,7 @@ it.each([
   },
 );
 
-it("reports the visible toolbar while native configuration is pending, once per owner", async () => {
+it("waits for native presentation and input configuration before releasing startup", async () => {
   await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
   const api = window.h.app.api;
   window.h.state.width = 1000;
@@ -135,9 +137,15 @@ it("reports the visible toolbar while native configuration is pending, once per 
       }),
   );
   render(<NativeInkInteraction api={api} />);
-  await waitFor(() => expect(backend.configure).toHaveBeenCalled());
-  await waitFor(() => expect(backend.ready).toHaveBeenCalledWith());
+  await waitFor(() => {
+    expect(backend.configure).toHaveBeenCalled();
+    expect(document.documentElement).toHaveClass("fc-native-scene");
+  });
+  expect(backend.ready).not.toHaveBeenCalled();
   await act(async () => configured());
+  await waitFor(() =>
+    expect(backend.ready).toHaveBeenCalledWith({ native: true }),
+  );
   act(() => api.updateScene({ appState: { currentItemOpacity: 60 } }));
   expect(backend.ready).toHaveBeenCalledTimes(1);
 });
@@ -178,7 +186,9 @@ it("releases startup into the visible error/fallback path when native configurat
   await waitFor(() =>
     expect(api.getAppState().errorMessage).toBe("surface unavailable"),
   );
-  await waitFor(() => expect(backend.ready).toHaveBeenCalledWith());
+  await waitFor(() =>
+    expect(backend.ready).toHaveBeenCalledWith({ native: false }),
+  );
 });
 it("routes sideboard semantic buttons and leaves focused text input out of native shortcuts", async () => {
   await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);

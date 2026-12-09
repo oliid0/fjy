@@ -221,6 +221,7 @@ export const Classroom = registerPlugin<{
     listener: () => void,
   ): Promise<PluginListenerHandle>;
   checkModelMemory(): Promise<void>;
+  modelDefaults(): Promise<{ local: boolean }>;
   voiceWakeStatus(): Promise<{ enabled: boolean }>;
   setVoiceWake(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   voiceCaptureOwner(options: {
@@ -297,6 +298,7 @@ export const Classroom = registerPlugin<{
   }>;
   cancelAppTouch(options: { id: string }): Promise<void>;
   captureFrame(options?: {
+    maxEdge?: number;
     region?: { x: number; y: number; width: number; height: number };
   }): Promise<{ image: string }>;
   addListener(

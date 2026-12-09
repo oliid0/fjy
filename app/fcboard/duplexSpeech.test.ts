@@ -1,26 +1,25 @@
 import { waitFor } from "@testing-library/react";
 
-import * as microphone from "./localSpeech";
 import { startDuplexSpeech } from "./duplexSpeech";
 
-import { registerCanvasCommands } from "./canvasCommands";
-import { classroomCommands } from "./commands";
-import { sceneAPI } from "./test/scene";
 import { defaults, saveSettings } from "./settings";
 
 import type { DuplexTurn } from "./duplexSpeech";
 
 const mocks = vi.hoisted(() => ({
+  platform: vi.fn(),
   engine: {
     addListener: vi.fn(),
     start: vi.fn(),
     send: vi.fn(),
     stop: vi.fn(),
     interruptAudio: vi.fn(),
+    startMicrophone: vi.fn(),
+    stopMicrophone: vi.fn(),
   },
 }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => true, getPlatform: () => "ios" },
+  Capacitor: { isNativePlatform: () => true, getPlatform: mocks.platform },
   registerPlugin: () => mocks.engine,
 }));
 let receive: (message: {
@@ -34,6 +33,7 @@ const view = () => ({ caption: vi.fn(), state: vi.fn(), error: vi.fn() });
 const events = () => mocks.engine.send.mock.calls.map(([input]) => input.event);
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.platform.mockReturnValue("android");
   saveSettings({ ...defaults, speechKey: "speech-key" }, false);
   mocks.engine.addListener.mockImplementation(async (_name, callback) => {
     receive = callback;
@@ -50,6 +50,8 @@ beforeEach(() => {
   });
   mocks.engine.stop.mockResolvedValue(undefined);
   mocks.engine.interruptAudio.mockResolvedValue(undefined);
+  mocks.engine.startMicrophone.mockResolvedValue(undefined);
+  mocks.engine.stopMicrophone.mockResolvedValue(undefined);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -87,145 +89,22 @@ it("starts an output-only session with official mute, selected voice and speed, 
   }
 });
 
-it("streams unfinished clauses once and closes the buffer without repeating text", async () => {
-  const handle = await startDuplexSpeech(view());
-  try {
-    const reply = handle.reply();
-    const fragments = () =>
-      events()
-        .filter((event) => event.type === "speech_text_buffer.append")
-        .map((event) => event.text);
-    reply.update("白板上有");
-    await waitFor(() => expect(fragments()).toEqual(["白板上有"]));
-    reply.update("白板上有两个圆，");
-    await waitFor(() => expect(fragments()).toEqual(["白板上有", "两个圆，"]));
-    await reply.finish("白板上有两个圆，大小不同。");
-    expect(fragments()).toEqual(["白板上有", "两个圆，", "大小不同。"]);
-    expect(events().at(-1)).toMatchObject({
-      type: "speech_text_buffer.commit",
-      text: "",
-    });
-  } finally {
-    await handle.cancel();
-  }
-});
-
-it("replaces actual editable geometry while old audio continues, interrupting only when the new result text arrives", async () => {
-  const api = sceneAPI();
-  api.updateScene({ elements: [] });
-  const release = registerCanvasCommands(api);
-  const handle = await startDuplexSpeech(view());
-  try {
-    const first = (await classroomCommands.execute({
-      name: "canvas.ink",
-      args: {
-        strokes: [
-          [
-            [100, 200],
-            [150, 100],
-            [200, 200],
-            [100, 200],
-          ],
-        ],
-        select: false,
-      },
-    })) as { ids: string[] };
-    expect(api.getSceneElements()[0].type).toBe("freedraw");
-    const old = handle.reply();
-    old.update("我已经画。");
-    await waitFor(() =>
-      expect(events().some((event) => event.text === "我已经画。")).toBe(true),
-    );
-    const next = handle.reply();
-    expect(mocks.engine.interruptAudio).toHaveBeenCalledTimes(0);
-    await classroomCommands.execute({
-      name: "canvas.erase",
-      args: { ids: first.ids },
-    });
-    const second = (await classroomCommands.execute({
-      name: "canvas.ink",
-      args: {
-        strokes: [
-          [
-            [100, 100],
-            [200, 100],
-            [200, 200],
-            [100, 200],
-            [100, 100],
-          ],
-        ],
-        select: false,
-      },
-    })) as { ids: string[] };
-    expect(api.getSceneElements().map((element) => element.id)).toEqual(
-      second.ids,
-    );
-    expect(api.getSceneElements()[0]).toMatchObject({
-      type: "freedraw",
-      width: 100,
-      height: 100,
-    });
-    expect(mocks.engine.interruptAudio).toHaveBeenCalledTimes(0);
-    next.update("好的，已改成正方形");
-    await next.finish("好的，已改成正方形");
-    old.update("我已经画好了三角形");
-    await old.finish("我已经画好了三角形");
-    expect(mocks.engine.interruptAudio).toHaveBeenCalledTimes(1);
-    expect(
-      events()
-        .filter((event) => event.type === "speech_text_buffer.append")
-        .at(-1)?.text,
-    ).toBe("好的，已改成正方形");
-  } finally {
-    await handle.cancel();
-    release();
-  }
-});
-
-it("keeps agent captions when the speech service emits its own text", async () => {
+it("interrupts model audio without releasing the native microphone", async () => {
   const callbacks = view();
   const handle = await startDuplexSpeech(callbacks);
   try {
-    await handle.speak("我已经画好了。");
-    emit({ type: "response.output_text.delta", delta: "看不到白板" });
-    emit({ type: "response.output_text.done", text: "看不到白板" });
-    expect(callbacks.caption.mock.calls).toEqual([["我已经画好了。"]]);
-  } finally {
+    await handle.listen(vi.fn(), vi.fn());
+    emit({ type: "response.output_audio.started" });
+    emit({ type: "audio.playing", playing: true });
+    await handle.interrupt();
+    expect(mocks.engine.interruptAudio).toHaveBeenCalledWith({ session });
+    expect(events().at(-1)?.type).toBe("response.cancel");
+    expect(mocks.engine.stopMicrophone).not.toHaveBeenCalled();
+    emit({ type: "response.output_text.done", text: "自然回复" });
+    expect(callbacks.caption).toHaveBeenLastCalledWith("自然回复");
     await handle.cancel();
-  }
-});
-
-it("holds the next reply for one cancel acknowledgement and ignores late captions", async () => {
-  const callbacks = view();
-  const handle = await startDuplexSpeech(callbacks);
-  mocks.engine.send.mockResolvedValue(undefined);
-  try {
-    const old = handle.reply();
-    await old.finish("Old response");
-    const queuedBeforeInterrupt = handle.reply();
-    const interrupt = handle.interrupt();
-    const next = handle.speak("New response");
-    await waitFor(() =>
-      expect(
-        events().filter((event) => event.type === "response.cancel"),
-      ).toHaveLength(1),
-    );
-    emit({ type: "response.output_text.done", text: "Late old subtitle" });
-    expect(callbacks.caption).not.toHaveBeenCalledWith("Late old subtitle");
-    expect(events().some((event) => event.text === "New response")).toBe(false);
-    emit({ type: "response.canceled" });
-    await Promise.all([
-      interrupt,
-      next,
-      queuedBeforeInterrupt.finish("Discarded pending response"),
-    ]);
-    expect(
-      events()
-        .filter((event) => event.type === "speech_text_buffer.append")
-        .map((event) => event.text),
-    ).toEqual(["Old response", "New response"]);
-    emit({ type: "response.output_text.done", text: "New response" });
-    expect(callbacks.caption).toHaveBeenLastCalledWith("New response");
+    emit({ type: "response.output_text.done", text: "late" });
+    expect(callbacks.caption).not.toHaveBeenCalledWith("late");
   } finally {
     await handle.cancel();
   }
@@ -250,72 +129,255 @@ it("reopens and mutes each disconnected output session without taking the microp
   }
 });
 
-it("ignores events after close and cancels only the current reply on abort", async () => {
-  const callbacks = view();
-  const handle = await startDuplexSpeech(callbacks);
-  const abort = new AbortController();
-  const reply = handle.reply(abort.signal);
-  reply.update("正在讲解。");
-  await waitFor(() =>
-    expect(events().some((event) => event.text === "正在讲解。")).toBe(true),
-  );
-  abort.abort();
-  reply.update("不可播报");
-  await reply.finish("不可播报");
-  await handle.cancel();
-  emit({ type: "response.output_text.done", text: "late" });
-  expect(callbacks.caption).not.toHaveBeenCalledWith("late");
-  expect(events().some((event) => event.text === "不可播报")).toBe(false);
-});
-
-it("reports a failed speech submission to the caller instead of silently committing an empty response", async () => {
-  const callbacks = view();
-  const handle = await startDuplexSpeech(callbacks);
+it("reuses the preconnected socket through a manual pause and resume", async () => {
+  const handle = await startDuplexSpeech(view());
   try {
-    mocks.engine.send.mockRejectedValueOnce(
-      new Error("speech output disconnected"),
-    );
-    const reply = handle.reply();
-    reply.update("已完成");
-    await expect(reply.finish("已完成")).rejects.toThrow(
-      "speech output disconnected",
-    );
-    expect(callbacks.error).toHaveBeenCalledWith("speech output disconnected");
+    expect(mocks.engine.start).toHaveBeenCalledTimes(1);
+    expect(mocks.engine.startMicrophone).not.toHaveBeenCalled();
+    const capture = await handle.listen(vi.fn(), vi.fn());
+    emit({ type: "response.output_audio.started" });
+    await capture.stop();
+    expect(mocks.engine.stopMicrophone).toHaveBeenCalledWith({ session });
+    expect(mocks.engine.stop).not.toHaveBeenCalled();
+    expect(events().map(({ type }) => type)).toEqual([
+      "input_audio_mute.commit",
+      "input_audio_unmute.commit",
+      "input_audio_mute.commit",
+      "response.cancel",
+    ]);
+    await handle.listen(vi.fn(), vi.fn());
+    expect(mocks.engine.start).toHaveBeenCalledTimes(1);
+    expect(mocks.engine.startMicrophone.mock.calls).toEqual([
+      [{ session }],
+      [{ session }],
+    ]);
   } finally {
     await handle.cancel();
   }
 });
 
-it("keeps PCM input open during playback and submits each final transcript once", async () => {
-  let pcm!: microphone.PCMSpeechTransport;
-  const mic = vi
-    .spyOn(microphone, "startPCMSpeech")
-    .mockImplementation(async (transport) => {
-      pcm = transport;
-      await pcm.start();
-      const stop = async () => {
-        await pcm.stop({ session });
-      };
-      return { stop, cancel: stop };
+it("sends a requested board frame on the same Seed-Realtime connection before the observation receipt", async () => {
+  saveSettings(
+    { ...defaults, speechKey: "speech-key", realtimeModel: "seed-realtime" },
+    false,
+  );
+  const captureBoard = vi.fn().mockResolvedValue("data:image/jpeg;base64,AA==");
+  const handle = await startDuplexSpeech({ ...view(), captureBoard });
+  try {
+    expect(mocks.engine.start.mock.lastCall?.[0].configuration).toMatchObject({
+      extension: { video: { frame_format: "JPEG", frame_rate: 2 } },
+      session: { model: "1.3.0.0" },
     });
+    await handle.listen(vi.fn(), vi.fn());
+    expect(captureBoard).not.toHaveBeenCalled();
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: "讲解这页课件",
+    });
+    emit({
+      type: "response.function_call_arguments.done",
+      items: [
+        {
+          name: "observe_whiteboard",
+          call_id: "look",
+          arguments: '{"user_text":"讲解这页课件"}',
+        },
+      ],
+    });
+    await waitFor(() => expect(events().at(-1)?.items[0].call_id).toBe("look"));
+    expect(events().at(-2)).toMatchObject({
+      type: "input_image_buffer.append",
+      image: "AA==",
+    });
+    expect(JSON.parse(events().at(-1)?.items[0].content[0].text).state).toBe(
+      "observed",
+    );
+    expect(captureBoard).toHaveBeenCalledTimes(1);
+    expect(mocks.engine.start).toHaveBeenCalledTimes(1);
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("reconnects the Android microphone and resumes the server dialogue without replaying wake audio", async () => {
+  mocks.platform.mockReturnValue("android");
+  const handle = await startDuplexSpeech(view());
+  try {
+    const previous = session;
+    emit({ type: "session.created", session: { id: "server-dialogue" } });
+    const transcript = vi.fn();
+    const capture = await handle.listen(transcript, vi.fn(), ["AA=="]);
+    expect(mocks.engine.startMicrophone.mock.calls).toEqual([
+      [{ session: previous }],
+    ]);
+    emit({ type: "session.closed" });
+    await waitFor(() =>
+      expect(mocks.engine.startMicrophone).toHaveBeenCalledTimes(2),
+    );
+    expect(session).not.toBe(previous);
+    expect(mocks.engine.start.mock.lastCall?.[0].configuration.session.id).toBe(
+      "server-dialogue",
+    );
+    expect(mocks.engine.startMicrophone.mock.lastCall?.[0]).toEqual({
+      session,
+    });
+    expect(
+      events().filter(({ type }) => type === "input_audio_buffer.append"),
+    ).toHaveLength(1);
+    emit({
+      type: "conversation.item.input_audio_transcription.delta",
+      delta: "已恢复",
+    });
+    expect(transcript).toHaveBeenCalledWith("已恢复", false);
+    await capture.stop();
+    expect(events().at(-1)?.type).toBe("input_audio_mute.commit");
+    expect(mocks.engine.stopMicrophone.mock.lastCall?.[0]).toEqual({ session });
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("lets the model request verified background results and cancels stale waiting on user speech", async () => {
+  let firstSignal!: AbortSignal;
+  let finishFirst!: (value: { state: "completed"; answer: string }) => void;
+  const readTask = vi
+    .fn<NonNullable<Parameters<typeof startDuplexSpeech>[0]["readTask"]>>()
+    .mockImplementationOnce((_id, _wait, signal) => {
+      firstSignal = signal;
+      return new Promise((resolve) => {
+        finishFirst = resolve;
+      });
+    })
+    .mockResolvedValueOnce({
+      state: "task_list",
+      tasks: [{ id: "slide", prompt: "讲解课件", state: "running" }],
+    })
+    .mockResolvedValueOnce({ state: "completed", answer: "两条直线相交。" });
+  const handle = await startDuplexSpeech({ ...view(), readTask });
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    const query = (id: string, wait: boolean, taskId?: string) =>
+      emit({
+        type: "response.function_call_arguments.done",
+        items: [
+          {
+            name: "read_agent_task",
+            call_id: id,
+            arguments: JSON.stringify({
+              task_id: taskId,
+              wait_for_result: wait,
+            }),
+          },
+        ],
+      });
+    query("wait-query", true, "slide");
+    query("wait-query", true, "slide");
+    expect(readTask).toHaveBeenCalledTimes(1);
+    expect(
+      events().some(({ type }) => type === "conversation.item.create"),
+    ).toBe(false);
+    emit({ type: "input_audio_buffer.speech_started" });
+    expect(firstSignal.aborted).toBe(true);
+    finishFirst({ state: "completed", answer: "已打断的结果" });
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: "follow-up",
+      transcript: "刚才的课件是什么？",
+    });
+    query("list-query", true);
+    await waitFor(() =>
+      expect(events().at(-1)?.items[0].call_id).toBe("list-query"),
+    );
+    expect(JSON.parse(events().at(-1)?.items[0].content[0].text)).toEqual({
+      state: "task_list",
+      tasks: [{ id: "slide", prompt: "讲解课件", state: "running" }],
+    });
+    query("completed-query", false, "slide");
+    await waitFor(() =>
+      expect(events().at(-1)?.items[0].call_id).toBe("completed-query"),
+    );
+    expect(JSON.parse(events().at(-1)?.items[0].content[0].text)).toEqual({
+      state: "completed",
+      answer: "两条直线相交。",
+    });
+    expect(
+      events().filter(({ type }) => type === "conversation.item.create"),
+    ).toHaveLength(2);
+    expect(readTask.mock.calls.map(([id, wait]) => [id, wait])).toEqual([
+      ["slide", true],
+      [undefined, false],
+      ["slide", false],
+    ]);
+    expect(mocks.engine.start).toHaveBeenCalledTimes(1);
+    expect(mocks.engine.stopMicrophone).not.toHaveBeenCalled();
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("executes a direct control on final recognition and hands the same result to the later tool call", async () => {
+  mocks.platform.mockReturnValue("android");
+  const handle = await startDuplexSpeech({
+    ...view(),
+    startImmediately: (text) => text === "打开计时器",
+  });
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    emit({
+      type: "conversation.item.input_audio_transcription.delta",
+      delta: "打开",
+    });
+    emit({
+      type: "conversation.item.input_audio_transcription.delta",
+      delta: "计时器",
+    });
+    expect(transcript.mock.lastCall).toEqual(["打开计时器", false]);
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      question_id: "timer",
+    });
+    const completed = transcript.mock.calls.filter(([, final]) => final);
+    expect(completed).toHaveLength(1);
+    expect(completed[0][0]).toBe("打开计时器");
+    const turn = completed[0][2] as DuplexTurn;
+    await turn.finish({ state: "opened" });
+    emit({
+      type: "response.function_call_arguments.done",
+      items: [
+        {
+          name: "read_agent_turn",
+          call_id: "read-timer",
+          question_id: "timer",
+          arguments: '{"user_text":"打开计时器"}',
+        },
+      ],
+    });
+    await waitFor(() =>
+      expect(events().at(-1)?.items[0].call_id).toBe("read-timer"),
+    );
+    expect(JSON.parse(events().at(-1)?.items[0].content[0].text)).toEqual({
+      state: "opened",
+    });
+    expect(transcript.mock.calls.filter(([, final]) => final)).toHaveLength(1);
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("keeps the native microphone open during playback and submits each final transcript once", async () => {
   const handle = await startDuplexSpeech(view());
   const transcript = vi.fn();
   try {
     const capture = await handle.listen(transcript, vi.fn());
-    await handle.speak("第一步完成");
     emit({ type: "response.output_audio.started" });
     emit({ type: "audio.playing", playing: true });
     emit({ type: "response.canceled" });
     expect(handle.busy()).toBe(true);
     emit({ type: "audio.playing", playing: false });
     expect(handle.busy()).toBe(false);
-    await pcm.push({ session, pcm: "AA==", sampleRate: 16000 });
-    expect(events()).toContainEqual(
-      expect.objectContaining({
-        type: "input_audio_buffer.append",
-        audio: "AA==",
-      }),
-    );
+    expect(mocks.engine.stopMicrophone).not.toHaveBeenCalled();
     emit({
       type: "conversation.item.input_audio_transcription.delta",
       delta: "继续",
@@ -327,10 +389,8 @@ it("keeps PCM input open during playback and submits each final transcript once"
     };
     emit(final);
     emit(final);
-    const turn = transcript.mock.lastCall![2] as DuplexTurn;
-    expect(turn.id).toBe("one");
     expect(transcript.mock.calls.filter(([, isFinal]) => isFinal)).toHaveLength(
-      1,
+      0,
     );
     emit({
       type: "response.function_call_arguments.done",
@@ -339,7 +399,6 @@ it("keeps PCM input open during playback and submits each final transcript once"
       call_id: "stale-call",
       arguments: JSON.stringify({ user_text: "继续" }),
     });
-    await turn.finish({ state: "completed", answer: "继续下一页了。" });
     expect(
       events().filter((e) => e.type === "conversation.item.create"),
     ).toHaveLength(0);
@@ -355,14 +414,16 @@ it("keeps PCM input open during playback and submits each final transcript once"
     };
     emit(call);
     emit(call);
+    const turn = transcript.mock.lastCall![2] as DuplexTurn;
+    expect(turn.id).toBe("one");
     expect(transcript.mock.calls.filter(([, isFinal]) => isFinal)).toHaveLength(
       1,
     );
+    await turn.finish({ state: "completed", answer: "继续下一页了。" });
     expect(
       events().filter((event) => event.type === "conversation.item.create"),
     ).toEqual([
       expect.objectContaining({
-        question_id: "one",
         items: [
           {
             role: "tool",
@@ -381,20 +442,10 @@ it("keeps PCM input open during playback and submits each final transcript once"
     expect(events().at(-1)?.type).toBe("input_audio_mute.commit");
   } finally {
     await handle.cancel();
-    mic.mockRestore();
   }
 });
 
-it("submits a revised board question once and ignores unscheduled assistant subtitles", async () => {
-  const mic = vi
-    .spyOn(microphone, "startPCMSpeech")
-    .mockImplementation(async (transport) => {
-      await transport.start();
-      return {
-        stop: vi.fn().mockResolvedValue(undefined),
-        cancel: vi.fn().mockResolvedValue(undefined),
-      };
-    });
+it("submits a revised board question once and displays the model reply", async () => {
   const callbacks = view();
   const handle = await startDuplexSpeech(callbacks);
   try {
@@ -412,24 +463,24 @@ it("submits a revised board question once and ignores unscheduled assistant subt
       type: "conversation.item.input_audio_transcription.completed",
       item_id: "board",
     });
-    emit({ type: "response.output_text.delta", delta: "看不到任何东西" });
-    emit({ type: "response.output_text.done", text: "看不到任何东西" });
-    const turn = transcript.mock.lastCall![2] as DuplexTurn;
-    expect(transcript).toHaveBeenLastCalledWith("能看到白板内容吗", true, turn);
-    expect(callbacks.caption).not.toHaveBeenCalled();
-    expect(handle.busy()).toBe(true);
+    expect(transcript.mock.calls.filter(([, isFinal]) => isFinal)).toHaveLength(
+      0,
+    );
     emit({
       type: "response.function_call_arguments.done",
       name: "read_agent_turn",
       call_id: "board-question",
       arguments: JSON.stringify({ user_text: "能看到白板内容吗？" }),
     });
+    const turn = transcript.mock.lastCall![2] as DuplexTurn;
+    expect(transcript).toHaveBeenLastCalledWith("能看到白板内容吗", true, turn);
+    expect(handle.busy()).toBe(true);
     await turn.finish({
       state: "completed",
       answer: "白板上有两个圆。左边的是蓝色。",
     });
     const result = events().find((e) => e.type === "conversation.item.create");
-    expect(result?.question_id).toBe("board");
+    expect(result?.items[0].call_id).toBe("board-question");
     expect(result?.items[0].content[0].text).toBe(
       JSON.stringify({
         state: "completed",
@@ -448,19 +499,10 @@ it("submits a revised board question once and ignores unscheduled assistant subt
     expect(handle.busy()).toBe(false);
   } finally {
     await handle.cancel();
-    mic.mockRestore();
   }
 });
 
 it("reports running work, then returns the result to a new read call in the same round", async () => {
-  let pcm!: microphone.PCMSpeechTransport;
-  const mic = vi
-    .spyOn(microphone, "startPCMSpeech")
-    .mockImplementation(async (transport) => {
-      pcm = transport;
-      await transport.start();
-      return { stop: vi.fn(), cancel: vi.fn().mockResolvedValue(undefined) };
-    });
   const callbacks = view();
   const viewCaption = callbacks.caption;
   const handle = await startDuplexSpeech(callbacks);
@@ -468,24 +510,21 @@ it("reports running work, then returns the result to a new read call in the same
   try {
     const receive = vi.fn();
     await handle.listen(receive, vi.fn());
-    emit({ type: "audio.local_activity", speaking: true });
+    emit({ type: "input_audio_buffer.speech_started" });
     emit({
       type: "conversation.item.input_audio_transcription.delta",
       delta: "Explain this slide in English",
     });
-    emit({ type: "audio.local_activity", speaking: false });
     await vi.advanceTimersByTimeAsync(300);
     expect(
       events().filter((e) => e.type === "input_audio_buffer.commit"),
-    ).toHaveLength(1);
-    await pcm.push({ session, pcm: "AA==", sampleRate: 16000 });
-    expect(events().at(-1)?.type).toBe("input_audio_buffer.append");
+    ).toHaveLength(0);
+    expect(mocks.engine.stopMicrophone).not.toHaveBeenCalled();
     emit({
       type: "conversation.item.input_audio_transcription.completed",
       item_id: "slide",
       text: "Explain this slide in English.",
     });
-    const turn = receive.mock.lastCall![2] as DuplexTurn;
     emit({
       type: "response.function_call_arguments.done",
       items: [
@@ -496,14 +535,15 @@ it("reports running work, then returns the result to a new read call in the same
         },
       ],
     });
+    const turn = receive.mock.lastCall![2] as DuplexTurn;
     await vi.advanceTimersByTimeAsync(2000);
     expect(
       events().find((e) => e.type === "conversation.item.create")?.items[0]
         .content[0].text,
     ).toBe('{"state":"running"}');
-    expect(events().some((e) => e.type === "speech_text_buffer.append")).toBe(
-      false,
-    );
+    expect(
+      events().some((e) => e.type === "speech_text_buffer.replacement.append"),
+    ).toBe(false);
     const progress = "I’ll look at the slide.";
     emit({
       type: "response.output_text.delta",
@@ -536,7 +576,6 @@ it("reports running work, then returns the result to a new read call in the same
     await turn.finish({ state: "completed", answer }, answer);
     expect(outputs()).toHaveLength(2);
     expect(outputs()[1]).toMatchObject({
-      question_id: "slide",
       items: [
         {
           call_id: "slide-result",
@@ -559,10 +598,11 @@ it("reports running work, then returns the result to a new read call in the same
     expect(viewCaption).toHaveBeenLastCalledWith(`${progress} ${answer}`);
     expect(receive.mock.calls.filter(([, final]) => final)).toHaveLength(1);
     expect(
-      events().some((event) => event.type === "speech_text_buffer.append"),
+      events().some(
+        (event) => event.type === "speech_text_buffer.replacement.append",
+      ),
     ).toBe(false);
   } finally {
     await handle.cancel();
-    mic.mockRestore();
   }
 });

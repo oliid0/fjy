@@ -32,6 +32,7 @@ import drawArcIcon from "./factory-gizmo-icons/draw_arc.svg?url";
 import drawArcDownIcon from "./factory-gizmo-icons/draw_arc_down.svg?url";
 import { TransientMessage } from "./TransientMessage";
 import { forwardEraseContact } from "./canvasContact";
+import { useNativeStraightedges } from "./nativeStraightedges";
 
 import type { PointerEvent as ReactPointerEvent } from "react";
 
@@ -173,6 +174,10 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   const [view, setView] = useState({
     x: 0,
     y: 0,
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
     scale: 1,
     hidden: false,
     selecting: false,
@@ -200,6 +205,12 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     }
   };
   const [error, setError] = useState("");
+  const nativeStraightedges = useNativeStraightedges(
+    api,
+    view,
+    widgets,
+    setError,
+  );
   const [pressed, setPressed] = useState("");
   const contacts = useRef(new Map<number, [number, number]>());
   const actionPress = useRef<
@@ -296,7 +307,24 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     }
   };
   useEffect(() => {
-    const refresh = () => {
+    let widgetsDirty = true;
+    const widgetElements = new Set<string>();
+    const stopScene = api.onSceneMutation?.((updated, removed) => {
+      for (const id of removed) {
+        if (widgetElements.delete(id)) {
+          widgetsDirty = true;
+        }
+      }
+      for (const element of updated) {
+        if (!element.isDeleted && element.customData?.fcWidget) {
+          widgetElements.add(element.id);
+          widgetsDirty = true;
+        } else if (widgetElements.delete(element.id)) {
+          widgetsDirty = true;
+        }
+      }
+    });
+    const refresh = (refreshDocument = false) => {
       const state = api.getAppState();
       const document = classroomCommands.read("document") as
         | { zoom?: number; tool?: string; viewport?: { scroll?: number } }
@@ -316,6 +344,10 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
             (document?.viewport?.scroll ?? 0) * (stage.width / 1000)
           : state.scrollY * state.zoom.value,
         scale: stage ? stage.width / 1000 : state.zoom.value,
+        left: state.offsetLeft,
+        top: state.offsetTop,
+        width: state.width,
+        height: state.height,
         hidden: !!state.viewModeEnabled,
         document: !!document,
         selecting: ["selection", "lasso"].includes(
@@ -326,12 +358,20 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         previous.x === nextView.x &&
         previous.y === nextView.y &&
         previous.scale === nextView.scale &&
+        previous.left === nextView.left &&
+        previous.top === nextView.top &&
+        previous.width === nextView.width &&
+        previous.height === nextView.height &&
         previous.hidden === nextView.hidden &&
         previous.selecting === nextView.selecting &&
         previous.document === nextView.document
           ? previous
           : nextView,
       );
+      if (stopScene && !widgetsDirty && !refreshDocument) {
+        return;
+      }
+      widgetsDirty = false;
       const nextWidgets = readWidgets(api).filter((widget) =>
         factoryGizmoKinds.has(widget.kind),
       );
@@ -342,9 +382,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           : nextWidgets,
       );
     };
-    const stop = api.onChange(refresh);
+    const stop = api.onChange(() => refresh());
     const invalidate = classroomCommands.onInvalidate(restore);
-    const document = classroomCommands.watch("document", refresh);
+    const document = classroomCommands.watch("document", () => refresh(true));
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const resize = () => {
       clearTimeout(resizeTimer);
@@ -359,7 +399,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
             renderWidget(api, next, false);
           }
         }
-        refresh();
+        refresh(true);
       }, 120);
     };
     const blur = () => restore();
@@ -393,6 +433,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     return () => {
       restore();
       stop();
+      stopScene?.();
       invalidate();
       document();
       window.removeEventListener("resize", resize);
@@ -893,6 +934,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     setPreview([]);
     ink(anglePoints(widget, mode));
   };
+  const browserWidgets = widgets.filter(
+    ({ id }) => !nativeStraightedges.has(id),
+  );
   return (
     <>
       <svg
@@ -937,7 +981,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
               strokeWidth={api.getAppState().currentItemStrokeWidth || 2}
             />
           )}
-          {widgets.map((saved) => {
+          {browserWidgets.map((saved) => {
             const widget =
               previewWidget?.id === saved.id ? previewWidget : saved;
             const { width, height } = gizmoLayout(

@@ -726,7 +726,10 @@ const LayerUI = ({
             }
           }
           lastToolbarAction.current = { target, time: now };
-          if (!target.hasAttribute("data-toolbar-pen")) {
+          if (
+            !target.hasAttribute("data-toolbar-pen") ||
+            target.hasAttribute("data-fc-native-basic")
+          ) {
             setShowProperties(false);
           }
           if (!target.classList.contains("main-menu-trigger")) {

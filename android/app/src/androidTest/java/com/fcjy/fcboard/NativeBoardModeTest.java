@@ -39,7 +39,7 @@ public class NativeBoardModeTest {
         mode.foreground(true);
         mode.foreground(true);
         assertEquals("1", state.value);
-        assertTrue(mode.mapsSharedTouch());
+        assertTrue(mode.usesFirmwareTouchLock());
         assertEquals(2, broadcasts.size());
         assertEquals("broadcast.beststar.action.setCommand", broadcasts.get(0).getAction());
         assertEquals("SetDoubleScreen", broadcasts.get(0).getStringExtra("command"));
@@ -55,6 +55,28 @@ public class NativeBoardModeTest {
         mode.foreground(false);
         assertEquals(8, broadcasts.size());
         assertEquals(Arrays.asList("1", "0", "1", "0"), state.writes);
+    }
+
+    @Test public void reclaimsTheMappingOnlyOnSharedTouchFirmwareWhileVisible() {
+        for (boolean sharedTouch : new boolean[]{false, true}) {
+            List<Intent> broadcasts = new ArrayList<>();
+            State state = new State("1");
+            NativeBoardMode mode = new NativeBoardMode(context(broadcasts), () -> sharedTouch, state);
+            mode.foreground(true);
+            broadcasts.clear();
+            state.value = "0"; // The previous whiteboard has finally stopped.
+            mode.recheckTouchMapping();
+            mode.recheckTouchMapping();
+            assertEquals(sharedTouch ? "1" : "0", state.value);
+            assertEquals(sharedTouch ? 2 : 0, broadcasts.size());
+            if (sharedTouch) assertEquals("SetDoubleScreen", broadcasts.get(0).getStringExtra("command"));
+            mode.foreground(false);
+            assertEquals("0", state.value);
+            assertFalse(mode.usesFirmwareTouchLock());
+            broadcasts.clear();
+            mode.recheckTouchMapping();
+            assertTrue(broadcasts.isEmpty());
+        }
     }
 
     @Test public void missingProviderDoesNotSkipTheFirmwareMappingOrChangeOtherDevices() {
@@ -112,6 +134,7 @@ public class NativeBoardModeTest {
         };
         mode = new NativeBoardMode(denied, () -> true, new State(null));
         mode.foreground(true);
+        assertTrue(mode.usesFirmwareTouchLock());
         mode.foreground(false);
         assertEquals(1, attempts.size());
         assertEquals("SetDoubleScreen", attempts.get(0).getStringExtra("command"));

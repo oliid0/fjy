@@ -16,7 +16,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** The same private compute process also hosts offline speech and translation. */
+/** The board's offline handwriting service keeps its recognizers in the main process. */
 public final class DigitalInkService extends Service {
     static final int RECOGNIZE=1, PREPARE=2, LIST=3, DOWNLOAD=4, DELETE=5, CANCEL=6, PACKS_CHANGED=7, BOARD_LOAD=8;
     private DigitalInkEngine engine;

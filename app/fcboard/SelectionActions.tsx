@@ -636,7 +636,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         return { image: context.image, text: context.text };
       };
       if (action !== "search") {
-        const { image } = await capture();
+        const { image, text: selectedText } = await capture();
         if (action === "quiz") {
           const prompt = (
             await chat(
@@ -675,25 +675,36 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             [
               {
                 role: "system",
-                content: `Respond in ${
+                content: `You answer questions from a whiteboard. Read the selected handwriting silently, infer the user's question from the image and solve it. Begin with the actual answer, result or definition in ${
                   getLanguage().code
-                }. Read and fully understand the handwriting in the image as the user’s chat message. Use accompanying diagrams as context. Respond directly, with the standard answer, definition, explanation or result first. For an arithmetic expression state its result in a sentence; for a function explain its meaning and salient features. Use concise plain text and Unicode mathematical notation, without Markdown or a transcription. Return ∅ only if the handwritten request is wholly unreadable.`,
+                }. Use diagrams as evidence. For a bare expression compute its result, and for a function explain its meaning and salient features. Copying, transliterating or restating the question is an invalid answer. Return only the answer in plain text and Unicode math. If the question is unreadable return ∅.`,
               },
               visualMessage(
-                "Answer the question inside this exact selected region.",
+                selectedText
+                  ? `Solve or answer the question in this selection. Text extracted from the selection, for context: ${selectedText}`
+                  : "Solve or answer the handwritten question in this selection.",
                 image,
               ),
             ],
             signal,
             settings,
             {
-              quickVision: true,
+              reasoningEffort: "low",
               responseLanguage: "explicit",
               maxTokens: 2048,
             },
           );
           signal.throwIfAborted();
-          if (answer.trim() === "∅") {
+          const normalized = (value: string) =>
+            value
+              .normalize("NFKC")
+              .replace(/[\p{P}\p{Z}\s]+/gu, "")
+              .toLowerCase();
+          if (
+            answer.trim() === "∅" ||
+            (!!selectedText.trim() &&
+              normalized(answer) === normalized(selectedText))
+          ) {
             throw new Error(
               t("fcboard.no_content_recognized_select_the_area_again"),
             );

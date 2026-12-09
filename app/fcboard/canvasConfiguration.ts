@@ -25,6 +25,7 @@ const numeric = {
 } as const;
 const booleans = {
   dualPen: "whiteboardDualPen",
+  redThickPen: "whiteboardRedThickPen",
   hardNib: "whiteboardHardNib",
   palmEraser: "palmEraser",
   multiStroke: "multiStroke",
@@ -67,6 +68,7 @@ export const canvasConfigurationSnapshot = (
         (state.whiteboardHardNib ?? device?.hardNib ?? false),
       hardNibAvailable: device?.hardNibAvailable !== false,
       dualPen: state.whiteboardDualPen ?? device?.dualPen ?? false,
+      redThickPen: state.whiteboardRedThickPen === true,
       thickThreshold: threshold ?? null,
       fineThreshold:
         state.whiteboardFineThreshold ?? device?.fineThreshold ?? null,
@@ -158,7 +160,7 @@ export const canvasConfigurationPatch = (
     throw invalid();
   }
   if (
-    patch.whiteboardDualPen &&
+    (patch.whiteboardDualPen || patch.whiteboardRedThickPen) &&
     (!threshold || !Number.isFinite(threshold) || threshold <= 0)
   ) {
     throw invalid();

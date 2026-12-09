@@ -179,6 +179,7 @@ final class NativeInkView extends View {
         float major, minor, lastX, lastY, rasterX, rasterY, travel;
         boolean palm, awaitingFrame, strokeErase;
         NativeInputStream stream;
+        boolean straightedge;
         NativeBrush brush;
         java.util.function.Supplier<NativeBrush> brushFactory;
         final List<InkCut> cuts=new ArrayList<>();
@@ -422,6 +423,68 @@ final class NativeInkView extends View {
         if(worker==null)cancelStream(stream);
         else if(!worker.isShutdown())worker.execute(()->cancelStream(stream));
     }
+    boolean acceptsStraightedge(MotionEvent event, int pointer, float localX, float localY) {
+        Hit state = hit;
+        return state != null && state.mode.equals("pen") &&
+            accepts(event, pointer, event.getX(pointer) - localX, event.getY(pointer) - localY);
+    }
+
+    void submitStraightedge(MotionEvent event, int pointer, int action, float localX, float localY, float cosine, float sine) {
+        if (worker == null) { handleStraightedge(event, pointer, action, localX, localY, cosine, sine); return; }
+        if (worker.isShutdown()) return;
+        MotionEvent retained = MotionEvent.obtain(event);
+        try {
+            worker.execute(() -> {
+                try { handleStraightedge(retained, pointer, action, localX, localY, cosine, sine); }
+                finally { retained.recycle(); }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException closing) { retained.recycle(); }
+    }
+
+    private synchronized void handleStraightedge(MotionEvent event, int pointer, int action, float localX, float localY, float cosine, float sine) {
+        NativeInputStream contactKey = key(event, pointer);
+        if (action == MotionEvent.ACTION_DOWN) {
+            if (mode.equals("pen") && enabled && !blocked(x + localX / scale, y + localY / scale)
+                    && (multiStroke || !writing())) {
+                Contact contact = start(event, pointer, false, false, false,
+                    event.getX(pointer) - localX, event.getY(pointer) - localY);
+                contact.straightedge = true;
+                contact.establishedPen = true;
+            }
+            return;
+        }
+        Contact contact = active.get(contactKey);
+        if (contact == null || !contact.straightedge) return;
+        for (int i = 0; i < event.getHistorySize(); i++) {
+            float along = (event.getHistoricalX(pointer, i) - event.getX(pointer)) * cosine
+                + (event.getHistoricalY(pointer, i) - event.getY(pointer)) * sine;
+            sample(contact, localX + along * cosine, localY + along * sine, event.getHistoricalPressure(pointer, i), false);
+        }
+        sample(contact, localX, localY, event.getPressure(pointer), false);
+        if (action == MotionEvent.ACTION_UP) {
+            if (contact.travel < scale) cancelStraightedge(contactKey);
+            else {
+                active.remove(contactKey);
+                finish(contact);
+            }
+        }
+    }
+
+    void submitStraightedgeCancel(NativeInputStream key) {
+        if (worker == null) cancelStraightedge(key);
+        else if (!worker.isShutdown()) {
+            try { worker.execute(() -> cancelStraightedge(key)); }
+            catch (java.util.concurrent.RejectedExecutionException closing) { /* Surface closed. */ }
+        }
+    }
+
+    private synchronized void cancelStraightedge(NativeInputStream key) {
+        Contact contact = active.get(key);
+        if (contact == null || !contact.straightedge) return;
+        active.remove(key);
+        requestRender(contact.bounds);
+        emit(contact, "cancel", false);
+    }
     @Override public boolean onTouchEvent(MotionEvent event) { return !routedInput && handleTouchEvent(event, 0, 0); }
     synchronized boolean handleTouchEvent(MotionEvent event, float offsetX, float offsetY) {
         return routeTouchEvent(event, offsetX, offsetY);
@@ -435,11 +498,11 @@ final class NativeInkView extends View {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 if (i == index) continue;
                 Contact writer = active.get(key(event, i));
-                if (writer != null && writer.mode.equals("pen")) samplePointer(writer, event, i, offsetX, offsetY);
+                if (writer != null && !writer.straightedge && writer.mode.equals("pen")) samplePointer(writer, event, i, offsetX, offsetY);
             }
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
-            if (action == MotionEvent.ACTION_DOWN) cancelStream(device);
+            if (action == MotionEvent.ACTION_DOWN) cancelStream(device, false);
             float cssX = x + (event.getX(index)-offsetX) / scale, cssY = y + (event.getY(index)-offsetY) / scale;
             if (!enabled || (event.getButtonState() & (MotionEvent.BUTTON_SECONDARY | MotionEvent.BUTTON_TERTIARY)) != 0 || blocked(cssX, cssY)) return ownedDevices.contains(device);
             boolean broad = palmEnabled && palm(event, index);
@@ -455,7 +518,7 @@ final class NativeInkView extends View {
         }
         if (action == MotionEvent.ACTION_MOVE) {
             for (int i = 0; i < event.getPointerCount(); i++) {
-                Contact contact = active.get(key(event, i)); if (contact == null) continue;
+                Contact contact = active.get(key(event, i)); if (contact == null || contact.straightedge) continue;
                 if (contact.mode.equals("pen") && palmEnabled && !contact.establishedPen) {
                     boolean broad = palm(event,i);
                     if (!broad && Math.hypot(event.getX(i)-offsetX-contact.startX,
@@ -717,9 +780,13 @@ final class NativeInkView extends View {
         requestRender();
     }
     synchronized void cancelStream(NativeInputStream device) {
+        cancelStream(device, true);
+    }
+    private void cancelStream(NativeInputStream device, boolean includeStraightedge) {
         java.util.Iterator<Contact> contacts = active.values().iterator();
         while (contacts.hasNext()) {
             Contact contact = contacts.next();
+            if (contact.straightedge && !includeStraightedge) continue;
             if (contact.stream.sameGesture(device)) { requestRender(contact.bounds); if (!contact.mode.equals("palm")) {NativeSceneView scene=retainedScene.get();if(contact.mode.equals("transform")&&scene!=null)scene.cancelSelection(contact.id);if(contact.mode.equals("erase")){if(scene!=null)scene.cancelErase(contact.id);restorePreview(contact.id);}emit(contact, "cancel", false);} contacts.remove(); }
         }
         ownedDevices.remove(device);

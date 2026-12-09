@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit;
  * Factories and close() run outside the pool lock, never on the input path. */
 final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
     static final long IDLE_MS = 15000;
+    static final long KEEP_UNTIL_PRESSURE = Long.MAX_VALUE;
     private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(task -> new Thread(() -> {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         task.run();
@@ -95,7 +96,7 @@ final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
     private void schedule() {
         if (expiry != null) expiry.cancel(false);
         expiry = null;
-        if (closed) return;
+        if (closed || idleMs == KEEP_UNTIL_PRESSURE) return;
         long delay = Long.MAX_VALUE, now = SystemClock.elapsedRealtime();
         for (Slot<T> slot : slots) if (!slot.busy) delay = Math.min(delay, Math.max(1, idleMs - (now - slot.used)));
         if (delay != Long.MAX_VALUE) expiry = TIMER.schedule(this::expire, delay, TimeUnit.MILLISECONDS);

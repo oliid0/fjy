@@ -1,8 +1,8 @@
 import { getLanguage, t } from "@fcboard/fcboard/i18n";
 
 import { chat, parseJSON, visualMessage } from "./ai";
-import { translateLocally } from "./localTranslation";
-import { currentSettings } from "./settings";
+import { releaseLocalTranslation, translateLocally } from "./localTranslation";
+import { currentSettings, SETTINGS_CHANGED } from "./settings";
 
 export type LanguageStudy = {
   backend?: "local" | "translation";
@@ -136,12 +136,32 @@ export const explainLanguage = async (
 ): Promise<LanguageStudy> => {
   const settings = currentSettings();
   const local = async (): Promise<LanguageStudy> => {
-    const result = await translateLocally(
-      selection,
-      targetLanguage,
-      signal,
-      sourceLanguage,
-    );
+    signal.throwIfAborted();
+    const request = new AbortController();
+    const abort = () => request.abort(signal.reason);
+    const providerChanged = () => {
+      if (currentSettings().translationProvider === "cloud") {
+        request.abort(
+          new DOMException("Translation provider changed", "AbortError"),
+        );
+        void releaseLocalTranslation()?.catch(() => {});
+      }
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    window.addEventListener(SETTINGS_CHANGED, providerChanged);
+    let result: Awaited<ReturnType<typeof translateLocally>>;
+    try {
+      providerChanged();
+      result = await translateLocally(
+        selection,
+        targetLanguage,
+        request.signal,
+        sourceLanguage,
+      );
+    } finally {
+      signal.removeEventListener("abort", abort);
+      window.removeEventListener(SETTINGS_CHANGED, providerChanged);
+    }
     return {
       ...result,
       backend: "local",
@@ -155,18 +175,15 @@ export const explainLanguage = async (
       synonyms: [],
     };
   };
-  if (requireAI && !settings.apiKey.trim()) {
+  if (!requireAI && settings.translationProvider === "local") {
+    return local();
+  }
+  if (!settings.apiKey.trim()) {
     throw new Error(
       t(
         "fcboard.set_an_api_key_and_a_vision_model_or_endpoint_id_in_ai_settings",
       ),
     );
-  }
-  if (
-    !requireAI &&
-    (settings.translationProvider !== "cloud" || !settings.apiKey.trim())
-  ) {
-    return local();
   }
   try {
     const response = await chat(
@@ -191,10 +208,7 @@ export const explainLanguage = async (
         ),
       ],
       signal,
-      {
-        ...settings,
-        model: image ? settings.model : settings.model,
-      },
+      settings,
       {
         maxTokens: 1536,
         quickVision: true,
@@ -214,10 +228,7 @@ export const explainLanguage = async (
     if (error instanceof DOMException && error.name === "AbortError") {
       throw error;
     }
-    if (requireAI || image) {
-      throw error;
-    }
-    return local();
+    throw error;
   }
 };
 

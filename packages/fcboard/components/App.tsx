@@ -875,6 +875,7 @@ class App extends React.Component<AppProps, AppState> {
       registerNativeSceneRenderer: this.registerNativeSceneRenderer,
       setSceneProjection: this.setSceneProjection,
       setGizmoPreview: this.setGizmoPreview,
+      setNativeGizmos: this.setNativeGizmos,
       getSceneProjection: () => this.sceneProjection,
       updateScene: this.updateScene,
       applyDeltas: this.applyDeltas,
@@ -2461,12 +2462,15 @@ class App extends React.Component<AppProps, AppState> {
                             elementsMap={elementsMap}
                             allElementsMap={allElementsMap}
                             visibleElements={
-                              this.gizmoPreviewId
-                                ? visibleElements.filter(
-                                    (element) =>
-                                      element.customData?.fcWidget?.id !==
-                                      this.gizmoPreviewId,
-                                  )
+                              this.gizmoPreviewId || this.nativeGizmoIds?.size
+                                ? visibleElements.filter((element) => {
+                                    const id = element.customData?.fcWidget?.id;
+                                    return (
+                                      !id ||
+                                      (id !== this.gizmoPreviewId &&
+                                        !this.nativeGizmoIds?.has(id))
+                                    );
+                                  })
                                 : visibleElements
                             }
                             sceneNonce={sceneNonce}
@@ -2482,6 +2486,7 @@ class App extends React.Component<AppProps, AppState> {
                               imageCache: this.imageCache,
                               projection: this.sceneProjection,
                               gizmoPreviewId: this.gizmoPreviewId,
+                              nativeGizmoIds: this.nativeGizmoIds,
                               onGizmoRestored: this.onGizmoRestored,
                               isExporting: false,
                               renderGrid: isGridModeEnabled(this),
@@ -9900,6 +9905,14 @@ class App extends React.Component<AppProps, AppState> {
   private sceneProjection?: import("../scene/types").SceneProjection;
   private gizmoPreviewId?: string;
   private onGizmoRestored?: () => void;
+  private nativeGizmoIds?: ReadonlySet<string>;
+
+  public setNativeGizmos = (ids?: ReadonlySet<string>) => {
+    if (this.nativeGizmoIds !== ids) {
+      this.nativeGizmoIds = ids;
+      this.triggerRender(true);
+    }
+  };
 
   public setGizmoPreview = (id?: string, restored?: () => void) => {
     if (this.gizmoPreviewId === id && !this.onGizmoRestored && !restored) {
@@ -10466,7 +10479,7 @@ class App extends React.Component<AppProps, AppState> {
         visible[0] || draft,
         visible.length ? "settled" : "cancel",
       );
-      this.scene.triggerUpdate();
+      // replaceAllElements already notified the renderers and mutation observers.
       return visible[0]?.id;
     };
     if (input.cuts?.length) {

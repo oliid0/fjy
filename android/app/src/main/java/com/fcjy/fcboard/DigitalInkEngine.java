@@ -43,7 +43,6 @@ class DigitalInkEngine implements AutoCloseable {
     private final java.util.concurrent.ExecutorService inference;
     private volatile long boardBusyUntil;
     private volatile boolean pressure;
-    private volatile boolean resourcePressure;
     private int running;
     private java.util.concurrent.ScheduledFuture<?> admissionRetry;
     private final java.util.ArrayDeque<Ready> ready = new java.util.ArrayDeque<>();
@@ -57,15 +56,14 @@ class DigitalInkEngine implements AutoCloseable {
 
     DigitalInkEngine(Context context, BoardPerformance.Monitor performance,
             Consumer<JSObject> packsChanged, Runnable initializeSdk) {
-        this(context, performance, performance.tier.recognitionSlots,
-            performance.tier.handwritingIdleMs, packsChanged, initializeSdk);
+        this(context, performance, performance.tier.recognitionSlots, packsChanged, initializeSdk);
     }
 
     DigitalInkEngine(Context context, int limit, Consumer<JSObject> packsChanged, Runnable initializeSdk) {
-        this(context, null, limit, ModelPool.IDLE_MS, packsChanged, initializeSdk);
+        this(context, null, limit, packsChanged, initializeSdk);
     }
 
-    private DigitalInkEngine(Context context, BoardPerformance.Monitor performance, int limit, long idleMs,
+    private DigitalInkEngine(Context context, BoardPerformance.Monitor performance, int limit,
             Consumer<JSObject> packsChanged, Runnable initializeSdk) {
         this.context = context;
         this.performance = performance;
@@ -77,7 +75,7 @@ class DigitalInkEngine implements AutoCloseable {
         decoder.setKeepAliveTime(15, TimeUnit.SECONDS);
         decoder.allowCoreThreadTimeOut(true);
         inference = decoder;
-        clients = new ModelPool<>(limit, idleMs);
+        clients = new ModelPool<>(Math.max(2, limit), ModelPool.KEEP_UNTIL_PRESSURE);
         clients.observe(context.getApplicationContext());
     }
 
@@ -299,10 +297,6 @@ class DigitalInkEngine implements AutoCloseable {
     private void waitForModel(Request request, Ink ink, RecognitionContext writingArea) throws Exception {
         model(request.language).addOnCompleteListener(DIRECT, result -> dispatch(request, () -> {
             if (!result.isSuccessful()) throw failure(result);
-            if (request.warm && (performance == null || performance.tier != BoardPerformance.Tier.FAST)) {
-                succeed(request, new JSObject().put("prepared", true));
-                return;
-            }
             ready.addLast(new Ready(request, result.getResult(), ink, writingArea));
             drain();
         }));
@@ -310,8 +304,6 @@ class DigitalInkEngine implements AutoCloseable {
 
     private boolean underPressure() {
         boolean limited = performance != null && performance.resourcesLimited();
-        if (limited && !resourcePressure) clients.trimIdle();
-        resourcePressure = limited;
         pressure = limited || android.os.SystemClock.uptimeMillis() < boardBusyUntil;
         return pressure;
     }
@@ -382,7 +374,7 @@ class DigitalInkEngine implements AutoCloseable {
             running++;
             ModelPool.Lease<DigitalInkRecognizer> acquired = lease;
             actual.addOnCompleteListener(DIRECT, result -> {
-                try { acquired.release(result.isSuccessful() && !resourcePressure); }
+                try { acquired.release(result.isSuccessful()); }
                 finally {
                     if (!closed) {
                         try { worker.execute(() -> { running--; drain(); }); }

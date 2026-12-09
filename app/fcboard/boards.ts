@@ -632,6 +632,7 @@ export class BoardBook {
         whiteboardPenTips: previousState.whiteboardPenTips,
         whiteboardPenTipsVersion: previousState.whiteboardPenTipsVersion,
         whiteboardDualPen: previousState.whiteboardDualPen,
+        whiteboardRedThickPen: previousState.whiteboardRedThickPen,
         whiteboardThickThreshold: previousState.whiteboardThickThreshold,
         whiteboardFineThreshold: previousState.whiteboardFineThreshold,
         multiStroke: previousState.multiStroke,

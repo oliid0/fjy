@@ -123,6 +123,19 @@ public class ClassroomPlugin extends Plugin {
         call.resolve();
     }
 
+    @PluginMethod public synchronized void modelDefaults(PluginCall call) {
+        android.content.SharedPreferences preferences = getContext().getSharedPreferences(
+            "model-defaults", android.content.Context.MODE_PRIVATE);
+        if (!preferences.contains("local")) {
+            android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
+            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+            if (manager != null) manager.getMemoryInfo(memory);
+            boolean local = memory.availMem >= 5L * 1024 * 1024 * 1024;
+            preferences.edit().putBoolean("local", local).apply();
+        }
+        call.resolve(new JSObject().put("local", preferences.getBoolean("local", false)));
+    }
+
     @Override public void load() {
         getContext().getApplicationContext().registerComponentCallbacks(modelMemory);
         VoiceWakeService.stopped = () -> notifyListeners("voiceWakeStopped", new JSObject());
@@ -563,7 +576,8 @@ public class ClassroomPlugin extends Plugin {
                     call.reject("Invalid capture area"); return;
                 }
                 Rect area = new Rect(location[0] + (int)(x * view.getWidth()), location[1] + (int)(y * view.getHeight()), location[0] + (int)((x + w) * view.getWidth()), location[1] + (int)((y + h) * view.getHeight()));
-                copyFrame(view, window, area, 1280, new JSObject(), pixels -> true, call);
+                int maxEdge = Math.max(320, Math.min(1280, call.getInt("maxEdge", 1280)));
+                copyFrame(view, window, area, maxEdge, new JSObject(), pixels -> true, call);
             } catch (OutOfMemoryError error) { call.reject("Insufficient device memory; try a smaller capture area"); }
             catch (Exception error) { call.reject("Screen capture failed", error); }
         });

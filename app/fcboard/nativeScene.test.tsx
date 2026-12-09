@@ -149,6 +149,49 @@ it("hides and restores only the moving gizmo while the native canvas keeps rende
   }
 });
 
+it("keeps a native-owned ruler out of the scene until ownership is released", async () => {
+  const api = await setup();
+  const ruler = newElementWith(API.createElement({ type: "rectangle" }), {
+    customData: { fcWidget: { id: "ruler" } },
+  });
+  const other = ink(100);
+  act(() => api.updateScene({ elements: [ruler, other] }));
+  const controller = createNativeSceneRenderer(api, vi.fn())!;
+  try {
+    await waitFor(() =>
+      expect(document.documentElement).toHaveClass("fc-native-scene"),
+    );
+    native.synchronize.mockClear();
+    act(() => api.setNativeGizmos!(new Set(["ruler"])));
+    await waitFor(() => expect(native.synchronize).toHaveBeenCalledTimes(1));
+    expect(native.synchronize.mock.calls[0][0]).toMatchObject({
+      removals: [ruler.id],
+      nodes: [],
+    });
+
+    native.synchronize.mockClear();
+    act(() => {
+      api.mutateElement(ruler, { x: 160 });
+      api.mutateElement(other, { x: 320 });
+    });
+    await waitFor(() => expect(native.synchronize).toHaveBeenCalledTimes(1));
+    expect(native.synchronize.mock.calls[0][0].nodes).toEqual([
+      expect.objectContaining({ id: other.id }),
+    ]);
+    expect(api.getSceneElements().find(({ id }) => id === ruler.id)?.x).toBe(
+      160,
+    );
+
+    act(() => api.setNativeGizmos!());
+    await waitFor(() => expect(native.synchronize).toHaveBeenCalledTimes(2));
+    expect(native.synchronize.mock.calls[1][0].nodes).toEqual([
+      expect.objectContaining({ id: ruler.id }),
+    ]);
+  } finally {
+    act(() => controller.dispose());
+  }
+});
+
 it("sends the actual styled brush stamps without SVG semicircle parsing", async () => {
   const api = await setup();
   const brush = newElementWith(ink(100), {

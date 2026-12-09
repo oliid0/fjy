@@ -1,5 +1,7 @@
 import { t } from "@fcboard/fcboard/i18n";
 import { Capacitor } from "@capacitor/core";
+
+import { Classroom } from "./native";
 export const BRAND = {
   name: "Fcboard",
   company: "Education",
@@ -18,6 +20,8 @@ export type Settings = {
   apiKey: string;
   imageGenerationVersion?: number;
   speech: "cloud" | "local" | "system" | "custom";
+  transcription: Settings["speech"];
+  realtimeModel: "seeduplex" | "seed-realtime";
   speechResource: string;
   speechEndpoint: string;
   speechKey: string;
@@ -49,6 +53,8 @@ export const defaults: Settings = {
   translationProvider: "local",
   apiKey: "",
   speech: "system",
+  transcription: "system",
+  realtimeModel: "seeduplex",
   speechResource: "volc.seedasr.sauc.duration",
   speechEndpoint: "",
   speechKey: "",
@@ -77,10 +83,34 @@ const migrateResponseEndpoint = (value: string) =>
 export const responsesEndpoint = (value: string) =>
   migrateResponseEndpoint(validateEndpoint(value));
 
+let modelDefault: "local" | "cloud" = "cloud";
+let requestModelDefaults: Promise<void> | undefined;
+export const loadAndroidModelDefaults = () => {
+  if (Capacitor.getPlatform?.() !== "android") {
+    return Promise.resolve();
+  }
+  return (requestModelDefaults ||= Promise.resolve()
+    .then(() => Classroom.modelDefaults())
+    .then(({ local }) => {
+      if (local) {
+        modelDefault = "local";
+        window.dispatchEvent(new Event(SETTINGS_CHANGED));
+      }
+    })
+    .catch(() => {
+      requestModelDefaults = undefined;
+    }));
+};
+
 export const loadSettings = (): Settings => {
-  const defaultSpeech = Capacitor.isNativePlatform()
-    ? "local"
-    : defaults.speech;
+  const androidDefaults =
+    Capacitor.getPlatform?.() === "android"
+      ? {
+          speech: modelDefault,
+          transcription: modelDefault,
+          translationProvider: modelDefault,
+        }
+      : defaults;
   try {
     const saved = JSON.parse(localStorage.getItem("fcboard-settings") || "{}");
     const preferences = Object.fromEntries(
@@ -91,8 +121,13 @@ export const loadSettings = (): Settings => {
     const model = typeof saved.model === "string" ? saved.model.trim() : "";
     return {
       ...defaults,
-      speech: defaultSpeech,
+      speech: androidDefaults.speech,
+      translationProvider: androidDefaults.translationProvider,
       ...preferences,
+      transcription:
+        saved.transcription ?? saved.speech ?? androidDefaults.transcription,
+      realtimeModel:
+        saved.realtimeModel === "seed-realtime" ? "seed-realtime" : "seeduplex",
       narrationEnabled: saved.narrationEnabled === true,
       narrationProvider:
         saved.narrationProvider === "custom" ? "custom" : "system",
@@ -127,7 +162,9 @@ export const loadSettings = (): Settings => {
   } catch {
     return {
       ...defaults,
-      speech: defaultSpeech,
+      speech: androidDefaults.speech,
+      transcription: androidDefaults.transcription,
+      translationProvider: androidDefaults.translationProvider,
     };
   }
 };
@@ -169,8 +206,11 @@ export const currentSettings = (): Settings => {
   }
 };
 
-export const customSpeechInput = (settings = currentSettings()) => {
-  if (settings.speech !== "custom") {
+export const customSpeechInput = (
+  settings = currentSettings(),
+  provider = settings.transcription,
+) => {
+  if (provider !== "custom") {
     return;
   }
   try {

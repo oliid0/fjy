@@ -70,6 +70,13 @@ export const BoardSettings = ({
       <SettingsSection id="home">
         <>
           <label>
+            {t("fcboard.factorySettings.dual_pen")}
+            <Switch
+              checked={state.whiteboardRedThickPen === true}
+              onChange={(_, checked) => update({ redThickPen: checked })}
+            />
+          </label>
+          <label>
             {t("fcboard.multi_point_switch")}
             <Switch
               checked={state.multiStroke !== false}

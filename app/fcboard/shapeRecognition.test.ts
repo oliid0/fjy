@@ -173,7 +173,7 @@ it("measures a drawn corner arc as 90 degrees and ignores a mark elsewhere", () 
   ];
   const result = recognizeAngleMark(arc, [{ id: "triangle", points: polygon }]);
   expect(result?.target).toBe("triangle");
-  expect(result?.shapes[1]).toMatchObject({ type: "text", text: "90°" });
+  expect(result?.label).toMatchObject({ type: "text", text: "90°" });
   expect(
     recognizeAngleMark(
       [arc[0].map(([x, y]) => [x + 500, y + 500])],
@@ -235,7 +235,7 @@ it("keeps a concave vertex's reflex interior angle instead of reporting its exte
     ]),
   ];
   expect(
-    recognizeAngleMark(arc, [{ id: "concave", points }])?.shapes[1],
+    recognizeAngleMark(arc, [{ id: "concave", points }])?.label,
   ).toMatchObject({ type: "text", text: "270°" });
 });
 
@@ -345,7 +345,7 @@ it("marks an angle from a short straight stroke crossing a triangle corner", () 
     [triangle],
   );
   expect(mark?.target).toBe("triangle");
-  expect(mark?.shapes).toContainEqual(expect.objectContaining({ text: "90°" }));
+  expect(mark?.label).toMatchObject({ text: "90°" });
   expect(
     recognizeAngleMark(
       [

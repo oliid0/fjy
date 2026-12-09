@@ -675,10 +675,6 @@ export const recognizeAngleMark = (
       if (Math.max(...positions) - Math.min(...positions) < 0.25) {
         continue;
       }
-      const arc: InkPoint[] = Array.from({ length: 25 }, (_, n) => [
-        vertex[0] + Math.cos(start + (sweep * n) / 24) * radius,
-        vertex[1] + Math.sin(start + (sweep * n) / 24) * radius,
-      ]);
       const labelRadius = radius * 1.65;
       const label: InkPoint = [
         vertex[0] + Math.cos(start + sweep / 2) * labelRadius,
@@ -687,25 +683,14 @@ export const recognizeAngleMark = (
       const fontSize = Math.max(8, Math.min(20, radius * 0.65));
       return {
         target: polygon.id,
-        shapes: [
-          {
-            type: "line",
-            x: vertex[0],
-            y: vertex[1],
-            points: arc.map(([x, y]) =>
-              pointFrom(x - vertex[0], y - vertex[1]),
-            ),
-            roughness: 0,
-          },
-          {
-            type: "text",
-            x: label[0] - fontSize,
-            y: label[1] - fontSize / 2,
-            text: `${Math.round((Math.abs(sweep) * 1800) / Math.PI) / 10}°`,
-            fontSize,
-            fontFamily: 2,
-          },
-        ] as FcboardElementSkeleton[],
+        label: {
+          type: "text",
+          x: label[0] - fontSize,
+          y: label[1] - fontSize / 2,
+          text: `${Math.round((Math.abs(sweep) * 1800) / Math.PI) / 10}°`,
+          fontSize,
+          fontFamily: 2,
+        } as const,
       };
     }
   }

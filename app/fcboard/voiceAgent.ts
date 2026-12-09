@@ -42,30 +42,37 @@ export const runVoiceAgent = async (
   assertCurrent();
   const initialState = boardObservationState();
   const settings = { ...configured, model: visionModel(configured) };
+  const live = configured.speech === "cloud";
   const allowed = (name: string) =>
     !["agent.say", "agent.checkpoint", "voice.speak"].includes(name) &&
-    (configured.speech !== "cloud" ||
-      !["record.start", "voice.toggle"].includes(name));
+    (!live || !["record.start", "voice.toggle", "agent.wait"].includes(name));
   const dispatch = async (command: Command, owner?: AbortSignal) => {
     const routed = voiceBoardCommand(command, text);
     const result = await executeBoardCommand(
       routed,
       routed.name === "agent.start" ? taskSignal : owner,
     );
-    if (routed.name === "agent.wait" && typeof routed.args?.id === "string") {
-      onTaskResultRead?.(routed.args.id);
-    }
     const verified = verifyBoardCommandResult(routed, result);
     const task = verified as { id?: string; state?: string } | undefined;
+    if (
+      ["agent.wait", "agent.inspect"].includes(routed.name) &&
+      task?.id &&
+      task.state !== "running"
+    ) {
+      onTaskResultRead?.(task.id);
+    }
     if (routed.name === "agent.start" && task?.state === "running" && task.id) {
       onTaskStarted?.(task.id);
     }
     return verified;
   };
+  const taskInstructions = live
+    ? "Start longer visual analysis, research and independent work with agent.start and return the running task ID promptly. Use agent.inspect for a real progress query. Keep the live turn available while tasks run."
+    : "Continue independent work with agent.start and use agent.wait for a dependent result.";
   const messages: Message[] = [
     {
       role: "system",
-      content: `Understand the complete request and choose the fastest reliable available tools for each step. Simple app launches, exits, browser searches, screenshots, playback, brightness and supported settings can use one system.action. For an exact whiteboard change call its component API. Inspect the accessibility tree for named controls in another app when necessary. Capture a screenshot only when the task actually needs visual evidence or the required control has no semantic action. Ask for a specific missing recipient or purchase detail before committing any irreversible action. Return actual observations and a useful answer in the user's requested language. Use canvas.inspect for current object IDs, selection, pen settings and bounds. Use canvas.text for editable writing, shapes.insert for factory shapes, canvas.ink for editable paths, canvas.tool for selection and the eraser, canvas.style for pen or object styles, and the registered commands for widgets, inserts and document controls. Keep new objects in free areas. Use existing IDs for corrections, moves and resizing. Discover unfamiliar tools with agent.tools. Use observe_visible_board when you need to read visible content not present in the structured state. Reobserve after a change if the next step depends on the picture. A screenshot with imageViewport can ground 0–1000 viewport coordinates; explicit board coordinates use scene mode. ${appScreenPolicy} Open real files by name, use record.open for cloud voice and let the user start recording. Continue independent work with agent.start and use agent.wait for a dependent result. Only claim actions the receipts verify; a running task or open picker is pending. Do not invent observations, IDs or extra actions. Keep dependent steps in order.
+      content: `Understand the complete request and choose the fastest reliable available tools for each step. Simple app launches, exits, browser searches, screenshots, playback, brightness and supported settings can use one system.action. For an exact whiteboard change call its component API. Inspect the accessibility tree for named controls in another app when necessary. Capture a screenshot only when the task actually needs visual evidence or the required control has no semantic action. Ask for a specific missing recipient or purchase detail before committing any irreversible action. Return actual observations and a useful answer in the user's requested language. Use canvas.inspect for current object IDs, selection, pen settings and bounds. Use canvas.text for editable writing, shapes.insert for factory shapes, canvas.ink for editable paths, canvas.tool for selection and the eraser, canvas.style for pen or object styles, and the registered commands for widgets, inserts and document controls. Keep new objects in free areas. Use existing IDs for corrections, moves and resizing. Discover unfamiliar tools with agent.tools. Use observe_visible_board when you need to read visible content not present in the structured state. Reobserve after a change if the next step depends on the picture. A screenshot with imageViewport can ground 0–1000 viewport coordinates; explicit board coordinates use scene mode. ${appScreenPolicy} Open real files by name, use record.open for cloud voice and let the user start recording. ${taskInstructions} Only claim actions the receipts verify; a running task or open picker is pending. Do not invent observations, IDs or extra actions. Keep dependent steps in order.
 ${classroomCommands
   .describe()
   .split("\n")

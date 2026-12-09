@@ -187,7 +187,7 @@ export const calculationAnswerText = (
 ) => result.answer.replace(/^[=＝]+\s*/, "");
 
 const inkPause = {
-  text: 700,
+  text: 1600,
   shape: 1000,
   magic: 1600,
   calculation: 2000,
@@ -195,7 +195,7 @@ const inkPause = {
   language: 3000,
 };
 const fastInkPause: typeof inkPause = {
-  text: 550,
+  text: inkPause.text,
   shape: 700,
   magic: 1000,
   calculation: 1200,

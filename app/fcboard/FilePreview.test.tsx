@@ -851,7 +851,7 @@ it("selects and drags one courseware mind-map node, undoes once, then keeps ordi
   pointer("pointerdown", target.x + 25, target.y + 20);
   pointer("pointermove", target.x + 45, target.y + 25);
   pointer("pointerup", target.x + 55, target.y + 25);
-  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  await act(async () => vi.advanceTimersByTimeAsync(1600));
   expect(recognize).not.toHaveBeenCalled();
   expect(
     currentInk().filter((stroke) => stroke.insertion?.inkCell === 1),
@@ -1450,7 +1450,7 @@ it("discards recognition after its source is erased", async () => {
   vi.useFakeTimers();
   draw();
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(1200);
+    await vi.advanceTimersByTimeAsync(1600);
   });
   const source = (
     classroomCommands.read("document") as {

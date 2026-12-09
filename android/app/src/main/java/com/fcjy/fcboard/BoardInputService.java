@@ -119,6 +119,9 @@ public final class BoardInputService extends Service implements InputManager.Inp
                 publishRoutes();
             });
         }
+        @Override public void recheckTouchMapping() {
+            post(() -> { if (hostForeground) boardMode.recheckTouchMapping(); });
+        }
         @Override public void keyDown(long sequence, int device, int key, int scan, int modifiers, long time) {
             post(() -> {
                 try {
@@ -293,7 +296,7 @@ public final class BoardInputService extends Service implements InputManager.Inp
             (route.peers.length != 0 || firmwareLock(route)));
     }
     private boolean firmwareLock(Route route) {
-        if (!boardMode.mapsSharedTouch()) return false;
+        if (!boardMode.usesFirmwareTouchLock()) return false;
         InputDevice source = devices.get(route.device);
         if (source == null) return false;
         if (route.bsd) return true;

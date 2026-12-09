@@ -1,9 +1,4 @@
-import * as settings from "./settings";
-import * as ai from "./ai";
-import {
-  createVoiceTaskResults,
-  respondToVoiceTaskResults,
-} from "./voiceTaskResults";
+import { createVoiceTaskResults } from "./voiceTaskResults";
 
 const outcome = {
   id: "drawing",
@@ -76,40 +71,4 @@ it("does not present a result consumed by a foreground wait or dropped with its 
   results.wake();
   await vi.advanceTimersByTimeAsync(1000);
   expect(respond).not.toHaveBeenCalled();
-});
-
-it("reports the calculated answer when the text service fails, while respecting deliberate silence and cancellation", async () => {
-  const receipt = [
-    {
-      ...outcome,
-      receipts: [{ name: "math.calculate", result: { answer: 42 } }],
-    },
-  ];
-  const controller = new AbortController();
-  const config = vi
-    .spyOn(settings, "currentSettings")
-    .mockReturnValue({ ...settings.defaults, apiKey: "test" });
-  const chat = vi
-    .spyOn(ai, "chat")
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValueOnce('{"text":""}');
-  try {
-    expect(
-      await respondToVoiceTaskResults(receipt, [], controller.signal),
-    ).toBe("42");
-    expect(
-      await respondToVoiceTaskResults(receipt, [], controller.signal),
-    ).toBe("");
-    config.mockReturnValue({ ...settings.defaults, apiKey: "" });
-    expect(
-      await respondToVoiceTaskResults(receipt, [], controller.signal),
-    ).toBe("42");
-    controller.abort();
-    await expect(
-      respondToVoiceTaskResults(receipt, [], controller.signal),
-    ).rejects.toMatchObject({ name: "AbortError" });
-    expect(chat).toHaveBeenCalledTimes(2);
-  } finally {
-    vi.restoreAllMocks();
-  }
 });

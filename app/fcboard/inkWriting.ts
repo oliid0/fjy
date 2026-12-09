@@ -181,6 +181,7 @@ export const inkStrokeStyle = (
     {
       ...state,
       whiteboardDualPen: false,
+      whiteboardRedThickPen: false,
       currentItemPenMode: pen ?? state.currentItemPenMode ?? "hard",
       currentItemInkAssist: undefined,
       ...(args.color !== undefined

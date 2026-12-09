@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   CaptureUpdateAction,
@@ -28,10 +28,16 @@ import { prepareDigitalInk } from "./digitalInk";
 
 import { classroomCommands, executeBoardCommand } from "./commands";
 import { transformBoardElement } from "./canvasTransform";
+import { createNativeBoardControls } from "./nativeBoardControls";
 import { createNativeEraserBackend } from "./nativeEraser";
 import { createNativeSceneRenderer } from "./nativeScene";
 
 import "./NativeScene.scss";
+
+import type {
+  BoardControlAction,
+  BoardControlLayout,
+} from "./nativeBoardControls";
 
 type Contact = {
   owner: string;
@@ -92,7 +98,8 @@ type PenAppearance = {
   gradient?: { colors: readonly string[]; size: number; x: number; y: number };
 };
 const ink = registerPlugin<{
-  ready(): Promise<void>;
+  ready(options: { native: boolean }): Promise<void>;
+  updateToolbar(layout: BoardControlLayout): Promise<void>;
   configure(options: {
     owner: string;
     token: string;
@@ -125,6 +132,8 @@ const ink = registerPlugin<{
     dashed: boolean;
     palm: number;
     palmEnabled: boolean;
+    straightedgeEnabled: boolean;
+    straightedgeBlockedCount: number;
     eraserSize: number;
     blocked: number[][];
     selectionBounds?: number[];
@@ -150,6 +159,10 @@ const ink = registerPlugin<{
   addListener(
     event: "shortcut",
     listener: (event: { owner: string; action: string }) => void,
+  ): Promise<{ remove(): Promise<void> }>;
+  addListener(
+    event: "toolbar",
+    listener: (event: BoardControlAction) => void,
   ): Promise<{ remove(): Promise<void> }>;
 }>("FcboardNativeInk");
 
@@ -213,10 +226,16 @@ export const NativeInkInteraction = ({
     let gizmoBounds: number[][] = [];
     let gizmosDirty = true;
     let uiBlocksInk = false;
-    let nativeSceneVisible = false;
+    let sceneDisplay: "pending" | "native" | "web" = "pending";
+    let inputConfiguration: Promise<void> | undefined;
     let startupReported = false;
     let warmInk = 0;
-    const reportStartup = (state: AppState) => {
+    const toolbar = createNativeBoardControls(api, (layout) =>
+      ink.updateToolbar(layout),
+    );
+    let toolState = "";
+    let toolbarLayoutDirty = true;
+    const reportStartup = (state: AppState, usingNative: boolean) => {
       if (
         !active ||
         startupReported ||
@@ -229,7 +248,7 @@ export const NativeInkInteraction = ({
       }
       startupReported = true;
       void ink
-        .ready()
+        .ready({ native: usingNative })
         .then(() => {
           if (active) {
             warmInk = window.setTimeout(() => {
@@ -448,6 +467,7 @@ export const NativeInkInteraction = ({
       }
       contacts.clear();
       scene?.dispose();
+      toolbar.dispose();
       void ink.remove({ owner: api.id }).catch(() => {});
       if (
         typeof error === "object" &&
@@ -464,25 +484,69 @@ export const NativeInkInteraction = ({
           },
         });
       }
+      reportStartup(api.getAppState(), false);
     };
-    const scene = createNativeSceneRenderer(api, fail, (fallback) => {
-      const visible = !fallback;
-      if (nativeSceneVisible !== visible) {
-        nativeSceneVisible = visible;
-        schedule();
-      }
-    });
+    const scene = createNativeSceneRenderer(
+      api,
+      fail,
+      (fallback) => {
+        const display = fallback ? "web" : "native";
+        if (sceneDisplay !== display) {
+          sceneDisplay = display;
+          schedule();
+        }
+      },
+      true,
+    );
     const sync = () => {
       frame = 0;
       const state = api.getAppState();
-      reportStartup(state);
-      if (!active || failed) {
+      if (!active || state.isLoading) {
+        return;
+      }
+      if (failed || !scene) {
+        reportStartup(state, false);
         return;
       }
       if (!state.width || !state.height) {
         return;
       }
       const inkProfile = currentProfile.current;
+      const eraserSize = Math.max(
+        12,
+        Math.min(240, state.eraserSize ?? inkProfile?.eraserSize ?? 60),
+      );
+      const nextToolState = JSON.stringify([
+        state.isLoading,
+        state.activeTool.type,
+        state.openDialog?.name,
+        state.editingTextElement?.id,
+        state.viewModeEnabled,
+        state.toolbarHidden,
+        state.eraserMode,
+        eraserSize,
+        state.currentItemStrokeWidth,
+        state.currentItemStrokeColor,
+        state.whiteboardPenTip,
+        state.whiteboardDualPen,
+        state.whiteboardRedThickPen,
+        state.whiteboardPenTips,
+      ]);
+      if (toolbarLayoutDirty || nextToolState !== toolState) {
+        toolbarLayoutDirty = false;
+        toolState = nextToolState;
+        toolbar.sync(
+          state,
+          !state.isLoading &&
+            !state.viewModeEnabled &&
+            !state.openDialog &&
+            !state.editingTextElement &&
+            !document.querySelector(
+              '.fc-split-board, [aria-modal="true"]:not(.MuiModal-hidden *)',
+            ),
+          eraserSize,
+        );
+      }
       const style = whiteboardInkStyle(
         state,
         { width: 0, height: 0, pointerType: "touch" },
@@ -492,7 +556,10 @@ export const NativeInkInteraction = ({
       const threshold =
         state.whiteboardThickThreshold ?? inkProfile?.thickThreshold ?? 0;
       const dual =
-        !!(state.whiteboardDualPen ?? inkProfile?.dualPen) &&
+        !!(
+          state.whiteboardRedThickPen ||
+          (state.whiteboardDualPen ?? inkProfile?.dualPen)
+        ) &&
         Number.isFinite(threshold) &&
         threshold > 0;
       const thickStyle = dual
@@ -547,15 +614,19 @@ export const NativeInkInteraction = ({
           : state.activeTool.type === "eraser" && api.nativeEraserGesture
           ? "erase"
           : "pen";
-      const enabled =
-        (mode !== "pen" ||
-          (state.activeTool.type === "freedraw" &&
-            nativeStyle(style) &&
-            nativeStyle(thickStyle))) &&
+      const editingBoard =
         !state.viewModeEnabled &&
         !state.editingTextElement &&
         !document.querySelector(".fc-split-board");
+      const enabled =
+        editingBoard &&
+        (mode !== "pen" ||
+          (state.activeTool.type === "freedraw" &&
+            nativeStyle(style) &&
+            nativeStyle(thickStyle)));
       const overlayPreview = !!api.getSceneProjection?.();
+      const rulerInteractive =
+        editingBoard && !overlayPreview && mode === "pen";
       configuredSurface = surfaceStamp(api);
       configuredTool = state.activeTool.type;
       token = JSON.stringify([
@@ -573,6 +644,7 @@ export const NativeInkInteraction = ({
         state.whiteboardPenTips,
         state.whiteboardPenWidths,
         state.whiteboardDualPen,
+        state.whiteboardRedThickPen,
         threshold,
         state.currentItemInkAssist,
         state.currentItemStrokeColor,
@@ -599,7 +671,7 @@ export const NativeInkInteraction = ({
         uiViewport = viewport;
         uiDirty = true;
       }
-      if (enabled && uiDirty) {
+      if ((enabled || rulerInteractive) && uiDirty) {
         uiDirty = false;
         uiBounds = [];
         gizmosDirty = true;
@@ -668,7 +740,11 @@ export const NativeInkInteraction = ({
           }
         }
       }
-      const blocked: number[][] = enabled ? [...uiBounds, ...gizmoBounds] : [];
+      const blocked = enabled
+        ? [...uiBounds, ...gizmoBounds]
+        : rulerInteractive
+        ? uiBounds
+        : [];
       // Table, label and question surfaces retain their live composition path.
       // Only on-screen boxes can intercept a contact.
       if (enabled && mode === "pen") {
@@ -722,7 +798,7 @@ export const NativeInkInteraction = ({
         overlayPreview,
         enabled:
           enabled &&
-          (nativeSceneVisible || overlayPreview) &&
+          (sceneDisplay === "native" || overlayPreview) &&
           !uiBlocksInk &&
           blocked.length <= 512,
         multiStroke: !state.currentItemInkAssist && state.multiStroke !== false,
@@ -760,10 +836,9 @@ export const NativeInkInteraction = ({
         dashed: style.strokeStyle === "dashed",
         palm: state.palmEraserThreshold ?? inkProfile?.palmThreshold ?? 36,
         palmEnabled: state.palmEraser !== false && !!api.nativeEraserGesture,
-        eraserSize: Math.max(
-          12,
-          Math.min(240, state.eraserSize ?? inkProfile?.eraserSize ?? 60),
-        ),
+        straightedgeEnabled: rulerInteractive && !uiBlocksInk,
+        straightedgeBlockedCount: Math.min(512, uiBounds.length),
+        eraserSize,
         blocked: blocked.slice(0, 512),
         selectionBounds: movesHtml ? undefined : selectionBounds,
         selectionKey: contents
@@ -783,11 +858,22 @@ export const NativeInkInteraction = ({
         ),
       };
       const signature = JSON.stringify(options);
-      if (signature === previous) {
-        return;
+      if (signature !== previous) {
+        previous = signature;
+        inputConfiguration = ink.configure(options);
+        void inputConfiguration.catch(fail);
       }
-      previous = signature;
-      void ink.configure(options).catch(fail);
+      const display = sceneDisplay;
+      if (!startupReported && display !== "pending") {
+        void Promise.all([inputConfiguration, toolbar.presented()]).then(
+          () => {
+            if (signature === previous && !failed && sceneDisplay === display) {
+              reportStartup(api.getAppState(), display === "native");
+            }
+          },
+          () => {},
+        );
+      }
     };
     const schedule = () => {
       if (!frame) {
@@ -963,6 +1049,16 @@ export const NativeInkInteraction = ({
         setPanelLocked(event.locked);
       }
     });
+    const toolbarListener = ink.addListener("toolbar", (event) => {
+      if (!active || event.owner !== api.id || !event.id) {
+        return;
+      }
+      flushSync(() => toolbar.handle(event));
+      if (frame) {
+        cancelAnimationFrame(frame);
+      }
+      sync();
+    });
     let shortcutQueue = Promise.resolve();
     let previousRedStyle:
       | Pick<
@@ -1076,13 +1172,22 @@ export const NativeInkInteraction = ({
     });
     const scheduleUi = () => {
       uiDirty = true;
+      toolbarLayoutDirty = true;
       schedule();
     };
     const observer = new MutationObserver((records) => {
       let geometryChanged = false;
       if (
         records.some((record) => {
-          const target = record.target;
+          const target =
+            record.type === "characterData"
+              ? record.target.parentElement
+              : record.target;
+          if (record.type === "characterData") {
+            return !!(
+              target instanceof Element && target.closest(".fc-unified-toolbar")
+            );
+          }
           // Inner orb frames animate CSS variables, not the button's hit area.
           // Scanning all controls here on every frame stalls geometry gestures.
           if (
@@ -1094,12 +1199,27 @@ export const NativeInkInteraction = ({
           }
           if (target instanceof SVGElement) {
             geometryChanged ||=
+              record.type === "childList" &&
+              [...record.addedNodes, ...record.removedNodes].some(
+                (node) =>
+                  node instanceof SVGElement &&
+                  (node.matches("[data-gizmo]") ||
+                    !!node.querySelector("[data-gizmo]")),
+              );
+            geometryChanged ||=
               !!target.closest(".fc-factory-gizmos [data-gizmo]") &&
               (!target.closest("[data-gizmo-active]") ||
                 record.attributeName === "data-gizmo-active");
             return false;
           }
           if (target instanceof HTMLCanvasElement) {
+            return false;
+          }
+          if (
+            record.attributeName === "aria-hidden" &&
+            target instanceof Element &&
+            target.hasAttribute("data-fc-native-presented")
+          ) {
             return false;
           }
           if (record.type === "attributes") {
@@ -1134,10 +1254,14 @@ export const NativeInkInteraction = ({
         "open",
         "aria-hidden",
         "aria-modal",
+        "aria-expanded",
+        "aria-label",
+        "disabled",
         "transform",
         "data-gizmo-active",
       ],
       childList: true,
+      characterData: true,
       subtree: true,
     });
     const stops = [
@@ -1214,10 +1338,12 @@ export const NativeInkInteraction = ({
       }
       unregisterEraser?.();
       scene?.dispose();
+      toolbar.dispose();
       void eraser.reset().catch(() => {});
       void listener.then((handle) => handle.remove()).catch(() => {});
       void shortcutListener.then((handle) => handle.remove()).catch(() => {});
       void lockListener.then((handle) => handle.remove()).catch(() => {});
+      void toolbarListener.then((handle) => handle.remove()).catch(() => {});
       void ink.remove({ owner: api.id }).catch(() => {});
     };
   }, [api]);

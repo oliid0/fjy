@@ -21,7 +21,7 @@ final class NativeBoardMode {
     private final BooleanSupplier hasDualScreen;
     private final Settings settings;
     private String previous;
-    private boolean entered, doubleScreen, navigation;
+    private boolean entered, firmwareTouch, doubleScreen, navigation;
 
     NativeBoardMode(Context context) {
         this(context, BoardEvdev::vendorDualScreen, new Settings() {
@@ -61,7 +61,21 @@ final class NativeBoardMode {
             .setPackage("com.bsd.systemservice").putExtra("command", value));
     }
 
-    boolean mapsSharedTouch() { return doubleScreen; }
+    boolean usesFirmwareTouchLock() { return firmwareTouch; }
+
+    void recheckTouchMapping() {
+        if (!entered || !firmwareTouch) return;
+        try {
+            // An outgoing OEM whiteboard can clear this row after our window starts.
+            if (!"0".equals(settings.read()) || !settings.write("1")) return;
+            previous = "0";
+        } catch (Exception unavailable) {
+            android.util.Log.d("NativeInk", "Unable to recheck firmware board state", unavailable);
+            return;
+        }
+        doubleScreen = command("SetDoubleScreen") || doubleScreen;
+        navigation = broadcast(new Intent("broadcast.navigation.touch_off")) || navigation;
+    }
 
     void foreground(boolean visible) {
         if (visible == entered) return;
@@ -81,7 +95,8 @@ final class NativeBoardMode {
         }
         if (visible) {
             // CUSTOM=14 requires the sideboard mapping command even without a provider.
-            if (hasDualScreen.getAsBoolean()) doubleScreen = command("SetDoubleScreen");
+            firmwareTouch = hasDualScreen.getAsBoolean();
+            if (firmwareTouch) doubleScreen = command("SetDoubleScreen");
             if (provider || doubleScreen) {
                 navigation = broadcast(new Intent("broadcast.navigation.touch_off"));
             }
@@ -90,6 +105,7 @@ final class NativeBoardMode {
         } else {
             if (doubleScreen) { command("SetSingleScreen"); doubleScreen = false; }
             if (navigation) { broadcast(new Intent("broadcast.navigation.touch_on")); navigation = false; }
+            firmwareTouch = false;
             previous = null;
         }
     }

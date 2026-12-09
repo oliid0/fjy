@@ -7,13 +7,19 @@ import { getCommonBounds, newElementWith } from "@fcboard/element";
 import {
   DEFAULT_ELEMENT_PROPS,
   FONT_FAMILY,
+  getFontString,
   getLineHeight,
 } from "@fcboard/common";
+import { measureText } from "@fcboard/element/textMeasurements";
 import { pointFrom } from "@fcboard/math";
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
-import type { FcboardElement, FileId } from "@fcboard/element/types";
+import type {
+  FcboardElement,
+  FcboardTextElement,
+  FileId,
+} from "@fcboard/element/types";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
@@ -284,6 +290,7 @@ export const insertText = (
     textOnly?: boolean;
     keepOnBoard?: boolean;
     sourceUpdates?: readonly { id: string; data: Record<string, unknown> }[];
+    matchFontOf?: readonly FcboardTextElement[];
   } = {},
 ): string[] => {
   const state = api.getAppState();
@@ -358,7 +365,7 @@ export const insertText = (
       ? FONT_FAMILY.Excalifont
       : state.currentItemFontFamily || FONT_FAMILY.Helvetica;
   const writtenHeight = inkSource?.customData?.fcWrittenHeight;
-  const size =
+  const sourceFontSize =
     placement.fontSize ??
     (placement.mode === "replace" && inkSource && bounds
       ? inkSource.customData?.fcWrittenGroup && styleSource
@@ -376,6 +383,11 @@ export const insertText = (
           placement.mode,
           placement.role,
         ));
+  const size =
+    placement.matchFontOf?.reduce(
+      (smallest, element) => Math.min(smallest, element.fontSize),
+      sourceFontSize,
+    ) ?? sourceFontSize;
   const excluded = new Set(
     placement.mode === "replace"
       ? styleSource?.map((element) => element.id)
@@ -540,12 +552,37 @@ export const insertText = (
       ),
     );
   }
+  const matched = placement.matchFontOf?.length
+    ? new Map(
+        placement.matchFontOf.map((element) => [
+          element.id,
+          element.versionNonce,
+        ]),
+      )
+    : undefined;
+  const fontSize =
+    elements[0]?.type === "text" ? elements[0].fontSize : undefined;
   api.updateScene({
     elements: [
       ...api
         .getSceneElements()
         .filter((element) => !excluded.has(element.id))
         .map((element) => {
+          if (
+            element.type === "text" &&
+            fontSize !== undefined &&
+            fontSize < element.fontSize &&
+            matched?.get(element.id) === element.versionNonce
+          ) {
+            const font = getFontString({
+              fontFamily: element.fontFamily,
+              fontSize,
+            });
+            return newElementWith(element, {
+              fontSize,
+              ...measureText(element.text, font, element.lineHeight),
+            });
+          }
           const update = placement.sourceUpdates?.find(
             (item) => item.id === element.id,
           );

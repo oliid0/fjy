@@ -14,15 +14,13 @@ final class BoardPerformance {
     private static volatile long inputBusyUntil;
 
     enum Tier {
-        LIMITED(1, ModelPool.IDLE_MS),
-        STANDARD(2, 45000),
-        FAST(2, 120000);
+        LIMITED(1),
+        STANDARD(2),
+        FAST(2);
 
         final int recognitionSlots;
-        final long handwritingIdleMs;
-        Tier(int recognitionSlots, long handwritingIdleMs) {
+        Tier(int recognitionSlots) {
             this.recognitionSlots = recognitionSlots;
-            this.handwritingIdleMs = handwritingIdleMs;
         }
     }
 

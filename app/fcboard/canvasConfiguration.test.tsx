@@ -510,26 +510,43 @@ it("returns actual committed settings to the assistant before its next model dec
   }
 });
 
-it("replaces the dual-color UI with a working multipoint switch independent of contact calibration", async () => {
+it("shows the two-color mode above the independent multipoint switch", async () => {
   const { api, close } = await setup();
   const panel = renderSettings(
     <SettingsNavigation initialPage="home">
-      <BoardSettings api={api} />
+      <BoardSettings
+        api={api}
+        device={{
+          hardPenWidth: 4,
+          brushPenWidth: 15,
+          palmThreshold: 36,
+          eraserSize: 60,
+          thickThreshold: 10,
+        }}
+      />
     </SettingsNavigation>,
   );
   try {
-    expect(
-      screen.queryByText(t("fcboard.factorySettings.dual_pen")),
-    ).toBeNull();
+    const mode = screen.getByRole("switch", {
+      name: t("fcboard.factorySettings.dual_pen"),
+    });
     const toggle = screen.getByRole("switch", {
       name: t("fcboard.multi_point_switch"),
     });
+    expect(
+      mode.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const { activeTool } = api.getAppState();
+    fireEvent.click(mode);
+    expect(api.getAppState().whiteboardRedThickPen).toBe(true);
+    expect(api.getAppState().activeTool).toEqual(activeTool);
     expect(toggle).toBeEnabled();
     expect(toggle).toBeChecked();
     fireEvent.click(toggle);
     expect(api.getAppState().multiStroke).toBe(false);
     fireEvent.click(toggle);
     expect(api.getAppState().multiStroke).toBe(true);
+    expect(mode).toBeChecked();
     expect(api.getAppState().whiteboardDualPen).toBeUndefined();
   } finally {
     panel.unmount();

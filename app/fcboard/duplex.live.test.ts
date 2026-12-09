@@ -1,3 +1,7 @@
+import { readFile } from "node:fs/promises";
+
+import { setTimeout as wait } from "node:timers/promises";
+
 import WebSocket from "ws";
 import { it } from "vitest";
 
@@ -11,17 +15,28 @@ const host = vi.hoisted(() => ({
     send: vi.fn(),
     stop: vi.fn(),
     interruptAudio: vi.fn(),
+    startMicrophone: vi.fn(),
+    stopMicrophone: vi.fn(),
   },
 }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => true },
+  Capacitor: { getPlatform: () => "android", isNativePlatform: () => true },
   registerPlugin: () => host.engine,
 }));
 
-/** Opt-in provider verification: no microphone, fixture audio, visual model or extra reasoning request. */
-it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
-  "LIVE: streams supplied agent text to Seeduplex and receives PCM with no upstream audio",
+/** Optional provider smoke test with a short spoken 16 kHz mono PCM fixture. */
+it.runIf(
+  process.env.FCBOARD_LIVE === "1" &&
+    !!process.env.voice_key &&
+    !!process.env.FCBOARD_LIVE_DIALOGUE_PCM,
+)(
+  "LIVE: delivers spoken PCM and receives the model’s own voice in one Seeduplex session",
   async () => {
+    const fixture = await readFile(process.env.FCBOARD_LIVE_DIALOGUE_PCM!);
+    expect(fixture.length).toBeGreaterThan(0);
+    expect(fixture.length % 2).toBe(0);
+    const audioInput = Buffer.concat([fixture, Buffer.alloc(2 * 16000 * 2)]);
+    const capture = new AbortController();
     saveSettings({ ...defaults, speechKey: process.env.voice_key! }, false);
     let receive!: (value: {
       session: string;
@@ -87,9 +102,28 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
         }),
     );
     host.engine.send.mockImplementation(async ({ event }) => {
-      expect(event.type).not.toBe("input_audio_buffer.append");
       socket!.send(JSON.stringify(event));
     });
+    host.engine.startMicrophone.mockImplementation(async () => {
+      void (async () => {
+        for (
+          let offset = 0;
+          offset < audioInput.length && !capture.signal.aborted;
+          offset += 640
+        ) {
+          socket!.send(
+            JSON.stringify({
+              type: "input_audio_buffer.append",
+              audio: audioInput
+                .subarray(offset, offset + 640)
+                .toString("base64"),
+            }),
+          );
+          await wait(20);
+        }
+      })().catch(fail);
+    });
+    host.engine.stopMicrophone.mockImplementation(async () => capture.abort());
     host.engine.interruptAudio.mockResolvedValue(undefined);
     host.engine.stop.mockImplementation(async () => {
       socket?.close();
@@ -109,13 +143,20 @@ it.runIf(process.env.FCBOARD_LIVE === "1" && !!process.env.voice_key)(
       error: (message) => fail(new Error(message)),
     });
     try {
-      const reply = handle.reply();
-      reply.update("我已经画好了三角形。");
+      await handle.listen(
+        () => {},
+        (message) => fail(new Error(message)),
+      );
       await heard;
-      await reply.finish("我已经画好了三角形。三条边都是蓝色的。");
+      expect(
+        receivedTypes.has(
+          "conversation.item.input_audio_transcription.completed",
+        ),
+      ).toBe(true);
       expect(bytes).toBeGreaterThan(0);
     } finally {
       clearTimeout(timer);
+      capture.abort();
       await handle.cancel();
     }
   },

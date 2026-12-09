@@ -3586,19 +3586,19 @@ export const FilePreview = ({
               commitInk({
                 ...inkRef.current,
                 [page]: [
-                  ...(inkRef.current[page] || []).filter(
-                    (item) => !sourceIds.includes(item.id),
+                  ...(inkRef.current[page] || []).map((item) =>
+                    sourceIds.includes(item.id)
+                      ? { ...item, lesson: parent.lesson }
+                      : item,
                   ),
-                  ...angle.shapes.map((shape) =>
-                    shapeInk(
-                      {
-                        ...shape,
-                        id: crypto.randomUUID(),
-                        strokeColor: source[0].color,
-                        strokeWidth: source[0].width,
-                      },
-                      parent.lesson!,
-                    ),
+                  shapeInk(
+                    {
+                      ...angle.label,
+                      id: crypto.randomUUID(),
+                      strokeColor: source[0].color,
+                      strokeWidth: source[0].width,
+                    },
+                    parent.lesson!,
                   ),
                 ],
               });

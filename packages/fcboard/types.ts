@@ -367,6 +367,7 @@ export interface AppState {
   whiteboardPenTip?: "fine" | "thick";
   whiteboardPenTipsVersion?: 2;
   whiteboardDualPen?: boolean;
+  whiteboardRedThickPen?: boolean;
   whiteboardThickThreshold?: number;
   whiteboardFineThreshold?: number;
   whiteboardPenTips?: Partial<
@@ -1015,6 +1016,7 @@ export interface FcboardImperativeAPI {
     typeof App
   >["registerNativeSceneRenderer"];
   setGizmoPreview?: InstanceType<typeof App>["setGizmoPreview"];
+  setNativeGizmos?: InstanceType<typeof App>["setNativeGizmos"];
   setSceneProjection?: InstanceType<typeof App>["setSceneProjection"];
   getSceneProjection?: () =>
     | import("./scene/types").SceneProjection

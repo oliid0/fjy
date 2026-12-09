@@ -13,7 +13,7 @@ export const startDictation = async (
   onError: (message: string) => void,
 ): Promise<LocalSpeechHandle> => {
   const settings = currentSettings();
-  const provider = settings.speech;
+  const provider = settings.transcription;
   const useCustomInput = customSpeechInput(settings);
   if (
     provider === "cloud" ||

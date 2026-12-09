@@ -252,7 +252,7 @@ it.each(["mindmap", "fourline"] as const)(
     try {
       draw([...background, note, handwriting]);
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1210);
+        await vi.advanceTimersByTimeAsync(1610);
       });
       expect(recognize).toHaveBeenCalledTimes(1);
       expect(recognize.mock.calls[0][5]).toHaveLength(1);
@@ -302,7 +302,7 @@ it("preserves text-pen handwriting when its target is removed during recognition
   try {
     draw([...background, source]);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1210);
+      await vi.advanceTimersByTimeAsync(1610);
     });
     draw([source]);
     await act(async () => finish("Outdated"));
@@ -330,7 +330,7 @@ it.each(["text", "shape"] as const)(
     try {
       draw();
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(1200);
+        await vi.advanceTimersByTimeAsync(1600);
       });
       if (mode === "text") {
         expect(api.getSceneElements()).toEqual([ink]);
@@ -352,6 +352,59 @@ it.each(["text", "shape"] as const)(
   },
 );
 
+it("uses one fitted font size when the user continues a text line after a long pause", async () => {
+  vi.useFakeTimers();
+  const { api, ink, draw } = setup("text");
+  const recognize = vi
+    .spyOn(ocr, "recognizeHandwriting")
+    .mockResolvedValueOnce("First")
+    .mockResolvedValueOnce("second")
+    .mockResolvedValueOnce("Separate row");
+  const error = vi.fn();
+  const release = observeInkAssistance(api, vi.fn(), error);
+  const text = () =>
+    api.getSceneElements().filter((element) => element.type === "text");
+  try {
+    draw();
+    await act(async () => vi.advanceTimersByTimeAsync(1200));
+    expect(recognize).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    const first = text()[0];
+    expect(first.text).toBe("First");
+
+    const next = {
+      ...newFreeDrawElement({
+        ...ink,
+        x: 215,
+        y: 118,
+        width: 52,
+        height: 24,
+        points: [pointFrom(0, 0), pointFrom(52, 24)],
+      }),
+      id: "next-part",
+    };
+    draw([...api.getSceneElements(), next]);
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    const [matched, continued] = text();
+    expect(matched.id).toBe(first.id);
+    expect(continued.text).toBe("second");
+    expect(matched.fontSize).toBe(continued.fontSize);
+    expect(matched.fontSize).toBeLessThan(first.fontSize);
+    const [, top, , bottom] = getCommonBounds([next]);
+    expect(continued.height).toBeLessThanOrEqual(bottom - top + 0.01);
+
+    const separate = { ...ink, id: "another-row", x: 100, y: 300 };
+    draw([...api.getSceneElements(), separate]);
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(text()[0]).toBe(matched);
+    expect(text()[1]).toBe(continued);
+    expect(text()[2].text).toBe("Separate row");
+    expect(error).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+});
+
 it("discards a late recognition after the user erases its source", async () => {
   vi.useFakeTimers();
   const { api, draw, erase } = setup("text");
@@ -369,7 +422,7 @@ it("discards a late recognition after the user erases its source", async () => {
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(1600);
     });
     erase();
     await act(async () => {
@@ -445,7 +498,7 @@ it("never starts automatic conversion on the hidden board while courseware is vi
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(1600);
     });
     expect(recognize).not.toHaveBeenCalled();
     expect(api.updateScene).not.toHaveBeenCalled();
@@ -721,11 +774,11 @@ it("keeps a normally written multi-stroke character intact until the last pen li
   try {
     for (let index = 0; index < bars.length; index++) {
       draw(bars.slice(0, index + 1));
-      await act(async () => vi.advanceTimersByTimeAsync(500));
+      await act(async () => vi.advanceTimersByTimeAsync(950));
       expect(api.getSceneElements()).toEqual(bars.slice(0, index + 1));
       expect(recognize).not.toHaveBeenCalled();
     }
-    await act(async () => vi.advanceTimersByTimeAsync(700));
+    await act(async () => vi.advanceTimersByTimeAsync(650));
     expect(recognize).toHaveBeenCalledTimes(1);
     expect(recognize.mock.calls[0][5]).toHaveLength(3);
     expect(api.getSceneElements()).toHaveLength(1);
@@ -750,11 +803,11 @@ it("retries the whole unfinished word when new ink cancels a pending text recogn
   try {
     draw();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(1600);
     });
     append();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1200);
+      await vi.advanceTimersByTimeAsync(1600);
     });
     expect(recognizer).toHaveBeenCalledTimes(2);
     expect(recognizer.mock.calls[0][1].aborted).toBe(true);
@@ -860,7 +913,7 @@ it("starts every independent region in one native batch before any recognition f
   try {
     draw(sources);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(700);
+      await vi.advanceTimersByTimeAsync(1600);
     });
     expect(recognize).toHaveBeenCalledTimes(3);
     expect(recognize.mock.calls.map((call) => call[5]?.length)).toEqual([
@@ -939,6 +992,14 @@ it("measures three triangle corners from one batch without serial OCR work or lo
         .map((element) => (element.type === "text" ? element.text : ""))
         .sort(),
     ).toEqual(["45°", "45°", "90°"]);
+    for (const mark of marks) {
+      expect(
+        api.getSceneElements().find((element) => element.id === mark.id),
+      ).toMatchObject({
+        type: "freedraw",
+        points: mark.points,
+      });
+    }
     expect(recognize).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
   } finally {

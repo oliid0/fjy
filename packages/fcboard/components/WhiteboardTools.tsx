@@ -11,6 +11,7 @@ import { t, useI18n } from "../i18n";
 import { useUIAppState } from "../context/ui-appState";
 import { useTunnels } from "../context/tunnels";
 import { useToolbarItems } from "../toolbarPreferences";
+import { thickRed } from "../whiteboardPen";
 
 import { useFcboardContainer } from "./App";
 import { ToolButton } from "./ToolButton";
@@ -181,6 +182,7 @@ export const WhiteboardTools = ({
         type="button"
         className="fc-board-tool"
         data-toolbar-pen
+        data-native-board-control="pen"
         data-menu-toggle
         icon={
           <span className="fc-pen-icon">
@@ -202,21 +204,24 @@ export const WhiteboardTools = ({
                 } as React.CSSProperties
               }
             />
-            {state.whiteboardDualPen && (
+            {(state.whiteboardRedThickPen || state.whiteboardDualPen) && (
               <FactoryIcon
                 name="penThickHead"
                 gradient={
-                  state.whiteboardPenTip === "thick"
+                  state.whiteboardRedThickPen
+                    ? undefined
+                    : state.whiteboardPenTip === "thick"
                     ? state.currentItemInkGradient
                     : state.whiteboardPenTips?.thick?.gradient
                 }
                 className="fc-pen-thick"
                 style={
                   {
-                    "--fc-pen-color":
-                      state.whiteboardPenTip === "thick"
-                        ? state.currentItemStrokeColor
-                        : state.whiteboardPenTips?.thick?.color || "#26c255",
+                    "--fc-pen-color": state.whiteboardRedThickPen
+                      ? thickRed
+                      : state.whiteboardPenTip === "thick"
+                      ? state.currentItemStrokeColor
+                      : state.whiteboardPenTips?.thick?.color || "#26c255",
                   } as React.CSSProperties
                 }
               />
@@ -230,7 +235,10 @@ export const WhiteboardTools = ({
           if (activeTool.type !== "freedraw") {
             app.setActiveTool({ type: "freedraw" });
           }
-          if (event.currentTarget instanceof HTMLElement) {
+          if (
+            event.currentTarget instanceof HTMLElement &&
+            !event.currentTarget.hasAttribute("data-fc-native-basic")
+          ) {
             onProperties?.(event.currentTarget);
           }
         }}
@@ -239,15 +247,20 @@ export const WhiteboardTools = ({
         type="button"
         className="fc-board-tool"
         data-toolbar-eraser
+        data-native-board-control="eraser"
         data-menu-toggle
         icon={<FactoryIcon name="eraser" />}
         aria-label={t("fcboard.eraser")}
         showAriaLabel
         selected={activeTool.type === "eraser"}
         onClick={(event) => {
+          app.setActiveTool({ type: "eraser" });
+          if (event.currentTarget.hasAttribute("data-fc-native-basic")) {
+            setEraserOpen(false);
+            return;
+          }
           updateGap(event.currentTarget as HTMLElement);
           setEraserAnchor(event.currentTarget as HTMLElement);
-          app.setActiveTool({ type: "eraser" });
           setEraserExpanded(false);
           setEraserOpen((visible) => !visible);
         }}

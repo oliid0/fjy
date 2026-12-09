@@ -14,3 +14,6 @@ target_link_libraries(voice_enhancement PRIVATE android dl log)
 
 add_library(board_evdev SHARED board_evdev.cpp)
 target_compile_features(board_evdev PRIVATE cxx_std_17)
+
+add_library(ink_egl SHARED ink_egl.cpp)
+target_link_libraries(ink_egl PRIVATE EGL)

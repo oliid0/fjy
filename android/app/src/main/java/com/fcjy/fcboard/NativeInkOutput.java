@@ -2,6 +2,7 @@ package com.fcjy.fcboard;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
@@ -30,13 +31,26 @@ final class NativeInkOutput {
     private GlProgram program;
     private FloatBuffer vertices;
     private boolean bufferAgeSupported;
+    private boolean swapDamageSupported;
     private final int[] bufferAge = new int[1];
+    private final Rect surfaceDamage = new Rect();
     private final ArrayDeque<BitSet> history = new ArrayDeque<>(DAMAGE_HISTORY);
     private int width, height, baseColor;
     private Bitmap[] uploaded = new Bitmap[0];
     private int[] textures = new int[0];
 
     NativeInkOutput(Surface target) { this.target = target; }
+
+    void prepare() {
+        if (program != null) return;
+        try {
+            initialize();
+        } catch (GlUtil.GlException | IllegalArgumentException | IllegalStateException unavailable) {
+            // A surface can be resized or destroyed during eager setup. The
+            // first real frame uses the same initialization and retry path.
+            reset();
+        }
+    }
 
     private void initialize() throws GlUtil.GlException {
         display = GlUtil.getDefaultEglDisplay();
@@ -52,7 +66,10 @@ final class NativeInkOutput {
         GlUtil.checkGlException(!EGL14.EGL_NO_SURFACE.equals(window), "Unable to attach ink surface");
         GlUtil.checkGlException(EGL14.eglMakeCurrent(display, window, window, context), "Unable to bind ink surface");
         String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
-        bufferAgeSupported = extensions != null && (" " + extensions + " ").contains(" EGL_EXT_buffer_age ");
+        String extensionList = extensions == null ? "" : " " + extensions + " ";
+        bufferAgeSupported = extensionList.contains(" EGL_EXT_buffer_age ");
+        swapDamageSupported = extensionList.contains(" EGL_KHR_swap_buffers_with_damage ")
+            && DamageSwapLibrary.AVAILABLE;
         program = new GlProgram(
             "attribute vec2 point; attribute vec2 coord; varying vec2 uv; void main() { uv = coord; gl_Position = vec4(point, 0., 1.); }",
             "precision mediump float; varying vec2 uv; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, uv); }");
@@ -134,13 +151,52 @@ final class NativeInkOutput {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         }
         GlUtil.checkGlError();
-        if (!EGL14.eglSwapBuffers(display, window)) {
+        if (!swap(frame, changed)) {
             GlUtil.checkEglException("Unable to post ink frame");
             throw new GlUtil.GlException("Unable to post ink frame");
         }
         baseColor = color;
         if (history.size() == DAMAGE_HISTORY) history.removeLast();
         history.addFirst(changed);
+    }
+
+    private boolean swap(NativeInkFrame frame, BitSet changed) {
+        if (swapDamageSupported && !changed.isEmpty() && changed.cardinality() < textures.length) {
+            // Relative to the last posted frame. The extra repaint required by
+            // buffer age is only for the back buffer and never enters this hint.
+            surfaceDamage.setEmpty();
+            for (int index = changed.nextSetBit(0); index >= 0; index = changed.nextSetBit(index + 1)) {
+                int left = (index % frame.columns) * NativeInkFrame.TILE;
+                int top = (index / frame.columns) * NativeInkFrame.TILE;
+                surfaceDamage.union(left, top, Math.min(width, left + NativeInkFrame.TILE),
+                    Math.min(height, top + NativeInkFrame.TILE));
+            }
+            if (surfaceDamage.width() < width || surfaceDamage.height() < height) {
+                if (swapBuffersWithDamage(display.getNativeHandle(), window.getNativeHandle(),
+                        surfaceDamage.left, height - surfaceDamage.bottom,
+                        surfaceDamage.width(), surfaceDamage.height())) return true;
+                EGL14.eglGetError();
+                swapDamageSupported = false;
+            }
+        }
+        return EGL14.eglSwapBuffers(display, window);
+    }
+
+    private static native boolean swapBuffersWithDamage(long display, long surface,
+        int left, int bottom, int width, int height);
+
+    private static final class DamageSwapLibrary {
+        static final boolean AVAILABLE;
+        static {
+            boolean loaded = false;
+            try {
+                System.loadLibrary("ink_egl");
+                loaded = true;
+            } catch (UnsatisfiedLinkError unavailable) {
+                android.util.Log.w("NativeInk", "EGL damage submission unavailable", unavailable);
+            }
+            AVAILABLE = loaded;
+        }
     }
 
     private int surfaceBufferAge() {

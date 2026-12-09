@@ -154,6 +154,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             bufferHeight = height;
             latest = null;
             awaitingPresentation = false;
+            if (display != null) display.post(output::prepare);
         }
         producer.resize(getWidth(), getHeight(), width, height);
         producer.invalidate(null);

@@ -202,6 +202,15 @@ describe("selection-driven classroom controls", () => {
   beforeEach(() => installResponsesModelFixture());
 
   beforeEach(() => {
+    nativeVoice.voiceWakeStatus.mockResolvedValue({ enabled: false });
+    nativeVoice.voiceCaptureOwner.mockResolvedValue(undefined);
+    nativeVoice.addListener.mockResolvedValue({
+      remove: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.spyOn(localSpeech, "prepareLocalSpeech").mockResolvedValue(undefined);
+    vi.spyOn(localSpeech, "releaseIdleLocalSpeech").mockResolvedValue(
+      undefined,
+    );
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:recording");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -2992,13 +3001,6 @@ describe("selection-driven classroom controls", () => {
         blob: new Blob(["recorded"], { type: "audio/webm" }),
         duration: 12,
       });
-      const stream = { getTracks: () => [] } as unknown as MediaStream;
-      vi.spyOn(BoardRecorder.prototype, "audioStream", "get").mockReturnValue(
-        stream,
-      );
-      vi.spyOn(BoardRecorder.prototype, "cloneAudioStream").mockReturnValue(
-        stream,
-      );
       const callbacks: {
         line: (text: string, time: number) => void;
         started: number;
@@ -3058,8 +3060,8 @@ describe("selection-driven classroom controls", () => {
         });
 
         expect(start).toHaveBeenCalledTimes(2);
-        if (provider !== "system") {
-          expect(start.mock.calls[1][2]).toBe(stream);
+        if (provider === "local") {
+          expect(start.mock.calls[1][2]).toBeInstanceOf(NativeRecording);
         }
         await say("暂停录制");
         expect(pause).toHaveBeenCalledTimes(1);
@@ -3105,7 +3107,7 @@ describe("selection-driven classroom controls", () => {
   );
 
   it.each(["local", "system"] as const)(
-    "releases failed %s command capture while paused and restarts on the same recording stream without accepting late callbacks",
+    "releases failed %s command capture while paused and restarts on the same recording without accepting late callbacks",
     async (provider) => {
       if (provider === "local") {
         vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
@@ -3119,10 +3121,6 @@ describe("selection-driven classroom controls", () => {
       const resume = vi
         .spyOn(BoardRecorder.prototype, "resume")
         .mockImplementation(() => {});
-      const stream = {} as MediaStream;
-      vi.spyOn(BoardRecorder.prototype, "audioStream", "get").mockReturnValue(
-        stream,
-      );
       const callbacks: {
         line: (text: string) => void;
         fail: (message: string) => void;
@@ -3162,6 +3160,10 @@ describe("selection-driven classroom controls", () => {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(3000);
         });
+        const recordingInput = start.mock.calls[1][2];
+        if (provider === "local") {
+          expect(recordingInput).toBeInstanceOf(NativeRecording);
+        }
         act(() => callbacks[1].line("暂停录制"));
         await act(async () => {
           await vi.advanceTimersByTimeAsync(3000);
@@ -3199,7 +3201,7 @@ describe("selection-driven classroom controls", () => {
         });
         expect(start).toHaveBeenCalledTimes(3);
         if (provider === "local") {
-          expect(start.mock.calls[2][2]).toBe(stream);
+          expect(start.mock.calls[2][2]).toBe(recordingInput);
         }
         act(() => callbacks[2].line("继续录制"));
         await act(async () => {
@@ -3220,7 +3222,7 @@ describe("selection-driven classroom controls", () => {
     },
   );
 
-  it("stops command listening manually while paused and resumes only recording transcription on the same stream", async () => {
+  it("stops command listening manually while paused and resumes only transcription on the same recording", async () => {
     vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings(
       { ...defaults, speech: "local", transcription: "local" },
@@ -3229,10 +3231,6 @@ describe("selection-driven classroom controls", () => {
     vi.spyOn(BoardRecorder.prototype, "start").mockResolvedValue(undefined);
     vi.spyOn(BoardRecorder.prototype, "pause").mockImplementation(() => {});
     vi.spyOn(BoardRecorder.prototype, "resume").mockImplementation(() => {});
-    const stream = {} as MediaStream;
-    vi.spyOn(BoardRecorder.prototype, "audioStream", "get").mockReturnValue(
-      stream,
-    );
     const callbacks: ((text: string) => void)[] = [];
     const cancel = vi.fn().mockResolvedValue(undefined);
     const start = vi
@@ -3259,6 +3257,8 @@ describe("selection-driven classroom controls", () => {
       });
       expect(cancel).toHaveBeenCalledTimes(2);
       expect(start).toHaveBeenCalledTimes(2);
+      const recordingInput = start.mock.calls[1][2];
+      expect(recordingInput).toBeInstanceOf(NativeRecording);
       act(() => callbacks[1]("清屏"));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000);
@@ -3268,7 +3268,7 @@ describe("selection-driven classroom controls", () => {
         await classroomCommands.execute({ name: "record.resume" });
       });
       expect(start).toHaveBeenCalledTimes(3);
-      expect(start.mock.calls[2][2]).toBe(stream);
+      expect(start.mock.calls[2][2]).toBe(recordingInput);
       act(() => callbacks[2]("清屏"));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(3000);
@@ -4672,20 +4672,6 @@ describe("selection-driven classroom controls", () => {
       false,
     );
     let deliver!: (text: string) => void;
-    vi.spyOn(duplexSpeech, "startDuplexSpeech").mockResolvedValue({
-      connect: vi.fn().mockResolvedValue(undefined),
-      listen: async (receive) => {
-        deliver = (text) =>
-          receive(text, true, { id: "courseware", finish: vi.fn() });
-        return {
-          stop: vi.fn().mockResolvedValue(undefined),
-          cancel: vi.fn().mockResolvedValue(undefined),
-        };
-      },
-      busy: () => false,
-      interrupt: vi.fn().mockResolvedValue(undefined),
-      cancel: vi.fn().mockResolvedValue(undefined),
-    });
     const chat = vi
       .spyOn(ai, "chat")
       .mockResolvedValueOnce(
@@ -4703,6 +4689,26 @@ describe("selection-driven classroom controls", () => {
       .mockResolvedValueOnce(JSON.stringify({ action: "observe" }))
       .mockResolvedValue(JSON.stringify({ action: "done" }));
     const view = render(<Classroom api={api} />);
+    const platform = vi
+      .spyOn(Capacitor, "isNativePlatform")
+      .mockReturnValue(true);
+    vi.spyOn(duplexSpeech, "startDuplexSpeech").mockImplementation(async () => {
+      platform.mockRestore();
+      return {
+        connect: vi.fn().mockResolvedValue(undefined),
+        listen: async (receive) => {
+          deliver = (text) =>
+            receive(text, true, { id: "courseware", finish: vi.fn() });
+          return {
+            stop: vi.fn().mockResolvedValue(undefined),
+            cancel: vi.fn().mockResolvedValue(undefined),
+          };
+        },
+        busy: () => false,
+        interrupt: vi.fn().mockResolvedValue(undefined),
+        cancel: vi.fn().mockResolvedValue(undefined),
+      };
+    });
     const release: (() => void)[] = [];
     let page = 1;
     let owner: AbortSignal | undefined;

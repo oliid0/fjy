@@ -39,6 +39,8 @@ public class NativeInkFrameTest {
         try (ImageReader reader = ImageReader.newInstance(width, edge, PixelFormat.RGBA_8888, 2)) {
             NativeInkOutput output = new NativeInkOutput(reader.getSurface());
             try {
+                output.prepare();
+                assertNull(reader.acquireNextImage());
                 output.present(new NativeInkFrame(width, edge, new Bitmap[]{left, null}, Color.WHITE, area, true));
                 try (Image image = nextImage(reader)) {
                     assertPixel(image, 8, 8, Color.RED);
@@ -54,6 +56,11 @@ public class NativeInkFrameTest {
                 try (Image image = nextImage(reader)) {
                     assertPixel(image, 8, 8, Color.WHITE);
                     assertPixel(image, edge + 8, 8, Color.YELLOW);
+                }
+                output.present(new NativeInkFrame(width, edge, new Bitmap[]{null, null}, Color.WHITE, area, true));
+                try (Image image = nextImage(reader)) {
+                    assertPixel(image, 8, 8, Color.WHITE);
+                    assertPixel(image, edge + 8, 8, Color.WHITE);
                 }
             } finally {
                 output.release();

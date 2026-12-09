@@ -1,14 +1,9 @@
 package com.fcjy.fcboard;
 
-import android.content.Intent;
-import android.graphics.Color;
 import android.os.Bundle;
-import android.view.View;
-import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
-import android.widget.FrameLayout;
 import com.getcapacitor.BridgeActivity;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.splashscreen.SplashScreenViewProvider;
@@ -21,11 +16,7 @@ public class MainActivity extends BridgeActivity {
                 task.run();
             }, "native-ink-state"));
     final AppVisualControl visualControl = new AppVisualControl(this);
-    private FrameLayout launchRoot;
     private SplashScreenViewProvider launchSplash;
-    private boolean bridgeFailed;
-    private boolean launchFramePosted, started, resumed, bridgeAttempted;
-    private ViewTreeObserver.OnDrawListener firstDraw;
     private boolean startupPending, startupReleased;
     private final Runnable startupVisualTimeout = () -> {
         if (isFinishing() || isDestroyed() || startupReleased) return;
@@ -129,82 +120,14 @@ public class MainActivity extends BridgeActivity {
     }
     private static volatile boolean foreground;
     static boolean isForeground() { return foreground; }
-    @Override public void onStart() { super.onStart(); started = true; boardInput().setVisible(true); }
-    @Override public void onStop() {
-        started = false;
-        boardInput().setVisible(false);
-        super.onStop();
-        if (bridge == null) activityDepth = Math.max(0, activityDepth - 1);
-    }
+    @Override public void onStart() { super.onStart(); boardInput().setVisible(true); }
+    @Override public void onStop() { boardInput().setVisible(false); super.onStop(); }
     @Override public void onResume() {
         super.onResume();
-        resumed = true;
         foreground = true;
         boardInput().setForeground(true);
-        attachBoardBridge();
     }
-    @Override public void onPause() { resumed = false; foreground = false; boardInput().setForeground(false); visualControl.pause(); super.onPause(); }
-
-    @Override public void setContentView(int resource) {
-        if (resource != com.getcapacitor.android.R.layout.capacitor_bridge_layout_main) {
-            super.setContentView(resource);
-            return;
-        }
-        // Keep the system launch overlay during the first native board frame.
-        launchRoot = new FrameLayout(this);
-        launchRoot.setBackgroundColor(Color.WHITE);
-        super.setContentView(launchRoot);
-    }
-
-    @Override protected void load() {
-        firstDraw = this::scheduleBoardBridge;
-        launchRoot.getViewTreeObserver().addOnDrawListener(firstDraw);
-    }
-
-    private void scheduleBoardBridge() {
-        launchRoot.postOnAnimation(() -> {
-            if (isFinishing() || isDestroyed() || launchFramePosted) return;
-            removeFirstDrawListener();
-            launchFramePosted = true;
-            startup("native.first-frame");
-            attachBoardBridge();
-        });
-    }
-
-    private void removeFirstDrawListener() {
-        if (firstDraw != null && launchRoot.getViewTreeObserver().isAlive()) {
-            launchRoot.getViewTreeObserver().removeOnDrawListener(firstDraw);
-        }
-        firstDraw = null;
-    }
-
-    private void attachBoardBridge() {
-        if (!launchFramePosted || !started || !resumed || bridgeAttempted || isFinishing() || isDestroyed()) return;
-        bridgeAttempted = true;
-        startup("bridge.attach");
-        try {
-            View browser = getLayoutInflater().inflate(
-                com.getcapacitor.android.R.layout.capacitor_bridge_layout_main, launchRoot, false);
-            launchRoot.addView(browser, 0);
-        } catch (RuntimeException unavailable) {
-            android.util.Log.e("FcboardStartup", "Unable to create WebView", unavailable);
-            bridgeFailed = true;
-            removeLaunchSplash();
-            setContentView(com.getcapacitor.android.R.layout.no_webview);
-            return;
-        }
-        super.load();
-        configureBoardWebView();
-        // BridgeActivity has already received these callbacks without a bridge.
-        bridge.onStart();
-        bridge.getApp().fireStatusChange(true);
-        bridge.onResume();
-    }
-
-    @Override protected void onNewIntent(Intent intent) {
-        if (getBridge() == null && intent != null) setIntent(intent);
-        super.onNewIntent(intent);
-    }
+    @Override public void onPause() { foreground = false; boardInput().setForeground(false); visualControl.pause(); super.onPause(); }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -234,12 +157,14 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BoardFilePlugin.class);
         registerPlugin(MailPlugin.class);
         registerPlugin(SkizzePenPlugin.class);
+        // Capacitor registers activity results while the Activity is still being created.
         super.onCreate(savedInstanceState);
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         splash.setOnExitAnimationListener(provider -> {
-            if (startupReleased || bridgeFailed) provider.remove();
+            if (startupReleased || getBridge() == null) provider.remove();
             else launchSplash = provider;
         });
+        configureBoardWebView();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -273,7 +198,6 @@ public class MainActivity extends BridgeActivity {
         }
     }
     @Override public void onDestroy() {
-        removeFirstDrawListener();
         removeLaunchSplash();
         if (windowDown != null) { windowDown.recycle(); windowDown = null; }
         super.onDestroy();

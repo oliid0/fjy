@@ -89,7 +89,7 @@ it("uses the file-backed speech request for an Android stored recording", async 
   saveSettings(
     {
       ...defaults,
-      speech: "custom",
+      transcription: "custom",
       speechEndpoint: "https://example.com/transcriptions",
       speechModel: "speech-test",
     },

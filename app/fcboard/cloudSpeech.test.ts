@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./localSpeech", () => ({ startPCMSpeech: mocks.capture }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { isNativePlatform: () => mocks.native },
+  Capacitor: {
+    isNativePlatform: () => mocks.native,
+    getPlatform: () => (mocks.native ? "android" : "web"),
+  },
   registerPlugin: () => mocks,
 }));
 
@@ -21,13 +24,13 @@ beforeEach(() => {
   mocks.native = true;
 });
 
-it("uses local recognition by default on native devices and keeps the cloud speech credential separate from Ark", async () => {
-  expect(loadSettings().speech).toBe("local");
+it("defaults to cloud before checking Android memory and keeps the transcription credential separate from Ark", async () => {
+  expect(loadSettings().transcription).toBe("cloud");
   expect(loadSettings().imageModel).toBe("doubao-seedream-5-5-261028");
   saveSettings(
     {
       ...defaults,
-      speech: "cloud",
+      transcription: "cloud",
       apiKey: "ark-only",
       speechKey: "speech-only",
     },

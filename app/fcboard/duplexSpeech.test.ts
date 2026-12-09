@@ -439,7 +439,12 @@ it("keeps the native microphone open during playback and submits each final tran
       }),
     ]);
     await capture.cancel();
-    expect(events().at(-1)?.type).toBe("input_audio_mute.commit");
+    expect(
+      events()
+        .slice(-2)
+        .map(({ type }) => type),
+    ).toEqual(["input_audio_mute.commit", "response.cancel"]);
+    expect(mocks.engine.stop).not.toHaveBeenCalled();
   } finally {
     await handle.cancel();
   }

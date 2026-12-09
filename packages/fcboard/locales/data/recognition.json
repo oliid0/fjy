@@ -154,7 +154,7 @@
     "flags": "i"
   },
   "realtimeSpeech_0": {
-    "pattern": "key|密钥|权限|resource|资源|HTTP [4]|unavailable|unsupported|not installed|missing",
+    "pattern": "key|密钥|权限|resource|资源|HTTP [4]|unauthorized|forbidden|unavailable|unsupported|not installed|missing",
     "flags": "i"
   },
   "normalCloseReasons": ["Connection closed"]

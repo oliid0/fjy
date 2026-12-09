@@ -458,7 +458,7 @@ export const Classroom = ({
     | {
         owner: AbortSignal;
         delivery?: ReturnType<typeof createVoiceTaskResults>;
-        tasks: Set<string>;
+        tasks: Map<string, number>;
       }
     | undefined
   >(undefined);
@@ -2129,7 +2129,7 @@ export const Classroom = ({
           running.add(id);
           const session = voiceTaskResults.current;
           if (session?.owner === taskSignal) {
-            session.tasks.add(id);
+            session.tasks.set(id, order);
           }
         },
       );
@@ -2200,14 +2200,20 @@ export const Classroom = ({
             !activeVoice.current &&
             !voiceTurns.current.inputPending(),
           respond: async (outcomes) => {
-            if (outcomes.some((outcome) => outcome.error)) {
+            const tasks = voiceTaskResults.current?.tasks;
+            const relevant = outcomes.filter(
+              ({ id }) =>
+                (tasks?.get(id) ?? 0) >= voiceReplyOrder.current.published,
+            );
+            if (relevant.some((outcome) => outcome.error)) {
               return voiceStatusWords("failed");
             }
             return (
               outcomes
                 .map((outcome) => outcome.narration)
                 .filter(Boolean)
-                .join("\n") || voiceStatusWords("completed")
+                .join("\n") ||
+              (relevant.length ? voiceStatusWords("completed") : undefined)
             );
           },
           speak: async (text, signal, claim) => {
@@ -2258,7 +2264,7 @@ export const Classroom = ({
     voiceTaskResults.current = {
       owner: taskScope.signal,
       delivery,
-      tasks: new Set(),
+      tasks: new Map(),
     };
     setVoiceState("listening");
     setListening(true);

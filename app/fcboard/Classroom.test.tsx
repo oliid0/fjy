@@ -778,6 +778,9 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "system"] as const)(
     "starts and pauses %s voice from the toolbox while a document operation still owns the UI lock",
     async (provider) => {
+      if (provider === "local") {
+        vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      }
       saveSettings(
         {
           ...defaults,
@@ -871,6 +874,9 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "system"] as const)(
     "keeps %s voice listening across consecutive turns until explicitly stopped",
     async (provider) => {
+      if (provider === "local") {
+        vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      }
       saveSettings(
         {
           ...defaults,
@@ -1477,6 +1483,7 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("keeps local cube insertion and function plotting out of background AI with no token", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings(
       { ...defaults, speech: "local", apiKey: "", model: "" },
       false,
@@ -1530,6 +1537,7 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("revises the same existing title from conversation context without duplicating it", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
       matches: false,
       media,
@@ -1657,6 +1665,7 @@ describe("selection-driven classroom controls", () => {
   it.each([false, true])(
     "keeps independent fallback voice jobs concurrent and cancels both on manual navigation=%s",
     async (navigate) => {
+      vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
       saveSettings({ ...defaults, speech: "local", apiKey: "test" }, false);
       let deliver!: (text: string) => void;
       const capture = {
@@ -1738,6 +1747,7 @@ describe("selection-driven classroom controls", () => {
   );
 
   it("keeps the paused orb for five seconds and resumes capture before expiry", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings({ ...defaults, speech: "local" }, false);
     const start = vi.spyOn(localSpeech, "startLocalSpeech").mockResolvedValue({
       stop: vi.fn().mockResolvedValue(undefined),
@@ -1781,16 +1791,14 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("interrupts an uncooperative model immediately, keeps listening, and lets the next spoken command write without an old answer", async () => {
-    saveSettings(
-      { ...currentSettings(), speech: "cloud", speechKey: "speech-test" },
-      false,
-    );
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    saveSettings({ ...currentSettings(), speech: "local" }, false);
     let deliver!: (text: string) => void;
     const capture = {
       stop: vi.fn().mockResolvedValue(undefined),
       cancel: vi.fn().mockResolvedValue(undefined),
     };
-    vi.spyOn(cloudSpeech, "startCloudSpeech").mockImplementation(
+    vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
       async (onLine) => {
         deliver = (text) => onLine({ time: 0, text });
         return capture;
@@ -1876,6 +1884,7 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("keeps a turn through same-page context updates and drops it when the actual page changes", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings({ ...defaults, speech: "local" }, false);
     let deliver!: (text: string) => void;
     const cancel = vi.fn().mockResolvedValue(undefined);
@@ -1948,6 +1957,7 @@ describe("selection-driven classroom controls", () => {
   });
 
   it("cancels capture that becomes ready after the user stopped listening", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings({ ...defaults, speech: "local" }, false);
     let ready!: (handle: localSpeech.LocalSpeechHandle) => void;
     const cancel = vi.fn().mockResolvedValue(undefined);
@@ -2046,38 +2056,20 @@ describe("selection-driven classroom controls", () => {
         expect(start.mock.calls[0][2]).toBe(shared);
         expect(stop).not.toHaveBeenCalled();
         expect(cancel).not.toHaveBeenCalled();
-        if (provider === "cloud") {
-          const fallback = vi
-            .spyOn(speech, "startSystemSpeech")
-            .mockImplementation(async (onText) => {
-              deliver = onText;
-              return vi.fn();
-            });
-          await act(async () => {
-            fail("HTTP 401 provider disconnected");
-            await vi.waitFor(() => expect(fallback).toHaveBeenCalledTimes(1));
-          });
-          expect(fallback).toHaveBeenCalledTimes(1);
-          await act(async () => {
-            await classroomCommands.execute({ name: "voice.toggle" });
-          });
-          act(() => deliver("清空白板"));
-          await act(async () => {
-            await vi.advanceTimersByTimeAsync(3000);
-          });
-          expect(clear).toHaveBeenCalledTimes(3);
-        } else {
-          act(() => fail("HTTP 401 provider disconnected"));
-          await act(async () => {
-            await expect(
-              classroomCommands.execute({ name: "voice.toggle" }),
-            ).rejects.toThrow(
-              t(
-                "fcboard.live_transcription_is_disconnected_finish_recording_before_restarting_voice_commands",
-              ),
-            );
-          });
-        }
+        const system = vi.spyOn(speech, "startSystemSpeech");
+        await act(async () => {
+          fail("HTTP 401 provider disconnected");
+        });
+        await act(async () => {
+          await expect(
+            classroomCommands.execute({ name: "voice.toggle" }),
+          ).rejects.toThrow(
+            t(
+              "fcboard.live_transcription_is_disconnected_finish_recording_before_restarting_voice_commands",
+            ),
+          );
+        });
+        expect(system).not.toHaveBeenCalled();
       } finally {
         view.unmount();
         release();
@@ -2874,6 +2866,9 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "system"] as const)(
     "hands %s voice commands into recording and back without losing the ongoing assistant",
     async (provider) => {
+      if (provider === "local") {
+        vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      }
       await saveRecordings([]);
       saveSettings(
         {
@@ -2974,6 +2969,9 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "system"] as const)(
     "keeps %s commands listening through recording pause and resume while omitting paused speech from the media timeline",
     async (provider) => {
+      if (provider === "local") {
+        vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      }
       await saveRecordings([]);
       saveSettings(
         {
@@ -3109,6 +3107,9 @@ describe("selection-driven classroom controls", () => {
   it.each(["local", "system"] as const)(
     "releases failed %s command capture while paused and restarts on the same recording stream without accepting late callbacks",
     async (provider) => {
+      if (provider === "local") {
+        vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+      }
       saveSettings(
         { ...defaults, speech: provider, transcription: provider },
         false,
@@ -3220,6 +3221,7 @@ describe("selection-driven classroom controls", () => {
   );
 
   it("stops command listening manually while paused and resumes only recording transcription on the same stream", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings(
       { ...defaults, speech: "local", transcription: "local" },
       false,
@@ -4524,6 +4526,7 @@ describe("selection-driven classroom controls", () => {
   ])(
     "plans %s through available tools and inserts the actual generated resource",
     async (spoken) => {
+      vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
       saveSettings({ ...defaults, speech: "local", apiKey: "test" }, false);
       let deliver!: (text: string) => void;
       vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
@@ -4657,6 +4660,7 @@ describe("selection-driven classroom controls", () => {
   );
 
   it("keeps a cloud spoken turn through its owned file and page changes", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
     saveSettings(
       {
         ...defaults,
@@ -4667,16 +4671,21 @@ describe("selection-driven classroom controls", () => {
       },
       false,
     );
-    let deliver!: (line: { text: string; time: number }) => void;
-    vi.spyOn(cloudSpeech, "startCloudSpeech").mockImplementation(
-      async (line) => {
-        deliver = line;
+    let deliver!: (text: string) => void;
+    vi.spyOn(duplexSpeech, "startDuplexSpeech").mockResolvedValue({
+      connect: vi.fn().mockResolvedValue(undefined),
+      listen: async (receive) => {
+        deliver = (text) =>
+          receive(text, true, { id: "courseware", finish: vi.fn() });
         return {
           stop: vi.fn().mockResolvedValue(undefined),
           cancel: vi.fn().mockResolvedValue(undefined),
         };
       },
-    );
+      busy: () => false,
+      interrupt: vi.fn().mockResolvedValue(undefined),
+      cancel: vi.fn().mockResolvedValue(undefined),
+    });
     const chat = vi
       .spyOn(ai, "chat")
       .mockResolvedValueOnce(
@@ -4738,12 +4747,7 @@ describe("selection-driven classroom controls", () => {
       await act(async () => {
         await classroomCommands.execute({ name: "voice.toggle" });
       });
-      act(() =>
-        deliver({
-          time: 1,
-          text: "打开课件 Physics.pptx，然后翻到第二页并查看内容",
-        }),
-      );
+      act(() => deliver("打开课件 Physics.pptx，然后翻到第二页并查看内容"));
       await waitFor(() => expect(chat).toHaveBeenCalledTimes(4), {
         timeout: 2000,
       });

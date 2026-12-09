@@ -19,7 +19,7 @@ it.each(["cloud", "local"] as const)(
     saveSettings(
       {
         ...defaults,
-        speech: provider,
+        transcription: provider,
         speechKey: provider === "cloud" ? "test-key" : "",
       },
       false,
@@ -40,7 +40,7 @@ it.each(["cloud", "local"] as const)(
 );
 
 it("keeps system dictation continuous and exposes explicit stop and cancel", async () => {
-  saveSettings({ ...defaults, speech: "system" }, false);
+  saveSettings({ ...defaults, transcription: "system" }, false);
   const stop = vi.fn();
   const start = vi.spyOn(speech, "startSystemSpeech").mockResolvedValue(stop);
   const text = vi.fn();
@@ -55,7 +55,7 @@ it("flushes a custom recording once, releases capture and suppresses a cancelled
   saveSettings(
     {
       ...defaults,
-      speech: "custom",
+      transcription: "custom",
       speechEndpoint: "https://speech.test/audio/transcriptions",
     },
     false,

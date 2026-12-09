@@ -10341,6 +10341,7 @@ class App extends React.Component<AppProps, AppState> {
     width: number;
     height: number;
     pointerType: string;
+    realPressure?: boolean;
     cuts?: readonly import("../eraser/stroke").NativeInkCut[];
   }) => {
     if (input.phase === "cancel") {
@@ -10523,6 +10524,7 @@ class App extends React.Component<AppProps, AppState> {
       height: number;
       pointerType: string;
       pressure: number;
+      realPressure?: boolean;
     },
     gridX: number,
     gridY: number,

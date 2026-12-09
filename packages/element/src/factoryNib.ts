@@ -34,6 +34,7 @@ export const factoryNibControls = (
   }
   const data = element.customData?.fcInk;
   if (
+    data?.version === 3 ||
     data?.nib !== true ||
     data.finished !== true ||
     data.pen !== "hard" ||

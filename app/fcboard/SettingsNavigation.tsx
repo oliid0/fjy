@@ -13,28 +13,19 @@ import type { ReactNode } from "react";
 
 const sections = {
   home: "settings",
+  general: "general_settings",
   background: "background",
   language: "language",
   languagePacks: "languagePacks.title",
-  pen: "pen",
   touch: "factorySettings.threshold",
   toolbar: "toolbar_settings",
   ai: "ai_and_speech_settings",
-  models: "models_and_connection",
-  recognition: "handwriting_and_insertion",
-  voice: "speech_service",
-  narration: "narration_service",
 } as const;
 export type SettingsPage = keyof typeof sections;
 const current = createContext<SettingsPage>("home");
 export const useSettingsPage = () => useContext(current);
-const aiPages: SettingsPage[] = ["models", "recognition", "voice", "narration"];
 export const settingsParent = (page: SettingsPage): SettingsPage =>
-  page === "languagePacks"
-    ? "language"
-    : aiPages.includes(page)
-    ? "ai"
-    : "home";
+  page === "languagePacks" ? "language" : "home";
 export const settingsPageTitle = (page: SettingsPage): TranslationKeys =>
   page === "background"
     ? "fcboard.factorySettings.background_title"
@@ -62,9 +53,14 @@ export const SettingsNavigation = ({
   const back = () => setSection(settingsParent(section));
   const rows =
     section === "home"
-      ? ["touch", "background", "language", "toolbar", "ai"]
-      : section === "ai"
-      ? aiPages
+      ? ([
+          "general",
+          "touch",
+          "background",
+          "language",
+          "toolbar",
+          "ai",
+        ] as const)
       : [];
   return (
     <current.Provider value={section}>
@@ -94,11 +90,9 @@ export const SettingsNavigation = ({
                   component="button"
                   type="button"
                   sx={{ width: "100%", textAlign: "start" }}
-                  onClick={() => setSection(id as SettingsPage)}
+                  onClick={() => setSection(id)}
                 >
-                  <ListItemText
-                    primary={t(`fcboard.${sections[id as SettingsPage]}`)}
-                  />
+                  <ListItemText primary={t(`fcboard.${sections[id]}`)} />
                   <img src={arrowIcon} alt="" width="20" height="20" />
                 </ListItemButton>
               ))}

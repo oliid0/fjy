@@ -292,7 +292,7 @@ public class NativeInkPlugin extends Plugin {
     @PluginMethod public void remove(PluginCall call) {
         getActivity().runOnUiThread(() -> { String owner = call.getString("owner", ""); straightedgeInputs.remove(owner); if(straightedges!=null&&straightedges.owner().equals(owner))configureStraightedge(); shortcutSurfaces.remove(owner); NativeInkView view = surfaces.remove(owner); if (view != null) { work().execute(view::cancel); activity().removeInkSurface(owner,view); inputRouter.remove(view); inputBounds.remove(view); detach(view); } refreshShortcuts(); call.resolve(); });
     }
-    @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { if(toolbar!=null)toolbar.dismissPanel(); if(straightedges!=null)straightedges.cancel(); for (NativeInkView view : surfaces.values()) work().execute(view::cancel); inputRouter.clear(); interrupted.clear(); }); }
+    @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { if(straightedges!=null)straightedges.cancel(); for (NativeInkView view : surfaces.values()) work().execute(view::cancel); inputRouter.clear(); interrupted.clear(); }); }
     private static void detach(android.view.View view) {
         if (view.getParent() instanceof ViewGroup) ((ViewGroup)view.getParent()).removeView(view);
     }

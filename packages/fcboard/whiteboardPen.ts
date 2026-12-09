@@ -22,6 +22,19 @@ export type PenPreferences = Pick<
 
 export const thickRed = "#d71e1e";
 
+export const thickContactThreshold = (
+  state: Pick<
+    PenPreferences,
+    "whiteboardThickThreshold" | "whiteboardRedThickPen"
+  >,
+  device?: { thickThreshold?: number },
+) =>
+  state.whiteboardThickThreshold ??
+  device?.thickThreshold ??
+  (state.whiteboardRedThickPen
+    ? 20 / Math.max(1, globalThis.devicePixelRatio || 1)
+    : undefined);
+
 /** HPenSettingWindow selects a profile to edit; HTool chooses one per contact. */
 export const switchWhiteboardTip = (
   state: PenPreferences,
@@ -74,7 +87,7 @@ export const contactPenPreferences = <T extends PenPreferences>(
   contact: { width: number; height: number },
   device?: { thickThreshold?: number; dualPen?: boolean },
 ): T => {
-  const threshold = state.whiteboardThickThreshold ?? device?.thickThreshold;
+  const threshold = thickContactThreshold(state, device);
   if (
     !(
       state.whiteboardRedThickPen ||
@@ -86,7 +99,10 @@ export const contactPenPreferences = <T extends PenPreferences>(
   ) {
     return state;
   }
-  const size = Math.min(contact.width, contact.height);
+  const axes = [contact.width, contact.height].filter(
+    (axis) => Number.isFinite(axis) && axis > 0,
+  );
+  const size = axes.length ? Math.min(...axes) : 0;
   const tip = Number.isFinite(size) && size >= threshold ? "thick" : "fine";
   return {
     ...state,
@@ -102,16 +118,40 @@ export const whiteboardInkStyle = (
   state: PenPreferences &
     Pick<
       AppState,
-      "currentItemOpacity" | "whiteboardBrushVariation" | "whiteboardHardNib"
+      | "currentItemOpacity"
+      | "whiteboardBrushVariation"
+      | "whiteboardHardNib"
+      | "whiteboardPressure"
     >,
-  contact: { width: number; height: number; pointerType: string },
+  contact: {
+    width: number;
+    height: number;
+    pointerType: string;
+    pressure?: number;
+    realPressure?: boolean;
+  },
   device: UIOptions["inkProfile"] | undefined,
   sceneUnitsPerCssPixel: number,
 ) => {
   const pen = contactPenPreferences(state, contact, device);
   const mode = pen.currentItemPenMode || "hard";
+  const pressure =
+    state.whiteboardPressure === true &&
+    (contact.realPressure ??
+      (contact.pointerType === "pen" ||
+        (contact.pointerType === "touch" &&
+          (device?.touchPressure === true ||
+            (contact.pressure !== undefined &&
+              contact.pressure > 0 &&
+              contact.pressure < 1 &&
+              contact.pressure !== 0.5)))));
+  const nib =
+    mode === "hard" &&
+    state.currentItemInkAssist !== "shape" &&
+    device?.hardNibAvailable !== false &&
+    (state.whiteboardHardNib ?? device?.hardNib ?? false);
   const fcInk: FactoryInkData = {
-    version: mode === "brush" ? 3 : 2,
+    version: mode === "brush" || (mode === "hard" && (nib || pressure)) ? 3 : 2,
     pen: mode,
     subpixel: true,
     // Contact size selects the nib and its styling. The user-selected
@@ -119,13 +159,7 @@ export const whiteboardInkStyle = (
     assist: state.currentItemInkAssist,
     tip: pen.whiteboardPenTip || "thick",
     variation: state.whiteboardBrushVariation ?? 45,
-    ...(mode === "hard"
-      ? {
-          nib:
-            device?.hardNibAvailable !== false &&
-            (state.whiteboardHardNib ?? device?.hardNib ?? false),
-        }
-      : {}),
+    ...(mode === "hard" ? { nib, pressure } : {}),
     ...(pen.currentItemInkGradient
       ? {
           gradient: {
@@ -150,9 +184,7 @@ export const whiteboardInkStyle = (
       mode === "highlighter"
         ? Math.round((state.currentItemOpacity * 110) / 255)
         : state.currentItemOpacity,
-    simulatePressure:
-      contact.pointerType !== "pen" &&
-      !(contact.pointerType === "touch" && device?.touchPressure === true),
+    simulatePressure: !pressure,
     strokeStyle: mode === "dashed" ? ("dashed" as const) : ("solid" as const),
     customData: { fcInk },
   };

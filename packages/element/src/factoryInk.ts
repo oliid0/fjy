@@ -11,6 +11,7 @@ export type FactoryInkData = {
   tip?: "fine" | "thick";
   finished?: boolean;
   nib?: boolean;
+  pressure?: boolean;
   /** Original surviving nib, relative to the first point, in stroke-width units. */
   nibPath?: [number, number][];
   assist?: "text" | "shape" | "magic" | "function" | "calculation" | "language";

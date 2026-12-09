@@ -28,7 +28,7 @@ it("simulates touch pressure without the explicit firmware capability, preservin
     for (const pointerType of ["touch", "mouse", "pen"]) {
       expect(
         whiteboardInkStyle(
-          getDefaultAppState(),
+          { ...getDefaultAppState(), whiteboardPressure: true },
           { pointerType, width: 1, height: 1 },
           device,
           1,
@@ -86,6 +86,7 @@ it("retains firmware touch pressure and applies the independent hard-nib setting
     API.setAppState({
       currentItemPenMode: "brush",
       whiteboardHardNib: undefined,
+      whiteboardPressure: true,
     });
     h.app.setActiveTool({ type: "freedraw" });
   });

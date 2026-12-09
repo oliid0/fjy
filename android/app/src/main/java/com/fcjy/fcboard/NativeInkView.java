@@ -177,7 +177,7 @@ final class NativeInkView extends View {
         final Path path = new Path();
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         float major, minor, lastX, lastY, rasterX, rasterY, travel;
-        boolean palm, awaitingFrame, strokeErase;
+        boolean palm, awaitingFrame, strokeErase, realPressure;
         NativeInputStream stream;
         boolean straightedge;
         NativeBrush brush;
@@ -291,9 +291,16 @@ final class NativeInkView extends View {
         if(contact.mode.equals("pen"))contact.elementId=contact.id;
         int tool = event.getToolType(index);
         contact.pointerType = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? "pen" : tool == MotionEvent.TOOL_TYPE_MOUSE ? "mouse" : "touch";
-        contact.major = erase ? eraserSize : event.getTouchMajor(index) / scale;
-        contact.minor = erase ? eraserSize * 1.2f : event.getTouchMinor(index) / scale;
-        boolean useThick = !erase && thickThreshold > 0 && Math.min(contact.major, contact.minor) >= thickThreshold;
+        float major = event.getTouchMajor(index), minor = event.getTouchMinor(index);
+        if (major <= 0 && minor <= 0) {
+            major = event.getToolMajor(index);
+            minor = event.getToolMinor(index);
+        }
+        contact.major = erase ? eraserSize : Math.max(0, major) / scale;
+        contact.minor = erase ? eraserSize * 1.2f : Math.max(0, minor) / scale;
+        float contactSize = contact.major > 0 && contact.minor > 0
+            ? Math.min(contact.major, contact.minor) : Math.max(contact.major, contact.minor);
+        boolean useThick = !erase && thickThreshold > 0 && contactSize >= thickThreshold;
         float penWidth = useThick ? thickWidth : width, penUnit = useThick ? thickUnit : unit;
         contact.paint.setColor(useThick ? thickColor : color);
         contact.paint.setAlpha(Math.round((useThick ? thickOpacity : opacity) * Color.alpha(useThick ? thickColor : color)));
@@ -325,11 +332,18 @@ final class NativeInkView extends View {
         if (contact.mode.equals("pen")) {
             org.json.JSONObject profile = useThick && thickAppearance != null ? thickAppearance : appearance;
             if (profile != null) {
-                if ("brush".equals(profile.optString("pen"))) {
+                float force = event.getPressure(index);
+                contact.realPressure = tool == MotionEvent.TOOL_TYPE_STYLUS ||
+                    (contact.pointerType.equals("touch") && (profile.optBoolean("touchPressure", false) ||
+                    (force > 0 && force < 1)));
+                boolean pressure = profile.optBoolean("pressureEnabled", false) && contact.realPressure;
+                boolean hard = "hard".equals(profile.optString("pen"));
+                boolean nib = hard && profile.optBoolean("nib", false);
+                if ("brush".equals(profile.optString("pen")) || (hard && (nib || pressure))) {
                     float variation=(float)profile.optDouble("variation",45),physicalWidth=penWidth*scale,physicalUnit=penUnit*scale;
-                    boolean simulate=!contact.pointerType.equals("pen")&&!profile.optBoolean("touchPressure",false);
+                    boolean simulate = !pressure;
                     int viewportWidth=getWidth(),viewportHeight=getHeight();
-                    contact.brushFactory=()->new NativeBrush(physicalWidth,physicalUnit,variation,simulate,viewportWidth,viewportHeight);
+                    contact.brushFactory=()->new NativeBrush(physicalWidth,physicalUnit,variation,simulate,viewportWidth,viewportHeight,hard,nib);
                     contact.brush=contact.brushFactory.get();
                     contact.paint.setStyle(Paint.Style.FILL); contact.paint.setPathEffect(null);
                 }
@@ -702,6 +716,7 @@ final class NativeInkView extends View {
         }
         String id = contact.id, stamp = contact.token, kind = contact.mode, pointerType = contact.pointerType;
         boolean temporary = contact.palm;
+        boolean realPressure = contact.realPressure;
         float major = contact.major, minor = contact.minor;
         long sequence=contact.nativeSequence;
         List<InkCut> cuts=complete&&contact.mode.equals("pen")?new ArrayList<>(contact.cuts):java.util.Collections.emptyList();
@@ -725,7 +740,7 @@ final class NativeInkView extends View {
                 .put("path",new JSArray(java.util.Arrays.asList(new JSArray(java.util.Arrays.asList(originX+cut.fromX/ratio,originY+cut.fromY/ratio)),new JSArray(java.util.Arrays.asList(originX+cut.toX/ratio,originY+cut.toY/ratio))))));
             JSObject message=new JSObject().put("id",id).put("token",stamp).put("phase",phase).put("points",points)
                 .put("mode",kind).put("palm",temporary).put("width",major).put("height",minor)
-                .put("pointerType",pointerType).put("nativeSequence",sequence).put("transform",transform);
+                .put("pointerType",pointerType).put("realPressure",realPressure).put("nativeSequence",sequence).put("transform",transform);
             if(positions!=null)message.put("pointsBinary",android.util.Base64.encodeToString(positions.array(),android.util.Base64.NO_WRAP));
             if(cuts.size()<16)message.put("cuts",erased);
             else message.put("cutsJson",erased.toString());

@@ -6,7 +6,10 @@ import {
   validWhiteboardBackground,
   validBackgroundImage,
 } from "@fcboard/fcboard/whiteboardBackground";
-import { switchWhiteboardTip } from "@fcboard/fcboard/whiteboardPen";
+import {
+  switchWhiteboardTip,
+  thickContactThreshold,
+} from "@fcboard/fcboard/whiteboardPen";
 
 import type {
   AppState,
@@ -27,6 +30,7 @@ const booleans = {
   dualPen: "whiteboardDualPen",
   redThickPen: "whiteboardRedThickPen",
   hardNib: "whiteboardHardNib",
+  pressure: "whiteboardPressure",
   palmEraser: "palmEraser",
   multiStroke: "multiStroke",
   toolbarReversed: "toolbarReversed",
@@ -47,7 +51,7 @@ export const canvasConfigurationSnapshot = (
   device?: UIOptions["inkProfile"],
   document = false,
 ) => {
-  const threshold = state.whiteboardThickThreshold ?? device?.thickThreshold;
+  const threshold = thickContactThreshold(state, device);
   return {
     units: "CSS pixels",
     background: document
@@ -69,6 +73,7 @@ export const canvasConfigurationSnapshot = (
       hardNibAvailable: device?.hardNibAvailable !== false,
       dualPen: state.whiteboardDualPen ?? device?.dualPen ?? false,
       redThickPen: state.whiteboardRedThickPen === true,
+      pressure: state.whiteboardPressure === true,
       thickThreshold: threshold ?? null,
       fineThreshold:
         state.whiteboardFineThreshold ?? device?.fineThreshold ?? null,
@@ -152,10 +157,7 @@ export const canvasConfigurationPatch = (
   if (patch.multiStroke === true) {
     patch.currentItemInkAssist = undefined;
   }
-  const threshold =
-    patch.whiteboardThickThreshold ??
-    state.whiteboardThickThreshold ??
-    device?.thickThreshold;
+  const threshold = thickContactThreshold({ ...state, ...patch }, device);
   if (patch.whiteboardHardNib && device?.hardNibAvailable === false) {
     throw invalid();
   }

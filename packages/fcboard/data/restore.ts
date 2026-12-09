@@ -970,6 +970,9 @@ export const restoreAppState = (
   if (typeof inkPreferences.whiteboardHardNib === "boolean") {
     nextAppState.whiteboardHardNib = inkPreferences.whiteboardHardNib;
   }
+  if (typeof inkPreferences.whiteboardPressure === "boolean") {
+    nextAppState.whiteboardPressure = inkPreferences.whiteboardPressure;
+  }
   for (const key of [
     "whiteboardFineThreshold",
     "whiteboardThickThreshold",

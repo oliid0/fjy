@@ -1,27 +1,23 @@
 package com.fcjy.fcboard;
 
+import android.animation.Keyframe;
+import android.animation.PropertyValuesHolder;
+import android.animation.ValueAnimator;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.StateListDrawable;
+import android.view.animation.LinearInterpolator;
 import android.graphics.Color;
 import android.graphics.Region;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.PictureDrawable;
-import android.graphics.drawable.RippleDrawable;
-import android.content.res.ColorStateList;
-import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
-import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.SeekBar;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import com.caverock.androidsvg.SVG;
 import com.caverock.androidsvg.SVGParseException;
 import com.getcapacitor.JSObject;
@@ -47,23 +43,17 @@ final class NativeBoardControls {
     private final int[] origin = new int[2];
     private final int[] webOrigin = new int[2];
     private final Region hit = new Region();
-    private final int surfaceColor = Color.rgb(252, 252, 254);
     private String owner = "";
-    private VisualDialog panel;
-    private String panelId;
-    private JSONObject layout;
     private HorizontalScrollView scroller;
     private FrameLayout track;
-    private ScrollView toolboxScroll;
-    private FrameLayout toolboxContent;
     private float scale;
 
     private static final class Control {
-        LinearLayout button;
+        FrameLayout button;
         ImageView icon;
-        TextView label;
+        Label label;
         String svg;
-        boolean painted;
+        String appearance;
     }
 
     NativeBoardControls(MainActivity activity, FrameLayout host, View web, Consumer<JSObject> actions) {
@@ -81,7 +71,6 @@ final class NativeBoardControls {
             clear();
             owner = nextOwner;
         }
-        layout = next;
         scale = web.getWidth() / (float)next.getDouble("viewport");
         if (!Float.isFinite(scale) || scale <= 0) {
             throw new IllegalStateException("Native toolbar viewport is not ready");
@@ -92,46 +81,49 @@ final class NativeBoardControls {
         updateSurfaces(next.getJSONArray("surfaces"));
         JSONObject scroll = next.optJSONObject("track");
         if (scroll != null) updateTrack(scroll);
-        JSONObject toolbox = next.optJSONObject("toolbox");
-        if (toolbox != null) updateToolbox(toolbox);
         Set<String> visible = new HashSet<>();
         for (int i = 0; i < buttons.length(); i++) {
             JSONObject item = buttons.getJSONObject(i);
             String id = item.getString("id");
             String scope = item.getString("scope");
-            FrameLayout parent = "toolbox".equals(scope) ? toolboxContent : "drawing".equals(scope) ? track : host;
+            FrameLayout parent = "drawing".equals(scope) ? track : host;
             FrameLayout.LayoutParams position = position(item.getJSONArray("bounds"), parent == host);
             if (position.width <= 0 || position.height <= 0 || parent == null) continue;
-            Control control = controls.computeIfAbsent(id, key -> createControl(key, item.optString("panel")));
+            Control control = controls.computeIfAbsent(id, this::createControl);
             place(parent, control.button, position);
             if (parent == host) addHit(position);
             String label = item.getString("label");
             String content = item.getString("text");
-            if (!content.contentEquals(control.label.getText())) control.label.setText(content);
-            String description = label.isEmpty() || label.equals(content) || content.isEmpty()
-                ? (label.isEmpty() ? content : label) : label + " " + content;
-            if (!description.contentEquals(control.button.getContentDescription() == null ? "" : control.button.getContentDescription())) {
-                control.button.setContentDescription(description);
-            }
-            control.label.setVisibility(content.isEmpty() ? View.GONE : View.VISIBLE);
-            float fontSize = (float)item.getDouble("fontSize") * scale;
-            if (control.label.getTextSize() != fontSize) control.label.setTextSize(TypedValue.COMPLEX_UNIT_PX, fontSize);
-            boolean selected = item.getBoolean("selected");
+            control.button.setContentDescription(label.isEmpty() ? content : label);
             boolean enabled = item.getBoolean("enabled");
-            if (!control.painted || control.button.isSelected() != selected || control.button.isEnabled() != enabled) {
-                setAppearance(control, selected, enabled);
+            control.button.setEnabled(enabled);
+            int color = Color.parseColor(item.getString("color"));
+            int fill = Color.parseColor(item.getString("background"));
+            int radius = pixels(item.getDouble("radius"));
+            String appearance = fill + ":" + radius;
+            if (!appearance.equals(control.appearance)) {
+                control.appearance = appearance;
+                StateListDrawable states = new StateListDrawable();
+                if (Color.alpha(fill) == 0) states.addState(new int[]{android.R.attr.state_pressed, android.R.attr.state_enabled},
+                    background(0xffebebeb, radius));
+                states.addState(new int[0], background(fill, radius));
+                control.button.setBackground(states);
             }
+            JSONArray textBounds = item.optJSONArray("textBounds");
+            if (textBounds != null && !content.isEmpty()) {
+                place(control.button, control.label, position(textBounds, false));
+                control.label.update(content, color, (float)item.getDouble("fontSize") * scale,
+                    item.getInt("fontWeight"), item.getBoolean("rtl"),
+                    (float)item.getDouble("labelShift") * scale, item.getDouble("labelDuration"));
+            } else detach(control.label);
             String svg = item.optString("icon");
             if (!svg.equals(control.svg)) {
                 control.svg = svg;
                 updateIcon(control);
             }
-            int iconWidth = pixels(item.getDouble("iconWidth")), iconHeight = pixels(item.getDouble("iconHeight"));
-            control.icon.setVisibility(iconWidth > 0 && iconHeight > 0 ? View.VISIBLE : View.GONE);
-            LinearLayout.LayoutParams iconSize = (LinearLayout.LayoutParams)control.icon.getLayoutParams();
-            if (iconSize.width != iconWidth || iconSize.height != iconHeight) {
-                control.icon.setLayoutParams(new LinearLayout.LayoutParams(iconWidth, iconHeight));
-            }
+            JSONArray iconBounds = item.optJSONArray("iconBounds");
+            if (iconBounds != null) place(control.button, control.icon, position(iconBounds, false));
+            else detach(control.icon);
             visible.add(id);
         }
         controls.entrySet().removeIf(entry -> {
@@ -140,8 +132,6 @@ final class NativeBoardControls {
             return true;
         });
         if (scroll == null) removeTrack();
-        if (toolbox == null) removeToolbox();
-        if (panelId != null && !visible.contains(panelId)) dismissPanel();
     }
 
     private FrameLayout.LayoutParams position(JSONArray bounds, boolean inHost) throws JSONException {
@@ -170,10 +160,10 @@ final class NativeBoardControls {
         }
     }
 
-    private GradientDrawable background(int color) {
+    private GradientDrawable background(int color, float radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
-        drawable.setCornerRadius(dp(8));
+        drawable.setCornerRadius(radius);
         return drawable;
     }
 
@@ -188,10 +178,12 @@ final class NativeBoardControls {
                 host.addView(surface, i, bounds);
             }
             View surface = surfaces.get(i);
-            int color = item.getBoolean("navigation") ? Color.rgb(242, 242, 242) : surfaceColor;
-            if (!(surface.getTag() instanceof Integer) || (Integer)surface.getTag() != color) {
-                surface.setBackground(background(color));
-                surface.setTag(color);
+            int color = item.getBoolean("navigation") ? 0xfff2f2f2 : 0xfffcfcfe;
+            int radius = pixels(item.getDouble("radius"));
+            String appearance = color + ":" + radius;
+            if (!appearance.equals(surface.getTag())) {
+                surface.setBackground(background(color, radius));
+                surface.setTag(appearance);
             }
             place(host, surface, bounds);
         }
@@ -230,58 +222,87 @@ final class NativeBoardControls {
         track = null;
     }
 
-    private void updateToolbox(JSONObject toolbox) throws JSONException {
-        FrameLayout.LayoutParams bounds = position(toolbox.getJSONArray("bounds"), true);
-        addHit(bounds);
-        int height = pixels(toolbox.getDouble("height"));
-        if (toolboxScroll == null) {
-            toolboxScroll = new ScrollView(activity);
-            toolboxScroll.setFillViewport(true);
-            toolboxScroll.setBackground(background(surfaceColor));
-            toolboxScroll.setClipToOutline(true);
-            toolboxScroll.setVerticalScrollBarEnabled(false);
-            toolboxContent = new FrameLayout(activity);
-            toolboxScroll.addView(toolboxContent, new FrameLayout.LayoutParams(-1, height));
-        }
-        if (toolboxContent.getMinimumHeight() != height) toolboxContent.setMinimumHeight(height);
-        place(host, toolboxScroll, bounds);
-    }
-
-    private void removeToolbox() {
-        if (toolboxScroll != null) host.removeView(toolboxScroll);
-        toolboxScroll = null;
-        toolboxContent = null;
-    }
-
-    private Control createControl(String id, String tool) {
+    private Control createControl(String id) {
         Control control = new Control();
-        control.button = new LinearLayout(activity);
-        control.button.setOrientation(LinearLayout.VERTICAL);
-        control.button.setGravity(Gravity.CENTER);
+        control.button = new FrameLayout(activity);
+        control.button.setClipChildren(false);
         control.button.setFocusable(true);
         control.button.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         control.icon = new ImageView(activity);
-        control.label = new TextView(activity);
-        control.label.setSingleLine(true);
-        control.label.setIncludeFontPadding(false);
+        control.icon.setScaleType(ImageView.ScaleType.FIT_XY);
+        control.label = new Label(activity);
         control.label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        control.button.addView(control.icon, new LinearLayout.LayoutParams(0, 0));
-        control.button.addView(control.label);
-        control.button.setOnClickListener(view -> {
-            actions.accept(action(id, "activate"));
-            if (tool.isEmpty()) dismissPanel();
-            else openPanel(id, tool, view);
-        });
+        control.button.setOnClickListener(view -> actions.accept(action(id)));
         return control;
     }
 
-    private void setAppearance(Control control, boolean selected, boolean enabled) {
-        control.painted = true;
-        control.button.setSelected(selected);
-        control.button.setEnabled(enabled);
-        control.button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x22000000),
-            background(selected ? Color.rgb(3, 104, 255) : Color.TRANSPARENT), background(Color.WHITE)));
-        control.label.setTextColor(!enabled ? Color.rgb(151, 151, 151) : selected ? Color.WHITE : Color.BLACK);
+    private static final class Label extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private String text = "";
+        private float shift, offset;
+        private int weight;
+        private boolean rtl;
+        private double duration;
+        private ValueAnimator animation;
+
+        Label(MainActivity context) { super(context); }
+
+        void update(String next, int color, float size, int fontWeight, boolean rightToLeft, float distance, double seconds) {
+            paint.setColor(color);
+            paint.setTextSize(size);
+            if (weight != fontWeight) {
+                weight = fontWeight;
+                paint.setTypeface(Typeface.create("sans-serif", weight >= 600 ? Typeface.BOLD : Typeface.NORMAL));
+            }
+            if (!text.equals(next) || shift != distance || duration != seconds || rtl != rightToLeft) {
+                text = next;
+                rtl = rightToLeft;
+                shift = distance;
+                duration = seconds;
+                restart();
+            }
+            invalidate();
+        }
+
+        private void restart() {
+            if (animation != null) animation.cancel();
+            animation = null;
+            offset = 0;
+            if (!isAttachedToWindow() || shift == 0 || duration <= 0) return;
+            animation = ValueAnimator.ofPropertyValuesHolder(PropertyValuesHolder.ofKeyframe("offset",
+                Keyframe.ofFloat(0, 0), Keyframe.ofFloat(.16f, 0),
+                Keyframe.ofFloat(.84f, shift), Keyframe.ofFloat(1, shift)));
+            animation.setInterpolator(new LinearInterpolator());
+            animation.setDuration(Math.round(duration * 1000));
+            animation.setRepeatCount(ValueAnimator.INFINITE);
+            animation.setRepeatMode(ValueAnimator.REVERSE);
+            animation.addUpdateListener(frame -> {
+                offset = (float)frame.getAnimatedValue();
+                invalidate();
+            });
+            animation.start();
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            restart();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (animation != null) animation.cancel();
+            animation = null;
+            super.onDetachedFromWindow();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            canvas.save();
+            canvas.clipRect(0, 0, getWidth(), getHeight());
+            float width = paint.measureText(text);
+            float left = width <= getWidth() ? (getWidth() - width) / 2 : rtl ? getWidth() - width : 0;
+            float baseline = (getHeight() - paint.ascent() - paint.descent()) / 2;
+            canvas.drawText(text, left + offset, baseline, paint);
+            canvas.restore();
+        }
     }
 
     private void updateIcon(Control control) {
@@ -293,103 +314,11 @@ final class NativeBoardControls {
         }
     }
 
-    private void openPanel(String id, String tool, View anchor) {
-        boolean openAgain = !id.equals(panelId);
-        dismissPanel();
-        if (!openAgain || layout == null || activity.isFinishing()) return;
-        JSONObject labels = layout.optJSONObject("labels");
-        if (labels == null) return;
-        VisualDialog dialog = new VisualDialog(activity) {
-            @Override public boolean onTouchEvent(MotionEvent event) {
-                if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
-                    dismiss();
-                    return true;
-                }
-                return super.onTouchEvent(event);
-            }
-        };
-        panel = dialog;
-        panelId = id;
-        LinearLayout content = new LinearLayout(activity);
-        content.setOrientation(LinearLayout.VERTICAL);
-        int padding = dp(12);
-        content.setPadding(padding, padding, padding, padding);
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(surfaceColor);
-        background.setCornerRadius(dp(12));
-        content.setBackground(background);
-        boolean eraser = tool.equals("eraser");
-        if (eraser) {
-            LinearLayout modes = new LinearLayout(activity);
-            modes.setOrientation(LinearLayout.HORIZONTAL);
-            modes.addView(option(labels.optString("stroke"), id, "stroke"));
-            modes.addView(option(labels.optString("region"), id, "region"));
-            content.addView(modes);
-        }
-        String sliderAction = eraser ? "size" : "width";
-        int minimum = eraser ? 12 : 1;
-        int maximum = eraser ? 240 : 30;
-        int value = (int)Math.round(layout.optDouble(eraser ? "eraserSize" : "penWidth", minimum));
-        TextView sizeLabel = new TextView(activity);
-        sizeLabel.setTextColor(Color.rgb(23, 33, 51));
-        content.addView(sizeLabel);
-        SeekBar slider = new SeekBar(activity);
-        slider.setContentDescription(labels.optString(sliderAction));
-        slider.setMax(maximum - minimum);
-        slider.setProgress(Math.max(0, Math.min(maximum, value) - minimum));
-        String label = labels.optString(sliderAction);
-        sizeLabel.setText(label + "  " + (slider.getProgress() + minimum));
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onStartTrackingTouch(SeekBar ignored) {}
-            @Override public void onStopTrackingTouch(SeekBar ignored) {}
-            @Override public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
-                int next = progress + minimum;
-                sizeLabel.setText(label + "  " + next);
-                if (fromUser) actions.accept(action(id, sliderAction).put("value", next));
-            }
-        });
-        content.addView(slider);
-        content.addView(option(labels.optString("settings"), id, "settings"));
-        dialog.setContentView(content);
-        dialog.setCanceledOnTouchOutside(true);
-        dialog.setOnDismissListener(ignored -> { if (panel == dialog) { panel = null; panelId = null; } });
-        dialog.show();
-        Window window = dialog.getWindow();
-        if (window == null) return;
-        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH);
-        int[] position = new int[2];
-        anchor.getLocationInWindow(position);
-        int width = Math.min(host.getWidth(), dp(288));
-        WindowManager.LayoutParams attributes = window.getAttributes();
-        attributes.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        attributes.x = Math.max(0, Math.min(host.getWidth() - width, position[0] + anchor.getWidth() / 2 - width / 2));
-        attributes.y = Math.max(0, host.getHeight() - position[1]) + dp(4);
-        attributes.width = width;
-        attributes.height = WindowManager.LayoutParams.WRAP_CONTENT;
-        window.setAttributes(attributes);
-    }
-
-    private Button option(String label, String id, String operation) {
-        Button button = new Button(activity);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setOnClickListener(view -> {
-            dismissPanel();
-            actions.accept(action(id, operation));
-        });
-        return button;
-    }
-
-    private JSObject action(String id, String action) {
-        JSObject event = new JSObject().put("owner", owner).put("id", id).put("action", action);
+    private JSObject action(String id) {
+        JSObject event = new JSObject().put("owner", owner).put("id", id);
         Control control = controls.get(id);
         if (scroller != null && control != null && control.button.getParent() == track) {
             event.put("scroll", scroller.getScrollX() / scale);
-        }
-        if (toolboxScroll != null && control != null && control.button.getParent() == toolboxContent) {
-            event.put("scroll", toolboxScroll.getScrollY() / scale);
         }
         return event;
     }
@@ -405,28 +334,15 @@ final class NativeBoardControls {
             bounds.leftMargin + bounds.width, bounds.topMargin + bounds.height, Region.Op.UNION);
     }
 
-    void dismissPanel() {
-        if (panel != null) {
-            VisualDialog old = panel;
-            panel = null;
-            panelId = null;
-            old.dismiss();
-        }
-    }
-
     void clear() {
-        dismissPanel();
         for (Control control : controls.values()) detach(control.button);
         controls.clear();
         for (View surface : surfaces) host.removeView(surface);
         surfaces.clear();
         removeTrack();
-        removeToolbox();
         hit.setEmpty();
         owner = "";
-        layout = null;
     }
 
-    private int dp(int size) { return Math.round(size * activity.getResources().getDisplayMetrics().density); }
     private int pixels(double css) { return (int)Math.round(css * scale); }
 }

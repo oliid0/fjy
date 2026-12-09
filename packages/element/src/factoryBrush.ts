@@ -11,7 +11,11 @@ export type BrushSample = {
 
 export const isFactoryBrush = (element: FcboardFreeDrawElement) =>
   element.customData?.fcInk?.version === 3 &&
-  element.customData.fcInk.pen === "brush";
+  (element.customData.fcInk.pen === "brush" ||
+    element.customData.fcInk.pen === "hard");
+
+export const factoryBrushAspect = (element: FcboardFreeDrawElement) =>
+  element.customData?.fcInk?.pen === "hard" ? 1 : 0.5;
 
 const storedWidths = (element: FcboardFreeDrawElement): number[] | null => {
   const saved = element.customData?.fcInk?.brushWidths;
@@ -56,15 +60,21 @@ export const factoryBrushWidths = (
     return saved.map((width) => width * element.strokeWidth);
   }
   const unit = factoryInkUnit(element);
-  const base = (element.strokeWidth * 4) / 3 + 3 * unit;
+  const hard = element.customData?.fcInk?.pen === "hard";
+  const force = hard && !element.simulatePressure;
+  const base = hard
+    ? element.strokeWidth
+    : (element.strokeWidth * 4) / 3 + 3 * unit;
   // HDataSet.getBzPenThreshold defaults to 45, normalized by 50.
   const configured = element.customData?.fcInk?.variation;
   const variation =
     (typeof configured === "number" && Number.isFinite(configured)
       ? Math.max(0, Math.min(50, configured))
       : 45) / 50;
-  const key = `${unit}|${element.strokeWidth}|${variation}|${element.simulatePressure}`;
-  const finished = element.customData?.fcInk?.finished === true;
+  const key = `${unit}|${element.strokeWidth}|${variation}|${element.simulatePressure}|${hard}`;
+  const finished = hard
+    ? element.customData?.fcInk?.nib === true
+    : element.customData?.fcInk?.finished === true;
   const previous = widthTraces.get(element);
   const cached = previous?.key === key ? previous : undefined;
   const count = element.points.length;
@@ -82,13 +92,6 @@ export const factoryBrushWidths = (
   ) {
     from++;
   }
-  if (cached?.finished || (finished && count)) {
-    from = Math.min(
-      from,
-      Math.max(0, count - 1),
-      Math.max(0, cached ? cached.input.length - 1 : 0),
-    );
-  }
   if (
     cached &&
     from === count &&
@@ -96,6 +99,13 @@ export const factoryBrushWidths = (
     finished === cached.finished
   ) {
     return cached.widths;
+  }
+  if (cached?.finished || (finished && count)) {
+    from = Math.min(
+      from,
+      Math.max(0, count - 1),
+      Math.max(0, cached ? cached.input.length - 1 : 0),
+    );
   }
   const widths = cached?.widths.slice(0, from) || [];
   const states = cached?.states || [];
@@ -118,17 +128,25 @@ export const factoryBrushWidths = (
           1) *
           variation *
           0.3;
+  const forceWidth = (index: number) =>
+    base * (0.12 + 1.76 * Math.max(0, Math.min(1, input[index][2])));
   let lastWidth = from
     ? states[from - 1].width
     : input.length
-    ? base * (1 + 0.4 * variation) * pressureFactor(0)
+    ? hard
+      ? force
+        ? forceWidth(0)
+        : base
+      : base * (1 + 0.4 * variation) * pressureFactor(0)
     : 0;
   let lastVelocity = from ? states[from - 1].velocity : 0;
   for (let index = from; index < input.length; index++) {
     if (index && index === input.length - 1 && finished) {
       widths.push(0);
     } else {
-      if (index) {
+      if (force && index) {
+        lastWidth += (forceWidth(index) - lastWidth) * 0.45;
+      } else if (!hard && index) {
         const point = input[index];
         const previousPoint = input[index - 1];
         const velocity =
@@ -150,7 +168,7 @@ export const factoryBrushWidths = (
           (variation * 0.6 + 0.3);
         lastVelocity = velocity;
       }
-      widths.push(Math.max(unit, base * 0.08, lastWidth));
+      widths.push(Math.max(hard ? unit / 4 : unit, base * 0.08, lastWidth));
     }
     states.push({ width: lastWidth, velocity: lastVelocity });
   }
@@ -306,7 +324,7 @@ export const factoryBrushPath = (element: FcboardFreeDrawElement) => {
   const path: string[] = [];
   traceFactoryBrush(element, (point, angle) => {
     const rx = point.width / 2;
-    const ry = point.width / 4;
+    const ry = rx * factoryBrushAspect(element);
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
     path.push(

@@ -2,6 +2,7 @@ import {
   factoryBrushSamples,
   isFactoryBrush,
   traceFactoryBrush,
+  factoryBrushAspect,
 } from "./factoryBrush";
 import { traceFactoryInk } from "./factoryInk";
 import { traceFactoryNib } from "./factoryNib";
@@ -37,6 +38,7 @@ export const factoryPath2D = (element: FcboardFreeDrawElement) => {
     data?.variation,
     data?.finished,
     data?.nib,
+    data?.pressure,
   ].join("|");
   if (
     cached?.version === element.version &&
@@ -68,7 +70,7 @@ export const factoryPath2D = (element: FcboardFreeDrawElement) => {
     stable = append ? cached!.stable! : new Path2D();
     const stamp = (target: Path2D) => (point: BrushSample, angle: number) => {
       const rx = point.width / 2;
-      const ry = point.width / 4;
+      const ry = rx * factoryBrushAspect(element);
       target.moveTo(
         point.x - rx * Math.cos(angle),
         point.y - rx * Math.sin(angle),

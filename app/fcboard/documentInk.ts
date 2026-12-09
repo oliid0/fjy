@@ -3,7 +3,10 @@ import {
   factoryInkDashes,
   factoryInkSamples,
 } from "@fcboard/element/factoryInk";
-import { factoryBrushSamples } from "@fcboard/element/factoryBrush";
+import {
+  factoryBrushSamples,
+  isFactoryBrush,
+} from "@fcboard/element/factoryBrush";
 import { factoryNibPath } from "@fcboard/element/factoryNib";
 import { pointFrom } from "@fcboard/math";
 
@@ -50,7 +53,7 @@ const createGeometry = (stroke: InkStroke) => ({
   path: stroke.fcInk
     ? getFreeDrawSvgPath(documentInkElement(stroke))
     : `M${stroke.points.map((point) => point.join(",")).join(" L")}`,
-  filled: stroke.fcInk?.pen === "brush",
+  filled: isFactoryBrush(documentInkElement(stroke)),
   dashes:
     documentInkElement(stroke).strokeStyle !== "solid"
       ? factoryInkDashes(documentInkElement(stroke))
@@ -69,7 +72,7 @@ export const documentStrokeGeometry = (stroke: InkStroke) => {
 export const documentStrokeSamples = (stroke: InkStroke) =>
   !stroke.fcInk
     ? stroke.points
-    : (stroke.fcInk.pen === "brush"
+    : (isFactoryBrush(documentInkElement(stroke))
         ? factoryBrushSamples(documentInkElement(stroke))
         : factoryInkSamples(documentInkElement(stroke))
       ).map(({ x, y }): [number, number] => [x, y]);

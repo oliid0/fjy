@@ -178,6 +178,7 @@ const APP_STATE_STORAGE_CONF = (<
   whiteboardPenWidths: { browser: true, export: false, server: false },
   whiteboardBrushVariation: { browser: true, export: false, server: false },
   whiteboardHardNib: { browser: true, export: false, server: false },
+  whiteboardPressure: { browser: true, export: false, server: false },
   whiteboardPenTip: { browser: true, export: false, server: false },
   whiteboardPenTips: { browser: true, export: false, server: false },
   whiteboardPenTipsVersion: { browser: true, export: false, server: false },

@@ -11,8 +11,11 @@ import {
 import { colorToHex, MIN_FONT_SIZE } from "@fcboard/common";
 import { t } from "@fcboard/fcboard/i18n";
 import { LockedIcon } from "@fcboard/fcboard/components/icons";
-import { switchWhiteboardTip } from "@fcboard/fcboard/whiteboardPen";
-import { whiteboardInkStyle } from "@fcboard/fcboard/whiteboardPen";
+import {
+  switchWhiteboardTip,
+  thickContactThreshold,
+  whiteboardInkStyle,
+} from "@fcboard/fcboard/whiteboardPen";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
 import { rainbowInkStops } from "@fcboard/element/rainbowInk";
 
@@ -59,6 +62,7 @@ type Contact = {
   height: number;
   palm?: boolean;
   pointerType: string;
+  realPressure?: boolean;
   nativeSequence?: number;
   cuts?: import("@fcboard/fcboard/eraser/stroke").NativeInkCut[];
 };
@@ -92,6 +96,8 @@ const decodeContact = async (contact: Contact) => {
 };
 type PenAppearance = {
   pen: string;
+  nib?: boolean;
+  pressureEnabled: boolean;
   variation: number;
   touchPressure: boolean;
   rainbow?: { colors: string[]; positions: number[] };
@@ -523,6 +529,9 @@ export const NativeInkInteraction = ({
         state.editingTextElement?.id,
         state.viewModeEnabled,
         state.toolbarHidden,
+        state.toolbarReversed,
+        state.toolbarCollapseEnabled,
+        state.whiteboardToolbarText,
         state.eraserMode,
         eraserSize,
         state.currentItemStrokeWidth,
@@ -536,7 +545,6 @@ export const NativeInkInteraction = ({
         toolbarLayoutDirty = false;
         toolState = nextToolState;
         toolbar.sync(
-          state,
           !state.isLoading &&
             !state.viewModeEnabled &&
             !state.openDialog &&
@@ -544,7 +552,6 @@ export const NativeInkInteraction = ({
             !document.querySelector(
               '.fc-split-board, [aria-modal="true"]:not(.MuiModal-hidden *)',
             ),
-          eraserSize,
         );
       }
       const style = whiteboardInkStyle(
@@ -553,8 +560,7 @@ export const NativeInkInteraction = ({
         inkProfile,
         1,
       );
-      const threshold =
-        state.whiteboardThickThreshold ?? inkProfile?.thickThreshold ?? 0;
+      const threshold = thickContactThreshold(state, inkProfile) ?? 0;
       const dual =
         !!(
           state.whiteboardRedThickPen ||
@@ -578,6 +584,8 @@ export const NativeInkInteraction = ({
         const data = value.customData.fcInk;
         return {
           pen: data.pen,
+          nib: data.nib,
+          pressureEnabled: state.whiteboardPressure === true,
           variation: data.variation ?? 45,
           touchPressure: inkProfile?.touchPressure === true,
           ...(data.pen === "rainbow" && !data.gradient
@@ -651,6 +659,8 @@ export const NativeInkInteraction = ({
         state.currentItemStrokeWidth,
         state.currentItemOpacity,
         state.whiteboardBrushVariation,
+        state.whiteboardHardNib,
+        state.whiteboardPressure,
         state.whiteboardPenTip,
         state.eraserMode,
         state.eraserSize,

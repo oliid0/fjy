@@ -139,11 +139,12 @@ final class NativeScene {
                 path=new Path();JSONArray stamps=brush.getJSONArray("stamps");
                 if(stamps.length()%3!=0)throw new IllegalArgumentException("Invalid native brush stamps");
                 float angle=(float)brush.optDouble("angle",0);if(!Float.isFinite(angle))throw new IllegalArgumentException("Invalid brush angle");
+                float aspect=brush.optDouble("aspect",.5)==1 ? 1 : .5f;
                 Path ellipse=new Path();Matrix position=new Matrix();
                 for(int i=0;i<stamps.length();i+=3){
                     float x=number(stamps,i),y=number(stamps,i+1),width=number(stamps,i+2);
                     if(width<=0)throw new IllegalArgumentException("Invalid brush width");
-                    float rx=width/2,ry=width/4;
+                    float rx=width/2,ry=rx*aspect;
                     if(angle==0)path.addOval(x-rx,y-ry,x+rx,y+ry,Path.Direction.CW);
                     else{ellipse.rewind();ellipse.addOval(-rx,-ry,rx,ry,Path.Direction.CW);position.setRotate((float)Math.toDegrees(angle));position.postTranslate(x,y);path.addPath(ellipse,position);}
                 }

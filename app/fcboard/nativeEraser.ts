@@ -51,6 +51,7 @@ export const createNativeEraserBackend = (owner: string) => {
           cap: geometry.cap,
           brush: geometry.brush,
           brushAngle: geometry.brushAngle,
+          brushAspect: geometry.brushAspect,
           samples: geometry.samples.map((p, i) => [
             p.x,
             p.y,
@@ -92,6 +93,7 @@ export const createNativeEraserBackend = (owner: string) => {
         cap: geometry.cap,
         brush: geometry.brush,
         brushAngle: geometry.brushAngle,
+        brushAspect: geometry.brushAspect,
         samples: samples.map((p) => [
           p.x,
           p.y,

@@ -31,7 +31,7 @@ final class NativeStrokeEraser {
     }
     private static final class Stroke {
         String id;
-        double cap, cos, sin;
+        double cap, cos, sin, aspect;
         boolean brush, nib;
         int nibSource;
         List<Node> outline;
@@ -58,6 +58,7 @@ final class NativeStrokeEraser {
             JSONObject data=updates.getJSONObject(i); Stroke stroke=new Stroke();
             stroke.id=data.getString("id"); stroke.cap=data.getDouble("cap"); stroke.brush=data.getBoolean("brush");
             double angle=data.getDouble("brushAngle"); stroke.cos=Math.cos(angle); stroke.sin=Math.sin(angle);
+            stroke.aspect = data.optDouble("brushAspect", .5) == 1 ? 1 : .5;
             stroke.outline=nodes(data.getJSONArray("nibOutline"),false); stroke.nib=!stroke.outline.isEmpty();
             stroke.nibSource=data.optInt("nibSource",0);
             List<Node> points=nodes(data.getJSONArray("samples"),true);
@@ -117,7 +118,7 @@ final class NativeStrokeEraser {
         double enter=0,exit=1;
         for(int i=0;i<area.size();i++) {
             Node p=area.get(i),q=area.get((i+1)%area.size()); double nx=p.y-q.y,ny=q.x-p.x;
-            double support=stroke!=null&&stroke.brush?Math.hypot(nx*stroke.cos+ny*stroke.sin,(-nx*stroke.sin+ny*stroke.cos)/2)/2:0;
+            double support=stroke!=null&&stroke.brush?Math.hypot(nx*stroke.cos+ny*stroke.sin,(-nx*stroke.sin+ny*stroke.cos)*stroke.aspect)/2:0;
             double start=cross(p,q,a)+a.width*support,delta=cross(p,q,b)+b.width*support-start;
             if(Math.abs(delta)<1e-10) { if(start<0) return null; }
             else if(delta>0) enter=Math.max(enter,-start/delta); else exit=Math.min(exit,-start/delta);

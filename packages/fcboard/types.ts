@@ -364,6 +364,7 @@ export interface AppState {
   whiteboardPenWidths?: { hard?: number; brush?: number };
   whiteboardBrushVariation?: number;
   whiteboardHardNib?: boolean;
+  whiteboardPressure?: boolean;
   whiteboardPenTip?: "fine" | "thick";
   whiteboardPenTipsVersion?: 2;
   whiteboardDualPen?: boolean;

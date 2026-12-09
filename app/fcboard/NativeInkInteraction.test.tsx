@@ -24,7 +24,10 @@ import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
 import { drawPlot } from "./board";
 import { defaultPlot } from "./math";
 import { classroomCommands } from "./commands";
+import { createNativeBoardControls } from "./nativeBoardControls";
 import { render } from "./test/render";
+
+import type { BoardControlLayout } from "./nativeBoardControls";
 
 const backend = vi.hoisted(() => ({
   ready: vi.fn(),
@@ -69,6 +72,45 @@ afterEach(() => {
   cleanup();
   backend.listeners.clear();
 });
+
+it.each([
+  ["fcboard.pen", ".fc-pen-properties"],
+  ["fcboard.eraser", ".fc-eraser-settings"],
+] as const)(
+  "opens the existing %s popup from its native toolbar hit target",
+  async (tool, popup) => {
+    const { container } = await editor(
+      <Fcboard UIOptions={{ unifiedToolbar: true }} />,
+    );
+    const api = window.h.app.api;
+    const button = screen.getByRole("button", { name: t(tool) });
+    const label = button.querySelector(".ToolIcon__label")!;
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(300, 640, 40, 40),
+    );
+    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(301, 663, 38, 12),
+    );
+    const update = vi.fn(async (_layout: BoardControlLayout) => {});
+    const toolbar = createNativeBoardControls(api, update);
+    try {
+      toolbar.sync(true);
+      await toolbar.presented();
+      const item = update.mock.calls[0][0].buttons.find(
+        ({ label }) => label === t(tool),
+      );
+      expect(item?.textBounds).toEqual([1, 23, 39, 35]);
+      expect(button).toHaveAttribute("data-fc-native-presented");
+      act(() => toolbar.handle({ owner: api.id, id: item!.id }));
+      expect(container.querySelector(popup)).toBeInTheDocument();
+      act(() => toolbar.handle({ owner: api.id, id: item!.id }));
+      expect(container.querySelector(popup)).not.toBeInTheDocument();
+    } finally {
+      toolbar.dispose();
+    }
+    expect(button).not.toHaveAttribute("data-fc-native-presented");
+  },
+);
 
 it.each([
   "text",

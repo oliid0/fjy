@@ -44,15 +44,3 @@ html.fc-native-selection-transform .fcboard__canvas.interactive {
     animation: none;
   }
 }
-.app .fcboard .fc-combined-toolbox[data-fc-native-presented] {
-  opacity: 0;
-  pointer-events: none;
-
-  button[data-fc-native-presented] {
-    pointer-events: none;
-  }
-
-  .fc-overflow-label > span {
-    animation: none;
-  }
-}

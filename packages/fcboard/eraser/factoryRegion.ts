@@ -14,6 +14,7 @@ import {
 import { factoryNibSamples } from "@fcboard/element/factoryNib";
 import {
   isFactoryBrush,
+  factoryBrushAspect,
   traceFactoryBrush,
 } from "@fcboard/element/factoryBrush";
 import {
@@ -54,6 +55,7 @@ export const factoryCircleObject = (
         cy + (element.x + x - cx) * sin + (element.y + y - cy) * cos,
       );
     if (isFactoryBrush(element)) {
+      const aspect = factoryBrushAspect(element);
       traceFactoryBrush(element, (sample, angle) => {
         const center = global(sample.x, sample.y);
         const radius = sample.width / 2;
@@ -72,7 +74,7 @@ export const factoryCircleObject = (
           points: Array.from({ length: count }, (_, index) => {
             const theta = (index / count) * 2 * Math.PI;
             const x = (sample.width / 2) * Math.cos(theta);
-            const y = (sample.width / 4) * Math.sin(theta);
+            const y = radius * aspect * Math.sin(theta);
             return global(
               sample.x + x * Math.cos(angle) - y * Math.sin(angle),
               sample.y + x * Math.sin(angle) + y * Math.cos(angle),

@@ -12,6 +12,7 @@ import {
 } from "@fcboard/element/factoryNib";
 import {
   factoryBrushSamples,
+  factoryBrushAspect,
   isFactoryBrush,
 } from "@fcboard/element/factoryBrush";
 import {
@@ -80,7 +81,7 @@ const insideInterval = (
   a: Point & { brushWidth?: number },
   b: Point & { brushWidth?: number },
   polygon: Point[],
-  ellipse?: { cos: number; sin: number },
+  ellipse?: { cos: number; sin: number; aspect: number },
 ) => {
   let enter = 0;
   let exit = 1;
@@ -95,7 +96,7 @@ const insideInterval = (
     const support = ellipse
       ? Math.hypot(
           nx * ellipse.cos + ny * ellipse.sin,
-          (-nx * ellipse.sin + ny * ellipse.cos) / 2,
+          (-nx * ellipse.sin + ny * ellipse.cos) * ellipse.aspect,
         ) / 2
       : 0;
     const start = cross(p, q, a) + (a.brushWidth || 0) * support;
@@ -160,13 +161,17 @@ export const strokeIntersectsSweep = (
   width: number,
   height: number,
 ) => {
-  const { samples, nibOutline, brush, brushAngle, cap } = geometry;
+  const { samples, nibOutline, brush, brushAngle, brushAspect, cap } = geometry;
   if (nibIntersectsSweep(nibOutline, from, to, width, height)) {
     return true;
   }
   const area = sweptRectangle(from, to, width + cap, height + cap);
   const ellipse = brush
-    ? { cos: Math.cos(brushAngle), sin: Math.sin(brushAngle) }
+    ? {
+        cos: Math.cos(brushAngle),
+        sin: Math.sin(brushAngle),
+        aspect: brushAspect,
+      }
     : undefined;
   if (samples.length === 1) {
     return !!insideInterval(samples[0], samples[0], area, ellipse);
@@ -208,7 +213,8 @@ export const eraseStroke = (
     return null;
   }
   const geometry = prepareNativeEraseStroke(element);
-  const { samples, brush, factory, nib, nibOutline, brushAngle } = geometry;
+  const { samples, brush, factory, nib, nibOutline, brushAngle, brushAspect } =
+    geometry;
   const nibHit = nibIntersectsSweep(
     nibOutline,
     from,
@@ -218,7 +224,11 @@ export const eraseStroke = (
     region,
   );
   const ellipse = brush
-    ? { cos: Math.cos(brushAngle), sin: Math.sin(brushAngle) }
+    ? {
+        cos: Math.cos(brushAngle),
+        sin: Math.sin(brushAngle),
+        aspect: brushAspect,
+      }
     : undefined;
   // Include the stroke cap so a cut doesn't leave half a round cap in the erased area.
   const area = sweptRectangle(
@@ -348,6 +358,7 @@ export const prepareNativeEraseStroke = (element: FcboardFreeDrawElement) => {
     brush,
     factory,
     brushAngle,
+    brushAspect: factoryBrushAspect(element),
     cap,
     endDistance: distance,
   };

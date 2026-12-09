@@ -140,9 +140,11 @@ for (const viewport of [
     ).toBeLessThanOrEqual(2);
     expect(panelBounds.y).toBeGreaterThanOrEqual(12);
     expect(panelBounds.x).toBeGreaterThanOrEqual(12);
+    await settings.getByRole("button", { name: "通用", exact: true }).click();
     await expect(
       settings.getByRole("slider", { name: "笔锋变化率", exact: true }),
     ).toBeVisible();
+    await settings.locator(".fc-settings-back").click();
     await settings
       .getByRole("button", { name: "语言", exact: true })
       .click({ position: { x: 8, y: 12 } });
@@ -159,8 +161,7 @@ for (const viewport of [
       .click();
     await expect(
       settings.getByRole("navigation", { name: "设置导航" }),
-    ).toBeVisible();
-    await settings.getByRole("button", { name: "识别", exact: true }).click();
+    ).toHaveCount(0);
     await expect(
       settings.getByRole("combobox", { name: "选择语言", exact: true }),
     ).toHaveCount(0);
@@ -222,10 +223,6 @@ for (const viewport of [
       .locator(".MuiMenu-root .MuiBackdrop-root")
       .click({ position: { x: 4, y: 4 } });
     await expect(page.getByRole("listbox")).toBeHidden();
-    await settings.locator(".fc-settings-back").click();
-    await settings
-      .getByRole("button", { name: "AI 模型", exact: true })
-      .click();
     await page.screenshot({
       path: testInfo.outputPath(`settings-${viewport.width}.png`),
     });

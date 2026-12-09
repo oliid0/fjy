@@ -21,6 +21,7 @@ import { getFreeDrawSvgPath } from "@fcboard/element/shape";
 import {
   isFactoryBrush,
   traceFactoryBrush,
+  factoryBrushAspect,
 } from "@fcboard/element/factoryBrush";
 import { isFactoryStroke, factoryInkDashes } from "@fcboard/element/factoryInk";
 import { factoryNibPath } from "@fcboard/element/factoryNib";
@@ -53,7 +54,7 @@ type NativeNode = {
   path?: string;
   strokePoints?: readonly (readonly number[])[];
   centerline?: boolean;
-  brush?: { stamps: number[]; angle: number };
+  brush?: { stamps: number[]; angle: number; aspect?: number };
   nib?: string;
   transform?: number[];
   clip?: number[];
@@ -178,6 +179,7 @@ export const nativeSceneNode = (
             brush: {
               stamps,
               angle: element.customData?.fcInk?.brushAngle || 0,
+              ...(factoryBrushAspect(element) === 1 ? { aspect: 1 } : {}),
             },
           }
         : factory && element.customData?.fcInk?.subpixel

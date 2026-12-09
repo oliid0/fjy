@@ -3862,7 +3862,7 @@ export const Classroom = ({
             throw new Error(t("fcboard.this_panel_does_not_exist"));
           }
           if (args.panel === "settings") {
-            setSettingsPage("models");
+            setSettingsPage("ai");
           }
           setPanel(args.panel as Panel);
         },
@@ -4221,7 +4221,7 @@ export const Classroom = ({
                   <SettingsSection id="languagePacks">
                     <div ref={setLanguagePackContainer} />
                   </SettingsSection>
-                  <SettingsSection id="models">
+                  <SettingsSection id="ai">
                     <label className="fc-settings-input">
                       {t("fcboard.ai_endpoint")}
                       <input
@@ -4263,8 +4263,7 @@ export const Classroom = ({
                         }
                       />
                     </label>
-                  </SettingsSection>
-                  <SettingsSection id="recognition">
+
                     <label>
                       {t("fcboard.math_recognition")}
                       <MaterialSelect
@@ -4311,8 +4310,7 @@ export const Classroom = ({
                         </option>
                       </MaterialSelect>
                     </label>
-                  </SettingsSection>
-                  <SettingsSection id="models">
+
                     <label className="fc-settings-input">
                       {t("fcboard.ocr_model_id_blank_to_use_the_main_model")}
                       <ModelInput
@@ -4332,8 +4330,7 @@ export const Classroom = ({
                         }
                       />
                     </label>
-                  </SettingsSection>
-                  <SettingsSection id="voice">
+
                     {speechSelectionError && (
                       <p role="alert">{speechSelectionError}</p>
                     )}
@@ -4538,8 +4535,7 @@ export const Classroom = ({
                         </label>
                       </>
                     )}
-                  </SettingsSection>
-                  <SettingsSection id="narration">
+
                     <label>
                       {t("fcboard.narration_service")}
                       <Switch
@@ -4635,11 +4631,16 @@ export const Classroom = ({
                             ],
                             [
                               "narrationVoice",
-                              "speech_voice",
+                              "narration_voice_id",
                               "text",
                               undefined,
                             ],
-                            ["narrationKey", "api_key", "password", undefined],
+                            [
+                              "narrationKey",
+                              "narration_api_key",
+                              "password",
+                              undefined,
+                            ],
                           ] as const
                         ).map(([field, label, type, placeholder]) => (
                           <label className="fc-settings-input" key={field}>
@@ -4688,8 +4689,7 @@ export const Classroom = ({
                       ) : (
                         <p role="status">{t("fcboard.install_system_tts")}</p>
                       ))}
-                  </SettingsSection>
-                  <SettingsSection id="models">
+
                     <label className="fc-check">
                       <input
                         type="checkbox"
@@ -4703,8 +4703,7 @@ export const Classroom = ({
                         "fcboard.remember_keys_on_this_device_avoid_on_shared_displays",
                       )}
                     </label>
-                  </SettingsSection>
-                  <SettingsSection id="voice">
+
                     {Capacitor.getPlatform() === "android" && (
                       <label>
                         {t("fcboard.voice_wake")}
@@ -4730,8 +4729,7 @@ export const Classroom = ({
                         />
                       </label>
                     )}
-                  </SettingsSection>
-                  <SettingsSection id="models">
+
                     <label>
                       {t("fcboard.board_answer_style")}
                       <MaterialSelect

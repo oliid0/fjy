@@ -102,6 +102,7 @@ it.each([0.5, 1, 2])(
       ...getDefaultAppState(),
       currentItemPenMode: "brush" as const,
       whiteboardBrushVariation: 12,
+      whiteboardPressure: true,
     };
     const profile = {
       hardPenWidth: 4 / 3,
@@ -124,6 +125,51 @@ it.each([0.5, 1, 2])(
     expect(courseware.simulatePressure).toBe(false);
   },
 );
+
+it("marks large contacts red in enhanced mode even without stored calibration", () => {
+  const state = {
+    ...getDefaultAppState(),
+    whiteboardRedThickPen: true,
+    whiteboardDualPen: false,
+    currentItemStrokeColor: "#123456",
+    currentItemInkGradient: "mint" as const,
+  };
+  const width = 20 / Math.max(1, devicePixelRatio);
+  expect(
+    contactPenPreferences(state, { width: width / 2, height: width }),
+  ).toMatchObject({
+    currentItemStrokeColor: "#123456",
+    whiteboardPenTip: "fine",
+  });
+  expect(contactPenPreferences(state, { width, height: 0 })).toMatchObject({
+    currentItemStrokeColor: "#d71e1e",
+    currentItemInkGradient: undefined,
+    whiteboardPenTip: "thick",
+  });
+});
+
+it("uses instrument pressure for the hard pen only when enabled", () => {
+  const state = {
+    ...getDefaultAppState(),
+    currentItemPenMode: "hard" as const,
+  };
+  const contact = { width: 1, height: 1, pointerType: "pen", pressure: 0.18 };
+  expect(whiteboardInkStyle(state, contact, undefined, 1)).toMatchObject({
+    simulatePressure: true,
+    customData: { fcInk: { pressure: false } },
+  });
+  expect(
+    whiteboardInkStyle(
+      { ...state, whiteboardPressure: true },
+      contact,
+      undefined,
+      1,
+    ),
+  ).toMatchObject({
+    simulatePressure: false,
+    customData: { fcInk: { version: 3, pen: "hard", pressure: true } },
+  });
+});
 
 it("keeps independent native gradients through tip switches and restored browser preferences", () => {
   const state = {

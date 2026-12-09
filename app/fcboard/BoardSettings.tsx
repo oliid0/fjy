@@ -4,6 +4,7 @@ import Switch from "@mui/material/Switch";
 import ToggleButton from "@mui/material/ToggleButton";
 import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
+import { thickContactThreshold } from "@fcboard/fcboard/whiteboardPen";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
@@ -68,6 +69,16 @@ export const BoardSettings = ({
         )}
       </SettingsSection>
       <SettingsSection id="home">
+        <label>
+          {t("fcboard.multi_point_switch")}
+          <Switch
+            checked={state.multiStroke !== false}
+            disabled={document}
+            onChange={(_, value) => update({ multiStroke: value })}
+          />
+        </label>
+      </SettingsSection>
+      <SettingsSection id="general">
         <>
           <label>
             {t("fcboard.factorySettings.dual_pen")}
@@ -77,11 +88,10 @@ export const BoardSettings = ({
             />
           </label>
           <label>
-            {t("fcboard.multi_point_switch")}
+            {t("fcboard.pen_pressure")}
             <Switch
-              checked={state.multiStroke !== false}
-              disabled={document}
-              onChange={(_, value) => update({ multiStroke: value })}
+              checked={state.whiteboardPressure === true}
+              onChange={(_, checked) => update({ pressure: checked })}
             />
           </label>
           <label>
@@ -121,32 +131,6 @@ export const BoardSettings = ({
             />
             <output>{state.whiteboardBrushVariation ?? 45}</output>
           </label>
-        </>
-      </SettingsSection>
-      <SettingsSection id="touch">
-        <ThresholdSettings
-          state={state}
-          device={device}
-          onChange={update}
-          onReset={() => {
-            const scale = window.devicePixelRatio || 1;
-            const defaults = device?.factoryThresholds;
-            applyCanvasConfiguration(api, {
-              palmEraserThreshold: defaults?.palm
-                ? ((defaults.palm / scale) * 2) / 3
-                : undefined,
-              whiteboardFineThreshold: defaults?.fine
-                ? ((defaults.fine / scale) * 4) / 5
-                : undefined,
-              whiteboardThickThreshold: defaults?.thick
-                ? ((defaults.thick / scale) * 4) / 5
-                : undefined,
-            });
-          }}
-        />
-      </SettingsSection>
-      <SettingsSection id="recognition">
-        <>
           <div className="fc-settings-choice">
             <span>{t("fcboard.pen_tip")}</span>
             <ToggleButtonGroup
@@ -181,9 +165,7 @@ export const BoardSettings = ({
               type="number"
               min="1"
               max="240"
-              value={
-                state.whiteboardThickThreshold ?? device?.thickThreshold ?? ""
-              }
+              value={thickContactThreshold(state, device) ?? ""}
               onChange={(event) => {
                 const value = event.target.valueAsNumber;
                 if (Number.isFinite(value) && value >= 1 && value <= 240) {
@@ -214,6 +196,28 @@ export const BoardSettings = ({
             </output>
           </label>
         </>
+      </SettingsSection>
+      <SettingsSection id="touch">
+        <ThresholdSettings
+          state={state}
+          device={device}
+          onChange={update}
+          onReset={() => {
+            const scale = window.devicePixelRatio || 1;
+            const defaults = device?.factoryThresholds;
+            applyCanvasConfiguration(api, {
+              palmEraserThreshold: defaults?.palm
+                ? ((defaults.palm / scale) * 2) / 3
+                : undefined,
+              whiteboardFineThreshold: defaults?.fine
+                ? ((defaults.fine / scale) * 4) / 5
+                : undefined,
+              whiteboardThickThreshold: defaults?.thick
+                ? ((defaults.thick / scale) * 4) / 5
+                : undefined,
+            });
+          }}
+        />
       </SettingsSection>
       {error && (
         <TransientMessage role="alert" className="fc-error" message={error} />

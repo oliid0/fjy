@@ -1,9 +1,8 @@
-import { t } from "@fcboard/fcboard/i18n";
+import { colorToHex } from "@fcboard/common";
 
-import type { AppState, FcboardImperativeAPI } from "@fcboard/fcboard/types";
+import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 const toolbarSelector = ".fc-unified-toolbar";
-const toolboxSelector = ".fc-combined-toolbox";
 const groupSelectors = [
   ".fc-toolbar-leading",
   ".fc-drawing-tools",
@@ -12,38 +11,35 @@ const groupSelectors = [
 ];
 const presented = "data-fc-native-presented";
 type Bounds = [number, number, number, number];
-type Action = "activate" | "settings" | "width" | "size" | "stroke" | "region";
 export type BoardControlAction = {
   owner: string;
   id: string;
-  action: Action;
-  value?: number;
   scroll?: number;
 };
 export type BoardControlLayout = {
   owner: string;
   viewport: number;
-  surfaces: { bounds: Bounds; navigation: boolean }[];
+  surfaces: { bounds: Bounds; navigation: boolean; radius: number }[];
   track?: { bounds: Bounds; width: number; initial: number };
-  toolbox?: { bounds: Bounds; height: number };
   buttons: {
     id: string;
-    panel?: string;
     bounds: Bounds;
-    scope: "toolbar" | "drawing" | "toolbox";
+    scope: "toolbar" | "drawing";
     label: string;
     text: string;
+    textBounds?: Bounds;
     icon: string;
-    iconWidth: number;
-    iconHeight: number;
+    iconBounds?: Bounds;
+    color: string;
+    background: string;
+    radius: number;
     fontSize: number;
-    selected: boolean;
+    fontWeight: number;
+    rtl: boolean;
+    labelShift: number;
+    labelDuration: number;
     enabled: boolean;
   }[];
-  penWidth: number;
-  eraserSize: number;
-  eraserMode: string;
-  labels: Record<string, string>;
 };
 
 const boardElement = (owner: string) =>
@@ -56,11 +52,22 @@ const bounds = ({ left, top, right, bottom }: DOMRect): Bounds => [
   bottom,
 ];
 
-const toolbarIcon = (button: HTMLButtonElement, color: string) => {
+const androidColor = (value: string, fallback: string) => {
+  const hex = colorToHex(value);
+  return hex?.length === 9
+    ? `#${hex.slice(7)}${hex.slice(1, 7)}`
+    : hex || fallback;
+};
+
+const toolbarIcon = (
+  button: HTMLButtonElement,
+  color: string,
+  origin: DOMRect,
+) => {
   const icons = Array.from(button.querySelectorAll("svg"));
   const frame = button.querySelector(".fc-pen-icon") ?? icons[0];
   if (!frame) {
-    return { icon: "", iconWidth: 0, iconHeight: 0 };
+    return { icon: "" };
   }
   const frameRect = frame.getBoundingClientRect();
   const layers = icons.map((icon) => {
@@ -92,10 +99,16 @@ const toolbarIcon = (button: HTMLButtonElement, color: string) => {
     icon: `<svg xmlns="http://www.w3.org/2000/svg" width="${iconWidth}" height="${iconHeight}" fill="${color}">${layers.join(
       "",
     )}</svg>`,
-    iconWidth,
-    iconHeight,
+    iconBounds: localBounds(frameRect, origin),
   };
 };
+
+const localBounds = (rect: DOMRect, origin: DOMRect): Bounds => [
+  rect.left - origin.left,
+  rect.top - origin.top,
+  rect.right - origin.left,
+  rect.bottom - origin.top,
+];
 
 export const createNativeBoardControls = (
   api: FcboardImperativeAPI,
@@ -110,10 +123,8 @@ export const createNativeBoardControls = (
   const anchors = new Map<string, HTMLButtonElement>();
   const marked = new Map<HTMLButtonElement, [string | null, string | null]>();
   let markedToolbar: Element | undefined;
-  let markedToolbox: Element | undefined;
   const mark = (
     toolbar: Element | undefined,
-    toolbox: Element | undefined,
     controls: ReadonlySet<string>,
   ) => {
     for (const [button, [aria, tab]] of marked) {
@@ -137,11 +148,6 @@ export const createNativeBoardControls = (
       toolbar?.setAttribute(presented, "");
       markedToolbar = toolbar;
     }
-    if (markedToolbox !== toolbox) {
-      markedToolbox?.removeAttribute(presented);
-      toolbox?.setAttribute(presented, "");
-      markedToolbox = toolbox;
-    }
     for (const id of controls) {
       const button = anchors.get(id);
       if (button && !marked.has(button)) {
@@ -155,12 +161,7 @@ export const createNativeBoardControls = (
       }
     }
   };
-  const layout = (
-    state: AppState,
-    toolbar: Element | undefined,
-    toolbox: HTMLElement | undefined,
-    eraserSize: number,
-  ) => {
+  const layout = (toolbar?: Element) => {
     const track = toolbar?.querySelector<HTMLElement>(".fc-drawing-tools");
     const scrollable = track && track.scrollWidth > track.clientWidth;
     const trackBounds = scrollable ? track.getBoundingClientRect() : undefined;
@@ -169,12 +170,17 @@ export const createNativeBoardControls = (
         ? track!.scrollWidth - track!.clientWidth + track!.scrollLeft
         : track?.scrollLeft || 0;
     const controls: BoardControlLayout["buttons"] = [];
-    const toolboxBounds = toolbox?.getBoundingClientRect();
     anchors.clear();
-    for (const button of [
-      ...(toolbar?.querySelectorAll<HTMLButtonElement>("button") ?? []),
-      ...(toolbox?.querySelectorAll<HTMLButtonElement>("button") ?? []),
-    ]) {
+    for (const button of toolbar?.querySelectorAll<HTMLButtonElement>(
+      "button",
+    ) ?? []) {
+      if (
+        button.closest(
+          '[role="dialog"], [role="menu"], [role="listbox"], .fc-insert-tools, .fc-material-menu',
+        )
+      ) {
+        continue;
+      }
       const style = getComputedStyle(button);
       const rect = button.getBoundingClientRect();
       if (
@@ -191,7 +197,6 @@ export const createNativeBoardControls = (
         ids.set(button, id);
       }
       anchors.set(id, button);
-      const inToolbox = !!toolbox?.contains(button);
       const scrolls = !!trackBounds && track!.contains(button);
       const position = bounds(rect);
       if (scrolls) {
@@ -200,30 +205,38 @@ export const createNativeBoardControls = (
         position[1] -= trackBounds.top;
         position[3] -= trackBounds.top;
       }
-      if (inToolbox && toolbox && toolboxBounds) {
-        position[0] -= toolboxBounds.left;
-        position[2] -= toolboxBounds.left;
-        position[1] += toolbox.scrollTop - toolboxBounds.top;
-        position[3] += toolbox.scrollTop - toolboxBounds.top;
-      }
       const label = Array.from(button.children).find(
         (child) =>
           child instanceof HTMLElement &&
+          !child.classList.contains("ToolIcon__icon") &&
           child.textContent?.trim() &&
           getComputedStyle(child).display !== "none",
       );
       const text = label?.textContent?.trim() || "";
+      const labelStyle = getComputedStyle(label ?? button);
       controls.push({
         id,
-        panel: button.dataset.nativeBoardControl,
         bounds: position,
-        scope: inToolbox ? "toolbox" : scrolls ? "drawing" : "toolbar",
+        scope: scrolls ? "drawing" : "toolbar",
         label: button.getAttribute("aria-label") || button.title || text,
         text,
-        ...toolbarIcon(button, style.color),
-        fontSize:
-          Number.parseFloat(getComputedStyle(label ?? button).fontSize) || 7,
-        selected: button.classList.contains("ToolIcon--selected"),
+        textBounds: label && localBounds(label.getBoundingClientRect(), rect),
+        ...toolbarIcon(button, style.color, rect),
+        color: androidColor(labelStyle.color || style.color, "#010101"),
+        background: androidColor(style.backgroundColor, "#00000000"),
+        radius: Number.parseFloat(style.borderTopLeftRadius) || 0,
+        fontSize: Number.parseFloat(labelStyle.fontSize) || 7,
+        fontWeight: Number.parseInt(labelStyle.fontWeight, 10) || 400,
+        rtl: labelStyle.direction === "rtl",
+        labelShift: window.matchMedia?.("(prefers-reduced-motion: reduce)")
+          .matches
+          ? 0
+          : Number.parseFloat(
+              labelStyle.getPropertyValue("--fc-label-shift"),
+            ) || 0,
+        labelDuration:
+          Number.parseFloat(labelStyle.getPropertyValue("--fc-label-time")) ||
+          0,
         enabled: !button.disabled,
       });
     }
@@ -231,12 +244,17 @@ export const createNativeBoardControls = (
       owner: api.id,
       viewport: innerWidth,
       surfaces: groupSelectors.flatMap((selector) => {
-        const rect = toolbar?.querySelector(selector)?.getBoundingClientRect();
+        const group = toolbar?.querySelector(selector);
+        const rect = group?.getBoundingClientRect();
         return rect?.width && rect.height
           ? [
               {
                 bounds: bounds(rect),
                 navigation: selector === ".fc-board-controls",
+                radius:
+                  Number.parseFloat(
+                    getComputedStyle(group!).borderTopLeftRadius,
+                  ) || 0,
               },
             ]
           : [];
@@ -246,28 +264,10 @@ export const createNativeBoardControls = (
         width: track!.scrollWidth,
         initial: physicalScroll,
       },
-      toolbox: toolboxBounds && {
-        bounds: bounds(toolboxBounds),
-        height: toolbox!.scrollHeight,
-      },
       buttons: controls,
-      penWidth: state.currentItemStrokeWidth,
-      eraserSize,
-      eraserMode: state.eraserMode || "stroke",
-      labels: {
-        width: t("labels.strokeWidth"),
-        size: t("fcboard.eraser_sizes"),
-        stroke: t("fcboard.erase_part_of_a_stroke"),
-        region: t("fcboard.erase_entire_object"),
-        settings: t("labels.more_options"),
-      },
     };
   };
-  const publish = (
-    next: BoardControlLayout,
-    toolbar?: Element,
-    toolbox?: Element,
-  ) => {
+  const publish = (next: BoardControlLayout, toolbar?: Element) => {
     const signature = JSON.stringify(next);
     if (previous === signature) {
       return;
@@ -278,26 +278,25 @@ export const createNativeBoardControls = (
       .then(() => (stamp === revision ? update(next) : undefined))
       .then(() => {
         if (!closed && stamp === revision) {
-          mark(toolbar, toolbox, new Set(next.buttons.map(({ id }) => id)));
+          mark(toolbar, new Set(next.buttons.map(({ id }) => id)));
         }
       })
       .catch(() => {
         if (stamp === revision) {
           previous = "";
-          mark(undefined, undefined, new Set());
+          mark(undefined, new Set());
         }
       });
   };
   return {
     presented: () => delivery,
-    sync: (state: AppState, visible: boolean, eraserSize: number) => {
-      const board = visible ? boardElement(api.id) : undefined;
-      const toolbar = board?.querySelector(toolbarSelector) ?? undefined;
-      const toolbox =
-        board?.querySelector<HTMLElement>(toolboxSelector) ?? undefined;
-      publish(layout(state, toolbar, toolbox, eraserSize), toolbar, toolbox);
+    sync: (visible: boolean) => {
+      const toolbar = visible
+        ? boardElement(api.id)?.querySelector(toolbarSelector)
+        : undefined;
+      publish(layout(toolbar ?? undefined), toolbar ?? undefined);
     },
-    handle: ({ owner, id, action, value, scroll }: BoardControlAction) => {
+    handle: ({ owner, id, scroll }: BoardControlAction) => {
       const button = anchors.get(id);
       if (
         owner !== api.id ||
@@ -314,41 +313,12 @@ export const createNativeBoardControls = (
             ? scroll - track.scrollWidth + track.clientWidth
             : scroll;
       }
-      const toolbox = button.closest<HTMLElement>(toolboxSelector);
-      if (toolbox && scroll !== undefined) {
-        toolbox.scrollTop = scroll;
-      }
-      const tool = button.dataset.nativeBoardControl;
-      if (action === "settings" || !tool) {
-        button.click();
-        return;
-      }
-      if (action === "activate") {
-        button.setAttribute("data-fc-native-basic", "");
-        try {
-          button.click();
-        } finally {
-          button.removeAttribute("data-fc-native-basic");
-        }
-      } else if (tool === "pen" && action === "width" && value !== undefined) {
-        api.updateScene({ appState: { currentItemStrokeWidth: value } });
-      } else if (
-        tool === "eraser" &&
-        action === "size" &&
-        value !== undefined
-      ) {
-        api.updateScene({ appState: { eraserSize: value } });
-      } else if (
-        tool === "eraser" &&
-        (action === "stroke" || action === "region")
-      ) {
-        api.updateScene({ appState: { eraserMode: action } });
-      }
+      button.click();
     },
     dispose: () => {
       closed = true;
-      mark(undefined, undefined, new Set());
-      publish(layout(api.getAppState(), undefined, undefined, 60));
+      mark(undefined, new Set());
+      publish(layout());
     },
   };
 };

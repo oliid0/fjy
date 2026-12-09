@@ -182,7 +182,6 @@ export const WhiteboardTools = ({
         type="button"
         className="fc-board-tool"
         data-toolbar-pen
-        data-native-board-control="pen"
         data-menu-toggle
         icon={
           <span className="fc-pen-icon">
@@ -235,10 +234,7 @@ export const WhiteboardTools = ({
           if (activeTool.type !== "freedraw") {
             app.setActiveTool({ type: "freedraw" });
           }
-          if (
-            event.currentTarget instanceof HTMLElement &&
-            !event.currentTarget.hasAttribute("data-fc-native-basic")
-          ) {
+          if (event.currentTarget instanceof HTMLElement) {
             onProperties?.(event.currentTarget);
           }
         }}
@@ -247,7 +243,6 @@ export const WhiteboardTools = ({
         type="button"
         className="fc-board-tool"
         data-toolbar-eraser
-        data-native-board-control="eraser"
         data-menu-toggle
         icon={<FactoryIcon name="eraser" />}
         aria-label={t("fcboard.eraser")}
@@ -255,10 +250,6 @@ export const WhiteboardTools = ({
         selected={activeTool.type === "eraser"}
         onClick={(event) => {
           app.setActiveTool({ type: "eraser" });
-          if (event.currentTarget.hasAttribute("data-fc-native-basic")) {
-            setEraserOpen(false);
-            return;
-          }
           updateGap(event.currentTarget as HTMLElement);
           setEraserAnchor(event.currentTarget as HTMLElement);
           setEraserExpanded(false);

@@ -12,6 +12,7 @@ final class NativeBrush {
     }
     private final float unit, base, variation;
     private final boolean simulatePressure;
+    private final boolean hard, nib;
     private final NativeInkRaster raster;
     private final Paint geometry = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path tail = new Path();
@@ -25,12 +26,17 @@ final class NativeBrush {
         this(width, unit, variation, simulatePressure, 8192, 8192);
     }
     NativeBrush(float width, float unit, float variation, boolean simulatePressure, int viewportWidth, int viewportHeight) {
+        this(width, unit, variation, simulatePressure, viewportWidth, viewportHeight, false, false);
+    }
+    NativeBrush(float width, float unit, float variation, boolean simulatePressure, int viewportWidth, int viewportHeight, boolean hard, boolean nib) {
         raster = new NativeInkRaster(viewportWidth, viewportHeight); geometry.setStyle(Paint.Style.FILL);
-        this.unit = unit; this.base = width * 4 / 3 + 3 * unit;
+        this.unit = unit; this.base = hard ? width : width * 4 / 3 + 3 * unit;
         this.variation = Math.max(0, Math.min(50, variation)) / 50;
         this.simulatePressure = simulatePressure;
+        this.hard = hard; this.nib = nib;
     }
     float maximumRadius() {
+        if (hard) return Math.max(unit / 4, base * (simulatePressure ? 1 : 1.88f)) / 2;
         float pressure = simulatePressure ? 1 : 1 + .135f * variation;
         return Math.max(unit, base * (1 + .4f * variation) * pressure) / 2;
     }
@@ -40,16 +46,24 @@ final class NativeBrush {
         // Commit the preceding quadratic once, keeping the last one provisional
         // so pointer-up can taper its width to zero without replaying the prefix.
         if (nodes > 1) { Node end = mid(previous, current); curve(null, source, previous, current, nodes == 2); source = end; }
-        float factor = simulatePressure ? 1 : 1 + ((float)Math.sqrt(Math.max(0, Math.min(1, pressure))) * .9f - .45f) * variation * .3f;
-        if (nodes == 0) lastWidth = base * (1 + .4f * variation) * factor;
-        else {
-            float velocity = (float)Math.hypot(x-current.x, y-current.y) / unit * .02f;
-            float weighted = velocity * .6f + lastVelocity * .4f;
-            float maximum = 1 + .4f * variation, minimum = Math.max(.08f, 1 - .92f * variation);
-            float target = maximum - (maximum-minimum) * (float)Math.pow(Math.min(1, Math.max(0, weighted*4)), .6);
-            lastWidth += (base*target*factor-lastWidth) * (variation*.6f+.3f); lastVelocity = velocity;
+        if (hard) {
+            float target = simulatePressure ? base : base * (.12f + 1.76f * Math.max(0, Math.min(1, pressure)));
+            lastWidth = nodes == 0 ? target : lastWidth + (target - lastWidth) * .45f;
+        } else {
+            float factor = simulatePressure ? 1 :
+                1 + ((float)Math.sqrt(Math.max(0, Math.min(1, pressure))) * .9f - .45f) * variation * .3f;
+            float maximum = 1 + .4f * variation;
+            if (nodes == 0) lastWidth = base * maximum * factor;
+            else {
+                float velocity = (float)Math.hypot(x-current.x, y-current.y) / unit * .02f;
+                float weighted = velocity * .6f + lastVelocity * .4f;
+                float minimum = Math.max(.08f, 1 - .92f * variation);
+                float target = maximum - (maximum-minimum) * (float)Math.pow(Math.min(1, Math.max(0, weighted*4)), .6);
+                lastWidth += (base*target*factor-lastWidth) * (variation*.6f+.3f);
+                lastVelocity = velocity;
+            }
         }
-        previous = current; current = new Node(x, y, Math.max(unit, Math.max(base*.08f, lastWidth))); nodes++;
+        previous = current; current = new Node(x, y, Math.max(hard ? unit / 4 : unit, Math.max(base*.08f, lastWidth))); nodes++;
         if (nodes == 1) { source = current; stamp(null, current); }
         raster.commit(body, geometry, nodes==1?0:nodes-2);
     }
@@ -66,7 +80,7 @@ final class NativeBrush {
     }
     private void stamp(Path target, float x, float y, float width) {
         if (width <= 0) return;
-        float rx = width/2, ry = width/4;
+        float rx = width/2, ry = hard ? rx : width/4;
         if (target == null) {
             target = body;
         }
@@ -97,7 +111,7 @@ final class NativeBrush {
         if (tailRevision != revision) {
             tail.rewind();
             if (nodes > 1) {
-                Node tip=finished ? new Node(current.x,current.y,0) : current;
+                Node tip=(hard ? nib : finished) ? new Node(current.x,current.y,0) : current;
                 Node end=curve(tail,source,previous,tip,nodes==2); line(tail,end,tip);
             }
             tailRevision = revision;

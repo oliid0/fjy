@@ -297,7 +297,7 @@ it("applies background and calibrated preferences atomically, reads committed st
     Keyboard.redo();
     expect(api.getAppState().whiteboardBackground?.pattern).toBe(4);
     panel = renderSettings(
-      <SettingsNavigation initialPage="recognition">
+      <SettingsNavigation initialPage="general">
         <BoardSettings api={api} device={device} />
       </SettingsNavigation>,
     );
@@ -510,7 +510,7 @@ it("returns actual committed settings to the assistant before its next model dec
   }
 });
 
-it("shows the two-color mode above the independent multipoint switch", async () => {
+it("moves two-color mode and pressure to General and preserves independent multipoint", async () => {
   const { api, close } = await setup();
   const panel = renderSettings(
     <SettingsNavigation initialPage="home">
@@ -527,26 +527,35 @@ it("shows the two-color mode above the independent multipoint switch", async () 
     </SettingsNavigation>,
   );
   try {
-    const mode = screen.getByRole("switch", {
-      name: t("fcboard.factorySettings.dual_pen"),
-    });
     const toggle = screen.getByRole("switch", {
       name: t("fcboard.multi_point_switch"),
     });
+    expect(toggle).toBeChecked();
     expect(
-      mode.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+      screen.queryByRole("switch", {
+        name: t("fcboard.factorySettings.dual_pen"),
+      }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.general_settings") }),
+    );
+    const mode = screen.getByRole("switch", {
+      name: t("fcboard.factorySettings.dual_pen"),
+    });
     const { activeTool } = api.getAppState();
     fireEvent.click(mode);
     expect(api.getAppState().whiteboardRedThickPen).toBe(true);
     expect(api.getAppState().activeTool).toEqual(activeTool);
-    expect(toggle).toBeEnabled();
-    expect(toggle).toBeChecked();
-    fireEvent.click(toggle);
+    fireEvent.click(
+      screen.getByRole("switch", { name: t("fcboard.pen_pressure") }),
+    );
+    expect(api.getAppState().whiteboardPressure).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
+    fireEvent.click(
+      screen.getByRole("switch", { name: t("fcboard.multi_point_switch") }),
+    );
     expect(api.getAppState().multiStroke).toBe(false);
-    fireEvent.click(toggle);
-    expect(api.getAppState().multiStroke).toBe(true);
-    expect(mode).toBeChecked();
+    expect(api.getAppState().whiteboardRedThickPen).toBe(true);
     expect(api.getAppState().whiteboardDualPen).toBeUndefined();
   } finally {
     panel.unmount();

@@ -4868,26 +4868,23 @@ describe("selection-driven classroom controls", () => {
     );
     expect(api.addFiles).not.toHaveBeenCalled();
   });
-  it("keeps the speech and read-aloud settings separate", async () => {
+  it("shows AI, handwriting, real-time speech and read-aloud options on one page", async () => {
     render(<Classroom api={api} />);
     await act(() => classroomCommands.execute({ name: "board.settings" }));
     fireEvent.click(screen.getByText(t("fcboard.ai_and_speech_settings")));
-    for (const label of [
-      "models_and_connection",
-      "handwriting_and_insertion",
-      "speech_service",
-      "narration_service",
-    ] as const) {
-      fireEvent.click(screen.getByText(t(`fcboard.${label}`)));
-      expect(screen.queryByText(t("fcboard.install_system_tts"))).toBeNull();
-      expect(
-        screen.queryByLabelText(t("fcboard.attach_selection_image_to_ai")),
-      ).toBeNull();
-      expect(
-        screen.queryByLabelText(t("fcboard.custom_speech_endpoint_optional")),
-      ).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
-    }
+    expect(screen.getByLabelText(t("fcboard.api_key"))).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: t("fcboard.math_recognition") }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("combobox", {
+        name: t("fcboard.realtime_voice_service"),
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("switch", { name: t("fcboard.narration_service") }),
+    ).toBeVisible();
+    expect(screen.queryByText(t("fcboard.install_system_tts"))).toBeNull();
   });
   it("keeps read-aloud off without an engine and selects the first installed one by default", async () => {
     const getVoices = vi.fn().mockReturnValue([]);
@@ -4896,7 +4893,6 @@ describe("selection-driven classroom controls", () => {
       render(<Classroom api={api} />);
       await act(() => classroomCommands.execute({ name: "board.settings" }));
       fireEvent.click(screen.getByText(t("fcboard.ai_and_speech_settings")));
-      fireEvent.click(screen.getByText(t("fcboard.narration_service")));
       const toggle = screen.getByRole("switch", {
         name: t("fcboard.narration_service"),
       });
@@ -4940,7 +4936,6 @@ describe("selection-driven classroom controls", () => {
       render(<Classroom api={api} />);
       await act(() => classroomCommands.execute({ name: "board.settings" }));
       fireEvent.click(screen.getByText(t("fcboard.ai_and_speech_settings")));
-      fireEvent.click(screen.getByText(t("fcboard.speech_service")));
       const speech = screen.getByRole("combobox", {
         name: t("fcboard.realtime_voice_service"),
       });
@@ -4959,8 +4954,6 @@ describe("selection-driven classroom controls", () => {
         }),
       );
       expect(screen.queryByLabelText(t("fcboard.speech_api_key"))).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
-      fireEvent.click(screen.getByText(t("fcboard.narration_service")));
       fireEvent.mouseDown(
         screen.getByRole("combobox", { name: t("fcboard.narration_provider") }),
       );
@@ -4978,8 +4971,8 @@ describe("selection-driven classroom controls", () => {
       for (const [label, value] of [
         ["narration_endpoint", "https://tts.example.test/v1/audio/speech"],
         ["narration_model", "IndexTTS"],
-        ["speech_voice", "file://classroom"],
-        ["api_key", "narration-key"],
+        ["narration_voice_id", "file://classroom"],
+        ["narration_api_key", "narration-key"],
       ] as const) {
         fireEvent.change(screen.getByLabelText(t(`fcboard.${label}`)), {
           target: { value },

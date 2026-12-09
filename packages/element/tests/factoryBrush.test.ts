@@ -173,6 +173,32 @@ describe("factory brush geometry", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("widens the hard pen as pressure increases and keeps the live nib on lift", () => {
+    const input = {
+      ...brush(),
+      strokeWidth: 4,
+      simulatePressure: false,
+      pressures: [0.12, 0.6, 0.86],
+      customData: { fcInk: { version: 3, pen: "hard", nib: true } },
+    };
+    const live = factoryBrushWidths(input);
+    expect(live[1]).toBeGreaterThan(live[0]);
+    expect(live.at(-1)).toBe(0);
+    const finished = {
+      ...input,
+      customData: { fcInk: { ...input.customData.fcInk, finished: true } },
+    };
+    expect(factoryBrushWidths(finished)).toEqual(live);
+    const continuing = {
+      ...input,
+      points: [...input.points, pointFrom<LocalPoint>(300, 0)],
+      pressures: [...input.pressures, 0.9],
+    };
+    const continued = factoryBrushWidths(continuing);
+    expect(continued[2]).toBeGreaterThan(continued[1]);
+    expect(continued.at(-1)).toBe(0);
+  });
   it("creates native Canvas ellipses from the same SVG stamps and reuses unchanged geometry", () => {
     const OriginalPath = Path2D;
     const ellipse = vi.fn();

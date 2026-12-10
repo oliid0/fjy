@@ -515,7 +515,9 @@ function CommandPaletteInner({
         ...SHAPES.reduce((acc: CommandPaletteItem[], shape) => {
           const { value, icon, key, numericKey } = shape;
 
+          // The action command below already handles hand toggling.
           if (
+            value === "hand" ||
             appProps.UIOptions.tools?.[
               value as Extract<
                 typeof value,

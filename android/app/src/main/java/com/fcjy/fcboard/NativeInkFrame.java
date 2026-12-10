@@ -108,7 +108,11 @@ final class NativeInkFrame {
             invalidate(null);
         }
 
-        synchronized void invalidate(RectF area) {
+        void invalidate(RectF area) {
+            invalidate(area, false);
+        }
+
+        synchronized void invalidate(RectF area, boolean exactTileBounds) {
             if (width <= 0 || height <= 0 || viewWidth <= 0 || viewHeight <= 0) return;
             int columns = (width + TILE - 1) / TILE;
             int rows = (height + TILE - 1) / TILE;
@@ -116,10 +120,13 @@ final class NativeInkFrame {
                 dirty.set(0, columns * rows);
                 damage.set(0, 0, width, height);
             } else {
-                int left = Math.max(0, (int)Math.floor(area.left * width / viewWidth - 1));
-                int right = Math.min(width, (int)Math.ceil(area.right * width / viewWidth + 1));
-                int top = Math.max(0, (int)Math.floor(area.top * height / viewHeight - 1));
-                int bottom = Math.min(height, (int)Math.ceil(area.bottom * height / viewHeight + 1));
+                // A replaced, pixel-aligned scene tile cannot affect its eight neighbours.
+                // Resampling and live stroke geometry still need the antialias fringe.
+                int fringe = exactTileBounds && width == viewWidth && height == viewHeight ? 0 : 1;
+                int left = Math.max(0, (int)Math.floor(area.left * width / viewWidth - fringe));
+                int right = Math.min(width, (int)Math.ceil(area.right * width / viewWidth + fringe));
+                int top = Math.max(0, (int)Math.floor(area.top * height / viewHeight - fringe));
+                int bottom = Math.min(height, (int)Math.ceil(area.bottom * height / viewHeight + fringe));
                 if (left >= right || top >= bottom) return;
                 damage.union(left, top, right, bottom);
                 for (int row = top / TILE; row <= (bottom - 1) / TILE; row++) {

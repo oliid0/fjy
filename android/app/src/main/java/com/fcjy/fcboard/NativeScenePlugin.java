@@ -1,6 +1,5 @@
 package com.fcjy.fcboard;
 
-import android.graphics.Color;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
@@ -25,8 +24,16 @@ public final class NativeScenePlugin extends Plugin {
         PluginCall firstFrame;
     }
     private final Handler main = new Handler(Looper.getMainLooper());
-    private static final class State { NativeScene scene=new NativeScene();long epoch;State(long epoch){this.epoch=epoch;} }
+    private static final class State {
+        final NativeScene scene;
+        final long epoch;
+        State(long epoch, android.content.res.AssetManager assets) {
+            this.epoch = epoch;
+            scene = new NativeScene(assets);
+        }
+    }
     private FrameLayout layer;
+    private NativeSceneView preparedSurface;
     private volatile boolean closed;
     private final Map<String,Entry> entries=new HashMap<>();
     private final Map<String,Long> epochs=new HashMap<>();
@@ -35,26 +42,31 @@ public final class NativeScenePlugin extends Plugin {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         task.run();
     }, "native-scene-raster"));
-    @Override public void load(){((MainActivity)getActivity()).setNativeScene(this);}
-    private void layer(){
-        if(layer!=null)return;
-        layer=new FrameLayout(getActivity());layer.setClipChildren(true);layer.setClipToPadding(true);
-        ViewGroup parent=(ViewGroup)getBridge().getWebView().getParent();
-        parent.addView(layer,parent.indexOfChild(getBridge().getWebView()),new ViewGroup.LayoutParams(-1,-1));
-        getBridge().getWebView().setBackgroundColor(Color.TRANSPARENT);
+    @Override public void load() {
+        MainActivity activity = (MainActivity)getActivity();
+        activity.setNativeScene(this);
+        layer = activity.sceneLayer();
+        preparedSurface = activity.openingScene();
     }
     private Entry entry(String owner){
         Entry entry=entries.get(owner);
         if(entry==null){
             if(entries.size()>=5)throw new IllegalStateException("Too many native scenes");
-            layer();entry=new Entry();entry.view=new NativeSceneView(getActivity(),inkWork());entries.put(owner,entry);
+            entry = new Entry();
+            if (preparedSurface == null) {
+                entry.view = new NativeSceneView(getActivity(), inkWork());
+                layer.addView(entry.view);
+            } else {
+                entry.view = preparedSurface;
+                preparedSurface = null;
+            }
+            entries.put(owner, entry);
             Entry target=entry;
             entry.view.whenPresented(() -> {
                 if (closed || entries.get(owner) != target) return;
                 target.presented = true;
                 finishFirstFrame(target, null, null);
             });
-            layer.addView(entry.view);
         }
         return entry;
     }
@@ -88,7 +100,7 @@ public final class NativeScenePlugin extends Plugin {
                 String owner=call.getString("owner","");long epoch=call.getData().getLong("epoch"),revision=call.getData().getLong("revision");
                 if(owner.isEmpty()||owner.length()>200)throw new IllegalArgumentException("Invalid native scene owner");
                 if(epoch<epochs.getOrDefault(owner,Long.MIN_VALUE)){call.resolve();return;}
-                epochs.put(owner,epoch);layer();
+                epochs.put(owner,epoch);
                 Entry entry=entry(owner);entry.canonical=true;
                 if(epoch==entry.epoch&&revision<=entry.revision){call.resolve();return;}
                 entry.epoch=epoch;entry.revision=revision;
@@ -115,7 +127,8 @@ public final class NativeScenePlugin extends Plugin {
                         JSObject payload=new JSObject(call.getString("payload",""));
                         org.json.JSONArray updates=payload.getJSONArray("nodes");
                         data.put("nodes",updates);
-                        if(payload.has("background"))data.put("background",payload.getString("background"));
+                        if (payload.has("background")) data.put("background", payload.getString("background"));
+                        if (payload.has("backgroundPattern")) data.put("backgroundPattern", payload.getJSONObject("backgroundPattern"));
                         if(closed)return;
                         inkWork().execute(()->collectScene(target,owner,epoch,scale,call,data,updates,waitForFirstFrame));
                     } catch(Exception error){sceneError(target,call,waitForFirstFrame,error);}
@@ -150,7 +163,10 @@ public final class NativeScenePlugin extends Plugin {
             try{
                 if(closed||target.retired||target.epoch!=epoch){if(!first)call.resolve();return;}
                 State state=states.get(owner);
-                if(state==null||state.epoch!=epoch){state=new State(epoch);states.put(owner,state);}
+                if (state == null || state.epoch != epoch) {
+                    state = new State(epoch, getContext().getAssets());
+                    states.put(owner, state);
+                }
                 NativeScene.Frame frame=state.scene.synchronize(data,scale,received,eraseSamples,masks);
                 if(!closed)inkWork().execute(()->{
                     if(!closed&&!target.retired&&target.epoch==epoch){
@@ -184,7 +200,11 @@ public final class NativeScenePlugin extends Plugin {
         ((MainActivity)getActivity()).setNativeScene(null);
         entries.values().forEach(entry -> finishFirstFrame(entry, "Native scene closed", null));
         entries.clear();epochs.clear();
+        preparedSurface = null;
         inkWork().execute(()->{worker.execute(states::clear);worker.shutdown();});
-        if(layer!=null){((ViewGroup)layer.getParent()).removeView(layer);layer=null;}
+        if (layer != null && layer.getParent() instanceof ViewGroup) {
+            ((ViewGroup) layer.getParent()).removeView(layer);
+        }
+        layer = null;
     }
 }

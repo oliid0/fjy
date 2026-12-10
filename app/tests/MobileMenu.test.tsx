@@ -1,6 +1,8 @@
 import { t } from "@fcboard/fcboard/i18n";
+import { API } from "@fcboard/fcboard/tests/helpers/api";
 
 import {
+  act,
   mockBoundingClientRect,
   render,
   restoreOriginalGetBoundingClientRect,
@@ -30,6 +32,34 @@ describe("Test MobileMenu", () => {
 
   it("should set editor interface correctly", () => {
     expect(h.app.editorInterface.formFactor).toBe("phone");
+  });
+
+  it("routes the command palette to the whiteboard collaboration and QR share dialogs", async () => {
+    const invoke = async (label: string) => {
+      act(() => h.app.setState({ openDialog: { name: "commandPalette" } }));
+      fireEvent.change(
+        await screen.findByPlaceholderText(
+          t("commandPalette.search.placeholder"),
+        ),
+        { target: { value: label } },
+      );
+      fireEvent.click(await screen.findByText(label, { exact: true }));
+    };
+
+    await invoke(t("labels.liveCollaboration"));
+    const collaboration = await screen.findByRole("dialog", {
+      name: t("fcboard.live_collaboration"),
+    });
+    fireEvent.keyDown(collaboration, { key: "Escape" });
+    await waitFor(() => expect(collaboration).not.toBeInTheDocument());
+
+    act(() =>
+      API.updateScene({ elements: [API.createElement({ type: "rectangle" })] }),
+    );
+    await invoke(t("labels.share"));
+    expect(
+      await screen.findByRole("dialog", { name: t("fcboard.share_board") }),
+    ).toBeVisible();
   });
 
   it("opens the original settings home and nested pages, without obsolete toolbox actions", async () => {
@@ -103,27 +133,30 @@ describe("Test MobileMenu", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
     fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.general_settings") }),
+    );
+    expect(
+      document.querySelector("[data-settings-page='general']"),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("switch", {
+        name: t("fcboard.toolbar_collapse_control"),
+      }),
+    ).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
+    fireEvent.click(
       screen.getByRole("button", { name: t("fcboard.ai_and_speech_settings") }),
     );
     expect(document.querySelector("[data-settings-page='ai']")).not.toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: t("fcboard.handwriting_and_insertion"),
+    expect(screen.getByLabelText(t("fcboard.api_key"))).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: t("fcboard.math_recognition") }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("button", {
+        name: t("fcboard.models_and_connection"),
       }),
-    );
-    expect(
-      screen.queryByRole("combobox", { name: t("buttons.selectLanguage") }),
     ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: t("fcboard.languagePacks.title") }),
-    ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
-    fireEvent.click(
-      screen.getByRole("button", { name: t("fcboard.models_and_connection") }),
-    );
-    expect(
-      document.querySelector("[data-settings-page='models']"),
-    ).not.toBeNull();
     expect(
       screen.queryByRole("button", { name: t("fcboard.save_settings") }),
     ).toBeNull();
@@ -132,8 +165,6 @@ describe("Test MobileMenu", () => {
         name: t("fcboard.test_current_settings"),
       }),
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
-    expect(document.querySelector("[data-settings-page='ai']")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
     expect(
       document.querySelector("[data-settings-page='home']"),

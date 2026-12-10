@@ -64,7 +64,7 @@ final class NativeInkView extends View {
     private String token = "", mode = "pen", inputSpace = "";
     synchronized void setInputSpace(String space) {
         if (!inputSpace.equals(space)) {
-            cancel();
+            if (!openingContacts()) cancel();
             inputSpace = space;
         }
     }
@@ -84,8 +84,10 @@ final class NativeInkView extends View {
     private int thickColor;
     private java.util.function.Supplier<NativeSceneView> retainedScene=()->null;
     private boolean strokeErase=true;
+    private volatile boolean requirePresentedScene;
     private volatile NativeSceneView display;
     NativeSceneView displayScene(){return display;}
+    void requirePresentedScene(boolean required) { requirePresentedScene = required; }
     private volatile boolean overlayPreview;
     synchronized void setDisplay(NativeSceneView view){if(display!=view){display=view;requestRender();}}
     synchronized void setOverlayPreview(boolean enabled) {
@@ -208,10 +210,14 @@ final class NativeInkView extends View {
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         selectionFill.setColor(Color.argb(128,3,136,236)); regionFill.setColor(Color.argb(48, 255, 0, 0)); setFocusable(false);
     }
+    private boolean openingContacts() { return NativeBoardStartup.CONTACT_TOKEN.equals(token); }
+    synchronized boolean hasOpenOpeningContact() { return openingContacts() && !active.isEmpty(); }
+
     synchronized void configure(String token, boolean enabled, float x, float y, float scale, float width, float unit, float opacity, String color, boolean dashed, float palm, List<RectF> blocked, org.json.JSONObject thick, float threshold, String mode, boolean palmEnabled, float eraserSize, org.json.JSONObject appearance) {
         // A toolbar update configures the next contact. The input router
         // already owns existing pointers until UP/CANCEL.
-        if (scale != this.scale || x != this.x || y != this.y) cancel();
+        if ((scale != this.scale || x != this.x || y != this.y)
+                && !openingContacts()) cancel();
         if (!mode.equals("pen") && !mode.equals("select") && !mode.equals("regionErase") && !mode.equals("erase")) throw new IllegalArgumentException("Invalid native gesture mode");
         this.palmEnabled = palmEnabled; this.eraserSize = eraserSize;
         this.appearance = appearance;
@@ -255,6 +261,8 @@ final class NativeInkView extends View {
     boolean accepts(MotionEvent event,int index,float offsetX,float offsetY){
         Hit state=hit;
         if(state==null||!state.enabled||(event.getButtonState()&(MotionEvent.BUTTON_SECONDARY|MotionEvent.BUTTON_TERTIARY))!=0)return false;
+        NativeSceneView committed = display;
+        if (requirePresentedScene && (committed == null || !committed.hasPresentedFrame())) return false;
         float cssX=state.x+(event.getX(index)-offsetX)/state.scale,cssY=state.y+(event.getY(index)-offsetY)/state.scale;
         RectF selection=state.selection;
         if(state.mode.equals("select")&&selection!=null&&cssX>=selection.left-20&&cssX<selection.right+20&&cssY>=selection.top-20&&cssY<selection.bottom+20){
@@ -284,7 +292,12 @@ final class NativeInkView extends View {
     private Contact start(MotionEvent event, int index, boolean erase, boolean temporary, boolean candidate, float offsetX, float offsetY) {
         return start(event,index,erase,temporary,candidate,offsetX,offsetY,null);
     }
+    private boolean reportedOpeningContact;
     private Contact start(MotionEvent event, int index, boolean erase, boolean temporary, boolean candidate, float offsetX, float offsetY, Contact deferred) {
+        if (!reportedOpeningContact && !erase && !candidate && NativeBoardStartup.CONTACT_TOKEN.equals(token)) {
+            reportedOpeningContact = true;
+            MainActivity.startup("native.first-contact");
+        }
         Contact contact = new Contact(); contact.token = token; contact.mode = candidate ? "palm" : erase ? "erase" : mode; contact.palm = temporary;
         contact.stream = new NativeInputStream(event);
         contact.strokeErase = strokeErase;
@@ -753,13 +766,17 @@ final class NativeInkView extends View {
     synchronized void acknowledge(String id,String elementId,boolean complete) {
         Contact pendingContact=pending.get(id);NativeSceneView scene=retainedScene.get();
         if(pendingContact!=null&&pendingContact.mode.equals("pen")&&!elementId.isEmpty()&&scene!=null&&!scene.contains(elementId))pendingContact.elementId=elementId;
-        else if(pending.remove(id)!=null)requestRender(pendingContact.bounds);
+        else if(pending.remove(id)!=null)invalidateLifted(pendingContact);
         if(complete&&scene!=null)scene.finishErase(id);
         for (Contact contact : active.values()) if (contact.id.equals(id)) {
             contact.awaitingFrame = false;
             float halfWidth=contact.major*scale/2+2,halfHeight=contact.minor*scale/2+2;
             requestRender(new RectF(contact.lastX-halfWidth,contact.lastY-halfHeight,contact.lastX+halfWidth,contact.lastY+halfHeight));
         }
+    }
+    private void invalidateLifted(Contact contact) {
+        if (contact.finishedMasks == null) requestRender(contact.bounds);
+        else contact.coverage().invalidateFinished(this::requestRender);
     }
     synchronized Map<Long,android.graphics.Bitmap> finishedMasks(String id) {
         Contact contact = pending.get(id);
@@ -771,7 +788,7 @@ final class NativeInkView extends View {
         while (contacts.hasNext()) {
             Contact contact = contacts.next();
             if (frame.upserts.contains(contact.elementId) || frame.removed.contains(contact.elementId)) {
-                requestRender(contact.bounds);
+                invalidateLifted(contact);
                 contacts.remove();
             }
         }

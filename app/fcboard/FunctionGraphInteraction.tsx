@@ -13,7 +13,8 @@ import type { GlobalPoint } from "@fcboard/math";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
-import { objectSelection, updateFunctionGraph } from "./board";
+import { objectSelection } from "./board";
+import { updateFunctionGraph } from "./boardPlot";
 import { FunctionGraphObject } from "./FunctionGraphObject";
 import { plotSize } from "./functionVisualization";
 import { classroomCommands } from "./commands";

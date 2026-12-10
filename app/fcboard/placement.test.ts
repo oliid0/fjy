@@ -7,9 +7,9 @@ import {
   contentViewport,
   insertText,
   insertElements,
-  drawPlot,
   selectedPlot,
 } from "./board";
+import { drawPlot } from "./boardPlot";
 import { localFunctionResult, validatedPlot } from "./mathPlotNotation";
 import {
   insertionDefaults,

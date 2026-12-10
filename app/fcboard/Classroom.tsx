@@ -46,16 +46,15 @@ import {
 import { boardContext, chat, selectedBoardElements, visualMessage } from "./ai";
 import {
   drawAxes,
-  drawPlot,
   insertionPoint,
   insertText,
   selectedPlot,
   objectSelection,
-  updateFunctionGraph,
 } from "./board";
 import { boardCanvasSize, boardPageExportOptions } from "./boardExport";
 import { BoardSwitcher } from "./BoardSwitcher";
 import { BottomBarActions } from "./BottomBarActions";
+import { NativeToolbarBinding } from "./NativeToolbarBinding";
 import { NativeInkInteraction } from "./NativeInkInteraction";
 import { SkizzePen } from "./SkizzePen";
 import { BoardShare } from "./BoardShare";
@@ -85,14 +84,12 @@ import { registerCanvasCommands } from "./canvasCommands";
 import { registerBoardAgents, voiceBoardCommand } from "./boardAgents";
 import { registerUICommands } from "./uiControls";
 import { registerAppScreenCommands } from "./appScreen";
-import { localMathIntent } from "./intent";
-import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
-import { defaultPlot } from "./math";
+import { BoardFunctionGraphs } from "./BoardFunctionGraphs";
+import { defaultPlot } from "./plotModel";
 import { mathNotation } from "./mathNotation";
 import { calculateAsync } from "./mathComputation";
 import { columnCalculation } from "./columnCalculation";
 import { ownedRequest } from "./ownedRequest";
-import { validatedPlot } from "./mathPlotNotation";
 import { Classroom as NativeClassroom } from "./native";
 import { createNarrator, isNarrationEcho } from "./narration";
 import { startRealtimeSpeech } from "./realtimeSpeech";
@@ -289,6 +286,10 @@ export const Classroom = ({
   inkProfile?: UIOptions["inkProfile"];
 }) => {
   const { langCode } = useI18n();
+  const [boardPresented, setBoardPresented] = useState(
+    () => Capacitor.getPlatform() !== "android" || !api.nativeInk,
+  );
+  const onBoardPresented = useCallback(() => setBoardPresented(true), []);
   useEffect(() => {
     document.title = t("fcboard.appTitle");
     document
@@ -1534,13 +1535,19 @@ export const Classroom = ({
   );
 
   const createPlot = useCallback(
-    (
+    async (
       next: Plot,
       replace = false,
       sourceSignature?: string,
       quiet = false,
       sourceIds: string[] = [],
+      isCurrent: () => boolean = () => true,
     ) => {
+      const revision = classroomCommands.revision;
+      const { drawPlot, updateFunctionGraph } = await import("./boardPlot");
+      if (revision !== classroomCommands.revision || !isCurrent()) {
+        return;
+      }
       if (replace) {
         const updated = updateFunctionGraph(api, next);
         if (updated) {
@@ -2063,9 +2070,13 @@ export const Classroom = ({
         }
       }
       if (!canPlan) {
-        const math = recognitionPattern("Classroom_2").test(text)
-          ? null
-          : localMathIntent(text);
+        const math =
+          !recognitionPattern("Classroom_2").test(text) &&
+          (recognitionPattern("intent_4").test(text) ||
+            recognitionPattern("intent_5").test(text))
+            ? (await import("./intent")).localMathIntent(text)
+            : null;
+        signal.throwIfAborted();
         if (math || recognitionPattern("Classroom_1").test(text)) {
           const command: import("./commands").Command = {
             name: math?.action === "plot" ? "math.plot" : "math.calculate",
@@ -3611,8 +3622,17 @@ export const Classroom = ({
           if (!sourceCurrent()) {
             return { cancelled: true };
           }
+          const revision = classroomCommands.revision;
+          const { validatedPlot } = await import("./mathPlotNotation");
+          const current = () => {
+            signal?.throwIfAborted();
+            return revision === classroomCommands.revision && sourceCurrent();
+          };
+          if (!current()) {
+            return { cancelled: true };
+          }
           const next = validatedPlot(args);
-          const inserted = createPlot(
+          const inserted = await createPlot(
             next,
             false,
             typeof args.sourceSignature === "string"
@@ -3620,7 +3640,11 @@ export const Classroom = ({
               : undefined,
             args.quiet === true,
             ids,
+            current,
           );
+          if (!inserted && !current()) {
+            return { cancelled: true };
+          }
           const visible = new Set(
             classroomCommands.read("canvas.ids") as string[],
           );
@@ -3637,7 +3661,7 @@ export const Classroom = ({
       classroomCommands.register(
         "math.parameters",
         "Update numeric args.x/y/z/a/b/c/range on the selected function graph.",
-        (args) => {
+        async (args) => {
           const existing = selectedPlot(api);
           if (!existing) {
             throw new Error(t("fcboard.select_a_plot_first"));
@@ -3655,7 +3679,14 @@ export const Classroom = ({
             }
           }
           plotRef.current = existing;
-          createPlot(next, true);
+          await createPlot(
+            next,
+            true,
+            undefined,
+            false,
+            [],
+            () => selectedPlot(api)?.ids.join() === existing.ids.join(),
+          );
         },
       ),
       classroomCommands.register(
@@ -3904,9 +3935,14 @@ export const Classroom = ({
       <SelectionActions api={api} />
       <IntegratedSearch />
       <BoardSwitcher api={api} />
-      <FunctionGraphInteraction api={api} />
+      {boardPresented && <BoardFunctionGraphs api={api} />}
       <BottomBarActions api={api} />
-      <NativeInkInteraction api={api} inkProfile={inkProfile} />
+      <NativeToolbarBinding api={api} presented={boardPresented} />
+      <NativeInkInteraction
+        api={api}
+        inkProfile={inkProfile}
+        onBoardPresented={onBoardPresented}
+      />
       <SkizzePen api={api} />
       <BoardShare />
       <InsertMenu api={api} />
@@ -3958,7 +3994,7 @@ export const Classroom = ({
               invalidateSavedBoardExit();
             }
             try {
-              await NativeClassroom.exitApp();
+              await NativeClassroom.exitApp({ preserve: save });
             } catch (failure) {
               invalidateSavedBoardExit();
               throw failure;
@@ -4778,11 +4814,11 @@ export const Classroom = ({
                     onChange={(event) => {
                       const range = Number(event.target.value);
                       if (range > 0 && range <= 1000) {
-                        try {
-                          createPlot({ ...plot, range }, true);
-                        } catch (failure) {
-                          setError(errorMessage(failure));
-                        }
+                        void createPlot({ ...plot, range }, true).catch(
+                          (failure) => {
+                            setError(errorMessage(failure));
+                          },
+                        );
                       }
                     }}
                   />
@@ -4817,11 +4853,9 @@ export const Classroom = ({
                           };
                           setPlot(next);
                           if (plotRef.current) {
-                            try {
-                              createPlot(next, true);
-                            } catch (failure) {
+                            void createPlot(next, true).catch((failure) => {
                               setError(errorMessage(failure));
-                            }
+                            });
                           }
                         }}
                       />

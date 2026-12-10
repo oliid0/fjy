@@ -5,15 +5,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
-import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -133,8 +130,17 @@ public final class DigitalInkPlugin extends Plugin {
                 args.putLong("boardBusyUntil",BoardPerformance.inputBusyUntil());
                 message.setData(args);
                 message.replyTo=replies;
-                if(kind==DigitalInkService.RECOGNIZE)sendStrokes(destination,message,call.getString("payload",""));
-                else destination.send(message);
+                if (kind == DigitalInkService.RECOGNIZE) {
+                    String payload = call.getString("payload", "");
+                    int limit = 8 * 1024 * 1024;
+                    if (payload.isEmpty() || payload.length() > limit ||
+                            (payload.length() > limit / 3 && payload.getBytes(StandardCharsets.UTF_8).length > limit)) {
+                        throw new IllegalArgumentException("Invalid handwriting payload");
+                    }
+                    // Both endpoints live in the board process. The handler receives the same immutable string.
+                    args.putString("payload", payload);
+                }
+                destination.send(message);
                 long seconds=kind==DigitalInkService.DOWNLOAD?660:135;
                 ScheduledFuture<?> timeout=ipc.schedule(()->cancel(id,"Offline handwriting timed out","HANDWRITING_INFERENCE_FAILED"),seconds,TimeUnit.SECONDS);
                 pending.put(id,new Pending(call,language,kind,timeout));
@@ -143,25 +149,6 @@ public final class DigitalInkPlugin extends Plugin {
                 if(remote==null||error instanceof RemoteException)lost();
             }
         });
-    }
-    private void sendStrokes(Messenger target,Message message,String payload) throws Exception {
-        // Short queries fit comfortably in a Binder transaction; only dense
-        // selections need a file descriptor.
-        if(!payload.isEmpty()&&payload.length()<=32768){
-            message.getData().putString("payload",payload);
-            target.send(message);
-            return;
-        }
-        byte[] bytes=payload.getBytes(StandardCharsets.UTF_8);
-        if(bytes.length==0||bytes.length>8*1024*1024)throw new IllegalArgumentException("Invalid handwriting payload");
-        File spool=File.createTempFile("handwriting-",null,getContext().getCacheDir());
-        try{
-            try(FileOutputStream output=new FileOutputStream(spool)){output.write(bytes);}
-            try(ParcelFileDescriptor reader=ParcelFileDescriptor.open(spool,ParcelFileDescriptor.MODE_READ_ONLY)){
-                message.getData().putParcelable("strokes",reader);
-                target.send(message);
-            }
-        }finally{spool.delete();}
     }
     private void cancel(String id,String reason,String code){
         Pending request=pending.remove(id);

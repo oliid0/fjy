@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import { createPortal, flushSync } from "react-dom";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   CaptureUpdateAction,
@@ -9,8 +8,6 @@ import {
   isIframeLikeElement,
 } from "@fcboard/element";
 import { colorToHex, MIN_FONT_SIZE } from "@fcboard/common";
-import { t } from "@fcboard/fcboard/i18n";
-import { LockedIcon } from "@fcboard/fcboard/components/icons";
 import {
   switchWhiteboardTip,
   thickContactThreshold,
@@ -27,20 +24,17 @@ import type {
   UIOptions,
 } from "@fcboard/fcboard/types";
 
-import { prepareDigitalInk } from "./digitalInk";
+import { handwritingBudget, prepareDigitalInk } from "./digitalInk";
+import { prepareMathWorker } from "./mathComputation";
+import { markBoardPresented } from "./boardStartup";
+import { inkAssistMode, prepareInkAssist } from "./inkRecognition";
 
 import { classroomCommands, executeBoardCommand } from "./commands";
 import { transformBoardElement } from "./canvasTransform";
-import { createNativeBoardControls } from "./nativeBoardControls";
 import { createNativeEraserBackend } from "./nativeEraser";
 import { createNativeSceneRenderer } from "./nativeScene";
 
 import "./NativeScene.scss";
-
-import type {
-  BoardControlAction,
-  BoardControlLayout,
-} from "./nativeBoardControls";
 
 type Contact = {
   owner: string;
@@ -103,9 +97,19 @@ type PenAppearance = {
   rainbow?: { colors: string[]; positions: number[] };
   gradient?: { colors: readonly string[]; size: number; x: number; y: number };
 };
+type OpeningPen = {
+  penWidth: number;
+  unit: number;
+  opacity: number;
+  color: string;
+  dashed: boolean;
+  appearance: PenAppearance;
+};
+
+const openingToken = "native-opening-page";
+
 const ink = registerPlugin<{
-  ready(options: { native: boolean }): Promise<void>;
-  updateToolbar(layout: BoardControlLayout): Promise<void>;
+  ready(options: { native: boolean; owner: string }): Promise<void>;
   configure(options: {
     owner: string;
     token: string;
@@ -124,14 +128,7 @@ const ink = registerPlugin<{
     penWidth: number;
     unit: number;
     appearance: PenAppearance;
-    thick?: {
-      penWidth: number;
-      unit: number;
-      opacity: number;
-      color: string;
-      dashed: boolean;
-      appearance: PenAppearance;
-    };
+    thick?: OpeningPen;
     thickThreshold: number;
     opacity: number;
     color: string;
@@ -146,6 +143,13 @@ const ink = registerPlugin<{
     selectionKey?: string;
     selectionMinScale?: number;
     selectionResize?: boolean;
+    openingProfile?: OpeningPen & {
+      supported: boolean;
+      background: string;
+      multiStroke: boolean;
+      thick?: OpeningPen;
+      thickThreshold: number;
+    };
   }): Promise<void>;
   acknowledge(options: {
     owner: string;
@@ -159,16 +163,8 @@ const ink = registerPlugin<{
     listener: (contact: Contact) => void,
   ): Promise<{ remove(): Promise<void> }>;
   addListener(
-    event: "panelLock",
-    listener: (event: { locked: boolean }) => void,
-  ): Promise<{ remove(): Promise<void> }>;
-  addListener(
     event: "shortcut",
     listener: (event: { owner: string; action: string }) => void,
-  ): Promise<{ remove(): Promise<void> }>;
-  addListener(
-    event: "toolbar",
-    listener: (event: BoardControlAction) => void,
   ): Promise<{ remove(): Promise<void> }>;
 }>("FcboardNativeInk");
 
@@ -204,11 +200,12 @@ const surfaceStamp = (api: FcboardImperativeAPI) => {
 export const NativeInkInteraction = ({
   api,
   inkProfile,
+  onBoardPresented,
 }: {
   api: FcboardImperativeAPI;
   inkProfile?: UIOptions["inkProfile"];
+  onBoardPresented?: () => void;
 }) => {
-  const [panelLocked, setPanelLocked] = useState(false);
   const currentProfile = useRef(inkProfile);
   const refreshProfile = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
@@ -236,30 +233,47 @@ export const NativeInkInteraction = ({
     let inputConfiguration: Promise<void> | undefined;
     let startupReported = false;
     let warmInk = 0;
-    const toolbar = createNativeBoardControls(api, (layout) =>
-      ink.updateToolbar(layout),
-    );
-    let toolState = "";
-    let toolbarLayoutDirty = true;
     const reportStartup = (state: AppState, usingNative: boolean) => {
       if (
         !active ||
         startupReported ||
         state.isLoading ||
         !state.width ||
-        !state.height ||
-        !document.querySelector(".fc-unified-toolbar")
+        !state.height
       ) {
         return;
       }
       startupReported = true;
       void ink
-        .ready({ native: usingNative })
-        .then(() => {
+        .ready({ native: usingNative, owner: api.id })
+        .then(async () => {
+          await contactQueue;
           if (active) {
+            markBoardPresented();
+            onBoardPresented?.();
             warmInk = window.setTimeout(() => {
               if (!document.hidden) {
                 prepareDigitalInk("en-US");
+                const state = api.getAppState();
+                if (
+                  state.activeTool.type === "freedraw" &&
+                  state.currentItemInkAssist
+                ) {
+                  prepareInkAssist(
+                    inkAssistMode(state.currentItemInkAssist),
+                    "board",
+                  );
+                }
+                void handwritingBudget().then(({ busy }) => {
+                  if (
+                    active &&
+                    !document.hidden &&
+                    !busy &&
+                    api.getAppState().cursorButton !== "down"
+                  ) {
+                    prepareMathWorker("calculation");
+                  }
+                });
               }
             }, 2400);
           }
@@ -473,7 +487,6 @@ export const NativeInkInteraction = ({
       }
       contacts.clear();
       scene?.dispose();
-      toolbar.dispose();
       void ink.remove({ owner: api.id }).catch(() => {});
       if (
         typeof error === "object" &&
@@ -522,38 +535,6 @@ export const NativeInkInteraction = ({
         12,
         Math.min(240, state.eraserSize ?? inkProfile?.eraserSize ?? 60),
       );
-      const nextToolState = JSON.stringify([
-        state.isLoading,
-        state.activeTool.type,
-        state.openDialog?.name,
-        state.editingTextElement?.id,
-        state.viewModeEnabled,
-        state.toolbarHidden,
-        state.toolbarReversed,
-        state.toolbarCollapseEnabled,
-        state.whiteboardToolbarText,
-        state.eraserMode,
-        eraserSize,
-        state.currentItemStrokeWidth,
-        state.currentItemStrokeColor,
-        state.whiteboardPenTip,
-        state.whiteboardDualPen,
-        state.whiteboardRedThickPen,
-        state.whiteboardPenTips,
-      ]);
-      if (toolbarLayoutDirty || nextToolState !== toolState) {
-        toolbarLayoutDirty = false;
-        toolState = nextToolState;
-        toolbar.sync(
-          !state.isLoading &&
-            !state.viewModeEnabled &&
-            !state.openDialog &&
-            !state.editingTextElement &&
-            !document.querySelector(
-              '.fc-split-board, [aria-modal="true"]:not(.MuiModal-hidden *)',
-            ),
-        );
-      }
       const style = whiteboardInkStyle(
         state,
         { width: 0, height: 0, pointerType: "touch" },
@@ -808,7 +789,7 @@ export const NativeInkInteraction = ({
         overlayPreview,
         enabled:
           enabled &&
-          (sceneDisplay === "native" || overlayPreview) &&
+          (sceneDisplay !== "web" || overlayPreview) &&
           !uiBlocksInk &&
           blocked.length <= 512,
         multiStroke: !state.currentItemInkAssist && state.multiStroke !== false,
@@ -867,6 +848,30 @@ export const NativeInkInteraction = ({
           (element) => element.customData?.fcInsertion?.kind !== "table",
         ),
       };
+      if (!overlayPreview) {
+        options.openingProfile = {
+          supported:
+            enabled &&
+            mode === "pen" &&
+            !state.currentItemInkAssist &&
+            !state.whiteboardBackground &&
+            state.theme !== "dark" &&
+            !state.scrollX &&
+            !state.scrollY &&
+            state.zoom.value === 1 &&
+            !api.getSceneProjection?.(),
+          background: nativeColor(state.viewBackgroundColor || "#ffffff"),
+          multiStroke: options.multiStroke,
+          penWidth: options.penWidth,
+          unit: options.unit,
+          opacity: options.opacity,
+          color: options.color,
+          dashed: options.dashed,
+          appearance: options.appearance,
+          thick: options.thick,
+          thickThreshold: options.thickThreshold,
+        };
+      }
       const signature = JSON.stringify(options);
       if (signature !== previous) {
         previous = signature;
@@ -874,8 +879,8 @@ export const NativeInkInteraction = ({
         void inputConfiguration.catch(fail);
       }
       const display = sceneDisplay;
-      if (!startupReported && display !== "pending") {
-        void Promise.all([inputConfiguration, toolbar.presented()]).then(
+      if (!startupReported && display !== "pending" && inputConfiguration) {
+        void inputConfiguration.then(
           () => {
             if (signature === previous && !failed && sceneDisplay === display) {
               reportStartup(api.getAppState(), display === "native");
@@ -891,9 +896,10 @@ export const NativeInkInteraction = ({
       }
     };
     const handleContact = async (contact: Contact, received = generation) => {
+      const opening = contact.token === openingToken;
       if (
         !active ||
-        failed ||
+        (failed && !opening) ||
         received !== generation ||
         contact.owner !== api.id ||
         !contact.id
@@ -908,10 +914,13 @@ export const NativeInkInteraction = ({
         return;
       }
       const opened = contacts.get(contact.id);
-      const surface = opened?.surface ?? configuredSurface;
+      const surface =
+        opened?.surface ?? (opening ? surfaceStamp(api) : configuredSurface);
       const current = () =>
-        contact.token === (opened?.token ?? token) &&
-        (opened || configuredTool === api.getAppState().activeTool.type) &&
+        (opening || contact.token === (opened?.token ?? token)) &&
+        (opening ||
+          opened ||
+          configuredTool === api.getAppState().activeTool.type) &&
         surface === surfaceStamp(api);
       let elementId: string | undefined;
       try {
@@ -941,7 +950,7 @@ export const NativeInkInteraction = ({
               scene?.finishedInk(result, contact.nativeSequence ?? 0);
             }
           }
-          if (!active || failed || received !== generation) {
+          if (!active || (failed && !opening) || received !== generation) {
             return;
           }
           if (!current()) {
@@ -1029,6 +1038,7 @@ export const NativeInkInteraction = ({
       // A crossed pen must settle between the surrounding eraser batches.
       // Unaffected writers and selection retain their synchronous entry path.
       if (
+        contact.token === openingToken ||
         contact.mode === "erase" ||
         queuedContacts > 0 ||
         contact.pointsBinary ||
@@ -1053,21 +1063,6 @@ export const NativeInkInteraction = ({
       } else {
         void deliverContact(contact, generation).catch(fail);
       }
-    });
-    const lockListener = ink.addListener("panelLock", (event) => {
-      if (active) {
-        setPanelLocked(event.locked);
-      }
-    });
-    const toolbarListener = ink.addListener("toolbar", (event) => {
-      if (!active || event.owner !== api.id || !event.id) {
-        return;
-      }
-      flushSync(() => toolbar.handle(event));
-      if (frame) {
-        cancelAnimationFrame(frame);
-      }
-      sync();
     });
     let shortcutQueue = Promise.resolve();
     let previousRedStyle:
@@ -1182,7 +1177,6 @@ export const NativeInkInteraction = ({
     });
     const scheduleUi = () => {
       uiDirty = true;
-      toolbarLayoutDirty = true;
       schedule();
     };
     const observer = new MutationObserver((records) => {
@@ -1223,13 +1217,6 @@ export const NativeInkInteraction = ({
             return false;
           }
           if (target instanceof HTMLCanvasElement) {
-            return false;
-          }
-          if (
-            record.attributeName === "aria-hidden" &&
-            target instanceof Element &&
-            target.hasAttribute("data-fc-native-presented")
-          ) {
             return false;
           }
           if (record.type === "attributes") {
@@ -1348,25 +1335,11 @@ export const NativeInkInteraction = ({
       }
       unregisterEraser?.();
       scene?.dispose();
-      toolbar.dispose();
       void eraser.reset().catch(() => {});
       void listener.then((handle) => handle.remove()).catch(() => {});
       void shortcutListener.then((handle) => handle.remove()).catch(() => {});
-      void lockListener.then((handle) => handle.remove()).catch(() => {});
-      void toolbarListener.then((handle) => handle.remove()).catch(() => {});
       void ink.remove({ owner: api.id }).catch(() => {});
     };
-  }, [api]);
-  return panelLocked
-    ? createPortal(
-        <div
-          className="fc-panel-touch-lock"
-          role="status"
-          aria-label={t("fcboard.touch_locked")}
-        >
-          {LockedIcon}
-        </div>,
-        document.body,
-      )
-    : null;
+  }, [api, onBoardPresented]);
+  return null;
 };

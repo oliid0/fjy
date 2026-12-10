@@ -13,7 +13,8 @@ import { render as renderEditor } from "@fcboard/fcboard/tests/test-utils";
 import { t } from "@fcboard/fcboard/i18n";
 import { selectedRegion } from "@fcboard/fcboard/lasso/region";
 
-import { drawPlot, objectSelection, selectedPlot } from "./board";
+import { objectSelection, selectedPlot } from "./board";
+import { drawPlot } from "./boardPlot";
 import { defaultPlot } from "./math";
 import { localFunctionResult } from "./mathPlotNotation";
 import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
@@ -507,7 +508,9 @@ it("keeps graph object actions available and offers merge for two selected graph
   ).toBeVisible();
   expect(api.getSceneElements()).toHaveLength(2);
   expect(
-    screen.getByRole("button", { name: t("fcboard.functionGraph.merge") }),
+    await screen.findByRole("button", {
+      name: t("fcboard.functionGraph.merge"),
+    }),
   ).toBeEnabled();
 });
 

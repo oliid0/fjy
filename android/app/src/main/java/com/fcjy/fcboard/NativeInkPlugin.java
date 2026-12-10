@@ -20,21 +20,20 @@ import org.json.JSONArray;
 public class NativeInkPlugin extends Plugin {
     private FrameLayout layer;
     private FrameLayout overlay;
-    private NativeBoardControls toolbar;
     private NativeStraightedges straightedges;
     private final Map<String, StraightedgeInput> straightedgeInputs = new HashMap<>();
     private final java.util.concurrent.ExecutorService publisher = java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> new Thread(runnable, "native-ink-events"));
     private final Map<String, NativeInkView> surfaces = new HashMap<>();
     private final Map<NativeInkView, RectF> inputBounds = new HashMap<>();
     private final NativeInputRouter inputRouter = new NativeInputRouter(inputBounds,
-        (event, pointer) -> (toolbar != null && toolbar.contains(event.getX(pointer), event.getY(pointer)))
+        (event, pointer) -> activity().onNativeToolbar(event, pointer)
             || (straightedges != null && straightedges.contains(event, pointer)));
     private final Map<String, Boolean> shortcutSurfaces = new HashMap<>();
     private final int[] inputOrigin = new int[2];
     // Locks are owned by the device worker. Only its published snapshot and the
     // interrupted gesture tails are used in the native motion hot path.
     private int[] lockedDevices = new int[0];
-    private boolean panelLocked;
+    private PanelTouchLockView panelTouchLock;
     private static final class StraightedgeInput {
         final boolean enabled, palmEnabled;
         final float palm;
@@ -88,8 +87,6 @@ public class NativeInkPlugin extends Plugin {
         activity().cancelPanelWindowTouch(id);
     }
     private void applyLocks(boolean locked, int[] next) {
-        boolean changed = panelLocked != locked;
-        panelLocked = locked;
         int[] previous = lockedDevices;
         lockedDevices = next;
         for (int id : next) {
@@ -99,7 +96,12 @@ public class NativeInkPlugin extends Plugin {
             if (straightedges != null) straightedges.cancel(id);
             activity().cancelPanelWindowTouch(id);
         }
-        if (changed) notifyListeners("panelLock", new JSObject().put("locked", locked), true);
+        if (locked && panelTouchLock == null) {
+            panelTouchLock = new PanelTouchLockView(getContext());
+            overlay().addView(panelTouchLock);
+            androidx.core.view.ViewCompat.requestApplyInsets(panelTouchLock);
+        }
+        if (panelTouchLock != null) panelTouchLock.setLocked(locked);
     }
     private void shortcut(String action) {
         for (Map.Entry<String, Boolean> surface : shortcutSurfaces.entrySet()) {
@@ -127,6 +129,77 @@ public class NativeInkPlugin extends Plugin {
         }
         return overlay;
     }
+    private NativeInkView openingInk;
+    private String openingOwner;
+    private final List<JSObject> openingEvents = new ArrayList<>();
+    // Access the contact buffer only on the publisher executor.
+    private boolean openingPublished;
+    private String publishedOpeningOwner;
+
+    void prepareOpeningPage(org.json.JSONObject profile, Runnable presented) {
+        if (openingInk != null) return;
+        layer();
+        NativeInkView view = new NativeInkView(getActivity(), this::openingContact, publisher, work());
+        openingInk = view;
+        view.setRoutedInput();
+        view.requirePresentedScene(true);
+        layer.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        inputBounds.put(view, new RectF());
+        NativeSceneView scene = activity().openingScene();
+        scene.whenPresented(presented);
+        float scale = getContext().getResources().getDisplayMetrics().density;
+        work().execute(() -> {
+            view.setDisplay(scene);
+            view.setRetainedScene(() -> scene, true);
+            scene.setInput(view);
+            view.setMultiStroke(profile.optBoolean("multiStroke", true));
+            view.configure(NativeBoardStartup.CONTACT_TOKEN, true, 0, 0, scale,
+                (float)profile.optDouble("penWidth", 4), (float)profile.optDouble("unit", 1),
+                (float)profile.optDouble("opacity", 1), profile.optString("color", "#1e1e1e"),
+                profile.optBoolean("dashed"), 36, java.util.Collections.emptyList(),
+                profile.optJSONObject("thick"), (float)profile.optDouble("thickThreshold", 0),
+                "pen", false, 60, profile.optJSONObject("appearance"));
+            NativeScene.Frame blank = new NativeScene.Frame();
+            blank.backgroundChanged = true;
+            blank.backgroundColor = NativeBoardStartup.background(profile);
+            scene.apply(blank);
+        });
+    }
+
+    private void openingContact(JSObject event) {
+        if (!openingPublished) openingEvents.add(event);
+        else notifyListeners("contact", event.put("owner", publishedOpeningOwner));
+    }
+
+    private void publishOpeningContacts(String owner, Runnable complete) {
+        publisher.execute(() -> {
+            if (!openingPublished && !owner.isEmpty()) {
+                publishedOpeningOwner = owner;
+                openingPublished = true;
+                for (JSObject event : openingEvents) notifyListeners("contact", event.put("owner", owner));
+                openingEvents.clear();
+            }
+            activity().runOnUiThread(complete);
+        });
+    }
+
+    private final java.util.ArrayDeque<Runnable> openingConfigurations = new java.util.ArrayDeque<>();
+
+    private void configureOpeningView(NativeInkView view, Runnable configure) {
+        openingConfigurations.add(configure);
+        if (openingConfigurations.size() == 1) drainOpeningConfigurations(view);
+    }
+
+    private void drainOpeningConfigurations(NativeInkView view) {
+        if (view.hasOpenOpeningContact()) {
+            if (!getActivity().isDestroyed()) {
+                work().schedule(() -> drainOpeningConfigurations(view), 12, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+            return;
+        }
+        while (!openingConfigurations.isEmpty()) openingConfigurations.remove().run();
+    }
+
     @PluginMethod public void configure(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             try {
@@ -137,14 +210,21 @@ public class NativeInkPlugin extends Plugin {
                 layer(); NativeInkView view = surfaces.get(owner);
                 if (view == null) {
                     if (surfaces.size() >= 5) throw new IllegalStateException("Too many native pen surfaces");
-                    view = new NativeInkView(getActivity(), event -> { event.put("owner", owner); notifyListeners("contact", event); }, publisher, work());
-                    view.setRoutedInput();
-                    surfaces.put(owner, view); layer.addView(view);
+                    if (openingInk != null && openingOwner == null && !call.getBoolean("overlayPreview", false)) {
+                        view = openingInk;
+                        openingOwner = owner;
+                    } else {
+                        view = new NativeInkView(getActivity(), event -> { event.put("owner", owner); notifyListeners("contact", event); }, publisher, work());
+                        view.setRoutedInput();
+                        layer.addView(view);
+                    }
+                    surfaces.put(owner, view);
                 }
                 float scale = getBridge().getWebView().getWidth() / (float)viewport;
                 if (!(scale > 0)) throw new IllegalStateException("Whiteboard viewport is not ready");
                 List<RectF> blocked = readBounds(call.getArray("blocked"));
                 boolean overlayPreview = call.getBoolean("overlayPreview", false);
+                view.requirePresentedScene(!overlayPreview);
                 FrameLayout inputLayer = overlayPreview ? overlay() : layer;
                 boolean movedLayer=view.getParent()!=inputLayer;
                 if (view.getParent() != inputLayer) {
@@ -165,7 +245,9 @@ public class NativeInkPlugin extends Plugin {
                 if (!(old instanceof FrameLayout.LayoutParams) || old.width != bounds.width || old.height != bounds.height || ((FrameLayout.LayoutParams)old).leftMargin != bounds.leftMargin || ((FrameLayout.LayoutParams)old).topMargin != bounds.topMargin) view.setLayoutParams(bounds);
                 NativeInkView target=view;
                 if (!overlayPreview) activity().setInkSurface(owner,view,bounds);
-                work().execute(()->{
+                org.json.JSONObject profile = call.getObject("openingProfile");
+                if (profile != null) activity().nativeStartup().saveProfile(profile);
+                Runnable configure = () -> {
                     try{
                         target.setOverlayPreview(overlayPreview);
                         target.setInputSpace(call.getString("inputSpace", ""));
@@ -178,30 +260,31 @@ public class NativeInkPlugin extends Plugin {
                             call.getString("mode","pen"),call.getBoolean("palmEnabled",true),call.getFloat("eraserSize",60f),call.getObject("appearance"));
                         call.resolve();
                     }catch(Exception error){call.reject(error.getMessage(),error);}
-                });
+                };
+                if (target == openingInk) {
+                    work().execute(() -> configureOpeningView(target, configure));
+                } else work().execute(configure);
                 if (overlayPreview&&movedLayer) activity().removeInkSurface(owner,view);
             } catch (Exception error) { call.reject(error.getMessage(), error); }
         });
     }
     @PluginMethod public void ready(PluginCall call){
-        getActivity().runOnUiThread(()->{
-            activity().boardReady(call.getBoolean("native", false));
-            call.resolve();
-        });
-    }
-    @PluginMethod public void updateToolbar(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            try {
-                if (toolbar == null && call.getData().getJSONArray("buttons").length() > 0) {
-                    toolbar = new NativeBoardControls(activity(), overlay(), getBridge().getWebView(),
-                        action -> notifyListeners("toolbar", action));
-                }
-                if (toolbar != null) toolbar.show(call.getData());
-                call.resolve();
-            } catch (Exception unavailable) {
-                if (toolbar != null) toolbar.clear();
-                call.reject("Native board controls are unavailable", unavailable);
-            }
+            boolean nativeFrame = call.getBoolean("native", false);
+            String owner = call.getString("owner", "");
+            NativeInkView opening = openingInk;
+            Runnable presented = () -> activity().boardReady(nativeFrame, call::resolve);
+            if (opening == null) {
+                presented.run();
+            } else if (!nativeFrame) {
+                inputRouter.remove(opening);
+                inputBounds.remove(opening);
+                detach(opening);
+                work().execute(() -> {
+                    opening.cancel();
+                    publishOpeningContacts(owner, presented);
+                });
+            } else publishOpeningContacts(owner, presented);
         });
     }
     @PluginMethod public void updateStraightedges(PluginCall call) {
@@ -292,17 +375,16 @@ public class NativeInkPlugin extends Plugin {
     @PluginMethod public void remove(PluginCall call) {
         getActivity().runOnUiThread(() -> { String owner = call.getString("owner", ""); straightedgeInputs.remove(owner); if(straightedges!=null&&straightedges.owner().equals(owner))configureStraightedge(); shortcutSurfaces.remove(owner); NativeInkView view = surfaces.remove(owner); if (view != null) { work().execute(view::cancel); activity().removeInkSurface(owner,view); inputRouter.remove(view); inputBounds.remove(view); detach(view); } refreshShortcuts(); call.resolve(); });
     }
-    @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { if(straightedges!=null)straightedges.cancel(); for (NativeInkView view : surfaces.values()) work().execute(view::cancel); inputRouter.clear(); interrupted.clear(); }); }
+    @Override protected void handleOnPause() { getActivity().runOnUiThread(() -> { if(straightedges!=null)straightedges.cancel(); if (openingInk != null && openingOwner == null) work().execute(openingInk::cancel); for (NativeInkView view : surfaces.values()) work().execute(view::cancel); inputRouter.clear(); interrupted.clear(); }); }
     private static void detach(android.view.View view) {
         if (view.getParent() instanceof ViewGroup) ((ViewGroup)view.getParent()).removeView(view);
     }
     @Override protected void handleOnDestroy() {
         getActivity().runOnUiThread(() -> {
-            if (toolbar != null) { toolbar.clear(); toolbar = null; }
             if (straightedges != null) { straightedges.cancel(); straightedges = null; }
             straightedgeInputs.clear();
             activity().boardInput().setInkListeners(null, null, null);
             activity().boardInput().setShortcuts(false);
-            activity().setInkInput(null); for (NativeInkView view : surfaces.values()) work().execute(view::cancel); surfaces.clear(); inputBounds.clear(); inputRouter.clear(); work().execute(publisher::shutdown); if (layer != null) { detach(layer); layer = null; } if (overlay != null) { detach(overlay); overlay = null; } });
+            activity().setInkInput(null); if (openingInk != null && openingOwner == null) work().execute(openingInk::cancel); openingInk = null; for (NativeInkView view : surfaces.values()) work().execute(view::cancel); surfaces.clear(); inputBounds.clear(); inputRouter.clear(); work().execute(publisher::shutdown); if (layer != null) { detach(layer); layer = null; } if (overlay != null) { detach(overlay); overlay = null; } panelTouchLock = null; });
     }
 }

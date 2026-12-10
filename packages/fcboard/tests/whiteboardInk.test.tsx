@@ -84,7 +84,10 @@ describe("APK-style whiteboard ink", () => {
         }),
       );
       API.updateScene({ elements: background });
-      act(() => h.app.setActiveTool({ type: "freedraw" }));
+      act(() => {
+        API.setAppState({ whiteboardPressure: true });
+        h.app.setActiveTool({ type: "freedraw" });
+      });
       const canvas = container.querySelector("canvas.interactive")!;
       const overlay =
         container.querySelector<HTMLCanvasElement>("canvas.new-element")!;
@@ -347,7 +350,11 @@ describe("APK-style whiteboard ink", () => {
       );
       const canvas = container.querySelector("canvas.interactive")!;
       act(() => {
-        API.setAppState({ currentItemPenMode: "brush", multiStroke });
+        API.setAppState({
+          currentItemPenMode: "brush",
+          multiStroke,
+          whiteboardPressure: true,
+        });
         h.app.setActiveTool({ type: "freedraw" });
       });
       const current = () => live()[0] as FcboardFreeDrawElement;

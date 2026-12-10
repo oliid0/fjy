@@ -783,6 +783,7 @@ const LayerUI = ({
           <ToolButton
             type="button"
             className="fc-board-tool"
+            data-board-toolbar="swap"
             icon={<FactoryIcon name="cutover" />}
             aria-label={t("fcboard.cutover")}
             title={t("fcboard.swap_toolbar_sides")}

@@ -41,6 +41,7 @@ it.each([false, true])(
           insertionDefaults("table", { x: 100, y: 100 }),
         );
         api.setActiveTool({ type: "freedraw" });
+        api.updateScene({ appState: { whiteboardPressure: true } });
       });
       const body = api
         .getSceneElements()

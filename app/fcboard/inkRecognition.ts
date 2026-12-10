@@ -5,6 +5,7 @@ import { recognizeMath } from "./mathRecognition";
 import { repairMathInk } from "./mathNotation";
 import { currentSettings } from "./settings";
 import { prepareMathWorker } from "./mathComputation";
+import { boardServicesMayPrepare } from "./boardStartup";
 import { LOCAL_MODEL_IDLE_MS } from "./localInferenceQueue";
 import { explainLanguage, translateLanguageImage } from "./languageStudy";
 import {
@@ -116,7 +117,7 @@ export const prepareInkAssist = (
     translationKey = nextKey;
     releaseTranslationIfIdle();
   }
-  if (!selected) {
+  if (!selected || !boardServicesMayPrepare()) {
     return;
   }
   const prepare = () => {

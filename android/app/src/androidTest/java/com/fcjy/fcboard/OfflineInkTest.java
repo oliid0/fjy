@@ -24,6 +24,10 @@ import static org.junit.Assert.*;
 /** Runs the real bundled SDK/models, without download(), OCR or a network service. */
 @RunWith(AndroidJUnit4.class)
 public class OfflineInkTest {
+    @org.junit.BeforeClass public static void initializeHandwriting() {
+        FcboardApplication.initializeComputeMlKit(InstrumentationRegistry.getInstrumentation().getTargetContext());
+    }
+
     @Test public void languagePackCatalogReportsRealBundledModelsAndRejectsDeletingThem() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         java.util.concurrent.CountDownLatch listed = new java.util.concurrent.CountDownLatch(1);

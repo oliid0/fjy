@@ -8,13 +8,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
-import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import com.getcapacitor.JSObject;
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicReference;
 
 /** The board's offline handwriting service keeps its recognizers in the main process. */
 public final class DigitalInkService extends Service {
@@ -40,28 +35,13 @@ public final class DigitalInkService extends Service {
         Messenger reply=message.replyTo;
         if(reply==null)return true;
         listener=reply;
-        AtomicReference<ParcelFileDescriptor> input=new AtomicReference<>(args.getParcelable("strokes"));
         DigitalInkEngine.Call call=new DigitalInkEngine.Call(id,args.getString("language","zh-Hani-CN")){
             @Override JSObject read() throws Exception {
-                String inline=args.getString("payload");
-                if(inline!=null)return new JSObject(inline);
-                ParcelFileDescriptor file=input.getAndSet(null);
-                if(file==null)throw new IllegalArgumentException("Missing handwriting samples");
-                try(InputStream stream=new ParcelFileDescriptor.AutoCloseInputStream(file)){
-                    ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-                    byte[] buffer=new byte[16384];
-                    for(int count;(count=stream.read(buffer))!=-1;){
-                        if(bytes.size()+count>8*1024*1024)throw new IllegalArgumentException("Handwriting selection is too large");
-                        bytes.write(buffer,0,count);
-                    }
-                    return new JSObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
-                }
+                return new JSObject(args.getString("payload"));
             }
             @Override void resolve(JSObject value){respond(value,null,null);}
             @Override void reject(String reason,String code,JSObject data){respond(data,reason,code);}
             private void respond(JSObject data,String reason,String code){
-                ParcelFileDescriptor file=input.getAndSet(null);
-                if(file!=null)try{file.close();}catch(java.io.IOException ignored){}
                 Bundle result=new Bundle();
                 result.putString("id",id);
                 result.putString("error",reason);

@@ -6,8 +6,24 @@ type ClientChunk = Pick<
 >;
 type ClientBundle = Record<string, ClientChunk | { type: "asset" }>;
 
-/** Offline inference assets may be cached, but must not execute with the UI. */
+/** Keep optional runtimes out of the app entry and its static imports. */
 export const assertClientRuntimeBoundary = (bundle: ClientBundle) => {
+  for (const chunk of Object.values(bundle)) {
+    if (chunk.type !== "chunk") {
+      continue;
+    }
+    for (const module of Object.keys(chunk.modules)) {
+      if (
+        /\/node_modules\/(?:firebase|@firebase|socket\.io-client)\//.test(
+          module.replace(/\\/g, "/"),
+        )
+      ) {
+        throw new Error(
+          `Obsolete cloud SDK in the whiteboard bundle: ${chunk.fileName} (${module})`,
+        );
+      }
+    }
+  }
   const entry = Object.values(bundle).find(
     (chunk): chunk is ClientChunk =>
       chunk.type === "chunk" && chunk.isEntry && chunk.name === "app",
@@ -32,6 +48,16 @@ export const assertClientRuntimeBoundary = (bundle: ClientBundle) => {
         `Offline inference leaked into UI startup: ${path.join(
           " -> ",
         )} (${inference})`,
+      );
+    }
+    const math = Object.keys(chunk.modules).find((id) =>
+      /\/node_modules\/(?:@cortex-js\/compute-engine|mathjs)\//.test(
+        id.replace(/\\/g, "/"),
+      ),
+    );
+    if (math) {
+      throw new Error(
+        `Math runtime leaked into UI startup: ${path.join(" -> ")} (${math})`,
       );
     }
     for (const name of chunk.imports) {

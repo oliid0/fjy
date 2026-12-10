@@ -4,20 +4,9 @@ import { FactoryIcon } from "@fcboard/fcboard/components/FactoryIcon";
 import { MainMenu } from "@fcboard/fcboard";
 import React from "react";
 
-import type { Theme } from "@fcboard/element/types";
-
 import { classroomCommands } from "../fcboard/commands";
 
-type AppMenuProps = {
-  onCollabDialogOpen: () => any;
-  isCollaborating: boolean;
-  isCollabEnabled: boolean;
-  theme: Theme | "system";
-  setTheme: (theme: Theme | "system") => void;
-  refresh: () => void;
-};
-
-export const AppMainMenu: React.FC<AppMenuProps> = React.memo(() => {
+export const AppMainMenu = React.memo(() => {
   useI18n();
   const invoke = (command: string, args?: Record<string, unknown>) => {
     void classroomCommands.execute({

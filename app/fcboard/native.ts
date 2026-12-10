@@ -268,7 +268,7 @@ export const Classroom = registerPlugin<{
       | "settings_opened"
       | "failed";
   }>;
-  exitApp(): Promise<void>;
+  exitApp(options: { preserve: boolean }): Promise<void>;
   inspectAppScreen(): Promise<AppScreenFrame>;
   inspectExternalScreen(): Promise<AppScreenFrame>;
   touchExternalScreen(options: {

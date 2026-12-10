@@ -43,7 +43,7 @@ import { LanguagePanel, readLanguageCard } from "./LanguagePanel";
 import { Calculator } from "./Calculator";
 import { registerCanvasCommands } from "./canvasCommands";
 import { SelectionActions } from "./SelectionActions";
-import { drawPlot } from "./board";
+import { drawPlot } from "./boardPlot";
 import { defaultPlot } from "./math";
 import * as functionDrawing from "./functionVisualization";
 import * as imageGeneration from "./imageGeneration";
@@ -318,7 +318,7 @@ it("includes the visible live document stroke in snapshots without committing it
         ReturnType<typeof documentTools.inkSnapshot>
       >,
     );
-  const { pointer } = await setup();
+  const { pointer } = await setup(undefined, { whiteboardPressure: true });
   pointer("pointerdown", 100, 100, { pressure: 0.2 });
   pointer("pointermove", 180, 140, { pressure: 0.8 });
   const textOnly = (await classroomCommands.execute({
@@ -1245,8 +1245,10 @@ it("cancels a courseware solid animation without a history entry or stale frames
   expect(readWidgets(api)).toHaveLength(0);
 });
 
-it("retains coalesced pressure samples, renders quadratics and restores a cancelled barrel erasure", async () => {
-  const { draw, svg, pointer, update } = await setup();
+it("retains coalesced pressure samples, renders varying widths and restores a cancelled barrel erasure", async () => {
+  const { draw, svg, pointer, update } = await setup(undefined, {
+    whiteboardPressure: true,
+  });
   draw();
   const before = classroomCommands.read("document") as {
     ink: import("./documents").InkStroke[];
@@ -1259,7 +1261,12 @@ it("retains coalesced pressure samples, renders quadratics and restores a cancel
     [200, 140],
   ]);
   expect(before.ink[0].pressures).toEqual([0.6, 0.2, 0.8, 0.6, 0.6]);
-  expect(svg.querySelector("path")?.getAttribute("d")).toContain("Q");
+  const widths = factoryBrushWidths(documentInkElement(before.ink[0]));
+  expect(Math.max(...widths)).toBeGreaterThan(Math.min(...widths));
+  expect(svg.querySelector("path")).toHaveAttribute(
+    "fill",
+    before.ink[0].color,
+  );
   pointer("pointerdown", 150, 120, { button: 2, buttons: 2 });
   pointer("pointercancel", 150, 120);
   expect((classroomCommands.read("document") as typeof before).ink).toEqual(
@@ -1971,6 +1978,7 @@ it("drops centered writing when voice is stopped during font loading", async () 
 it("keeps release coalesced samples and completes fountain geometry on the visible layer", async () => {
   const { pointer, svg } = await setup(undefined, {
     currentItemPenMode: "brush",
+    whiteboardPressure: true,
   });
   pointer("pointerdown", 100, 100);
   pointer("pointermove", 150, 130);
@@ -2190,6 +2198,7 @@ it.each(["pointerup", "pointercancel"])(
 it("clips only the circled courseware stroke fragment and restores its original trajectory with undo and redo", async () => {
   const { pointer, draw, unmount } = await setup(undefined, {
     eraserMode: "region",
+    whiteboardPressure: true,
   });
   try {
     draw();
@@ -2936,12 +2945,11 @@ it("merges document expressions through the real selection menu, preserving one-
         },
       });
     });
-    expect(
-      screen.getByRole("button", { name: t("fcboard.functionGraph.merge") }),
-    ).toBeVisible();
-    fireEvent.click(
-      screen.getByRole("button", { name: t("fcboard.functionGraph.merge") }),
-    );
+    const mergeButton = await screen.findByRole("button", {
+      name: t("fcboard.functionGraph.merge"),
+    });
+    expect(mergeButton).toBeVisible();
+    fireEvent.click(mergeButton);
     await waitFor(() =>
       expect(
         (classroomCommands.read("document") as { ink: InkStroke[] }).ink,

@@ -28,6 +28,32 @@ public class NativeSceneTest {
         NativeSceneView view=new NativeSceneView(context);new FrameLayout(context).addView(view);view.layout(0,0,600,200);return view;
     }
     private static Bitmap pixels(NativeSceneView view){Bitmap bitmap=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);view.paintCanvas(new Canvas(bitmap));return bitmap;}
+    @Test public void factoryPatternUsesNativeAlphaAndSurvivesViewportChanges() throws Exception {
+        Bitmap blue = Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888);
+        blue.eraseColor(Color.BLUE);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        assertTrue(blue.compress(Bitmap.CompressFormat.PNG, 100, bytes));
+        blue.recycle();
+        JSONObject pattern = new JSONObject()
+            .put("source", "data:image/png;base64," + android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP))
+            .put("opacity", 150 / 255.0);
+        NativeScene worker = new NativeScene();
+        NativeSceneView view = surface();
+        view.apply(worker.synchronize(update(new JSONArray(), true)
+            .put("backgroundColor", "#ff0000").put("backgroundPattern", pattern), 1, 0, java.util.Collections.emptyList()));
+        Bitmap first = pixels(view);
+        int expected = Color.rgb(105, 0, 150);
+        try { assertEquals(expected, first.getPixel(50, 50)); } finally { first.recycle(); }
+
+        view.apply(worker.synchronize(update(new JSONArray(), false).put("scrollX", 35), 1, 0, java.util.Collections.emptyList()));
+        Bitmap scrolled = pixels(view);
+        try { assertEquals(expected, scrolled.getPixel(50, 50)); } finally { scrolled.recycle(); }
+
+        view.apply(worker.synchronize(update(new JSONArray(), false).put("backgroundColor", "#ffffff"), 1, 0, java.util.Collections.emptyList()));
+        Bitmap solid = pixels(view);
+        try { assertEquals(Color.WHITE, solid.getPixel(50, 50)); } finally { solid.recycle(); }
+    }
+
     @Test public void surfaceRetainsAlphaAndGradientAfterSmallDamage() throws Exception {
         java.util.concurrent.CountDownLatch first=new java.util.concurrent.CountDownLatch(1),second=new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicInteger phase=new java.util.concurrent.atomic.AtomicInteger();

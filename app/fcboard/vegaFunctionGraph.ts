@@ -1,11 +1,11 @@
 import type { Spec } from "@fcboard/fcboard/visualizationRuntime";
 
 import { functionGeometry } from "./functionGeometry";
-import { functionView } from "./math";
+import { functionView, plotSize } from "./plotModel";
 
 import type { Plot } from "./math";
 
-export const plotSize = { width: 500, height: 440 };
+export { plotSize } from "./plotModel";
 export const functionColors = ["#2563eb", "#f97316", "#eab308"] as const;
 export type FunctionStroke = {
   width?: number;

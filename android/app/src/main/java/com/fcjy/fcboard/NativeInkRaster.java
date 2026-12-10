@@ -114,6 +114,13 @@ final class NativeInkRaster {
         for (Map.Entry<Long,Tile> entry : tiles.entrySet()) masks.put(entry.getKey(), entry.getValue().stable);
         return masks;
     }
+    void invalidateFinished(java.util.function.Consumer<RectF> invalidate) {
+        RectF damage = new RectF();
+        for (Tile tile : tiles.values()) {
+            damage.set(tile.painted);
+            if (damage.intersect(tile.x, tile.y, tile.x + SIZE, tile.y + SIZE)) invalidate.accept(damage);
+        }
+    }
     void eraseFinished(String gesture, Path cut, RectF area) {
         pendingErasures.computeIfAbsent(gesture, ignored -> new ArrayList<>()).add(cut);
         clearFinished(cut, area);

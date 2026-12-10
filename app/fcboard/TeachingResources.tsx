@@ -19,7 +19,6 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import { TransientMessage } from "./TransientMessage";
 
 import { MaterialPanel } from "./MaterialPanel";
-import { functionGraphSvg, isFunctionGraphData } from "./functionGraphData";
 import { chartSvg, isChartData } from "./chartData";
 import { periodicElementSvg, periodicElements } from "./periodicTableData";
 import periodicIcon from "./factory-resource-icons/periodic.svg?url";
@@ -524,6 +523,9 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       }
       blob = new Blob([chartSvg(args.chart)], { type: "image/svg+xml" });
     } else if (resource.action === "function-graph") {
+      const { functionGraphSvg, isFunctionGraphData } = await import(
+        "./functionGraphData"
+      );
       if (!isFunctionGraphData(args.graph)) {
         throw new Error("Invalid function graph data");
       }

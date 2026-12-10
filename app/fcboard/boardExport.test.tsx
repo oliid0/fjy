@@ -9,7 +9,7 @@ import { render, act } from "@fcboard/fcboard/tests/test-utils";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { boardCanvasSize, boardPageExportOptions } from "./boardExport";
-import { drawPlot } from "./board";
+import { drawPlot } from "./boardPlot";
 import { defaultPlot } from "./math";
 import { sceneAPI } from "./test/scene";
 

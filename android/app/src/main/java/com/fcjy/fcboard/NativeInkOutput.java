@@ -2,7 +2,6 @@ package com.fcjy.fcboard;
 
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Rect;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
 import android.opengl.EGLContext;
@@ -22,7 +21,7 @@ import java.util.BitSet;
 /** Owns the ink surface's OpenGL context on its presentation thread. */
 @OptIn(markerClass = UnstableApi.class)
 final class NativeInkOutput {
-    private static final int EGL_BUFFER_AGE_EXT = 0x313D;
+    private static final int EGL_BUFFER_AGE = 0x313D;
     private static final int DAMAGE_HISTORY = 8;
     private final Surface target;
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
@@ -31,13 +30,14 @@ final class NativeInkOutput {
     private GlProgram program;
     private FloatBuffer vertices;
     private boolean bufferAgeSupported;
+    private boolean partialUpdateSupported;
     private boolean swapDamageSupported;
     private final int[] bufferAge = new int[1];
-    private final Rect surfaceDamage = new Rect();
     private final ArrayDeque<BitSet> history = new ArrayDeque<>(DAMAGE_HISTORY);
     private int width, height, baseColor;
     private Bitmap[] uploaded = new Bitmap[0];
     private int[] textures = new int[0];
+    private int[] bufferDamage = new int[0];
 
     NativeInkOutput(Surface target) { this.target = target; }
 
@@ -68,6 +68,9 @@ final class NativeInkOutput {
         String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
         String extensionList = extensions == null ? "" : " " + extensions + " ";
         bufferAgeSupported = extensionList.contains(" EGL_EXT_buffer_age ");
+        // Keep the existing EXT path where the driver already supports it.
+        partialUpdateSupported = !bufferAgeSupported && extensionList.contains(" EGL_KHR_partial_update ")
+            && DamageSwapLibrary.AVAILABLE;
         swapDamageSupported = extensionList.contains(" EGL_KHR_swap_buffers_with_damage ")
             && DamageSwapLibrary.AVAILABLE;
         program = new GlProgram(
@@ -93,6 +96,7 @@ final class NativeInkOutput {
         if (resized) {
             GLES20.glDeleteTextures(textures.length, textures, 0);
             textures = new int[frame.tileCount()];
+            bufferDamage = new int[Math.max(1, frame.tileCount()) * 4];
             uploaded = new Bitmap[frame.tileCount()];
             width = frame.width;
             height = frame.height;
@@ -114,6 +118,38 @@ final class NativeInkOutput {
             }
         }
         boolean full = damage.cardinality() == textures.length;
+        if (!full && partialUpdateSupported) {
+            int rectangles = damageRectangles(damage, frame.columns, width, height, bufferDamage);
+            if (!setDamageRegion(display.getNativeHandle(), window.getNativeHandle(), bufferDamage, rectangles)) {
+                EGL14.eglGetError();
+                partialUpdateSupported = false;
+                if (!bufferAgeSupported) {
+                    damage.set(0, textures.length);
+                    full = true;
+                }
+            }
+        }
+        android.os.Trace.beginSection(full ? "NativeInk.drawFull" : "NativeInk.drawDamage");
+        try {
+            draw(frame, damage, full);
+        } finally {
+            android.os.Trace.endSection();
+        }
+        android.os.Trace.beginSection("NativeInk.swap");
+        try {
+            if (!swap(frame, changed)) {
+                GlUtil.checkEglException("Unable to post ink frame");
+                throw new GlUtil.GlException("Unable to post ink frame");
+            }
+        } finally {
+            android.os.Trace.endSection();
+        }
+        baseColor = frame.baseColor;
+        if (history.size() == DAMAGE_HISTORY) history.removeLast();
+        history.addFirst(changed);
+    }
+
+    private void draw(NativeInkFrame frame, BitSet damage, boolean full) throws GlUtil.GlException {
         int color = frame.baseColor;
         float alpha = Color.alpha(color) / 255f;
         GLES20.glClearColor(Color.red(color) * alpha / 255, Color.green(color) * alpha / 255,
@@ -151,39 +187,49 @@ final class NativeInkOutput {
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         }
         GlUtil.checkGlError();
-        if (!swap(frame, changed)) {
-            GlUtil.checkEglException("Unable to post ink frame");
-            throw new GlUtil.GlException("Unable to post ink frame");
+    }
+
+    static int damageRectangles(BitSet damage, int columns, int width, int height, int[] rectangles) {
+        if (damage.isEmpty()) {
+            // A zero-area rectangle sets an empty KHR damage region. A count of
+            // zero would tell EGL every pixel in the buffer might be overwritten.
+            java.util.Arrays.fill(rectangles, 0, 4, 0);
+            return 1;
         }
-        baseColor = color;
-        if (history.size() == DAMAGE_HISTORY) history.removeLast();
-        history.addFirst(changed);
+        int offset = 0;
+        int size = NativeInkFrame.TILE;
+        for (int first = damage.nextSetBit(0); first >= 0; ) {
+            int row = first / columns;
+            int end = Math.min(damage.nextClearBit(first), (row + 1) * columns);
+            int left = (first % columns) * size;
+            int top = row * size;
+            int bottom = Math.min(height, top + size);
+            int right = Math.min(width, (end - row * columns) * size);
+            rectangles[offset++] = left;
+            rectangles[offset++] = height - bottom;
+            rectangles[offset++] = right - left;
+            rectangles[offset++] = bottom - top;
+            first = damage.nextSetBit(end);
+        }
+        return offset / 4;
     }
 
     private boolean swap(NativeInkFrame frame, BitSet changed) {
         if (swapDamageSupported && !changed.isEmpty() && changed.cardinality() < textures.length) {
             // Relative to the last posted frame. The extra repaint required by
             // buffer age is only for the back buffer and never enters this hint.
-            surfaceDamage.setEmpty();
-            for (int index = changed.nextSetBit(0); index >= 0; index = changed.nextSetBit(index + 1)) {
-                int left = (index % frame.columns) * NativeInkFrame.TILE;
-                int top = (index / frame.columns) * NativeInkFrame.TILE;
-                surfaceDamage.union(left, top, Math.min(width, left + NativeInkFrame.TILE),
-                    Math.min(height, top + NativeInkFrame.TILE));
-            }
-            if (surfaceDamage.width() < width || surfaceDamage.height() < height) {
-                if (swapBuffersWithDamage(display.getNativeHandle(), window.getNativeHandle(),
-                        surfaceDamage.left, height - surfaceDamage.bottom,
-                        surfaceDamage.width(), surfaceDamage.height())) return true;
-                EGL14.eglGetError();
-                swapDamageSupported = false;
-            }
+            int count = damageRectangles(changed, frame.columns, width, height, bufferDamage);
+            if (swapBuffersWithDamage(display.getNativeHandle(), window.getNativeHandle(),
+                    bufferDamage, count)) return true;
+            EGL14.eglGetError();
+            swapDamageSupported = false;
         }
         return EGL14.eglSwapBuffers(display, window);
     }
 
     private static native boolean swapBuffersWithDamage(long display, long surface,
-        int left, int bottom, int width, int height);
+        int[] rectangles, int count);
+    private static native boolean setDamageRegion(long display, long surface, int[] rectangles, int count);
 
     private static final class DamageSwapLibrary {
         static final boolean AVAILABLE;
@@ -200,8 +246,8 @@ final class NativeInkOutput {
     }
 
     private int surfaceBufferAge() {
-        if (!bufferAgeSupported) return 0;
-        if (EGL14.eglQuerySurface(display, window, EGL_BUFFER_AGE_EXT, bufferAge, 0)) return bufferAge[0];
+        if (!bufferAgeSupported && !partialUpdateSupported) return 0;
+        if (EGL14.eglQuerySurface(display, window, EGL_BUFFER_AGE, bufferAge, 0)) return bufferAge[0];
         EGL14.eglGetError();
         return 0;
     }
@@ -221,6 +267,7 @@ final class NativeInkOutput {
         vertices = null;
         uploaded = new Bitmap[0];
         textures = new int[0];
+        bufferDamage = new int[0];
         history.clear();
         width = height = 0;
     }

@@ -175,7 +175,7 @@ import {
   tableWritingNeedsGrowth,
 } from "./insertionWritingTables";
 
-import { drawPlot } from "./board";
+import { drawPlot } from "./boardPlot";
 import { insertMagicInk } from "./magicPen";
 import { extendsInkRequest, InkRequests } from "./inkRequests";
 import { changeQuestionAnswer } from "./questionAnswer";

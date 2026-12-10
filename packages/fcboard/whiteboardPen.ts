@@ -99,14 +99,16 @@ export const contactPenPreferences = <T extends PenPreferences>(
   ) {
     return state;
   }
-  const axes = [contact.width, contact.height].filter(
-    (axis) => Number.isFinite(axis) && axis > 0,
-  );
-  const size = axes.length ? Math.min(...axes) : 0;
-  const tip = Number.isFinite(size) && size >= threshold ? "thick" : "fine";
+  const width = Number.isFinite(contact.width) ? Math.max(0, contact.width) : 0;
+  const height = Number.isFinite(contact.height)
+    ? Math.max(0, contact.height)
+    : 0;
+  const size = width && height ? Math.min(width, height) : width || height;
+  const tip = size >= threshold ? "thick" : "fine";
   return {
     ...state,
     ...switchWhiteboardTip(state, tip),
+    whiteboardPenTip: tip,
     ...(tip === "thick" && state.whiteboardRedThickPen
       ? { currentItemStrokeColor: thickRed, currentItemInkGradient: undefined }
       : {}),

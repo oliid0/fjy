@@ -958,3 +958,12 @@
     right: 2px;
   }
 }
+
+// Android supplies the visible and accessible controls. Keep the original
+// layout in the document for menus that position themselves against an anchor.
+html.fc-android-toolbar .app .fcboard .fc-unified-toolbar {
+  visibility: hidden;
+  :is(.fc-toolbar-leading, .fc-drawing-tools, .fc-toolbar-trailing, .fc-toolbar-visibility) {
+    pointer-events: none;
+  }
+}

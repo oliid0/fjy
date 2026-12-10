@@ -69,6 +69,39 @@ it("keeps inference available outside the initial static import closure", () => 
   ).not.toThrow();
 });
 
+it.each(["@cortex-js/compute-engine", "mathjs"])(
+  "keeps %s off the startup import graph while allowing deferred math",
+  (packageName) => {
+    const math = chunk("math", [], [`/node_modules/${packageName}/index.js`]);
+    expect(() =>
+      assertClientRuntimeBoundary({
+        "app.js": chunk("app", ["board.js"]),
+        "board.js": chunk("board", ["math.js"]),
+        "math.js": math,
+      }),
+    ).toThrow(/app\.js -> board\.js -> math\.js/);
+    const appWithLazyMath = { ...chunk("app"), dynamicImports: ["math.js"] };
+    expect(() =>
+      assertClientRuntimeBoundary({
+        "app.js": appWithLazyMath,
+        "math.js": math,
+      }),
+    ).not.toThrow();
+  },
+);
+
+it.each(["@firebase/firestore", "socket.io-client"])(
+  "rejects removed cloud SDK %s even in a deferred app chunk",
+  (name) => {
+    expect(() =>
+      assertClientRuntimeBoundary({
+        "app.js": chunk("app"),
+        "cloud.js": chunk("cloud", [], [`/node_modules/${name}/index.js`]),
+      }),
+    ).toThrow(/Obsolete cloud SDK/);
+  },
+);
+
 it("handles shared import cycles without skipping a forbidden dependency", () => {
   expect(() =>
     assertClientRuntimeBoundary({

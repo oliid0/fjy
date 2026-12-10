@@ -11,7 +11,6 @@ import { t, useI18n } from "../i18n";
 import { useUIAppState } from "../context/ui-appState";
 import { useTunnels } from "../context/tunnels";
 import { useToolbarItems } from "../toolbarPreferences";
-import { thickRed } from "../whiteboardPen";
 
 import { useFcboardContainer } from "./App";
 import { ToolButton } from "./ToolButton";
@@ -203,24 +202,21 @@ export const WhiteboardTools = ({
                 } as React.CSSProperties
               }
             />
-            {(state.whiteboardRedThickPen || state.whiteboardDualPen) && (
+            {state.whiteboardDualPen && (
               <FactoryIcon
                 name="penThickHead"
                 gradient={
-                  state.whiteboardRedThickPen
-                    ? undefined
-                    : state.whiteboardPenTip === "thick"
+                  state.whiteboardPenTip === "thick"
                     ? state.currentItemInkGradient
                     : state.whiteboardPenTips?.thick?.gradient
                 }
                 className="fc-pen-thick"
                 style={
                   {
-                    "--fc-pen-color": state.whiteboardRedThickPen
-                      ? thickRed
-                      : state.whiteboardPenTip === "thick"
-                      ? state.currentItemStrokeColor
-                      : state.whiteboardPenTips?.thick?.color || "#26c255",
+                    "--fc-pen-color":
+                      state.whiteboardPenTip === "thick"
+                        ? state.currentItemStrokeColor
+                        : state.whiteboardPenTips?.thick?.color || "#26c255",
                   } as React.CSSProperties
                 }
               />
@@ -249,9 +245,9 @@ export const WhiteboardTools = ({
         showAriaLabel
         selected={activeTool.type === "eraser"}
         onClick={(event) => {
-          app.setActiveTool({ type: "eraser" });
           updateGap(event.currentTarget as HTMLElement);
           setEraserAnchor(event.currentTarget as HTMLElement);
+          app.setActiveTool({ type: "eraser" });
           setEraserExpanded(false);
           setEraserOpen((visible) => !visible);
         }}
@@ -366,6 +362,7 @@ export const WhiteboardTools = ({
       <ToolButton
         type="button"
         className="fc-board-tool"
+        data-board-toolbar="select"
         icon={<FactoryIcon name="select" />}
         aria-label={t("fcboard.select")}
         title={t("fcboard.select")}

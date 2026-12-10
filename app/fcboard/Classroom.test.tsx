@@ -194,6 +194,9 @@ describe("selection-driven classroom controls", () => {
   let api: FcboardImperativeAPI;
   let selected: Record<string, boolean>;
   let change: Set<() => void>;
+  let mutate: Set<
+    Parameters<NonNullable<FcboardImperativeAPI["onSceneMutation"]>>[0]
+  >;
   let cursorButton: "up" | "down";
   const selectText = (text: string) => {
     scene = convertToFcboardElements([{ type: "text", x: 100, y: 100, text }]);
@@ -217,6 +220,7 @@ describe("selection-driven classroom controls", () => {
     scene = [];
     selected = {};
     change = new Set();
+    mutate = new Set();
     cursorButton = "up";
     localStorage.clear();
     sessionStorage.clear();
@@ -243,6 +247,8 @@ describe("selection-driven classroom controls", () => {
         scrollY: 0,
         width: 1600,
         height: 900,
+        offsetLeft: 0,
+        offsetTop: 0,
         zoom: { value: 1 },
         selectedElementIds: selected,
         activeTool: { type: "selection" },
@@ -254,19 +260,35 @@ describe("selection-driven classroom controls", () => {
       onPointerDown: () => () => {},
       onCanvasPress: () => () => {},
       onPointerUp: () => () => {},
-      updateScene: vi.fn((update) => {
-        if (update.elements) {
-          scene = update.elements;
-        }
-        if (update.appState?.selectedElementIds) {
-          selected = update.appState.selectedElementIds;
-        }
-        change.forEach((listener) => listener());
-      }),
+      updateScene: vi.fn(
+        (update: Parameters<FcboardImperativeAPI["updateScene"]>[0]) => {
+          if (update.elements) {
+            const next = new Set(update.elements.map(({ id }) => id));
+            const removed = scene
+              .filter(({ id }) => !next.has(id))
+              .map(({ id }) => id);
+            scene = update.elements;
+            mutate.forEach((listener) => listener(scene, removed));
+          }
+          if (update.appState?.selectedElementIds) {
+            selected = update.appState.selectedElementIds;
+          }
+          change.forEach((listener) => listener());
+        },
+      ),
       onChange: (listener: Parameters<FcboardImperativeAPI["onChange"]>[0]) => {
         const notify = () => listener(scene, api.getAppState(), {});
         change.add(notify);
         return () => change.delete(notify);
+      },
+      onSceneMutation: (
+        listener: Parameters<
+          NonNullable<FcboardImperativeAPI["onSceneMutation"]>
+        >[0],
+      ) => {
+        mutate.add(listener);
+        listener(scene, []);
+        return () => mutate.delete(listener);
       },
     } as unknown as FcboardImperativeAPI;
   });
@@ -1523,15 +1545,25 @@ describe("selection-driven classroom controls", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(500);
       });
-      expect(
-        document.querySelector(".fc-inline-function canvas"),
-      ).not.toBeNull();
+      vi.useRealTimers();
+      await waitFor(
+        () => {
+          expect(
+            scene.flatMap((element) =>
+              element.customData?.fcPlot ? [element.customData.fcPlot] : [],
+            ),
+          ).toContainEqual(expect.objectContaining({ renderer: "canvas" }));
+          expect(
+            document.querySelector(".fc-inline-function canvas"),
+          ).not.toBeNull();
+        },
+        { timeout: 4000 },
+      );
       expect(
         document
           .querySelector(".fc-inline-function-object")!
           .querySelector("button,input,textarea,form,nav,output"),
       ).toBeNull();
-      expect(scene.some((element) => element.customData?.fcPlot)).toBe(true);
       expect(chat).not.toHaveBeenCalled();
       expect(cancel).not.toHaveBeenCalled();
       expect(
@@ -4881,9 +4913,10 @@ describe("selection-driven classroom controls", () => {
         name: t("fcboard.realtime_voice_service"),
       }),
     ).toBeVisible();
+    expect(screen.getByText(t("fcboard.narration_service"))).toBeVisible();
     expect(
       screen.getByRole("switch", { name: t("fcboard.narration_service") }),
-    ).toBeVisible();
+    ).toBeEnabled();
     expect(screen.queryByText(t("fcboard.install_system_tts"))).toBeNull();
   });
   it("keeps read-aloud off without an engine and selects the first installed one by default", async () => {

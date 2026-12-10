@@ -22,6 +22,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
     private final Object lifecycle = new Object();
     private final NativeInkFrame.Producer producer;
     private volatile boolean awaitingPresentation;
+    private volatile boolean framePresented;
     private HandlerThread displayThread;
     private Handler display;
     private NativeInkOutput output;
@@ -45,10 +46,16 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
     protected boolean frameReady() { return true; }
     protected Integer uniformColor() { return null; }
     protected void onFramePosted() { }
+    final boolean hasPresentedFrame() { return framePresented; }
 
     final void requestRender() { requestRender(null); }
     final void requestRender(RectF bounds) {
         if (producer != null) producer.invalidate(bounds);
+    }
+
+    final void requestTileRender(NativeScene.Tile tile) {
+        if (producer != null) producer.invalidate(new RectF(tile.x, tile.y,
+            tile.x + NativeScene.SIZE, tile.y + NativeScene.SIZE), true);
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
@@ -110,8 +117,9 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         synchronized (lifecycle) {
             if (stamp != generation) return;
             scheduled = false;
-            if (posted && frame.ready && firstPost) {
-                first = true;
+            if (posted && frame.ready) {
+                framePresented = true;
+                first = firstPost;
                 firstPost = false;
             }
             if (!posted) {
@@ -154,6 +162,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             bufferHeight = height;
             latest = null;
             awaitingPresentation = false;
+            framePresented = false;
             if (display != null) display.post(output::prepare);
         }
         producer.resize(getWidth(), getHeight(), width, height);
@@ -175,6 +184,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             latest = null;
             scheduled = false;
             awaitingPresentation = false;
+            framePresented = false;
         }
     }
 }

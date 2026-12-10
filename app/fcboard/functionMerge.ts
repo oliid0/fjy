@@ -4,7 +4,8 @@ import { CaptureUpdateAction, getCommonBounds } from "@fcboard/element";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { selectedBoardElements, boardContext } from "./ai";
-import { drawPlot, objectSelection } from "./board";
+import { objectSelection } from "./board";
+import { drawPlot } from "./boardPlot";
 import { classroomCommands } from "./commands";
 import { boardInk } from "./digitalInk";
 import { captureDocumentRegion } from "./documentCapture";

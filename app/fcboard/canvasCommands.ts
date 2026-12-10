@@ -32,7 +32,6 @@ import {
   insertText,
   contentViewport,
   objectSelection,
-  styleFunctionPlots,
 } from "./board";
 import { captureRegion, Classroom as NativeClassroom } from "./native";
 import { insertGeneratedImage } from "./imageGeneration";
@@ -904,19 +903,56 @@ export const registerCanvasCommands = (
           );
           return { target: "pen" };
         }
-        const graphsOnly = styleFunctionPlots(
-          api,
-          {
-            color: args.color as string | undefined,
-            width: args.width as number | undefined,
-            strokeStyle: args.strokeStyle as
-              | "solid"
-              | "dashed"
-              | "dotted"
-              | undefined,
-          },
-          scope,
-        );
+        const target =
+          scope ??
+          new Set(
+            Object.keys(api.getAppState().selectedElementIds).filter(
+              (id) => api.getAppState().selectedElementIds[id],
+            ),
+          );
+        let graphsOnly = false;
+        if (
+          (args.color !== undefined ||
+            args.width !== undefined ||
+            args.strokeStyle !== undefined) &&
+          api
+            .getSceneElements()
+            .some(
+              (element) =>
+                element.type === "image" &&
+                !element.locked &&
+                target.has(element.id) &&
+                element.customData?.fcPlot?.renderer === "canvas",
+            )
+        ) {
+          const revision = classroomCommands.revision;
+          const { styleFunctionPlots } = await import("./boardPlot");
+          if (
+            revision !== classroomCommands.revision ||
+            (!scope &&
+              (Object.keys(api.getAppState().selectedElementIds).filter(
+                (id) => api.getAppState().selectedElementIds[id],
+              ).length !== target.size ||
+                Array.from(target).some(
+                  (id) => !api.getAppState().selectedElementIds[id],
+                )))
+          ) {
+            return { cancelled: true };
+          }
+          graphsOnly = styleFunctionPlots(
+            api,
+            {
+              color: args.color as string | undefined,
+              width: args.width as number | undefined,
+              strokeStyle: args.strokeStyle as
+                | "solid"
+                | "dashed"
+                | "dotted"
+                | undefined,
+            },
+            target,
+          );
+        }
         if (args.color) {
           if (!graphsOnly) {
             await apply("changeStrokeColor", {

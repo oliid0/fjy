@@ -37,7 +37,6 @@ export const selectMenu = async (page: Page, label: string) => {
     await page
       .getByRole("button", { name: "AI 与语音设置", exact: true })
       .click();
-    await page.getByRole("button", { name: "模型与连接", exact: true }).click();
     return;
   }
   throw new Error(

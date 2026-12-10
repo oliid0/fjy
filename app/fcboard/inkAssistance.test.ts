@@ -14,7 +14,7 @@ import * as ocr from "./ocr";
 import * as localTranslation from "./localTranslation";
 import { classroomCommands } from "./commands";
 import { validatedPlot } from "./mathPlotNotation";
-import { drawPlot } from "./board";
+import { drawPlot } from "./boardPlot";
 import { handwritingText } from "./handwriting";
 import {
   insertionDefaults,

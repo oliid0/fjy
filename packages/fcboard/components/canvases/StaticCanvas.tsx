@@ -80,7 +80,8 @@ const StaticCanvas = (props: StaticCanvasProps) => {
       renderConfig: props.renderConfig,
     };
     const paint = () => {
-      if (props.nativeRenderer?.(config)) {
+      const renderedNatively = !!props.nativeRenderer?.(config);
+      if (renderedNatively) {
         renderStaticSceneThrottled.cancel();
         if (nativeCanvas.current !== canvas) {
           // Android already owns these pixels. A transparent 4K backing store
@@ -104,11 +105,18 @@ const StaticCanvas = (props: StaticCanvasProps) => {
           props.renderConfig.onGizmoRestored?.();
         }
       }
+      return renderedNatively;
     };
-    paint();
+    const renderedNatively = paint();
     let cancelled = false;
     const background = props.appState.whiteboardBackground;
-    if (background && !backgroundImage(background)) {
+    if (
+      background &&
+      (!renderedNatively ||
+        props.renderConfig.renderGrid ||
+        background.pattern === 14) &&
+      !backgroundImage(background)
+    ) {
       void loadBackground(background)
         .then(() => {
           if (!cancelled) {

@@ -49,7 +49,6 @@ import { boardInk, clipInk } from "./digitalInk";
 import { updateQuestionAnswer } from "./questionAnswer";
 import { readInsertions } from "./insertObjects";
 import { TableActions } from "./TableActions";
-import { functionSelection, mergeFunctions } from "./functionMerge";
 
 import type { CropFrame } from "./imageCropGeometry";
 
@@ -157,6 +156,35 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
   useEffect(() => {
     const activeRequests = aiRequests.current;
     let previous = "";
+    let mounted = true;
+    let functionMerge: typeof import("./functionMerge") | undefined;
+    let mergeLoading = false;
+    const canMergeSelection = (candidate: boolean) => {
+      if (!candidate) {
+        return false;
+      }
+      if (functionMerge) {
+        return !!functionMerge.functionSelection(api);
+      }
+      if (!mergeLoading) {
+        mergeLoading = true;
+        void import("./functionMerge")
+          .then((module) => {
+            functionMerge = module;
+            if (mounted) {
+              refresh();
+            }
+          })
+          .catch((failure) => {
+            if (mounted) {
+              setError(
+                failure instanceof Error ? failure.message : String(failure),
+              );
+            }
+          });
+      }
+      return false;
+    };
     const refresh = () => {
       for (const [request, job] of activeRequests) {
         if (job.action === "search" && !job.current()) {
@@ -256,7 +284,16 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
             (stroke) =>
               stroke.fcInk?.assist === "language" || !!stroke.language,
           );
-        const canMerge = !!functionSelection(api);
+        const canMerge = canMergeSelection(
+          selected.length > 1 &&
+            selected.every(
+              (stroke) =>
+                !stroke.locked &&
+                (stroke.text ||
+                  stroke.plot ||
+                  stroke.fcInk?.assist === "function"),
+            ),
+        );
         const properties = documentSelectionProperties(selected);
         if (solid) {
           properties.border = true;
@@ -290,7 +327,9 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         };
         const viewport = doc.viewport;
         setTarget((old) =>
-          old?.signature === signature && old.canAI === canAI
+          old?.signature === signature &&
+          old.canAI === canAI &&
+          old.canMerge === canMerge
             ? old
             : {
                 source: [],
@@ -412,7 +451,17 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         ? [region.left, region.top, region.right, region.bottom]
         : getCommonBounds(source);
       const unit = 0.67; // x50=33.5dp in the original resources.
-      const canMerge = !!functionSelection(api);
+      const canMerge = canMergeSelection(
+        source.length > 1 &&
+          source.every(
+            (element) =>
+              !element.locked &&
+              (element.type === "text" ||
+                !!element.customData?.fcPlot ||
+                (element.type === "freedraw" &&
+                  element.customData?.fcInk?.assist === "function")),
+          ),
+      );
       const properties = boardSelectionProperties(source);
       if (solid) {
         properties.border = true;
@@ -470,6 +519,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
       setTarget((old) =>
         old?.signature === signature &&
         old.canAI === canAI &&
+        old.canMerge === canMerge &&
         old.left === position.left &&
         old.top === position.top &&
         old.width === position.width
@@ -512,6 +562,7 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
     window.addEventListener(SETTINGS_CHANGED, refresh);
     refresh();
     return () => {
+      mounted = false;
       window.removeEventListener(SETTINGS_CHANGED, refresh);
       controller.current?.abort();
       activeRequests.forEach((_, request) => request.abort());
@@ -1225,7 +1276,10 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
               controller.current = request;
               setPending(true);
               setError("");
-              void mergeFunctions(api, request.signal)
+              void import("./functionMerge")
+                .then(({ mergeFunctions }) =>
+                  mergeFunctions(api, request.signal),
+                )
                 .catch((failure) => {
                   if (
                     !request.signal.aborted &&

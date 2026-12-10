@@ -20,6 +20,44 @@ import static org.junit.Assert.*;
 /** Real Android Views/MotionEvent/Canvas; no WebView or mocked renderer. */
 @RunWith(AndroidJUnit4.class)
 public class NativeInputTest {
+    @Test public void sideboardLockChangesNativeStatusWithoutInterceptingTouch() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            PanelTouchLockView label = new PanelTouchLockView(context);
+            assertEquals(android.view.View.GONE, label.getVisibility());
+            label.setLocked(true);
+            assertEquals(android.view.View.VISIBLE, label.getVisibility());
+            assertFalse(label.isClickable());
+            assertFalse(label.isFocusable());
+            assertNull(label.getContentDescription());
+            assertEquals(android.view.View.ACCESSIBILITY_LIVE_REGION_NONE, label.getAccessibilityLiveRegion());
+            label.setLocked(false);
+            assertEquals(android.view.View.GONE, label.getVisibility());
+        });
+    }
+
+    @Test public void openingInkStaysVisibleDuringTheCanonicalHandoff() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> events = new ArrayList<>();
+            NativeInkView view = surface(events, "pen");
+            view.configure(NativeBoardStartup.CONTACT_TOKEN, true, 0, 0, 1, 4, 1, 1,
+                "#ff0000", false, 36, Collections.emptyList(), null, 0, "pen", false, 60, null);
+            motion(view, MotionEvent.ACTION_DOWN, 11, 1, 2, 20, 60);
+            assertTrue(view.hasOpenOpeningContact());
+            motion(view, MotionEvent.ACTION_UP, 11, 1, 2, 120, 60);
+            assertFalse(view.hasOpenOpeningContact());
+            view.setInputSpace("canonical");
+            view.configure("canonical", true, 0, 0, 1.01f, 4, 1, 1,
+                "#ff0000", false, 36, Collections.emptyList(), null, 0, "pen", false, 60, null);
+            Bitmap pixels = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+            try {
+                view.paintCanvas(new Canvas(pixels));
+                assertTrue(Color.alpha(pixels.getPixel(80, 60)) > 0);
+                assertEquals(NativeBoardStartup.CONTACT_TOKEN, events.get(1).optString("token"));
+            } finally { pixels.recycle(); }
+        });
+    }
+
     @Test public void handbackUsesTheConfiguredFootprintInEveryToolMode() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             for(String mode:new String[]{"pen","erase","regionErase"}){

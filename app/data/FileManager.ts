@@ -1,8 +1,6 @@
 import { CaptureUpdateAction } from "@fcboard/fcboard";
-import { compressData } from "@fcboard/fcboard/data/encode";
 import { newElementWith } from "@fcboard/element";
 import { isInitializedImageElement } from "@fcboard/element";
-import { t } from "@fcboard/fcboard/i18n";
 
 import type {
   FcboardElement,
@@ -12,7 +10,6 @@ import type {
 } from "@fcboard/element/types";
 import type {
   BinaryFileData,
-  BinaryFileMetadata,
   FcboardImperativeAPI,
   BinaryFiles,
 } from "@fcboard/fcboard/types";
@@ -202,66 +199,7 @@ export class FileManager {
       element.status === "pending"
     );
   };
-
-  reset() {
-    if (this._onFileStatusChange && this.fetchingFiles.size) {
-      this._onFileStatusChange(
-        [...this.fetchingFiles.keys()].map(
-          (id) => [id, "error"] as [FileId, "error"],
-        ),
-      );
-    }
-    this.fetchingFiles.clear();
-    this.savingFiles.clear();
-    this.savedFiles.clear();
-    this.erroredFiles_fetch.clear();
-    this.erroredFiles_save.clear();
-  }
 }
-
-export const encodeFilesForUpload = async ({
-  files,
-  maxBytes,
-  encryptionKey,
-}: {
-  files: Map<FileId, BinaryFileData>;
-  maxBytes: number;
-  encryptionKey: string;
-}) => {
-  const processedFiles: {
-    id: FileId;
-    buffer: Uint8Array;
-  }[] = [];
-
-  for (const [id, fileData] of files) {
-    const buffer = new TextEncoder().encode(fileData.dataURL);
-
-    const encodedFile = await compressData<BinaryFileMetadata>(buffer, {
-      encryptionKey,
-      metadata: {
-        id,
-        mimeType: fileData.mimeType,
-        created: Date.now(),
-        lastRetrieved: Date.now(),
-      },
-    });
-
-    if (buffer.byteLength > maxBytes) {
-      throw new Error(
-        t("errors.fileTooBig", {
-          maxSize: `${Math.trunc(maxBytes / 1024 / 1024)}MB`,
-        }),
-      );
-    }
-
-    processedFiles.push({
-      id,
-      buffer: encodedFile,
-    });
-  }
-
-  return processedFiles;
-};
 
 export const updateStaleImageStatuses = (params: {
   excalidrawAPI: FcboardImperativeAPI;

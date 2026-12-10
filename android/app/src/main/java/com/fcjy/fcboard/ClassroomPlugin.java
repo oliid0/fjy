@@ -548,6 +548,12 @@ public class ClassroomPlugin extends Plugin {
 
     @PluginMethod
     public void exitApp(PluginCall call) {
+        try {
+            ((MainActivity)getActivity()).nativeStartup().saveExit(call.getBoolean("preserve", false));
+        } catch (java.io.IOException error) {
+            call.reject(error.getMessage(), error);
+            return;
+        }
         getActivity().runOnUiThread(() -> {
             call.resolve();
             getActivity().finish();

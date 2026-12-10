@@ -1,6 +1,5 @@
 import { hasLatexMath, mathNotation } from "./mathNotation";
 import { calculateAsync, requestMathWorker } from "./mathComputation";
-import { functionInkPlot } from "./mathPlotNotation";
 
 import type { Plot } from "./math";
 
@@ -24,7 +23,7 @@ export const recognizeMath = async (
   if (mode === "function") {
     const plot =
       typeof Worker === "undefined"
-        ? await functionInkPlot(text)
+        ? (await import("./mathPlotNotation")).functionInkPlot(text)
         : await requestMathWorker({ functionLatex: text }, "plot", signal);
     signal.throwIfAborted();
     return { kind: mode, plot };

@@ -64,14 +64,14 @@ export const validWhiteboardBackground = (
     height <= 100000
   );
 };
-const source = (background: WhiteboardBackground) =>
+export const backgroundSource = (background: WhiteboardBackground) =>
   background.pattern === 14
     ? background.image!
     : factoryBackgrounds[background.pattern - 1];
 const loaded = new Map<string, HTMLImageElement>();
 const loading = new Map<string, Promise<HTMLImageElement>>();
 export const backgroundImage = (background: WhiteboardBackground) =>
-  loaded.get(source(background));
+  loaded.get(backgroundSource(background));
 export const backgroundOpacity = (background: WhiteboardBackground) =>
   background.pattern === 14 ? 1 : 150 / 255;
 export const loadBackground = (
@@ -80,7 +80,7 @@ export const loadBackground = (
   if (!validWhiteboardBackground(background)) {
     return Promise.resolve(undefined);
   }
-  const url = source(background);
+  const url = backgroundSource(background);
   if (loaded.has(url)) {
     const image = loaded.get(url)!;
     loaded.delete(url);

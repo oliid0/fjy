@@ -32,7 +32,12 @@ import {
 } from "@fcboard/element/rainbowInk";
 import { getRenderOpacity } from "@fcboard/element/renderElement";
 import { renderStaticScene } from "@fcboard/fcboard/renderer/staticScene";
-import { backgroundImage } from "@fcboard/fcboard/whiteboardBackground";
+import {
+  backgroundImage,
+  backgroundOpacity,
+  backgroundSource,
+  validWhiteboardBackground,
+} from "@fcboard/fcboard/whiteboardBackground";
 
 import type { FcboardElement } from "@fcboard/element/types";
 import type { StaticSceneRenderConfig } from "@fcboard/fcboard/scene/types";
@@ -353,6 +358,7 @@ export const createNativeSceneRenderer = (
   let paint = "";
   let selection = "";
   let bg = "";
+  let appliedBackgroundSource: string | undefined;
   let latest: StaticSceneRenderConfig | undefined;
   let eraseThrough = 0;
   let selectionThrough = "";
@@ -503,19 +509,30 @@ export const createNativeSceneRenderer = (
           }
         }
       }
+      const boardBackground =
+        state.viewBackgroundColor &&
+        validWhiteboardBackground(state.whiteboardBackground)
+          ? state.whiteboardBackground
+          : undefined;
+      const rasterBackground =
+        config.renderConfig.renderGrid || boardBackground?.pattern === 14;
+      const source = boardBackground && backgroundSource(boardBackground);
       const backgroundKey = JSON.stringify([
-        viewport,
         state.theme,
         state.viewBackgroundColor,
-        state.whiteboardBackground,
-        !!(
-          state.whiteboardBackground &&
-          backgroundImage(state.whiteboardBackground)
-        ),
-        state.gridSize,
-        state.gridStep,
-        config.renderConfig.renderGrid,
+        boardBackground?.pattern,
+        rasterBackground && [
+          viewport,
+          state.gridSize,
+          state.gridStep,
+          !!(boardBackground && backgroundImage(boardBackground)),
+        ],
       ]);
+      const backgroundChanged =
+        reset ||
+        backgroundKey !== bg ||
+        source !== appliedBackgroundSource ||
+        (!source && changedView);
       const activate = () => {
         if (latest?.renderConfig.projection) {
           return;
@@ -531,8 +548,8 @@ export const createNativeSceneRenderer = (
       if (
         !dirty.size &&
         !removals.size &&
-        backgroundKey === bg &&
-        !reset &&
+        !backgroundChanged &&
+        !changedView &&
         !eraseThrough &&
         !selectionThrough &&
         selectedLayer === selection
@@ -619,19 +636,31 @@ export const createNativeSceneRenderer = (
         selectionThrough: selectedGesture,
         payload: JSON.stringify({
           nodes,
-          ...((backgroundKey !== bg || reset) &&
-          (state.whiteboardBackground || config.renderConfig.renderGrid)
+          ...(backgroundChanged && rasterBackground
             ? { background: background(config) }
             : {}),
-        }),
-        ...(backgroundKey !== bg || reset
-          ? !state.whiteboardBackground && !config.renderConfig.renderGrid
+          ...(backgroundChanged &&
+          !rasterBackground &&
+          source &&
+          boardBackground
             ? {
-                backgroundColor: nativeColor(
-                  state.viewBackgroundColor || "#ffffff",
-                ),
+                backgroundPattern: {
+                  source: source.startsWith("data:")
+                    ? source
+                    : new URL(source, window.location.href).pathname.slice(1),
+                  opacity: backgroundOpacity(boardBackground),
+                },
               }
-            : {}
+            : {}),
+        }),
+        ...(backgroundChanged && !rasterBackground
+          ? {
+              backgroundColor: nativeColor(
+                source && state.viewBackgroundColor && state.theme === "dark"
+                  ? applyDarkModeFilter(state.viewBackgroundColor)
+                  : state.viewBackgroundColor || "#ffffff",
+              ),
+            }
           : {}),
         removals: [...deleted],
         erasureRemovals: erasureRemovals.map(([id]) => id),
@@ -646,6 +675,7 @@ export const createNativeSceneRenderer = (
       paint = pigment;
       selection = selectedLayer;
       bg = backgroundKey;
+      appliedBackgroundSource = source;
       activate();
       config.renderConfig.onGizmoRestored?.();
     } catch (error) {
@@ -752,6 +782,7 @@ export const createNativeSceneRenderer = (
       epoch = nextEpoch();
       reset = true;
       view = paint = selection = bg = "";
+      appliedBackgroundSource = undefined;
       latest = undefined;
       eraseThrough = 0;
       // Keep the installed frame until synchronize atomically installs the next

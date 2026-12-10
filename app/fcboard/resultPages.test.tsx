@@ -25,7 +25,8 @@ import type { FcboardElement } from "@fcboard/element/types";
 
 import { BoardSwitcher } from "./BoardSwitcher";
 import { classroomCommands } from "./commands";
-import { contentViewport, insertText, drawPlot } from "./board";
+import { contentViewport, insertText } from "./board";
+import { drawPlot } from "./boardPlot";
 import { insertImageResult } from "./imageGeneration";
 import { validatedPlot } from "./mathPlotNotation";
 import { hasResultPages, writeResultPage } from "./resultPages";

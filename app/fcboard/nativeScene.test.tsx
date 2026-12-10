@@ -470,6 +470,69 @@ it("waits for canonical render maps before acknowledging an erase that introduce
   }
 });
 
+it("reuses the native factory pattern when the board scrolls and clears it when removed", async () => {
+  const api = await setup();
+  const { factoryBackgrounds } = await import(
+    "@fcboard/fcboard/whiteboardBackground"
+  );
+  const raster = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL");
+  const failure = vi.fn();
+  let controller!: NonNullable<ReturnType<typeof createNativeSceneRenderer>>;
+  act(() => {
+    controller = createNativeSceneRenderer(api, failure, undefined, true)!;
+    api.updateScene({
+      appState: {
+        whiteboardBackground: { pattern: 2, width: 1000, height: 700 },
+      },
+    });
+  });
+  try {
+    const pattern = factoryBackgrounds[1];
+    await waitFor(() =>
+      expect(native.synchronize.mock.lastCall?.[0]).toMatchObject({
+        backgroundPattern: {
+          source: pattern.startsWith("data:")
+            ? pattern
+            : new URL(pattern, window.location.href).pathname.slice(1),
+          opacity: 150 / 255,
+        },
+      }),
+    );
+    expect(raster).not.toHaveBeenCalled();
+    native.synchronize.mockClear();
+    act(() => api.updateScene({ appState: { scrollX: 80 } }));
+    await waitFor(() =>
+      expect(native.synchronize.mock.lastCall?.[0].scrollX).toBe(80),
+    );
+    expect(
+      native.synchronize.mock.lastCall?.[0].backgroundPattern,
+    ).toBeUndefined();
+    expect(native.synchronize.mock.lastCall?.[0].background).toBeUndefined();
+    expect(raster).not.toHaveBeenCalled();
+    native.synchronize.mockClear();
+    act(() =>
+      api.updateScene({
+        appState: {
+          whiteboardBackground: undefined,
+          viewBackgroundColor: "#ffffff",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(native.synchronize.mock.lastCall?.[0].backgroundColor).toBe(
+        "#ffffff",
+      ),
+    );
+    expect(
+      native.synchronize.mock.lastCall?.[0].backgroundPattern,
+    ).toBeUndefined();
+    expect(failure).not.toHaveBeenCalled();
+  } finally {
+    act(() => controller.dispose());
+    raster.mockRestore();
+  }
+});
+
 it("retains the installed frame while a new board epoch is rasterized and sends plain background colors without PNG", async () => {
   const api = await setup();
   let controller!: NonNullable<ReturnType<typeof createNativeSceneRenderer>>;

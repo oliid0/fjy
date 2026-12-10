@@ -146,7 +146,10 @@ it("applies native object erasure while dragging, records one undo, and restores
 it("commits a completed native contact once with real pen metadata, composition events and reversible history", async () => {
   await render(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
   const api = window.h.app.api;
-  act(() => api.setActiveTool({ type: "freedraw" }));
+  act(() => {
+    api.setActiveTool({ type: "freedraw" });
+    api.updateScene({ appState: { whiteboardPressure: true } });
+  });
   const phases: string[] = [];
   const committed = vi.fn();
   const stop = api.onInkProgress((_stroke, phase) => phases.push(phase));
@@ -156,6 +159,7 @@ it("commits a completed native contact once with real pen metadata, composition 
     width: 2,
     height: 2,
     pointerType: "pen",
+    realPressure: true,
     points: [
       [100, 120, 0.3],
       [120, 140, 0.7],

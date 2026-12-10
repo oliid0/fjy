@@ -10,37 +10,3 @@ html:is(.fc-native-scene, .fc-native-projection) .app .fcboard {
 html.fc-native-selection-transform .fcboard__canvas.interactive {
   visibility: hidden;
 }
-
-.fc-panel-touch-lock {
-  position: fixed;
-  top: calc(env(safe-area-inset-top, 0px) + 12px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1500;
-  pointer-events: none;
-  padding: 8px;
-  border-radius: 8px;
-  background: #fcfcfe;
-  color: #242935;
-  box-shadow: 0 2px 8px #0002;
-  svg {
-    display: block;
-    width: 24px;
-    height: 24px;
-  }
-}
-.app .fcboard .fc-unified-toolbar[data-fc-native-presented] {
-  :is(.fc-toolbar-leading, .fc-drawing-tools, .fc-toolbar-trailing, .fc-board-controls) {
-    background: transparent;
-    pointer-events: none;
-  }
-
-  button[data-fc-native-presented] {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  [data-fc-native-presented] .fc-overflow-label > span {
-    animation: none;
-  }
-}

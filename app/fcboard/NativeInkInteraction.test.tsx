@@ -20,28 +20,30 @@ import { selectedRegion } from "@fcboard/fcboard/lasso/region";
 import { API } from "@fcboard/fcboard/tests/helpers/api";
 
 import { NativeInkInteraction } from "./NativeInkInteraction";
+import { NativeToolbarBinding } from "./NativeToolbarBinding";
 import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
-import { drawPlot } from "./board";
+import { drawPlot } from "./boardPlot";
 import { defaultPlot } from "./math";
 import { classroomCommands } from "./commands";
-import { createNativeBoardControls } from "./nativeBoardControls";
 import { render } from "./test/render";
-
-import type { BoardControlLayout } from "./nativeBoardControls";
 
 const backend = vi.hoisted(() => ({
   ready: vi.fn(),
+  activate: vi.fn(),
   configure: vi.fn(),
   remove: vi.fn(),
   acknowledge: vi.fn(),
   release: vi.fn(),
   synchronize: vi.fn(),
-  updateToolbar: vi.fn(),
   erase: vi.fn(),
   listeners: new Set<(event: Record<string, unknown>) => void>(),
 }));
 vi.mock("@capacitor/core", () => ({
-  Capacitor: { getPlatform: () => "android", isNativePlatform: () => true },
+  Capacitor: {
+    getPlatform: () => "android",
+    isNativePlatform: () => true,
+    isPluginAvailable: () => true,
+  },
   registerPlugin: () => ({
     ...backend,
     addListener: (
@@ -60,57 +62,18 @@ vi.mock("@capacitor/core", () => ({
 beforeEach(() => {
   localStorage.removeItem(TOOLBAR_STORAGE);
   backend.ready.mockReset().mockResolvedValue(undefined);
+  backend.activate.mockReset().mockResolvedValue(undefined);
   backend.configure.mockReset().mockResolvedValue(undefined);
   backend.remove.mockReset().mockResolvedValue(undefined);
   backend.acknowledge.mockReset().mockResolvedValue(undefined);
   backend.release.mockReset().mockResolvedValue(undefined);
   backend.synchronize.mockReset().mockResolvedValue(undefined);
-  backend.updateToolbar.mockReset().mockResolvedValue(undefined);
   backend.erase.mockReset().mockResolvedValue({ patches: [] });
 });
 afterEach(() => {
   cleanup();
   backend.listeners.clear();
 });
-
-it.each([
-  ["fcboard.pen", ".fc-pen-properties"],
-  ["fcboard.eraser", ".fc-eraser-settings"],
-] as const)(
-  "opens the existing %s popup from its native toolbar hit target",
-  async (tool, popup) => {
-    const { container } = await editor(
-      <Fcboard UIOptions={{ unifiedToolbar: true }} />,
-    );
-    const api = window.h.app.api;
-    const button = screen.getByRole("button", { name: t(tool) });
-    const label = button.querySelector(".ToolIcon__label")!;
-    vi.spyOn(button, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(300, 640, 40, 40),
-    );
-    vi.spyOn(label, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(301, 663, 38, 12),
-    );
-    const update = vi.fn(async (_layout: BoardControlLayout) => {});
-    const toolbar = createNativeBoardControls(api, update);
-    try {
-      toolbar.sync(true);
-      await toolbar.presented();
-      const item = update.mock.calls[0][0].buttons.find(
-        ({ label }) => label === t(tool),
-      );
-      expect(item?.textBounds).toEqual([1, 23, 39, 35]);
-      expect(button).toHaveAttribute("data-fc-native-presented");
-      act(() => toolbar.handle({ owner: api.id, id: item!.id }));
-      expect(container.querySelector(popup)).toBeInTheDocument();
-      act(() => toolbar.handle({ owner: api.id, id: item!.id }));
-      expect(container.querySelector(popup)).not.toBeInTheDocument();
-    } finally {
-      toolbar.dispose();
-    }
-    expect(button).not.toHaveAttribute("data-fc-native-presented");
-  },
-);
 
 it.each([
   "text",
@@ -172,13 +135,23 @@ it("waits for native presentation and input configuration before releasing start
   window.h.state.width = 1000;
   window.h.state.height = 700;
   let configured!: () => void;
+  let presented!: () => void;
+  const onBoardPresented = vi.fn();
   backend.configure.mockImplementation(
     () =>
       new Promise<void>((resolve) => {
         configured = resolve;
       }),
   );
-  render(<NativeInkInteraction api={api} />);
+  backend.ready.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        presented = resolve;
+      }),
+  );
+  render(
+    <NativeInkInteraction api={api} onBoardPresented={onBoardPresented} />,
+  );
   await waitFor(() => {
     expect(backend.configure).toHaveBeenCalled();
     expect(document.documentElement).toHaveClass("fc-native-scene");
@@ -186,8 +159,14 @@ it("waits for native presentation and input configuration before releasing start
   expect(backend.ready).not.toHaveBeenCalled();
   await act(async () => configured());
   await waitFor(() =>
-    expect(backend.ready).toHaveBeenCalledWith({ native: true }),
+    expect(backend.ready).toHaveBeenCalledWith({
+      native: true,
+      owner: expect.any(String),
+    }),
   );
+  expect(onBoardPresented).not.toHaveBeenCalled();
+  await act(async () => presented());
+  expect(onBoardPresented).toHaveBeenCalledTimes(1);
   act(() => api.updateScene({ appState: { currentItemOpacity: 60 } }));
   expect(backend.ready).toHaveBeenCalledTimes(1);
 });
@@ -229,9 +208,106 @@ it("releases startup into the visible error/fallback path when native configurat
     expect(api.getAppState().errorMessage).toBe("surface unavailable"),
   );
   await waitFor(() =>
-    expect(backend.ready).toHaveBeenCalledWith({ native: false }),
+    expect(backend.ready).toHaveBeenCalledWith({
+      native: false,
+      owner: expect.any(String),
+    }),
   );
 });
+it("commits Android strokes collected before Web startup to the real scene", async () => {
+  await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
+  const api = window.h.app.api;
+  act(() => {
+    api.updateScene({ appState: { width: 1000, height: 700 } });
+    api.setActiveTool({ type: "freedraw" });
+  });
+  render(<NativeInkInteraction api={api} />);
+  await waitFor(() => expect(backend.ready).toHaveBeenCalled());
+  const contact = {
+    owner: api.id,
+    id: "opening-stroke",
+    token: "native-opening-page",
+    mode: "pen",
+    width: 3,
+    height: 3,
+    pointerType: "touch",
+    points: [[200, 150, 0.5]],
+  };
+  await act(async () => {
+    backend.listeners.forEach((listener) =>
+      listener({ ...contact, phase: "start" }),
+    );
+    backend.listeners.forEach((listener) =>
+      listener({
+        ...contact,
+        phase: "end",
+        points: [...contact.points, [250, 160, 0.5]],
+      }),
+    );
+  });
+  expect(api.getSceneElements()).toMatchObject([
+    { id: contact.id, type: "freedraw", width: 50, height: 10 },
+  ]);
+  expect(api.getAppState().cursorButton).toBe("up");
+  await waitFor(() =>
+    expect(backend.acknowledge).toHaveBeenCalledWith({
+      owner: api.id,
+      id: contact.id,
+      elementId: contact.id,
+      complete: true,
+    }),
+  );
+});
+
+it.each([
+  ["pen", ".fc-pen-properties"],
+  ["eraser", ".fc-eraser-settings"],
+  ["shape", ".fc-insert-picker-expanded"],
+  ["toolbox", ".fc-combined-toolbox"],
+  ["menu", ".fc-material-menu"],
+])(
+  "opens and closes the original %s popup from a native toolbar action",
+  async (id, panel) => {
+    await editor(
+      <div className="app">
+        <Fcboard UIOptions={{ unifiedToolbar: true }} />
+      </div>,
+    );
+    const api = window.h.app.api;
+    act(() => api.setActiveTool({ type: "freedraw" }));
+    const toolbar = render(<NativeToolbarBinding api={api} presented />);
+    try {
+      await waitFor(() => expect(backend.activate).toHaveBeenCalledOnce());
+      await waitFor(() =>
+        expect(backend.synchronize).toHaveBeenCalledWith(
+          expect.objectContaining({
+            items: expect.arrayContaining(["shape", "toolbox"]),
+            controls: expect.objectContaining({
+              [id]: expect.objectContaining({ enabled: true }),
+            }),
+          }),
+        ),
+      );
+      expect(document.documentElement).toHaveClass("fc-android-toolbar");
+      fireEvent(window, new Event("resize"));
+      const click = () =>
+        act(() =>
+          backend.listeners.forEach((listener) => listener({ id, scroll: 0 })),
+        );
+      click();
+      await waitFor(() =>
+        expect(document.querySelector(panel)).toBeInTheDocument(),
+      );
+      click();
+      await waitFor(() =>
+        expect(document.querySelector(panel)).not.toBeInTheDocument(),
+      );
+    } finally {
+      toolbar.unmount();
+    }
+  },
+);
+
 it("routes sideboard semantic buttons and leaves focused text input out of native shortcuts", async () => {
   await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
   const api = window.h.app.api;
@@ -280,18 +356,6 @@ it("routes sideboard semantic buttons and leaves focused text input out of nativ
       );
     });
     expect(api.getAppState().whiteboardPenTip).not.toBe(originalTip);
-    await act(async () => {
-      backend.listeners.forEach((listener) => listener({ locked: true }));
-    });
-    expect(
-      screen.getByRole("status", { name: t("fcboard.touch_locked") }),
-    ).toBeInTheDocument();
-    await act(async () => {
-      backend.listeners.forEach((listener) => listener({ locked: false }));
-    });
-    expect(
-      screen.queryByRole("status", { name: t("fcboard.touch_locked") }),
-    ).toBeNull();
     for (const action of ["save", "share"]) {
       await act(async () => {
         backend.listeners.forEach((listener) =>

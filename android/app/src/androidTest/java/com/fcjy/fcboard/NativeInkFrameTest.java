@@ -23,6 +23,21 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void khrDamageCoversOnlyRepairedTilesAndClipsSurfaceEdges() {
+        int edge = NativeInkFrame.TILE;
+        java.util.BitSet repaired = new java.util.BitSet();
+        repaired.set(0, 2);
+        repaired.set(4);
+        repaired.set(5);
+        int[] rectangles = new int[24];
+        assertEquals(2, NativeInkOutput.damageRectangles(repaired, 3, 2 * edge + 20, edge + 12, rectangles));
+        assertArrayEquals(new int[]{0, 12, 2 * edge, edge, edge, 0, edge + 20, 12},
+            java.util.Arrays.copyOf(rectangles, 8));
+        repaired.clear();
+        assertEquals(1, NativeInkOutput.damageRectangles(repaired, 3, 2 * edge + 20, edge + 12, rectangles));
+        assertArrayEquals(new int[]{0, 0, 0, 0}, java.util.Arrays.copyOf(rectangles, 4));
+    }
+
     @Test public void nativeOutputKeepsUpdatedTilesAlignedAndClearsRetiredTiles() throws Exception {
         int edge = NativeInkFrame.TILE;
         int width = edge + 20;
@@ -192,6 +207,13 @@ public class NativeInkFrameTest {
             NativeInkFrame after=frames.poll(3,TimeUnit.SECONDS);
             assertNotNull(after);
             assertEquals(2,tiles.get());
+            tiles.set(0);
+            producer.invalidate(new RectF(edge, 0, 2 * edge, edge), true);
+            NativeInkFrame canonical = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(canonical);
+            assertEquals(1, tiles.get());
+            assertSame(after.tileAt(0), canonical.tileAt(0));
+            assertSame(after.tileAt(2), canonical.tileAt(2));
             Bitmap output=Bitmap.createBitmap(3*edge,edge,Bitmap.Config.ARGB_8888);
             try{
                 Rect area=new Rect(0,0,output.getWidth(),output.getHeight());

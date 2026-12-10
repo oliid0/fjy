@@ -549,6 +549,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
       <ToolbarExtras placement="navigation">
         <div className="fc-toolbar-extras fc-board-controls">
           <button
+            data-board-toolbar="previous"
             aria-label={t("fcboard.previous_board")}
             disabled={
               busy ||
@@ -593,6 +594,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
             </span>
           </button>
           <button
+            data-board-toolbar="next"
             aria-label={t("fcboard.next_board")}
             disabled={
               busy ||
@@ -616,6 +618,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
             <FactoryIcon name="next" />
           </button>
           <button
+            data-board-toolbar="new"
             aria-label={t("fcboard.new_board")}
             title={t("fcboard.new_board")}
             disabled={busy || !value.active}

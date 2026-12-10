@@ -1,6 +1,9 @@
 package com.fcjy.fcboard;
 
 import android.content.Context;
+import android.content.res.AssetManager;
+import java.io.IOException;
+import java.io.InputStream;
 import android.graphics.*;
 import androidx.core.graphics.PathParser;
 import java.util.*;
@@ -10,6 +13,17 @@ import org.json.*;
  * the UI receives retained tiles, never a full board image per erase sample. */
 final class NativeScene {
     static final int SIZE = 256;
+    private static final java.util.regex.Pattern BACKGROUND_ASSET =
+        java.util.regex.Pattern.compile("assets/pattern-(?:[1-9]|1[0-3])-[a-zA-Z0-9_-]+\\.png");
+    private final AssetManager assets;
+
+    NativeScene() { this(null); }
+
+    NativeScene(AssetManager assets) {
+        this.assets = assets;
+        rasterClear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+    }
+
     static final class Cut {
         final String gesture;final long sequence;final Path path;final RectF bounds;
         Cut(String gesture,long sequence,Path path,RectF bounds){this.gesture=gesture;this.sequence=sequence;this.path=path;this.bounds=bounds;}
@@ -91,6 +105,7 @@ final class NativeScene {
         boolean reset;
         Bitmap background;
         int backgroundColor=Color.TRANSPARENT;
+        int backgroundOpacity = 255;
         boolean backgroundChanged;
         long eraseThrough;
         long rasterizedNodes;
@@ -200,6 +215,24 @@ final class NativeScene {
         Bitmap result=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
         if(result==null)throw new IllegalArgumentException("Cannot decode native scene bitmap");return result;
     }
+    private Bitmap decodeBackground(String source) {
+        // Vite can inline small factory patterns in the same PNG data format
+        // as scene bitmaps. All external references stay inside the APK.
+        if (source.startsWith("data:image/png;base64,") && source.length() < 131072) {
+            return bitmap(source);
+        }
+        if (assets == null || !BACKGROUND_ASSET.matcher(source).matches()) {
+            throw new IllegalArgumentException("Invalid native board pattern");
+        }
+        try (InputStream input = assets.open("public/" + source)) {
+            Bitmap result = BitmapFactory.decodeStream(input);
+            if (result == null) throw new IllegalArgumentException("Cannot decode native board pattern");
+            return result;
+        } catch (IOException missing) {
+            throw new IllegalArgumentException("Cannot access native board pattern", missing);
+        }
+    }
+
     private void unindex(Node node,Set<Long> dirty) {
         for(long key:node.cells){TreeMap<String,Node> bucket=buckets.get(key);if(bucket!=null){bucket.remove(node.order+"\u0000"+node.id);if(bucket.isEmpty())buckets.remove(key);}dirty.add(key);}node.cells.clear();
     }
@@ -240,17 +273,26 @@ final class NativeScene {
         color.setShader(new ComposeShader(node.pigment,new BitmapShader(coverageMask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP),PorterDuff.Mode.DST_IN));
         target.drawRect(0,0,SIZE,SIZE,color);
     }
-    private Set<Long> eraseRaster(List<Cut> samples,long through){
-        Set<Long> changed=new HashSet<>();rasterClear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+    private Map<Long, Rect> eraseRaster(List<Cut> samples,long through){
+        Map<Long, Rect> changed = new HashMap<>();
+        Rect cutPixels = new Rect();
         for(Cut cut:samples){
             if(cut.sequence<=rasterEraseThrough||cut.sequence>through)continue;
+            cut.bounds.roundOut(cutPixels);
             int left=Math.max(0,(int)Math.floor(cut.bounds.left/SIZE)),top=Math.max(0,(int)Math.floor(cut.bounds.top/SIZE));
             int right=Math.min((width-1)/SIZE,(int)Math.floor(cut.bounds.right/SIZE)),bottom=Math.min((height-1)/SIZE,(int)Math.floor(cut.bounds.bottom/SIZE));
             for(int row=top;row<=bottom;row++)for(int col=left;col<=right;col++){
                 long cell=key(col,row);Tile tile=rasterTiles.get(cell);if(tile==null)continue;
+                boolean touched = false;
                 for(Part part:tile.parts){
                     if(!part.ink||cut.sequence<=part.through)continue;
-                    part.erase(tile, cut.path, rasterClear);changed.add(cell);
+                    part.erase(tile, cut.path, rasterClear);
+                    touched = true;
+                }
+                if (touched) {
+                    Rect damage = changed.computeIfAbsent(cell, ignored -> new Rect());
+                    damage.union(Math.max(0, cutPixels.left - tile.x - 1), Math.max(0, cutPixels.top - tile.y - 1),
+                        Math.min(SIZE, cutPixels.right - tile.x + 1), Math.min(SIZE, cutPixels.bottom - tile.y + 1));
                 }
             }
         }
@@ -322,9 +364,9 @@ final class NativeScene {
         // HCanvas retains the raster and clears the actual sweep. The canonical
         // vector/index still receives every fragment, but unchanged dense ink in
         // the same tile never needs replay solely to confirm that same erasure.
-        Set<Long> erasedCells=rasterErasure?eraseRaster(eraseSamples,frame.eraseThrough):Collections.emptySet();
+        Map<Long, Rect> erasedCells = rasterErasure ? eraseRaster(eraseSamples,frame.eraseThrough) : Collections.emptyMap();
         Set<Long> vectorCells = rasterErasure ? new HashSet<>() : dirty;
-        dirty.addAll(erasedCells);
+        dirty.addAll(erasedCells.keySet());
         for(int i=0;i<removed.length();i++){String id=removed.getString(i);Node old=nodes.remove(id);if(old!=null){if(!rasterErasure)rebuild.addAll(old.cells);unindex(old,vectorCells);}frame.removed.add(id);}
         for(int i=0;i<updates.length();i++){
             JSONObject update=updates.getJSONObject(i);frame.eraseThrough=Math.max(frame.eraseThrough,update.optLong("through",0));
@@ -354,7 +396,19 @@ final class NativeScene {
             }
         }
         if(data.has("background")){frame.background=bitmap(data.getString("background"));frame.backgroundChanged=true;}
-        else if(data.has("backgroundColor")){frame.backgroundColor=Color.parseColor(data.getString("backgroundColor"));frame.backgroundChanged=true;}
+        else if (data.has("backgroundColor")) {
+            frame.backgroundColor = Color.parseColor(data.getString("backgroundColor"));
+            frame.backgroundChanged = true;
+            JSONObject pattern = data.optJSONObject("backgroundPattern");
+            if (pattern != null) {
+                frame.background = decodeBackground(pattern.getString("source"));
+                double opacity = pattern.getDouble("opacity");
+                if (!Double.isFinite(opacity) || opacity < 0 || opacity > 1) {
+                    throw new IllegalArgumentException("Invalid native board pattern opacity");
+                }
+                frame.backgroundOpacity = (int)Math.round(255 * opacity);
+            }
+        }
         // Versions through this watermark already contain their vector erasure.
         // They can share one retained ink part; keeping a 256x256 ARGB bitmap
         // for every old contact sequence makes rapid write/erase allocate layers
@@ -362,7 +416,10 @@ final class NativeScene {
         reconciledThrough=Math.max(reconciledThrough,frame.eraseThrough);
         for(long key:dirty){
             Tile tile=rasterTiles.get(key);List<Node> appended=additions.get(key);
-            if(rasterErasure&&tile!=null&&appended==null&&!rebuild.contains(key)){ /* The exact native sweep already reconciled these retained pixels. */ }
+            boolean erasedOnly = rasterErasure && tile != null && appended == null && !rebuild.contains(key);
+            if (erasedOnly) {
+                tile.compose(erasedCells.get(key));
+            }
             else if(tile!=null&&!frame.reset&&!rebuild.contains(key)&&appended!=null){
                 // HCanvas's retained bitmap behavior: append only new topmost
                 // ink. Older vectors are rasterized again only for real edits,
@@ -377,7 +434,7 @@ final class NativeScene {
             }else{
                 tile = rasterTile(key, buckets.get(key), true);
             }
-            tile.compose();
+            if (!erasedOnly) tile.compose();
             rasterTiles.put(key,tile);
             // The display owns its layers and detaches shared pixels on CLEAR.
             frame.tiles.put(key,tile.snapshot(reconciledThrough));
@@ -423,6 +480,8 @@ final class NativeSceneView extends NativeCanvasView {
     private final Map<String,Map<NativeScene.Part,Bitmap>> backups=new HashMap<>();
     private final Paint clear=new Paint(Paint.ANTI_ALIAS_FLAG),image=new Paint(Paint.FILTER_BITMAP_FLAG);
     private Bitmap background;
+    private final Paint backgroundPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Rect backgroundBounds = new Rect();
     private int backgroundColor=Color.TRANSPARENT;
     private long sequence;
     private Map<Long,Bitmap> selected=new HashMap<>();
@@ -507,7 +566,11 @@ final class NativeSceneView extends NativeCanvasView {
             selectionCoverage.union(x, y, x + NativeScene.SIZE, y + NativeScene.SIZE);
         }
         if(selectionGesture.equals(frame.selectionThrough)||selectionBounds==null){selectionGesture="";selectionMatrix.reset();}
-        if(frame.backgroundChanged){background=frame.background;backgroundColor=frame.backgroundColor;}
+        if (frame.backgroundChanged) {
+            background = frame.background;
+            backgroundColor = frame.backgroundColor;
+            backgroundPaint.setAlpha(frame.backgroundOpacity);
+        }
         elements.removeAll(frame.removed);elements.addAll(frame.upserts);
         for(Map.Entry<Long,NativeScene.Tile> entry:frame.tiles.entrySet()){
             NativeScene.Tile tile=entry.getValue(),retired=tiles.get(entry.getKey());
@@ -538,7 +601,7 @@ final class NativeSceneView extends NativeCanvasView {
                     requestRender(selectionDamage);
                 }
             }
-            for(NativeScene.Tile tile:frame.tiles.values())requestRender(new RectF(tile.x,tile.y,tile.x+NativeScene.SIZE,tile.y+NativeScene.SIZE));
+            for(NativeScene.Tile tile:frame.tiles.values())requestTileRender(tile);
         }
     }
     private void retireCuts(java.util.function.Predicate<NativeScene.Cut> predicate) {
@@ -674,7 +737,10 @@ final class NativeSceneView extends NativeCanvasView {
     }
     private void paintScene(Canvas canvas){
         canvas.drawColor(backgroundColor, PorterDuff.Mode.SRC);
-        if(background!=null)canvas.drawBitmap(background,null,new RectF(0,0,getWidth(),getHeight()),image);
+        if (background != null) {
+            backgroundBounds.set(0, 0, getWidth(), getHeight());
+            canvas.drawBitmap(background, null, backgroundBounds, backgroundPaint);
+        }
         if (!canvas.getClipBounds(visibleTiles)) return;
         int size = NativeScene.SIZE;
         for (int row = Math.max(0, visibleTiles.top) / size; row <= (visibleTiles.bottom - 1) / size; row++) {

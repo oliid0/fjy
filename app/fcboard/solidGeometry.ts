@@ -60,33 +60,6 @@ const corners = ({ origin, u, v }: Pose): Vec3[] => [
   add(origin, v),
 ];
 
-/** Free polyomino identity: translations, rotations and reflections are equivalent. */
-const cellKey = (cells: Cell[]) => {
-  const variants: string[] = [];
-  for (const mirror of [1, -1]) {
-    for (let turn = 0; turn < 4; turn++) {
-      const points = cells.map(([x, y]): Cell => {
-        let a = x * mirror;
-        let b = y;
-        for (let n = 0; n < turn; n++) {
-          [a, b] = [-b, a];
-        }
-        return [a, b];
-      });
-      const left = Math.min(...points.map(([x]) => x));
-      const top = Math.min(...points.map(([, y]) => y));
-      variants.push(
-        points
-          .map(([x, y]): Cell => [x - left, y - top])
-          .sort((a, b) => a[0] - b[0] || a[1] - b[1])
-          .map((p) => p.join(","))
-          .join(";"),
-      );
-    }
-  }
-  return variants.sort()[0];
-};
-
 const cubeNet = (cells: Cell[]): CubeNet | undefined => {
   const joints: Joint[] = [{ cell: cells[0], parent: -1, direction: 0 }];
   const visited = new Set([cells[0].join(",")]);
@@ -148,35 +121,98 @@ const cubeNet = (cells: Cell[]): CubeNet | undefined => {
   return { cells, joints, faceIds };
 };
 
-const enumerateCubeNets = () => {
-  let candidates = new Map<string, Cell[]>([["0,0", [[0, 0]]]]);
-  for (let count = 1; count < 6; count++) {
-    const next = new Map<string, Cell[]>();
-    for (const cells of candidates.values()) {
-      for (const [x, y] of cells) {
-        for (const [dx, dy] of directions) {
-          const cell: Cell = [x + dx, y + dy];
-          if (cells.some(([a, b]) => a === cell[0] && b === cell[1])) {
-            continue;
-          }
-          const key = cellKey([...cells, cell]);
-          if (!next.has(key)) {
-            next.set(
-              key,
-              key.split(";").map((pair) => pair.split(",").map(Number) as Cell),
-            );
-          }
-        }
-      }
-    }
-    candidates = next;
-  }
-  return [...candidates.values()]
-    .map(cubeNet)
-    .filter((net): net is CubeNet => !!net);
-};
-
-export const cubeNets = enumerateCubeNets();
+// Stable net indices are persisted with the solid. These are the eleven canonical layouts.
+const cubeLayouts: Cell[][] = [
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [1, 3],
+    [2, 2],
+  ],
+  [
+    [0, 1],
+    [1, 0],
+    [1, 1],
+    [1, 2],
+    [1, 3],
+    [2, 2],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [1, 3],
+    [2, 1],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [2, 1],
+    [3, 1],
+  ],
+  [
+    [0, 1],
+    [1, 0],
+    [1, 1],
+    [1, 2],
+    [1, 3],
+    [2, 1],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [2, 1],
+    [2, 2],
+    [3, 1],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [0, 2],
+    [1, 1],
+    [2, 1],
+    [3, 1],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [2, 1],
+    [3, 1],
+    [3, 2],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [1, 3],
+    [2, 3],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [0, 2],
+    [1, 2],
+    [1, 3],
+    [1, 4],
+  ],
+  [
+    [0, 0],
+    [0, 1],
+    [1, 1],
+    [1, 2],
+    [2, 2],
+    [2, 3],
+  ],
+];
+export const cubeNets = cubeLayouts.map((cells) => cubeNet(cells)!);
 export const cubeFaces = (net: number, unfold: number): SolidFace[] => {
   const layout = cubeNets[net];
   if (!layout || !Number.isFinite(unfold) || unfold < 0 || unfold > 1) {

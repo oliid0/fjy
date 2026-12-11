@@ -1,7 +1,7 @@
 import { hasLatexMath, mathNotation } from "./mathNotation";
 import { calculateAsync, requestMathWorker } from "./mathComputation";
 
-import { defaultPlot } from "./plotModel";
+import { defaultPlot, explicitPolynomial } from "./plotModel";
 
 import type { Plot } from "./math";
 
@@ -26,9 +26,8 @@ export const recognizeMath = async (
     // Explicit polynomials in this bounded grammar already have the plotter's
     // expression format. More complex OCR results need the full parser.
     const simple =
-      text.length <= 32 &&
-      /^\s*y\s*[=＝]\s*(-?x(?:\^[1-9])?(?:[+-]\d)?)\s*$/.exec(text);
-    if (simple) {
+      text.length <= 32 && /^\s*y\s*[=＝]\s*([^\s=＝]+)\s*$/.exec(text);
+    if (simple && explicitPolynomial(simple[1])) {
       return { kind: mode, plot: { ...defaultPlot, expression: simple[1] } };
     }
     const plot =

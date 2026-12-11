@@ -211,7 +211,12 @@ final class NativeInkView extends View {
         selectionFill.setColor(Color.argb(128,3,136,236)); regionFill.setColor(Color.argb(48, 255, 0, 0)); setFocusable(false);
     }
     private boolean openingContacts() { return NativeBoardStartup.CONTACT_TOKEN.equals(token); }
-    synchronized boolean hasOpenOpeningContact() { return openingContacts() && !active.isEmpty(); }
+    synchronized boolean hasOpenOpeningContact() {
+        return active.values().stream().anyMatch(contact -> NativeBoardStartup.CONTACT_TOKEN.equals(contact.token));
+    }
+    synchronized boolean keepsOpeningCoordinates(float x, float y, float scale) {
+        return this.x == x && this.y == y && this.scale == scale;
+    }
 
     synchronized void configure(String token, boolean enabled, float x, float y, float scale, float width, float unit, float opacity, String color, boolean dashed, float palm, List<RectF> blocked, org.json.JSONObject thick, float threshold, String mode, boolean palmEnabled, float eraserSize, org.json.JSONObject appearance) {
         // A toolbar update configures the next contact. The input router
@@ -560,8 +565,9 @@ final class NativeInkView extends View {
         }
         if (contact.points.size() >= 120000) return;
         if (!first) {
-            float distance = (float)Math.hypot(px - contact.lastX, py - contact.lastY);
-            if (distance < .15f * scale) return;
+            float dx = px - contact.lastX, dy = py - contact.lastY;
+            float minimum = .15f * scale;
+            if (dx * dx + dy * dy < minimum * minimum) return;
         }
         if (contact.mode.equals("erase") && contact.strokeErase)
             eraseSample(contact,retainedScene.get(),first?px:contact.lastX,first?py:contact.lastY,px,py);

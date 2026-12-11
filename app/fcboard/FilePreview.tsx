@@ -2022,10 +2022,8 @@ export const FilePreview = ({
           ).find((value) => value === args.pen);
           const assist = inkAssistMode(args.pen);
           if (assist === "language" && !languagePenCanStart()) {
-            return classroomCommands.execute({
-              name: "panel.open",
-              args: { panel: "settings", focus: "apiKey" },
-            });
+            setNotice(t("fcboard.enter_the_key_in_the_api_key_field"));
+            return;
           }
           if (args.pen !== undefined && !penMode && !assist) {
             throw new Error(t("fcboard.unknown_pen_type"));
@@ -3585,7 +3583,10 @@ export const FilePreview = ({
               (inkRef.current[page] || [])
                 .filter(
                   (item) =>
-                    item.lesson?.startsWith("recognized:") && !item.text,
+                    (item.widget?.kind === "shape" ||
+                      item.lesson?.startsWith("recognized:")) &&
+                    !item.text &&
+                    item.points.length >= 4,
                 )
                 .map((item) => ({ id: item.id, points: item.points })),
             );
@@ -3608,7 +3609,7 @@ export const FilePreview = ({
                       strokeColor: source[0].color,
                       strokeWidth: source[0].width,
                     },
-                    parent.lesson!,
+                    parent.lesson || "",
                   ),
                 ],
               });

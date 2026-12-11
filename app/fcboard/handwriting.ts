@@ -175,12 +175,17 @@ export const handwritingElements = (
           fcWrittenGroup: group,
           fcWrittenHeight: options.height,
           fcInk: {
-            version: pen === "brush" ? 3 : 2,
+            version:
+              source?.customData?.fcInk?.version ?? (pen === "brush" ? 3 : 2),
+            subpixel: source?.customData?.fcInk?.subpixel,
+            nib: source?.customData?.fcInk?.nib,
             pen,
             unit:
               source?.customData?.fcInk?.unit ||
               1 / (window.devicePixelRatio || 1),
-            centerline: pen !== "brush",
+            centerline:
+              source?.customData?.fcInk?.centerline ??
+              (pen !== "brush" && !source?.customData?.fcInk?.nib),
             variation: source?.customData?.fcInk?.variation,
             ...(source?.customData?.fcInk?.rainbow
               ? { rainbow: source.customData.fcInk.rainbow }

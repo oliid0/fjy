@@ -192,6 +192,7 @@ public class OfflineInkTest {
             super(InstrumentationRegistry.getInstrumentation().getTargetContext(), 2, value -> {}, () -> {});
             this.holdModel = holdModel; this.holdRecognition = holdRecognition;
         }
+        @Override long recognitionTimeoutMs(boolean ready) { return 8_000; }
         @Override Task<Boolean> modelDownloaded(DigitalInkRecognitionModel model) {
             if (checks.incrementAndGet() == 1 && holdModel) return firstModel.getTask();
             return super.modelDownloaded(model);
@@ -286,7 +287,7 @@ public class OfflineInkTest {
             plugin.recognize(second);
             assertChineseResult(second);
             assertEquals(1, first.done.getCount());
-            assertTrue("The first call must retain its own bounded timeout", first.done.await(30, TimeUnit.SECONDS));
+            assertTrue("The first call must retain its own bounded timeout", first.done.await(15, TimeUnit.SECONDS));
             assertNotNull(first.error.get());
             assertEquals(1, first.completions.get());
             assertEquals("Do not close a client whose underlying Task is still running", 1, plugin.firstClosed.getCount());

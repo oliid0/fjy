@@ -47,6 +47,7 @@ type Stroke = {
   gesture?: string;
 };
 type Pane = {
+  viewport?: { width: number; height: number; scale: number };
   strokes: Stroke[];
   color: number;
   eraser?: number;
@@ -206,6 +207,40 @@ const SplitPane = ({
         Math.round(rect.height * (devicePixelRatio || 1)),
       );
       if (node.width !== width || node.height !== height) {
+        const previous = model.viewport;
+        let scale = 1;
+        if (previous && model.strokes.length) {
+          // Keep absolute coordinates while the writing fits. Fit the ink,
+          // including its nib, uniformly when it would cross the new edge.
+          let right = 1;
+          let bottom = 1;
+          for (const stroke of model.strokes) {
+            if (!stroke.erase) {
+              for (const [x, y] of stroke.points) {
+                right = Math.max(right, x * previous.width + stroke.width / 2);
+                bottom = Math.max(
+                  bottom,
+                  y * previous.height + stroke.height / 2,
+                );
+              }
+            }
+          }
+          scale = Math.min(
+            1,
+            (rect.width * previous.scale) / right,
+            (rect.height * previous.scale) / bottom,
+          );
+          const change = scale / previous.scale;
+          for (const stroke of model.strokes) {
+            stroke.width *= change;
+            stroke.height *= change;
+            for (const point of stroke.points) {
+              point[0] *= (previous.width * change) / rect.width;
+              point[1] *= (previous.height * change) / rect.height;
+            }
+          }
+        }
+        model.viewport = { width: rect.width, height: rect.height, scale };
         node.width = width;
         node.height = height;
         // Resizing clears the bitmap. Keep empty panes unallocated until first ink.
@@ -314,7 +349,7 @@ const SplitPane = ({
               const continuation: Stroke = {
                 ...erasing,
                 complete: false,
-                points: [erasing.points.at(-1)!],
+                points: [[...erasing.points.at(-1)!]],
               };
               eraseParts.get(id)?.push(continuation);
               contacts.set(id, continuation);
@@ -430,7 +465,11 @@ const SplitPane = ({
         tabIndex={disabled ? -1 : 0}
         aria-disabled={disabled}
         onContextMenu={(event) => event.preventDefault()}
-        style={{ touchAction: "none" }}
+        style={{
+          touchAction: "none",
+          objectFit: resizing ? "contain" : undefined,
+          objectPosition: "top left",
+        }}
         onPointerDown={(event) => {
           if (
             disabled ||

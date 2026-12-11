@@ -512,15 +512,16 @@ export const renderWidget = (
     }
   }
   const existing = document ? [] : api.getSceneElements();
+  const previousParts = existing.filter(
+    (element) => element.customData?.fcWidget?.id === widget.id,
+  );
   const existingById = new Map(
-    existing.map((element) => [element.id, element]),
+    previousParts.map((element) => [element.id, element]),
   );
   const isSolid = solidWidgetKinds.has(widget.kind);
   const found = document
     ? document.ink.some((stroke) => stroke.widget?.id === widget.id)
-    : existing.some(
-        (element) => element.customData?.fcWidget?.id === widget.id,
-      );
+    : previousParts.length > 0;
   if (!document && found && factoryGizmoKinds.has(widget.kind)) {
     const previous = readWidgets(api).find((item) => item.id === widget.id);
     if (
@@ -699,9 +700,7 @@ export const renderWidget = (
     transaction.onDocumentCommit?.(commit);
     return elements;
   }
-  const firstExisting = existing.find(
-    (element) => element.customData?.fcWidget?.id === widget.id,
-  );
+  const firstExisting = previousParts[0];
   api.updateScene({
     elements: found
       ? existing.flatMap((element) => {
@@ -716,10 +715,8 @@ export const renderWidget = (
       : remember
       ? CaptureUpdateAction.IMMEDIATELY
       : CaptureUpdateAction.NEVER,
-    ...(existing.some(
-      (element) =>
-        element.customData?.fcWidget?.id === widget.id &&
-        api.getAppState().selectedElementIds[element.id],
+    ...(previousParts.some(
+      (element) => api.getAppState().selectedElementIds[element.id],
     )
       ? {
           appState: {
@@ -739,10 +736,7 @@ export const renderWidget = (
         }
       : {}),
   });
-  if (
-    !factoryGizmoKinds.has(widget.kind) &&
-    !existing.some((element) => element.customData?.fcWidget?.id === widget.id)
-  ) {
+  if (!transaction.exact && !factoryGizmoKinds.has(widget.kind) && !found) {
     revealNewContent(api, elements);
   }
   return elements;

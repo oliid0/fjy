@@ -3629,7 +3629,12 @@ export const Classroom = ({
             return { cancelled: true };
           }
           const revision = classroomCommands.revision;
-          const { validatedPlot } = await import("./mathPlotNotation");
+          // Fetch the renderer alongside the parser so a cold pen result does
+          // not queue two consecutive WebView module loads.
+          const [{ validatedPlot }] = await Promise.all([
+            import("./mathPlotNotation"),
+            import("./boardPlot"),
+          ]);
           const current = () => {
             signal?.throwIfAborted();
             return revision === classroomCommands.revision && sourceCurrent();

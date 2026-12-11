@@ -294,8 +294,24 @@ it("keeps coalesced bends and dispatch tails on move and release with one layout
   vi.mocked(context.quadraticCurveTo).mockClear();
   bounds.mockReturnValue(new DOMRect(0, 0, 600, 500));
   fireEvent(window, new Event("resize"));
-  expect(context.quadraticCurveTo).toHaveBeenCalledWith(120, 160, 160, 130);
-  expect(context.quadraticCurveTo).toHaveBeenCalledWith(280, 20, 320, 40);
+  expect(context.quadraticCurveTo).toHaveBeenCalledWith(60, 160, 80, 130);
+  expect(context.quadraticCurveTo).toHaveBeenCalledWith(140, 20, 160, 40);
+
+  bounds.mockReturnValue(new DOMRect(0, 0, 220, 500));
+  fireEvent(window, new Event("resize"));
+  expect(context.quadraticCurveTo).toHaveBeenLastCalledWith(180, 60, 180, 60);
+
+  bounds.mockReturnValue(new DOMRect(0, 0, 90, 500));
+  fireEvent(window, new Event("resize"));
+  const narrowed = vi.mocked(context.quadraticCurveTo).mock.calls.at(-1)!;
+  expect(narrowed[0]).toBeCloseTo(89.5, 0);
+  expect(narrowed[1]).toBeCloseTo(narrowed[0] / 3);
+
+  bounds.mockReturnValue(new DOMRect(0, 0, 300, 500));
+  fireEvent(window, new Event("resize"));
+  const restored = vi.mocked(context.quadraticCurveTo).mock.calls.at(-1)!;
+  expect(restored[0]).toBeCloseTo(180);
+  expect(restored[1]).toBeCloseTo(60);
 });
 
 it("keeps five elongated finger contacts as independent ink and erases the real palm rectangle", async () => {

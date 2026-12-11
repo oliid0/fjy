@@ -357,6 +357,10 @@ class DigitalInkEngine implements AutoCloseable {
         }
     }
 
+    long recognitionTimeoutMs(boolean ready) {
+        return ready ? 25_000 : 120_000;
+    }
+
     private void start(Ready job) {
         Request request = job.request;
         ModelPool.Lease<DigitalInkRecognizer> lease = null;
@@ -388,7 +392,7 @@ class DigitalInkEngine implements AutoCloseable {
             });
             // On clean installs SDK catalog registration can outlast the warm inference limit.
             long timeLeft = Math.max(1, request.deadline - android.os.SystemClock.elapsedRealtime());
-            long timeout = catalogReady ? Math.min(25_000, timeLeft) : timeLeft;
+            long timeout = Math.min(recognitionTimeoutMs(catalogReady), timeLeft);
             Tasks.withTimeout(actual, timeout, TimeUnit.MILLISECONDS).addOnCompleteListener(DIRECT, result -> dispatch(request, () -> {
                 if (!result.isSuccessful()) throw failure(result);
                 if (request.warm) { succeed(request, new JSObject().put("prepared", true)); return; }

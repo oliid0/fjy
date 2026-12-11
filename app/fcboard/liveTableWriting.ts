@@ -265,7 +265,6 @@ export class LiveTableWriting {
       contact &&
       table &&
       this.read(element, contact) &&
-      contact.target.bounds.right - contact.target.bounds.left > 1 &&
       tableWritingNeedsGrowth(table.parts, contact.target)
     ) {
       this.render();

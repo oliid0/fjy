@@ -242,7 +242,15 @@ public class NativeInkPlugin extends Plugin {
                     }catch(Exception error){call.reject(error.getMessage(),error);}
                 };
                 if (target == openingInk) {
-                    work().execute(() -> configureOpeningView(target, configure));
+                    work().execute(() -> {
+                        // Keeping the CSS-to-device transform preserves strokes already
+                        // in progress, so they need not delay the first toolbar frame.
+                        if (openingConfigurations.isEmpty() && target.keepsOpeningCoordinates((float)x, (float)y, scale)) {
+                            configure.run();
+                        } else {
+                            configureOpeningView(target, configure);
+                        }
+                    });
                 } else work().execute(configure);
                 if (overlayPreview&&movedLayer) activity().removeInkSurface(owner,view);
             } catch (Exception error) { call.reject(error.getMessage(), error); }

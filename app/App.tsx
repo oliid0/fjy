@@ -566,14 +566,11 @@ const FcboardWrapper = () => {
     if (languagePenCanStart()) {
       return true;
     }
-    void classroomCommands
-      .execute({
-        name: "panel.open",
-        args: { panel: "settings", focus: "apiKey" },
-      })
-      .catch((error) => setErrorMessage(String(error)));
+    excalidrawAPI?.setToast({
+      message: t("fcboard.enter_the_key_in_the_api_key_field"),
+    });
     return false;
-  }, []);
+  }, [excalidrawAPI]);
 
   // browsers generally prevent infinite self-embedding, there are
   // cases where it still happens, and while we disallow self-embedding

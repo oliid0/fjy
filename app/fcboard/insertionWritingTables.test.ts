@@ -209,6 +209,18 @@ it("expands a document table containing a long completed trajectory without trea
   );
 });
 
+it("grows a row for tall handwriting, leaving the column unchanged when it fits", async () => {
+  const api = sceneAPI();
+  await renderInsertion(api, insertionDefaults("table", { x: 100, y: 100 }));
+  const writing = ink(130, 120, 0, 74);
+  api.updateScene({
+    elements: growBoardTableWriting([...api.getSceneElements(), writing]),
+  });
+  const table = readInsertions(api)[0];
+  expect(table.columnWidths).toEqual([120, 120, 120]);
+  expect(table.rowHeights).toEqual([114, 60, 60]);
+});
+
 it("leaves a continuous stroke crossing several rows/columns and the entire grid unchanged", async () => {
   const api = sceneAPI();
   await renderInsertion(

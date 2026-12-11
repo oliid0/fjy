@@ -685,16 +685,7 @@ public class ClassroomPlugin extends Plugin {
                                  Bitmap bitmap, java.util.function.IntConsumer captured) {
         if (view.isHardwareAccelerated()) {
             Handler main = new Handler(Looper.getMainLooper());
-            PixelCopy.request(window, new Rect(area), bitmap, status -> {
-                if (status != PixelCopy.SUCCESS) {
-                    captured.accept(status);
-                    return;
-                }
-                // The window has transparent holes where SurfaceFlinger displays retained ink.
-                List<NativeCanvasView> scenes = new ArrayList<>();
-                collectSceneSurfaces(window.getDecorView(), scenes);
-                copySceneSurfaces(scenes, area, bitmap, captured, main);
-            }, main);
+            copyPresentedWindow(window, area, bitmap, captured, main, true);
         } else {
             int[] location = new int[2];
             view.getLocationInWindow(location);
@@ -707,9 +698,31 @@ public class ClassroomPlugin extends Plugin {
         }
     }
 
+    private static void copyPresentedWindow(android.view.Window window, Rect area, Bitmap bitmap,
+            java.util.function.IntConsumer captured, Handler main, boolean retry) {
+        PixelCopy.request(window, new Rect(area), bitmap, status -> {
+            if (status == PixelCopy.SUCCESS) {
+                // The window has transparent holes where SurfaceFlinger displays retained ink.
+                List<NativeCanvasView> scenes = new ArrayList<>();
+                collectSceneSurfaces(window.getDecorView(), scenes);
+                copySceneSurfaces(scenes, area, bitmap, captured, main);
+            } else if (retry && (status == PixelCopy.ERROR_SOURCE_NO_DATA || status == PixelCopy.ERROR_TIMEOUT)) {
+                main.postDelayed(() -> {
+                    try { copyPresentedWindow(window, area, bitmap, captured, main, false); }
+                    catch (RuntimeException failure) { captured.accept(PixelCopy.ERROR_SOURCE_INVALID); }
+                }, 32);
+            } else {
+                captured.accept(status);
+            }
+        }, main);
+    }
+
     private static void collectSceneSurfaces(View view, List<NativeCanvasView> scenes) {
         if (!view.isShown()) return;
-        if (view instanceof NativeCanvasView) scenes.add((NativeCanvasView) view);
+        if (view instanceof NativeCanvasView) {
+            NativeCanvasView surface = (NativeCanvasView) view;
+            if (surface.hasPresentedFrame()) scenes.add(surface);
+        }
         else if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) collectSceneSurfaces(group.getChildAt(i), scenes);

@@ -4,7 +4,12 @@ import { create, parseDependencies } from "mathjs";
 import { sampleCurve } from "./curveSampling";
 
 import { mathNotation } from "./mathNotation";
-import { plotExpression, functionView, project3D } from "./plotModel";
+import {
+  plotExpression,
+  functionView,
+  project3D,
+  explicitPolynomial,
+} from "./plotModel";
 import { mathNodeLatex } from "./mathCalculation";
 import { compilePlotLatex } from "./latexCalculation";
 import { allowedFunctions } from "./mathFunctions";
@@ -98,6 +103,18 @@ export const sampleFunctionCurve = (
   view: CurveView,
   scope: Record<string, number> = {},
 ) => {
+  const polynomial = explicitPolynomial(expression);
+  if (polynomial) {
+    const shift = scope.z || 0;
+    return sampleCurve(
+      (x) => polynomial.value(x) + shift,
+      (left, right) => {
+        const [min, max] = polynomial.range(left, right);
+        return [min + shift, max + shift];
+      },
+      view,
+    );
+  }
   const { compiled, node: domain } = functionDefinition(expression);
   const fixedRanges = Object.fromEntries(
     Object.entries(scope).map(([key, value]) => [

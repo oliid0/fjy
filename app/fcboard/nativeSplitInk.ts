@@ -150,14 +150,15 @@ export const createNativeSplitInk = (
         // CSS stretches the existing canvas while dragging the divider. Restore
         // a single correctly sized bitmap when the new pane bounds are committed.
         if (signature !== "resizing") {
+          canvas.style.opacity = "";
           await input.configure({ ...options, enabled: false });
           signature = "resizing";
-          canvas.style.opacity = "";
         }
         tokens.delete(token);
         return;
       }
       if (restoring) {
+        canvas.style.opacity = "";
         await input.configure({ ...options, enabled: false });
         if (!alive || failed) {
           return;

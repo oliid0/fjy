@@ -6,12 +6,12 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
+import androidx.appcompat.widget.AppCompatImageView;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 /** Shows the physical sideboard's lock status independently of the document. */
-final class PanelTouchLockView extends ImageView {
+final class PanelTouchLockView extends AppCompatImageView {
     PanelTouchLockView(Context context) {
         super(context);
         FrameLayout.LayoutParams bounds = new FrameLayout.LayoutParams(dp(40), dp(40),

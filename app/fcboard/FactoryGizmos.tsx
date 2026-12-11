@@ -66,6 +66,23 @@ type Gesture = {
   viewport: { x: number; y: number; scale: number };
   controls: Element | null;
 };
+const compassArcGeometry = (gesture: Gesture) => {
+  const widget = gesture.original;
+  const layout = gizmoLayout(widget.kind, widget.params.stretchX);
+  const pivot = gizmoPoint(widget, layout.pivot[0], layout.pivot[1]);
+  const radius = compassGeometry(widget).radius * widget.params.size;
+  return {
+    radius,
+    point(fraction: number): [number, number] {
+      const angle =
+        ((widget.params.rotation + gesture.sweep * fraction) * Math.PI) / 180;
+      return [
+        pivot[0] + radius * Math.cos(angle),
+        pivot[1] + radius * Math.sin(angle),
+      ];
+    },
+  };
+};
 const degrees = (value: number) => ((value + 540) % 360) - 180;
 
 const GizmoArtwork = memo(({ widget }: { widget: Widget }) => {
@@ -179,6 +196,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     document: false,
   });
   const [preview, setPreview] = useState<[number, number][]>([]);
+  const compassArc = useRef<SVGPathElement>(null);
   const [previewWidget, setPreviewWidget] = useState<Widget>();
   const settleFrame = useRef(0);
   const settling = useRef<Gesture | undefined>(undefined);
@@ -255,6 +273,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       "transform",
       transform(committed ? active.next : active.original),
     );
+    compassArc.current?.removeAttribute("d");
     setPreview([]);
     const settle = () => {
       settleFrame.current = 0;
@@ -783,19 +802,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       active.lastAngle = angle;
       const delta = active.sweep;
       active.next = pose(degrees(original.params.rotation + delta));
-      if (active.action === "drawArc") {
-        const radius = compassGeometry(original).radius * original.params.size;
-        const start = (original.params.rotation * Math.PI) / 180;
-        const count = Math.max(2, Math.ceil(Math.abs(delta)) + 1);
-        active.points = Array.from({ length: count }, (_, index) => {
-          const angle =
-            start + (((delta * Math.PI) / 180) * index) / (count - 1);
-          return [
-            pivot[0] + radius * Math.cos(angle),
-            pivot[1] + radius * Math.sin(angle),
-          ];
-        });
-      }
     }
     if (previewFrame.current === undefined) {
       previewFrame.current = requestAnimationFrame(() => {
@@ -803,7 +809,19 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         if (gesture.current !== active) {
           return;
         }
-        if (isLine(active.action) || active.action === "drawArc") {
+        if (active.action === "drawArc") {
+          const arc = compassArcGeometry(active);
+          const middle = arc.point(0.5);
+          const end = arc.point(1);
+          const command = `A ${arc.radius} ${arc.radius} 0 0 ${
+            active.sweep >= 0 ? 1 : 0
+          }`;
+          compassArc.current?.setAttribute(
+            "d",
+            `M ${arc.point(0)} ${command} ${middle} ${command} ${end}`,
+          );
+        }
+        if (isLine(active.action)) {
           setPreview([...active.points]);
         }
         if (isLine(active.action) || active.action === "delete") {
@@ -884,6 +902,13 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           committed = true;
         }
         if (isLine(active.action) || active.action === "drawArc") {
+          if (active.action === "drawArc") {
+            const arc = compassArcGeometry(active);
+            const count = Math.max(2, Math.ceil(Math.abs(active.sweep)) + 1);
+            active.points = Array.from({ length: count }, (_, i) =>
+              arc.point(i / (count - 1)),
+            );
+          }
           ink(active.points);
         }
       }
@@ -951,6 +976,12 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         }}
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
+          <path
+            ref={compassArc}
+            fill="none"
+            stroke={api.getAppState().currentItemStrokeColor || "#000"}
+            strokeWidth={api.getAppState().currentItemStrokeWidth || 2}
+          />
           {preview.length > 1 && (
             <polyline
               points={preview.map((point) => point.join(",")).join(" ")}

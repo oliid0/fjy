@@ -298,7 +298,6 @@ export const FactoryPenSettings = ({
                 mode === "language" &&
                 app.props.UIOptions.onLanguagePenSelect?.() === false
               ) {
-                close();
                 return;
               }
               if (mode === "laser") {

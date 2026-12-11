@@ -13,7 +13,10 @@ import java.util.concurrent.Executors;
 /** Ordered geometry worker, independent of both the Android UI and WebView. */
 @CapacitorPlugin(name = "FcboardNativeEraser")
 public final class NativeEraserPlugin extends Plugin {
-    private final ExecutorService worker=Executors.newSingleThreadExecutor(r->new Thread(r,"native-eraser-geometry"));
+    private final ExecutorService worker=Executors.newSingleThreadExecutor(task -> new Thread(() -> {
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        task.run();
+    }, "native-eraser-geometry"));
     private final Map<String,NativeStrokeEraser> scenes=new HashMap<>();
     @PluginMethod public void clip(PluginCall call) {
         worker.execute(()->{

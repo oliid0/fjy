@@ -32,6 +32,29 @@ public class NativeInputRouterTest {
             assertEquals(350,rightEvents.get(1).optJSONArray("points").optJSONArray(0).optDouble(0),0);
         });
     }
+    @Test public void presentingTheToolbarKeepsAnOpeningStrokeOnItsOriginalToken() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> events = new ArrayList<>();
+            NativeInkView view = surface(events, 0);
+            view.configure(NativeBoardStartup.CONTACT_TOKEN, true, 0, 0, 1, 4, 1, 1f,
+                "#000000", false, 36, Collections.emptyList(), null, 0, "pen", false, 60, null);
+            MotionEvent down = event(MotionEvent.ACTION_DOWN, 1, 110);
+            try { assertTrue(view.onTouchEvent(down)); } finally { down.recycle(); }
+            assertTrue(view.hasOpenOpeningContact());
+            assertTrue(view.keepsOpeningCoordinates(0, 0, 1));
+            assertFalse(view.keepsOpeningCoordinates(0, 0, 2));
+            view.configure("toolbar-ready", true, 0, 0, 1, 4, 1, 1f,
+                "#000000", false, 36, Collections.emptyList(), null, 0, "pen", false, 60, null);
+            assertTrue(view.hasOpenOpeningContact());
+            MotionEvent up = event(MotionEvent.ACTION_UP, 1, 120);
+            up.setLocation(100, 75);
+            try { assertTrue(view.onTouchEvent(up)); } finally { up.recycle(); }
+            assertFalse(view.hasOpenOpeningContact());
+            assertEquals(NativeBoardStartup.CONTACT_TOKEN, events.get(1).optString("token"));
+            assertEquals("end", events.get(1).optString("phase"));
+            assertEquals(100, events.get(1).optJSONArray("points").optJSONArray(1).optDouble(0), 0);
+        });
+    }
     @Test public void independentTouchDevicesUseTheSameNativeWritingPath() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             List<JSObject> ink = new ArrayList<>();

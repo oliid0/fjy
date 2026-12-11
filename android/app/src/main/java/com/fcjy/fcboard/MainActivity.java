@@ -30,7 +30,7 @@ public class MainActivity extends BridgeActivity {
         startup("web.visual-timeout");
         presentWebTools();
     };
-    boolean isBoardUsable() { return startupReleased; }
+    boolean isBoardUsable() { return webPresented; }
 
     void boardReady(boolean nativeFrame, Runnable complete) {
         if (webPresented) {
@@ -170,7 +170,9 @@ public class MainActivity extends BridgeActivity {
         if (input != null && input.blocksPointer(event)) return true;
         visualControl.physicalTouch(getWindow(), event);
         if (input != null && input.dispatchInput(event, this::windowTouch)) {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            // Finger MOVE packets can batch at vsync. NativeInkView consumes every historical sample.
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN &&
+                    event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
                 getWindow().getDecorView().requestUnbufferedDispatch(event);
             }
             return true;

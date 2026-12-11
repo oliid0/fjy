@@ -45,21 +45,25 @@ const tableGrowth = (
   ) {
     return;
   }
-  const body = [...parts]
-    .reverse()
-    .find(
-      (part) =>
-        part.rectangle &&
-        part.insertion.kind === "table" &&
-        part.insertion.inkCell === undefined &&
-        !part.angle &&
-        (target
-          ? part.insertion.id === target.tableId
-          : start[0] >= part.x &&
-            start[0] <= part.x + part.width &&
-            start[1] >= part.y &&
-            start[1] <= part.y + part.height),
-    );
+  let body: Part | undefined;
+  for (let index = parts.length - 1; index >= 0; index--) {
+    const part = parts[index];
+    if (
+      part.rectangle &&
+      part.insertion.kind === "table" &&
+      part.insertion.inkCell === undefined &&
+      !part.angle &&
+      (target
+        ? part.insertion.id === target.tableId
+        : start[0] >= part.x &&
+          start[0] <= part.x + part.width &&
+          start[1] >= part.y &&
+          start[1] <= part.y + part.height)
+    ) {
+      body = part;
+      break;
+    }
+  }
   if (!body) {
     return;
   }
@@ -115,8 +119,8 @@ const tableGrowth = (
   // A continuous stroke spanning several cells is free writing across the
   // grid, not a request to enlarge the cell under its first point.
   if (
-    bounds.right - bounds.left > columns[column] ||
-    bounds.bottom - bounds.top > rows[row]
+    bounds.right - bounds.left > columns[column] * 1.5 ||
+    bounds.bottom - bounds.top > rows[row] * 1.5
   ) {
     return;
   }

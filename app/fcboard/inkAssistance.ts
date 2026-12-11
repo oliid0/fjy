@@ -382,10 +382,9 @@ export const observeInkAssistance = (
             const scene = api.getSceneElements();
             const elementsMap = new Map(scene.map((item) => [item.id, item]));
             const angle = recognizeAngleMark(
-              boardInk(source),
+              sourceInk,
               scene.flatMap((element) =>
-                element.type === "line" &&
-                element.customData?.fcRecognizedSource
+                element.type === "line" && element.points.length >= 4
                   ? [
                       {
                         id: element.id,

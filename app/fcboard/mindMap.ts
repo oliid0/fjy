@@ -68,8 +68,8 @@ export const changeMindMapNode = (
       colors.splice(end, 0, "");
       if (styles) {
         styles.splice(end, 0, {
-          width: vertical ? node.width : 300,
-          height: vertical ? node.height : 150,
+          width: children[0]?.width ?? node.width,
+          height: children[0]?.height ?? node.height,
           color: "#0ed49f",
           opacity: 100,
           direction: vertical ? "bottom" : "right",

@@ -94,3 +94,22 @@ it("uses the native initial node rectangles, root center and 400/200 spacing", (
   const next = changeMindMapNode(object, 0, "add")!;
   expect(mindMapNodes(next).at(-1)).toMatchObject({ x: 400, y: 590 });
 });
+
+it("sizes a new child to existing siblings after a map has been resized", () => {
+  const object = insertionDefaults("mindmap", { x: 0, y: 0 });
+  const current = {
+    ...object,
+    nodeStyles: mindMapNodes(object).map(
+      ({ color, opacity, direction, depth }) => ({
+        color,
+        opacity,
+        direction,
+        columns: depth + 1,
+        width: 160,
+        height: 70,
+      }),
+    ),
+  };
+  const added = changeMindMapNode(current, 0, "add")!;
+  expect(mindMapNodes(added).at(-1)).toMatchObject({ width: 160, height: 70 });
+});

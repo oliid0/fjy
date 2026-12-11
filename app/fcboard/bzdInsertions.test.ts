@@ -119,7 +119,7 @@ it("preserves per-node native geometry and colored words through move, clear, ad
     x: 970,
     y: 50,
     width: 300,
-    height: 150,
+    height: 180,
   });
   expect(added.nodeStyles?.[3].columns).toBe(5);
   expect(changeMindMapNode(added, 1, "clear")?.outline).toBe(

@@ -217,6 +217,44 @@ it("mounts independent persistent native panes and updates real export ink witho
   );
 });
 
+it("keeps the full path of a dense native pen packet in the split canvas", async () => {
+  render(<SplitBoard api={splitSceneAPI()} />);
+  await command();
+  const [left] = await ready();
+  const stroke = {
+    owner: left.owner,
+    token: left.token,
+    id: "dense-pen",
+    mode: "pen",
+    width: 2,
+    height: 2,
+  };
+  const points = new Uint8Array(80 * 12);
+  const values = new DataView(points.buffer);
+  for (let i = 0; i < 80; i++) {
+    values.setFloat32(i * 12, 20 + 2 * i, true);
+    values.setFloat32(i * 12 + 4, 60 + i, true);
+    values.setFloat32(i * 12 + 8, 0.5, true);
+  }
+  emit({ ...stroke, phase: "start", points: [[20, 60, 0.5]] });
+  emit({
+    ...stroke,
+    phase: "end",
+    points: [],
+    pointsBinary: btoa(String.fromCharCode(...points)),
+  });
+  const context = canvas(1).getContext("2d")!;
+  await waitFor(() =>
+    expect(context.quadraticCurveTo).toHaveBeenLastCalledWith(
+      178,
+      139,
+      178,
+      139,
+    ),
+  );
+  expect(backend.acknowledge).not.toHaveBeenCalled();
+});
+
 it("keeps a visible usable export canvas when the native restore fails", async () => {
   const failure = vi.spyOn(console, "error").mockImplementation(() => {});
   backend.restore.mockRejectedValue(new Error("native raster unavailable"));

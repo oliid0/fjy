@@ -1,5 +1,7 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
+import { decodeNativeInkSamples } from "./nativeInkSamples";
+
 export type SplitContact = {
   owner: string;
   id: string;
@@ -9,6 +11,7 @@ export type SplitContact = {
   width: number;
   height: number;
   points: [number, number, number][];
+  pointsBinary?: string;
 };
 export type SplitStyle = {
   color: string;
@@ -60,6 +63,7 @@ export const createNativeSplitInk = (
   let viewport = "";
   let signature = "";
   let currentToken = "";
+  let contactQueue: Promise<void> | undefined;
   const tokens = new Map<string, { style: SplitStyle; bounds: DOMRect }>();
   const activeTokens = new Map<string, string>();
   const retireTokens = () => {
@@ -166,6 +170,7 @@ export const createNativeSplitInk = (
         // Notifications already queued by the previous native gesture precede
         // this barrier, so the exported snapshot includes the last completed ink.
         await input.checkpoint();
+        await contactQueue;
         if (!alive || failed) {
           return;
         }
@@ -186,6 +191,7 @@ export const createNativeSplitInk = (
       // configure cancels previous-token contacts. Drain their notifications
       // before releasing the style/bounds needed to mirror cancellation.
       await input.checkpoint();
+      await contactQueue;
       if (!alive || failed) {
         return;
       }
@@ -220,33 +226,55 @@ export const createNativeSplitInk = (
       });
     }
   };
+  const applyContact = (event: SplitContact) => {
+    if (!alive || failed) {
+      return;
+    }
+    const source = tokens.get(event.token);
+    if (source) {
+      if (event.phase === "start") {
+        activeTokens.set(event.id, event.token);
+      }
+      contact(event, source.style, source.bounds);
+      if (event.phase === "end" || event.phase === "cancel") {
+        activeTokens.delete(event.id);
+        if (!busy && !contactQueue) {
+          retireTokens();
+        }
+      }
+    }
+    if (event.mode === "erase" && event.phase !== "cancel") {
+      void input
+        .acknowledge({ owner, id: event.id, complete: event.phase === "end" })
+        .catch(fail);
+    }
+  };
   const listener = input
     .addListener("contact", (event) => {
-      if (!alive || event.owner !== owner) {
+      if (!alive || failed || event.owner !== owner) {
         return;
       }
-      const source = tokens.get(event.token);
-      if (source) {
-        if (event.phase === "start") {
-          activeTokens.set(event.id, event.token);
-        }
-        contact(event, source.style, source.bounds);
-        if (event.phase === "end" || event.phase === "cancel") {
-          activeTokens.delete(event.id);
-          if (!busy) {
-            retireTokens();
+      if (!contactQueue && !event.pointsBinary) {
+        applyContact(event);
+        return;
+      }
+      const queue = (contactQueue ?? Promise.resolve())
+        .then(async () => {
+          if (alive && !failed) {
+            await decodeNativeInkSamples(event);
+            applyContact(event);
           }
-        }
-      }
-      if (
-        event.phase === "start" ||
-        event.phase === "move" ||
-        event.phase === "end"
-      ) {
-        void input
-          .acknowledge({ owner, id: event.id, complete: event.phase === "end" })
-          .catch(fail);
-      }
+        })
+        .catch(fail)
+        .finally(() => {
+          if (contactQueue === queue) {
+            contactQueue = undefined;
+            if (alive && !failed && !busy) {
+              retireTokens();
+            }
+          }
+        });
+      contactQueue = queue;
     })
     .catch((error) => {
       fail(error);

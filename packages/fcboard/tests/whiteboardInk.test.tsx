@@ -880,16 +880,54 @@ describe("APK-style whiteboard ink", () => {
     const slider = screen.getByRole("slider", {
       name: t("fcboard.slide_to_clear_this_board"),
     });
-    fireEvent.change(slider, { target: { value: "80" } });
-    fireEvent.pointerUp(slider);
+    vi.spyOn(slider, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 156, 48),
+    );
+    const press = (clientX: number) =>
+      fireEvent.pointerDown(slider, { pointerId: 1, button: 0, clientX });
+    const release = (clientX: number) =>
+      fireEvent.pointerUp(slider, { pointerId: 1, clientX });
+    press(140);
+    release(150);
     expect(live()).toHaveLength(1);
-    fireEvent.change(slider, { target: { value: "100" } });
-    fireEvent.pointerUp(slider);
+    press(19);
+    release(110);
+    expect(live()).toHaveLength(1);
+    press(19);
+    release(140);
     expect(live()).toHaveLength(0);
     expect(h.state.viewBackgroundColor).toBe("#123d32");
     expect(h.state.currentItemPenMode).toBe("brush");
     fireEvent.click(screen.getByTestId("button-undo"));
     expect(live()).toHaveLength(1);
+  });
+  it("shows only two physical pen types in dual mode and restores the full menu for a functional pen", async () => {
+    await render(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
+    act(() => {
+      h.app.api.updateScene({ appState: { whiteboardDualPen: true } });
+      h.app.setActiveTool({ type: "freedraw" });
+    });
+    fireEvent.click(screen.getByRole("button", { name: t("fcboard.pen") }));
+    const types = screen.getByRole("group", { name: t("fcboard.pen_type") });
+    expect(within(types).getAllByRole("button")).toHaveLength(2);
+    const width = screen.getByRole("slider", {
+      name: t("fcboard.pen_thickness"),
+    });
+    expect(width).toHaveValue("2");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.thick_pen") }),
+    );
+    expect(width).toHaveValue("4");
+    expect(h.state.currentItemStrokeColor).toBe("#ff0000");
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.fine_pen") }),
+    );
+    expect(width).toHaveValue("2");
+    act(() =>
+      h.app.api.updateScene({ appState: { currentItemInkAssist: "function" } }),
+    );
+    expect(h.state.whiteboardDualPen).toBe(false);
+    expect(within(types).getAllByRole("button")).toHaveLength(12);
   });
   it("shows twelve pens together and retains independent quick tip settings", async () => {
     await render(<Fcboard UIOptions={{ unifiedToolbar: true }} />);

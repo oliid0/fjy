@@ -137,7 +137,7 @@ export const ShareServerChooser = ({
             type="submit"
             disabled={busy || !config.endpoint.trim() || !config.key.trim()}
           >
-            {busy ? t("fcboard.processing") : t("buttons.confirm")}
+            {t("buttons.confirm")}
           </button>
         </form>
       ) : (
@@ -167,7 +167,6 @@ export const ShareServerChooser = ({
           </button>
         </div>
       )}
-      {busy && <p role="status">{t("fcboard.processing")}</p>}
     </MaterialPanel>
   );
 };

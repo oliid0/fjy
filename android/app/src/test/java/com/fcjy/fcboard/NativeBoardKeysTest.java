@@ -44,6 +44,12 @@ public class NativeBoardKeysTest {
         assertEquals("red", NativeBoardKeys.chordAction(companion, 10));
         assertEquals("new", NativeBoardKeys.chordAction(companion, 11));
     }
+    @Test public void xbhWindowKeysUseTheirDedicatedFirmwareActions() {
+        String[] actions = {"new", "next", "previous", "xbhBlue", "xbhRed", "xbhBlack",
+            "xbhMarker", "shapePen", "eraserMenu", "undo", null, "clear", "textPen",
+            "image", null, null, null, null, "penMenu", null};
+        for (int i = 0; i < actions.length; i++) assertEquals(actions[i], NativeBoardKeys.xbhAction(1001 + i));
+    }
     @Test public void locksOnlyThePointerInterfaceOfTheSamePanel() {
         String keyboard = "InfraredMultiTouch-61 Touch Device,99-20P Keyboard";
         String touch = "InfraredMultiTouch-61 Touch Device,99-20P";

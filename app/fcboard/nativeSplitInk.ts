@@ -23,7 +23,7 @@ const input = registerPlugin<{
   restore(options: {
     owner: string;
     token: string;
-    bitmap: string;
+    bitmap?: string;
   }): Promise<void>;
   remove(options: { owner: string }): Promise<void>;
   acknowledge(options: {
@@ -44,6 +44,7 @@ export const createNativeSplitInk = (
   canvas: HTMLCanvasElement,
   style: () => SplitStyle,
   contact: (event: SplitContact, style: SplitStyle, bounds: DOMRect) => void,
+  hasInk: () => boolean,
 ) => {
   if (Capacitor.getPlatform() !== "android") {
     return;
@@ -170,7 +171,7 @@ export const createNativeSplitInk = (
         await input.restore({
           owner,
           token,
-          bitmap: canvas.toDataURL("image/png"),
+          bitmap: hasInk() ? canvas.toDataURL("image/png") : undefined,
         });
       }
       if (!alive || failed) {

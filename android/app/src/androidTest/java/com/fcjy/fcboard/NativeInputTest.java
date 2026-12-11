@@ -395,14 +395,17 @@ public class NativeInputTest {
                 assertEquals(0,Color.alpha(pixels.getPixel(255,60)));
                 assertEquals(0,Color.alpha(pixels.getPixel(256,60)));
                 assertEquals(0,Color.alpha(pixels.getPixel(520,60)));
-                raster.cancelFinishedErase("first");
+                java.util.List<android.graphics.RectF> restored = new java.util.ArrayList<>();
+                raster.cancelFinishedErase("first", damage -> restored.add(new android.graphics.RectF(damage)));
+                assertEquals(2, restored.size());
+                assertTrue(restored.stream().allMatch(damage -> damage.right <= 512));
                 // Reuse the cancelled tile in another erase, then undo the other gesture.
                 raster.eraseFinished("third",first,new android.graphics.RectF(230,40,280,80));
-                raster.cancelFinishedErase("second");
+                raster.cancelFinishedErase("second", damage -> {});
                 pixels.eraseColor(Color.TRANSPARENT);raster.draw(canvas,paint,new android.graphics.Path(),2);
                 assertEquals(0,Color.alpha(pixels.getPixel(256,60)));
                 assertEquals(110,Color.alpha(pixels.getPixel(520,60)));
-                raster.cancelFinishedErase("third");
+                raster.cancelFinishedErase("third", damage -> {});
                 pixels.eraseColor(Color.TRANSPARENT);raster.draw(canvas,paint,new android.graphics.Path(),3);
                 assertEquals(110,Color.alpha(pixels.getPixel(255,60)));
                 assertEquals(110,Color.alpha(pixels.getPixel(256,60)));

@@ -202,3 +202,61 @@ it("shows a classifier error without adding a paid generation fallback", async (
   await pending;
   expect(api.getSceneElements()).toEqual([source]);
 });
+
+it("keeps the cancel action above the toolbar inside a fullscreen visual viewport", async () => {
+  const { container } = render(<MagicCandidates />);
+  const bar = container.appendChild(document.createElement("div"));
+  bar.className = "fc-unified-toolbar";
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+    DOMRect.fromRect({ x: 0, y: 380, width: 800, height: 60 }),
+  );
+  const viewport = Object.assign(new EventTarget(), {
+    offsetLeft: 0,
+    offsetTop: 30,
+    width: 800,
+    height: 410,
+  });
+  const fullscreen = Object.getOwnPropertyDescriptor(
+    document,
+    "fullscreenElement",
+  );
+  Object.defineProperty(document, "fullscreenElement", {
+    configurable: true,
+    value: container,
+  });
+  vi.stubGlobal("visualViewport", viewport);
+  try {
+    let result!: Promise<unknown>;
+    act(() => {
+      result = classroomCommands
+        .execute({
+          name: "magic.candidates",
+          args: {
+            bounds: { left: 30, right: 60, top: 405, bottom: 430 },
+            candidates: ["😊"],
+            signal: new AbortController().signal,
+          },
+        })
+        .catch((error) => error);
+    });
+    const panel = await screen.findByRole("dialog");
+    expect(panel.parentElement).toBe(container);
+    const bottom = () =>
+      parseFloat(panel.style.top) + parseFloat(panel.style.height);
+    expect(bottom()).toBe(372);
+    viewport.height = 260;
+    act(() => {
+      viewport.dispatchEvent(new Event("resize"));
+    });
+    expect(bottom()).toBe(282);
+    fireEvent.click(screen.getByRole("button", { name: t("buttons.cancel") }));
+    expect(await result).toMatchObject({ name: "AbortError" });
+  } finally {
+    vi.unstubAllGlobals();
+    if (fullscreen) {
+      Object.defineProperty(document, "fullscreenElement", fullscreen);
+    } else {
+      Reflect.deleteProperty(document, "fullscreenElement");
+    }
+  }
+});

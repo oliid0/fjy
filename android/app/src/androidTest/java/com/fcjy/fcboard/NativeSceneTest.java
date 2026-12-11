@@ -28,6 +28,29 @@ public class NativeSceneTest {
         NativeSceneView view=new NativeSceneView(context);new FrameLayout(context).addView(view);view.layout(0,0,600,200);return view;
     }
     private static Bitmap pixels(NativeSceneView view){Bitmap bitmap=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);view.paintCanvas(new Canvas(bitmap));return bitmap;}
+    @Test public void erasingTheLastInkRetiresTilesAndRestoresSolidBackground() throws Exception {
+        NativeScene worker = new NativeScene();
+        JSONObject stroke = ink("ink", "a0", "M20 60 L580 60", "#ff0000", true, 0);
+        NativeScene.Frame first = worker.synchronize(
+            update(new JSONArray().put(stroke), true).put("backgroundColor", "#ffffff"),
+            1, 0, java.util.Collections.emptyList());
+        android.graphics.Path sweep = NativeSceneView.sweep(0, 60, 600, 60, 30, 30);
+        android.graphics.RectF bounds = new android.graphics.RectF();
+        sweep.computeBounds(bounds, true);
+        NativeScene.Cut cut = new NativeScene.Cut("erase", 1, sweep, bounds);
+        NativeScene.Frame cleared = worker.synchronize(update(new JSONArray(), false)
+            .put("removals", new JSONArray().put("ink"))
+            .put("erasureRemovals", new JSONArray().put("ink"))
+            .put("eraseThrough", 1), 1, 1, java.util.Collections.singletonList(cut));
+        assertEquals(first.tiles.keySet(), cleared.tiles.keySet());
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            NativeSceneView view = surface();
+            view.apply(first);
+            assertNull(view.uniformColor());
+            view.apply(cleared);
+            assertEquals(Integer.valueOf(Color.WHITE), view.uniformColor());
+        });
+    }
     @Test public void factoryPatternUsesNativeAlphaAndSurvivesViewportChanges() throws Exception {
         Bitmap blue = Bitmap.createBitmap(4, 2, Bitmap.Config.ARGB_8888);
         blue.eraseColor(Color.BLUE);
@@ -72,7 +95,7 @@ public class NativeSceneTest {
                         Paint marker=new Paint();marker.setColor(Color.BLUE);canvas.drawRect(500,110,540,150,marker);
                         marker.setColor(painted==0?Color.RED:Color.GREEN);canvas.drawRect(20,20,40,40,marker);
                     }
-                    @Override protected void onFramePosted(){if(painted==0)first.countDown();else second.countDown();}
+                    @Override protected void onFramePosted(long version){if(painted==0)first.countDown();else second.countDown();}
                 };
                 target.set(view);activity.addContentView(view,new android.view.ViewGroup.LayoutParams(600,200));
             });

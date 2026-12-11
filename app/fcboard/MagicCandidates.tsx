@@ -123,15 +123,31 @@ export const MagicCandidates = () => {
       }
     };
     window.addEventListener("keydown", escape);
-    window.addEventListener("resize", publish);
     return () => {
       [...pending.values()].forEach((request) => request.finish());
       unregister();
       invalidate();
       window.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", publish);
     };
   }, []);
+  const open = !!active;
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const publish = () => setRequests((current) => [...current]);
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", publish);
+    viewport?.addEventListener("resize", publish);
+    viewport?.addEventListener("scroll", publish);
+    document.addEventListener("fullscreenchange", publish);
+    return () => {
+      window.removeEventListener("resize", publish);
+      viewport?.removeEventListener("resize", publish);
+      viewport?.removeEventListener("scroll", publish);
+      document.removeEventListener("fullscreenchange", publish);
+    };
+  }, [open]);
   useEffect(() => {
     dialog.current?.focus({ preventScroll: true });
   }, [active?.id]);
@@ -139,18 +155,37 @@ export const MagicCandidates = () => {
     return null;
   }
   const chosen = selection?.id === active.id ? selection.value : undefined;
-  const width = Math.min(464 * 0.67, Math.max(0, innerWidth - 16));
-  const height = Math.min(560 * 0.67, Math.max(0, innerHeight - 16));
+  const host = document.fullscreenElement || document.body;
+  const viewport = window.visualViewport;
+  const x = viewport?.offsetLeft ?? 0;
+  const y = viewport?.offsetTop ?? 0;
+  const right = x + (viewport?.width ?? innerWidth);
+  let bottom = y + (viewport?.height ?? innerHeight);
+  const width = Math.min(464 * 0.67, Math.max(0, right - x - 16));
   const beside = active.bounds.right + 20 * 0.67;
   const left = Math.max(
-    8,
+    x + 8,
     Math.min(
-      beside + width <= innerWidth - 8
+      beside + width <= right - 8
         ? beside
         : active.bounds.left - width - 20 * 0.67,
-      innerWidth - width - 8,
+      right - width - 8,
     ),
   );
+  for (const bar of host.querySelectorAll(".fc-unified-toolbar")) {
+    const rect = bar.getBoundingClientRect();
+    if (
+      rect.height > 0 &&
+      rect.top > y &&
+      rect.top < bottom &&
+      rect.left < left + width &&
+      rect.right > left &&
+      getComputedStyle(bar).visibility !== "hidden"
+    ) {
+      bottom = rect.top;
+    }
+  }
+  const height = Math.min(560 * 0.67, Math.max(0, bottom - y - 16));
   return createPortal(
     <div
       ref={dialog}
@@ -162,7 +197,7 @@ export const MagicCandidates = () => {
       onPointerDown={(event) => event.stopPropagation()}
       style={{
         left,
-        top: Math.max(8, Math.min(active.bounds.top, innerHeight - height - 8)),
+        top: Math.max(y + 8, Math.min(active.bounds.top, bottom - height - 8)),
         width,
         height,
       }}
@@ -172,9 +207,6 @@ export const MagicCandidates = () => {
         role="group"
         aria-label={t("fcboard.magic_pen")}
       >
-        {active.running && !active.candidates.length && (
-          <span role="status">{t("fcboard.recognizing_handwriting")}</span>
-        )}
         {!active.running && !active.candidates.length && (
           <span role={active.error ? "alert" : "status"}>
             {active.error ||
@@ -208,6 +240,6 @@ export const MagicCandidates = () => {
         </button>
       </footer>
     </div>,
-    document.body,
+    host,
   );
 };

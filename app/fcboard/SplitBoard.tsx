@@ -208,7 +208,12 @@ const SplitPane = ({
       if (node.width !== width || node.height !== height) {
         node.width = width;
         node.height = height;
-        redraw();
+        // Resizing clears the bitmap. Keep empty panes unallocated until first ink.
+        if (model.strokes.length) {
+          redraw();
+        } else {
+          native.current?.restore();
+        }
       }
     };
     fitCanvas.current = fit;
@@ -227,7 +232,7 @@ const SplitPane = ({
       pointers.clear();
       node.width = node.height = 1;
     };
-  }, [redraw]);
+  }, [model, redraw]);
   useEffect(() => {
     const node = canvas.current!;
     const contacts = nativeContacts.current;
@@ -318,6 +323,7 @@ const SplitPane = ({
           }
         }
       },
+      () => model.strokes.some((stroke) => !stroke.erase),
     );
     return () => {
       native.current?.dispose();

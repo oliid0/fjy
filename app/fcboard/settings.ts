@@ -84,6 +84,9 @@ export const responsesEndpoint = (value: string) =>
   migrateResponseEndpoint(validateEndpoint(value));
 
 let modelDefault: "local" | "cloud" = "cloud";
+let allowAndroidLocalModels = false;
+export const localSpeechAndTranslationAllowed = () =>
+  Capacitor.getPlatform?.() !== "android" || allowAndroidLocalModels;
 let requestModelDefaults: Promise<void> | undefined;
 export const loadAndroidModelDefaults = () => {
   if (Capacitor.getPlatform?.() !== "android") {
@@ -91,11 +94,10 @@ export const loadAndroidModelDefaults = () => {
   }
   return (requestModelDefaults ||= Promise.resolve()
     .then(() => Classroom.modelDefaults())
-    .then(({ local }) => {
-      if (local) {
-        modelDefault = "local";
-        window.dispatchEvent(new Event(SETTINGS_CHANGED));
-      }
+    .then(({ local, constrained }) => {
+      allowAndroidLocalModels = !(constrained ?? !local);
+      modelDefault = local && allowAndroidLocalModels ? "local" : "cloud";
+      window.dispatchEvent(new Event(SETTINGS_CHANGED));
     })
     .catch(() => {
       requestModelDefaults = undefined;
@@ -126,6 +128,13 @@ export const loadSettings = (): Settings => {
       ...preferences,
       transcription:
         saved.transcription ?? saved.speech ?? androidDefaults.transcription,
+      ...(!localSpeechAndTranslationAllowed()
+        ? {
+            speech: "cloud",
+            transcription: "cloud",
+            translationProvider: "cloud",
+          }
+        : {}),
       realtimeModel:
         saved.realtimeModel === "seed-realtime" ? "seed-realtime" : "seeduplex",
       narrationEnabled: saved.narrationEnabled === true,
@@ -205,6 +214,9 @@ export const currentSettings = (): Settings => {
     return settings;
   }
 };
+
+export const languagePenCanStart = () =>
+  localSpeechAndTranslationAllowed() || !!currentSettings().apiKey.trim();
 
 export const customSpeechInput = (
   settings = currentSettings(),

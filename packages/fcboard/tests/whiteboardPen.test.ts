@@ -65,7 +65,7 @@ it("selects profiles per contact with a measured threshold and never mutates the
       { ...state, whiteboardThickThreshold: undefined },
       { width: 100, height: 100 },
     ).whiteboardPenTip,
-  ).toBe(state.whiteboardPenTip);
+  ).toBe("thick");
   expect(
     contactPenPreferences(
       { ...state, whiteboardDualPen: false },
@@ -110,7 +110,7 @@ it.each([0.5, 1, 2])(
       eraserSize: 50,
       palmThreshold: 36,
     };
-    const contact = { width: 1, height: 1, pointerType: "pen" };
+    const contact = { width: 1, height: 1, pointerType: "pen", pressure: 0.3 };
     const board = whiteboardInkStyle(state, contact, profile, 1 / zoom);
     const courseware = whiteboardInkStyle(
       state,
@@ -126,24 +126,30 @@ it.each([0.5, 1, 2])(
   },
 );
 
-it("marks large contacts red in enhanced mode even without stored calibration", () => {
-  const state = {
-    ...getDefaultAppState(),
-    whiteboardRedThickPen: true,
-    whiteboardDualPen: false,
-    currentItemStrokeColor: "#123456",
-    currentItemInkGradient: "mint" as const,
-  };
+it("migrates the old switch, keeps the edited thick color and uses a fine pen for a missing axis", () => {
+  const state = restoreAppState(
+    JSON.parse(
+      JSON.stringify({
+        ...getDefaultAppState(),
+        whiteboardRedThickPen: true,
+        whiteboardPenTip: "fine",
+        whiteboardPenTipsVersion: 2,
+        currentItemStrokeColor: "#123456",
+        whiteboardPenTips: {
+          thick: { mode: "hard", width: 2, color: "#379027" },
+        },
+      }),
+    ),
+    null,
+  );
   const width = 20 / Math.max(1, devicePixelRatio);
-  expect(
-    contactPenPreferences(state, { width: width / 2, height: width }),
-  ).toMatchObject({
+  expect(state.whiteboardDualPen).toBe(true);
+  expect(contactPenPreferences(state, { width, height: 0 })).toMatchObject({
     currentItemStrokeColor: "#123456",
     whiteboardPenTip: "fine",
   });
-  expect(contactPenPreferences(state, { width, height: 0 })).toMatchObject({
-    currentItemStrokeColor: "#d71e1e",
-    currentItemInkGradient: undefined,
+  expect(contactPenPreferences(state, { width, height: width })).toMatchObject({
+    currentItemStrokeColor: "#379027",
     whiteboardPenTip: "thick",
   });
 });

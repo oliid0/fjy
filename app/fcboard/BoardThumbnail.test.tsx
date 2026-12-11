@@ -55,6 +55,18 @@ it("renders the full background of an empty page instead of leaving its thumbnai
   expect(options.exportingFrame).toMatchObject({ width: 1280, height: 720 });
   view.unmount();
   expect(release).toHaveBeenCalledWith("blob:empty-page");
+  const reopened = render(
+    <BoardThumbnail
+      board={board}
+      canvasSize={{ width: 1280, height: 720, pixelRatio: 1 }}
+    />,
+  );
+  expect(await screen.findByRole("img")).toHaveAttribute(
+    "src",
+    "blob:empty-page",
+  );
+  expect(exportToBlob).toHaveBeenCalledTimes(1);
+  reopened.unmount();
 });
 
 it("releases a stale render after changing page size and displays only the latest full-page preview", async () => {

@@ -87,7 +87,6 @@ export const ExitDialog = ({
           {t("fcboard.save_and_exit")}
         </button>
       </footer>
-      {busy && <p role="status">{t("fcboard.processing")}</p>}
     </MaterialPanel>
   );
 };

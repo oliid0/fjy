@@ -254,7 +254,7 @@ export const observeInkAssistance = (
     const scene = api.getSceneElements();
     const targets = insertionWritingTargets(getWritingParts());
     const targetCache = new Map<string, typeof targets[number] | undefined>();
-    const viewport = contentViewport(api);
+    let viewport: ReturnType<typeof contentViewport> | undefined;
     const targetFor = (element: typeof scene[number]) => {
       if (
         !targets.length ||
@@ -272,7 +272,7 @@ export const observeInkAssistance = (
           ? insertionWritingForStroke(
               targets,
               boardInk([element])[0] || [],
-              viewport,
+              (viewport ??= contentViewport(api)),
               element.strokeWidth,
             )?.target
           : undefined;
@@ -823,7 +823,7 @@ export const observeInkAssistance = (
           prepareSelectedPen();
         }
         noteLocalInferenceActivity();
-        requests.revise(boardInk([stroke]), mode);
+        requests.revise(() => boardInk([stroke]), mode);
       }
       previous = "";
       onBusy(requests.busy);

@@ -385,6 +385,9 @@ final class NativeScene {
             }
         }
         if (rasterErasure) {
+            for (long cell : vectorCells) {
+                if (!buckets.containsKey(cell)) dirty.add(cell);
+            }
             // Fragments may arrive after a simultaneous pen in the same delta.
             // Append only if the new ink is still the top layer in scene order.
             for (Map.Entry<Long,List<Node>> entry : additions.entrySet()) {
@@ -416,7 +419,7 @@ final class NativeScene {
         reconciledThrough=Math.max(reconciledThrough,frame.eraseThrough);
         for(long key:dirty){
             Tile tile=rasterTiles.get(key);List<Node> appended=additions.get(key);
-            boolean erasedOnly = rasterErasure && tile != null && appended == null && !rebuild.contains(key);
+            boolean erasedOnly = rasterErasure && tile != null && appended == null && !rebuild.contains(key) && buckets.containsKey(key);
             if (erasedOnly) {
                 tile.compose(erasedCells.get(key));
             }
@@ -435,9 +438,15 @@ final class NativeScene {
                 tile = rasterTile(key, buckets.get(key), true);
             }
             if (!erasedOnly) tile.compose();
-            rasterTiles.put(key,tile);
-            // The display owns its layers and detaches shared pixels on CLEAR.
-            frame.tiles.put(key,tile.snapshot(reconciledThrough));
+            if (tile.parts.isEmpty()) {
+                rasterTiles.remove(key);
+                // The empty entry retires the displayed tile and carries its damage.
+                frame.tiles.put(key, tile);
+            } else {
+                rasterTiles.put(key, tile);
+                // The display owns its layers and detaches shared pixels on CLEAR.
+                frame.tiles.put(key, tile.snapshot(reconciledThrough));
+            }
         }
         if(frame.selectionBounds==null){selectionPixels.clear();selectionIdleTiles.clear();}
         else for(long cell:dirty){
@@ -518,16 +527,29 @@ final class NativeSceneView extends NativeCanvasView {
     }
 
     private volatile NativeInkView input;
-    void setInput(NativeInkView view){if(input!=view){input=view;requestRender();}}
+    void setInput(NativeInkView view) {
+        NativeInkView previous = input;
+        if (previous == view) return;
+        input = view;
+        if ((previous != null && !previous.hasNoPreview()) ||
+                (view != null && !view.hasNoPreview())) requestRender();
+    }
     boolean hasInput(NativeInkView view){return input==view;}
     NativeInkView input(){return input;}
     private boolean hasFrame;
-    private final java.util.concurrent.atomic.AtomicReference<Runnable> ready = new java.util.concurrent.atomic.AtomicReference<>();
-    void whenPresented(Runnable callback){ready.set(callback);}
+    private volatile long sceneVersion;
+    private final NavigableMap<Long,Runnable> presentation = new TreeMap<>();
+    @Override protected long sceneVersion() { return sceneVersion; }
     @Override protected boolean frameReady(){return hasFrame;}
-    @Override protected void onFramePosted(){
-        Runnable callback=ready.getAndSet(null);
-        if(callback!=null)post(callback);
+    @Override protected void onFramePosted(long version){
+        List<Runnable> callbacks;
+        synchronized (presentation) {
+            Map<Long,Runnable> shown = presentation.headMap(version, true);
+            if (shown.isEmpty()) return;
+            callbacks = new ArrayList<>(shown.values());
+            shown.clear();
+        }
+        post(() -> callbacks.forEach(Runnable::run));
     }
     NativeSceneView(Context context){this(context,null);}
     NativeSceneView(Context context,java.util.concurrent.ScheduledExecutorService work){
@@ -542,7 +564,16 @@ final class NativeSceneView extends NativeCanvasView {
     }
     synchronized boolean contains(String id){return elements.contains(id);}
     void apply(NativeScene.Frame frame) {
+        apply(frame, null);
+    }
+    void apply(NativeScene.Frame frame, Runnable presented) {
+        long version = ++sceneVersion;
+        if (presented != null) {
+            synchronized (presentation) { presentation.put(version, presented); }
+        }
         install(frame);
+        if (frame.reset) replaceSceneFrame();
+        else if (presented != null) requestRender(new RectF(0, 0, 1, 1));
         NativeInkView preview = input();
         if (preview != null) preview.sceneCommitted(frame);
     }
@@ -587,9 +618,13 @@ final class NativeSceneView extends NativeCanvasView {
             List<NativeScene.Cut> localCuts = cutsByCell.get(entry.getKey());
             if (localCuts != null) for (NativeScene.Cut cut : localCuts)
                 if (cut.sequence > frame.eraseThrough) queueCut(entry.getKey(),cut);
-            tiles.put(entry.getKey(),tile);
+            if (tile.parts.isEmpty()) tiles.remove(entry.getKey());
+            else tiles.put(entry.getKey(), tile);
         }
         if (frame.eraseThrough > 0) retireCuts(cut -> cut.sequence <= frame.eraseThrough);
+        if (android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()) {
+            android.os.Trace.setCounter("Fcboard scene objects", elements.size());
+        }
         if(repaintAll)requestRender();
         else {
             if(selectionDamage!=null){
@@ -614,33 +649,26 @@ final class NativeSceneView extends NativeCanvasView {
 
     private void paintCuts(long cell, List<NativeScene.Cut> pending) {
         NativeScene.Tile tile = tiles.get(cell);
-        if (tile == null || pending == null) return;
         NativeScene.Tile idle = selectedIdle.get(cell);
+        if ((tile == null && idle == null) || pending == null) return;
+        NativeScene.Tile origin = tile == null ? idle : tile;
         RectF bounds = new RectF();
         for (NativeScene.Cut cut : pending) {
             bounds.union(cut.bounds);
-            clear(tile, cut);
+            if (tile != null) clear(tile, cut);
             if (idle != null) clear(idle, cut);
         }
         Rect damage = new Rect();
-        bounds.offset(-tile.x, -tile.y);
+        bounds.offset(-origin.x, -origin.y);
         bounds.inset(-1, -1);
         bounds.roundOut(damage);
-        tile.compose(damage);
+        if (tile != null) tile.compose(damage);
         if (idle != null) idle.compose(damage);
     }
 
-    private void paintPendingCuts() {
-        List<Long> cells;
-        synchronized (this) {
-            if (pendingCuts.isEmpty()) return;
-            cells = new ArrayList<>(pendingCuts.keySet());
-        }
-        // Input can enqueue samples or move a selection between tiles. Raster
-        // changes and canonical replacement still share the same scene lock.
-        for (long cell : cells) {
-            synchronized (this) { paintCuts(cell, pendingCuts.remove(cell)); }
-        }
+    private synchronized void paintPendingCuts(long cell) {
+        List<NativeScene.Cut> pending = pendingCuts.remove(cell);
+        if (pending != null) paintCuts(cell, pending);
     }
 
     private void clear(NativeScene.Tile tile,NativeScene.Cut cut){
@@ -694,7 +722,7 @@ final class NativeSceneView extends NativeCanvasView {
         int left=Math.max(0,(int)Math.floor(bounds.left/NativeScene.SIZE)),top=Math.max(0,(int)Math.floor(bounds.top/NativeScene.SIZE));
         int right=Math.min((getWidth()-1)/NativeScene.SIZE,(int)Math.floor(bounds.right/NativeScene.SIZE)),bottom=Math.min((getHeight()-1)/NativeScene.SIZE,(int)Math.floor(bounds.bottom/NativeScene.SIZE));
         for(int row=top;row<=bottom;row++)for(int col=left;col<=right;col++){long key=NativeScene.key(col,row);cutsByCell.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cut);
-            if(tiles.containsKey(key)) queueCut(key, cut);}
+            if(tiles.containsKey(key) || selectedIdle.containsKey(key)) queueCut(key, cut);}
         return sequence;
     }
     synchronized void finishErase(String gesture){backups.remove(gesture);}
@@ -707,7 +735,6 @@ final class NativeSceneView extends NativeCanvasView {
             for (NativeScene.Tile tile : tiles.values()) restore(tile, saved);
             for (NativeScene.Tile tile : selectedIdle.values()) restore(tile, saved);
         }
-        requestRender();
     }
     private void restore(NativeScene.Tile tile, Map<NativeScene.Part,Bitmap> saved) {
         boolean restored = false;
@@ -723,6 +750,7 @@ final class NativeSceneView extends NativeCanvasView {
         List<NativeScene.Cut> localCuts = cutsByCell.get(NativeScene.key(tile.x / NativeScene.SIZE, tile.y / NativeScene.SIZE));
         if (localCuts != null) for (NativeScene.Cut cut : localCuts) clear(tile, cut);
         tile.compose();
+        requestTileRender(tile);
     }
     @Override protected Integer uniformColor() {
         NativeInkView preview = input;
@@ -730,7 +758,6 @@ final class NativeSceneView extends NativeCanvasView {
             (preview == null || preview.hasNoPreview()) ? backgroundColor : null;
     }
     @Override protected void paintCanvas(Canvas canvas){
-        paintPendingCuts();
         paintScene(canvas);
         NativeInkView preview=input;
         if(preview!=null)preview.paintCanvas(canvas);
@@ -746,6 +773,8 @@ final class NativeSceneView extends NativeCanvasView {
         for (int row = Math.max(0, visibleTiles.top) / size; row <= (visibleTiles.bottom - 1) / size; row++) {
             for (int col = Math.max(0, visibleTiles.left) / size; col <= (visibleTiles.right - 1) / size; col++) {
                 long cell = NativeScene.key(col, row);
+                // Each output tile processes only the sweeps needed to paint its clip.
+                paintPendingCuts(cell);
                 NativeScene.Tile shown = selectionGesture.isEmpty() ? selectedIdle.get(cell) : null;
                 if (shown == null) shown = tiles.get(cell);
                 if (shown == null || shown.parts.isEmpty()) continue;

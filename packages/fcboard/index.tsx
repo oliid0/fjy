@@ -147,7 +147,7 @@ const FcboardBase = (props: FcboardProps) => {
 
   return (
     <EditorJotaiProvider store={editorJotaiStore}>
-      <InitializeApp langCode={langCode} theme={theme}>
+      <InitializeApp langCode={langCode}>
         <App
           onExport={onExport}
           onChange={onChange}

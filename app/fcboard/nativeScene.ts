@@ -80,6 +80,7 @@ const native = registerPlugin<{
     epoch: number;
     revision: number;
     reset: boolean;
+    waitForPresentation?: boolean;
     viewportWidth: number;
     x: number;
     y: number;
@@ -118,11 +119,8 @@ export const nativeSceneNode = (
   if (
     !isNonDeletedElement(element) ||
     !config.elementsMap.has(element.id) ||
-    (element.customData?.fcWidget &&
-      (element.customData.fcWidget.id === config.renderConfig.gizmoPreviewId ||
-        config.renderConfig.nativeGizmoIds?.has(
-          element.customData.fcWidget.id,
-        )))
+    (config.renderConfig.gizmoPreviewId &&
+      element.customData?.fcWidget?.id === config.renderConfig.gizmoPreviewId)
   ) {
     return;
   }
@@ -621,6 +619,7 @@ export const createNativeSceneRenderer = (
         epoch: stamp,
         revision: request,
         reset,
+        waitForPresentation: !!config.renderConfig.onGizmoRestored,
         viewportWidth,
         x: state.offsetLeft,
         y: state.offsetTop,
@@ -705,16 +704,12 @@ export const createNativeSceneRenderer = (
   const stopRenderer = api.registerNativeSceneRenderer((config) => {
     const previousGizmo = latest?.renderConfig.gizmoPreviewId;
     const nextGizmo = config.renderConfig.gizmoPreviewId;
-    const previousNative = latest?.renderConfig.nativeGizmoIds;
-    const nextNative = config.renderConfig.nativeGizmoIds;
-    if (previousGizmo !== nextGizmo || previousNative !== nextNative) {
+    if (previousGizmo !== nextGizmo) {
       for (const [id, element] of sources) {
         const widget = element.customData?.fcWidget?.id;
         if (
           widget &&
-          (widget === previousGizmo ||
-            widget === nextGizmo ||
-            !!previousNative?.has(widget) !== !!nextNative?.has(widget)) &&
+          (widget === previousGizmo || widget === nextGizmo) &&
           !dirty.has(id)
         ) {
           dirty.set(id, -1);

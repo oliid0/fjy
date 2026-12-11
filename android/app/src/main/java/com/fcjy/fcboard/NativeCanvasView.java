@@ -37,7 +37,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         setFocusable(false);
         producer = worker == null ? null : new NativeInkFrame.Producer(
             worker, this::paintCanvas, this::frameReady, this::uniformColor, this::publish,
-            () -> !awaitingPresentation);
+            () -> !awaitingPresentation, this::sceneVersion);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         getHolder().addCallback(this);
     }
@@ -45,10 +45,14 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
     protected abstract void paintCanvas(Canvas canvas);
     protected boolean frameReady() { return true; }
     protected Integer uniformColor() { return null; }
-    protected void onFramePosted() { }
+    protected long sceneVersion() { return 0; }
+    protected void onFramePosted(long version) { }
     final boolean hasPresentedFrame() { return framePresented; }
 
     final void requestRender() { requestRender(null); }
+    final void replaceSceneFrame() {
+        if (producer != null) producer.restart();
+    }
     final void requestRender(RectF bounds) {
         if (producer != null) producer.invalidate(bounds);
     }
@@ -63,7 +67,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         if (producer == null || width <= 0 || height <= 0) return;
         android.view.Display screen = getDisplay();
         if (screen != null && screen.getRefreshRate() > 0) {
-            producer.setFrameInterval(Math.max(1, Math.round(1000 / screen.getRefreshRate())));
+            producer.setRefreshRate(screen.getRefreshRate());
         }
         getHolder().setFixedSize(
             NativeInkFrame.bufferWidth(width, height, NativeInkFrame.SURFACE_PIXELS),
@@ -129,7 +133,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
                 }, 32);
             } else schedule();
         }
-        if (posted && frame.ready) onFramePosted();
+        if (posted && frame.ready) onFramePosted(frame.sceneVersion);
         if (first) MainActivity.startup("surface.posted");
     }
 

@@ -70,6 +70,7 @@ import { nativeImagePicker } from "./fcboard/boardFile";
 
 import CustomStats from "./CustomStats";
 import { classroomCommands } from "./fcboard/commands";
+import { languagePenCanStart } from "./fcboard/settings";
 import { Provider, useAtomValue, appJotaiStore } from "./app-jotai";
 import { STORAGE_KEYS, SYNC_BROWSER_TABS_TIMEOUT } from "./app_constants";
 import { AppFooter } from "./components/AppFooter";
@@ -561,6 +562,19 @@ const FcboardWrapper = () => {
     [],
   );
 
+  const onLanguagePenSelect = useCallback(() => {
+    if (languagePenCanStart()) {
+      return true;
+    }
+    void classroomCommands
+      .execute({
+        name: "panel.open",
+        args: { panel: "settings", focus: "apiKey" },
+      })
+      .catch((error) => setErrorMessage(String(error)));
+    return false;
+  }, []);
+
   // browsers generally prevent infinite self-embedding, there are
   // cases where it still happens, and while we disallow self-embedding
   // by not whitelisting our own origin, this serves as an additional guard
@@ -621,7 +635,7 @@ const FcboardWrapper = () => {
         }}
         UIOptions={{
           unifiedToolbar: true,
-          inkProfile,
+          onLanguagePenSelect,
           library: false,
           canvasActions: {
             toggleTheme: false,

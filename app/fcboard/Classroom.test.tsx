@@ -60,7 +60,7 @@ import type { InkStroke } from "./documents";
 
 const nativeVoice = vi.hoisted(() => ({
   systemVoiceAction: vi.fn(),
-  modelDefaults: vi.fn().mockResolvedValue({ local: true }),
+  modelDefaults: vi.fn(),
   voiceCaptureOwner: vi.fn(),
   voiceWakeStatus: vi.fn(),
   addListener: vi.fn(),
@@ -205,6 +205,10 @@ describe("selection-driven classroom controls", () => {
   beforeEach(() => installResponsesModelFixture());
 
   beforeEach(() => {
+    nativeVoice.modelDefaults.mockResolvedValue({
+      local: true,
+      constrained: false,
+    });
     nativeVoice.voiceWakeStatus.mockResolvedValue({ enabled: false });
     nativeVoice.voiceCaptureOwner.mockResolvedValue(undefined);
     nativeVoice.addListener.mockResolvedValue({

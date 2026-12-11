@@ -98,8 +98,13 @@ export const sampleFunctionCurve = (
   view: CurveView,
   scope: Record<string, number> = {},
 ) => {
-  const compiled = compileExpression(expression);
-  const domain = functionDefinition(expression).node;
+  const { compiled, node: domain } = functionDefinition(expression);
+  const fixedRanges = Object.fromEntries(
+    Object.entries(scope).map(([key, value]) => [
+      key,
+      [value, value] as [number, number],
+    ]),
+  );
   const evaluate = (x: number) => {
     try {
       const value = compiled.evaluate({ ...scope, x });
@@ -114,12 +119,7 @@ export const sampleFunctionCurve = (
     evaluate,
     (left, right) => {
       const bounds = continuousMathRange(domain, {
-        ...Object.fromEntries(
-          Object.entries(scope).map(([key, value]) => [
-            key,
-            [value, value] as [number, number],
-          ]),
-        ),
+        ...fixedRanges,
         x: [left, right],
       });
       return bounds
@@ -146,8 +146,9 @@ export const samplePlot = (plot: Plot): number[][][] => {
     return lines.map((line) => line.map(([x, y]) => [x, -y]));
   }
 
-  const compiled = compileExpression(plotExpression(plot.expression));
-  const domain = functionDefinition(plotExpression(plot.expression)).node;
+  const { compiled, node: domain } = functionDefinition(
+    plotExpression(plot.expression),
+  );
   const lines: number[][][] = [];
   const value = (x: number, y: number) => {
     try {
@@ -222,8 +223,7 @@ export const sampleInequality = (plot: Plot): number[][][] => {
   if (!plot.relation || plot.surface) {
     return [];
   }
-  const compiled = compileExpression(plot.expression);
-  const domain = functionDefinition(plot.expression).node;
+  const { compiled, node: domain } = functionDefinition(plot.expression);
   const polygons: number[][][] = [];
   let boundary: number[][] = [];
   const edge = plot.relation.startsWith(">") ? -plot.range : plot.range;

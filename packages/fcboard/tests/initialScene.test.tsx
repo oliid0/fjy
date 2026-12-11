@@ -35,6 +35,24 @@ describe("first writable scene", () => {
     },
   );
 
+  it("publishes the restored elements without a blank scene between boards", () => {
+    const first = API.createElement({ type: "freedraw" });
+    const next = API.createElement({ type: "rectangle" });
+    render(<Fcboard />);
+    const editor = window.h.app.api;
+    act(() => editor.updateScene({ elements: [first] }));
+    expect(editor.getSceneElements().map((element) => element.id)).toEqual([
+      first.id,
+    ]);
+    const published: string[][] = [];
+    const stop = editor.onSceneMutation!(() => {
+      published.push(editor.getSceneElements().map((element) => element.id));
+    });
+    act(() => editor.resetScene({ elements: [next] }));
+    stop();
+    expect(published).toEqual([[first.id], [next.id]]);
+  });
+
   it("keeps an actual asynchronous import pending until its scene arrives", async () => {
     const data = resolvablePromise<FcboardInitialDataState | null>();
     const initialized = vi.fn();

@@ -31,6 +31,9 @@ public class LocalSpeechPlugin extends Plugin {
     private volatile String microphoneId;
 
     private ILocalSpeech connect() throws Exception {
+        if (FcboardApplication.constrainedDevice(getContext())) {
+            throw new IllegalStateException("Use cloud speech on this device");
+        }
         if (bound == null) bound = new WorkerBinding(getContext(), LocalSpeechService.class);
         return ILocalSpeech.Stub.asInterface(bound.await());
     }

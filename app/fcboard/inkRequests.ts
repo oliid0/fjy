@@ -165,11 +165,13 @@ export class InkRequests {
   }
 
   /** A new contact revises only nearby requests, including its own pending debounce. */
-  revise(ink: InkInput, mode: string) {
+  revise(input: InkInput | (() => InkInput), mode: string) {
+    let ink: InkInput | undefined;
     for (const [request, entry] of this.entries) {
       if (entry.mode !== mode) {
         continue;
       }
+      ink ??= typeof input === "function" ? input() : input;
       if (ink.length && extendsInkRequest(entry, ink)) {
         this.cancel(request);
       }

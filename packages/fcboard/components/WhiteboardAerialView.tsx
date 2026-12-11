@@ -90,11 +90,7 @@ const AerialMap = ({ app }: { app: AppClassProperties }) => {
   };
   return (
     <>
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !image ? (
-        <p role="status">{t("labels.loadingScene")}</p>
-      ) : null}
+      {error && <p role="alert">{error}</p>}
       <svg
         className="fc-aerial-map"
         viewBox={`0 0 300 ${(300 * bounds.height) / bounds.width}`}

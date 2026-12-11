@@ -106,6 +106,7 @@ afterEach(() => {
 });
 
 it("mounts independent persistent native panes and updates real export ink without snapshots for completed strokes", async () => {
+  const snapshot = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL");
   render(<SplitBoard api={splitSceneAPI()} />);
   await command();
   const [left, right] = await ready();
@@ -121,6 +122,7 @@ it("mounts independent persistent native panes and updates real export ink witho
   });
   expect(right.owner).not.toBe(left.owner);
   expect(backend.restore).toHaveBeenCalledTimes(2);
+  expect(snapshot).not.toHaveBeenCalled();
   const contacts = [left, right].map((options, index) => ({
     owner: options.owner,
     token: options.token,
@@ -256,7 +258,12 @@ it("drains old contacts before retiring their styles and preserves a new token d
   const node = view.container.querySelector("canvas")!;
   let style = { color: "#000000", width: 2, eraser: 0, disabled: false };
   const contact = vi.fn();
-  const adapter = createNativeSplitInk(node, () => style, contact)!;
+  const adapter = createNativeSplitInk(
+    node,
+    () => style,
+    contact,
+    () => false,
+  )!;
   try {
     await waitFor(() => expect(node.style.opacity).toBe("0"));
     const first = backend.configure.mock.calls.at(-1)![0];

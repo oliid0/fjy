@@ -30,9 +30,11 @@ describe("persistent whiteboard book", () => {
       getSceneElements: () => elements,
       getFiles: () => ({}),
       getAppState: () => state,
-      resetScene: vi.fn(() => {
-        elements = [];
-      }),
+      resetScene: vi.fn(
+        (options?: { elements?: readonly FcboardElement[] }) => {
+          elements = options?.elements ?? [];
+        },
+      ),
       addFiles: vi.fn(),
       setActiveTool: vi.fn(),
       history: { clear: vi.fn() },

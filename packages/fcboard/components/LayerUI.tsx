@@ -34,7 +34,6 @@ import {
   CompactShapeActions,
   ExitViewModeButton,
 } from "./Actions";
-import { LoadingMessage } from "./LoadingMessage";
 import { LockButton } from "./LockButton";
 import { MobileMenu } from "./MobileMenu";
 import { PasteChartDialog } from "./PasteChartDialog";
@@ -783,7 +782,6 @@ const LayerUI = ({
           <ToolButton
             type="button"
             className="fc-board-tool"
-            data-board-toolbar="swap"
             icon={<FactoryIcon name="cutover" />}
             aria-label={t("fcboard.cutover")}
             title={t("fcboard.swap_toolbar_sides")}
@@ -849,7 +847,6 @@ const LayerUI = ({
       {appState.openDialog?.name === "ttd" && <TTDDialog __fallback />}
       {/* ------------------------------------------------------------------ */}
 
-      {appState.isLoading && <LoadingMessage delay={250} />}
       {appState.errorMessage && (
         <ErrorDialog onClose={() => setAppState({ errorMessage: null })}>
           {appState.errorMessage}

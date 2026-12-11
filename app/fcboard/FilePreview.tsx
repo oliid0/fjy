@@ -139,7 +139,11 @@ import {
 import { saveDocumentPdf, saveOfficeDocument } from "./boardFile";
 import { chat, visualMessage } from "./ai";
 
-import { currentSettings, SETTINGS_CHANGED } from "./settings";
+import {
+  currentSettings,
+  languagePenCanStart,
+  SETTINGS_CHANGED,
+} from "./settings";
 import { selectionPathBounds } from "./selection";
 import { answerFontSize, layoutBoardText } from "./textLayout";
 import {
@@ -2017,6 +2021,12 @@ export const FilePreview = ({
             ["hard", "brush", "highlighter", "dashed", "rainbow"] as const
           ).find((value) => value === args.pen);
           const assist = inkAssistMode(args.pen);
+          if (assist === "language" && !languagePenCanStart()) {
+            return classroomCommands.execute({
+              name: "panel.open",
+              args: { panel: "settings", focus: "apiKey" },
+            });
+          }
           if (args.pen !== undefined && !penMode && !assist) {
             throw new Error(t("fcboard.unknown_pen_type"));
           }
@@ -5992,9 +6002,7 @@ export const FilePreview = ({
         <div ref={viewportRef} className="fc-office-document-content">
           {annotationLayer}
           {wordPage ? (
-            <Suspense
-              fallback={<div role="status">{t("fcboard.processing")}</div>}
-            >
+            <Suspense fallback={null}>
               <WordOfficeView
                 key={page}
                 file={wordPage}
@@ -6007,9 +6015,7 @@ export const FilePreview = ({
               />
             </Suspense>
           ) : sheetPage ? (
-            <Suspense
-              fallback={<div role="status">{t("fcboard.processing")}</div>}
-            >
+            <Suspense fallback={null}>
               <SheetOfficeView
                 key={`${pages[page]?.index}:${
                   sheetPage.name
@@ -6084,9 +6090,7 @@ export const FilePreview = ({
               />
             </Suspense>
           ) : odfPage ? (
-            <Suspense
-              fallback={<div role="status">{t("fcboard.processing")}</div>}
-            >
+            <Suspense fallback={null}>
               <OdfOfficeView
                 blob={odfPage}
                 name={file.name}

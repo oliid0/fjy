@@ -468,7 +468,6 @@ export const EpubReadingTools = ({
           <OfficeControlIcon name="search" />
         </button>
       </form>
-      {searching && <p role="status">{t("fcboard.processing")}</p>}
       {failed && <p role="alert">{t("alerts.couldNotLoadInvalidFile")}</p>}
       {!searching && !failed && hits?.length === 0 && (
         <p role="status">{t("fcboard.document_no_match")}</p>

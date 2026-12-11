@@ -948,13 +948,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     </button>
   );
   return (
-    <Suspense
-      fallback={
-        <div role="status" className="fc-notice">
-          {t("fcboard.processing")}
-        </div>
-      }
-    >
+    <Suspense fallback={null}>
       {random && <RandomNumber onClose={() => setRandom(false)} />}
       {resourceTool?.kind === "function-graph" && (
         <FactoryFunctionGraph

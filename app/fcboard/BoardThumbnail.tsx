@@ -10,6 +10,7 @@ import type { BoardCanvasSize } from "./boardExport";
 // Native RecyclerView creates only visible previews. Serialize exports so opening
 // a long book never allocates a canvas for every saved page at once.
 let previewExports = Promise.resolve();
+const thumbnails = new WeakMap<Board, { size: string; blob: Blob }>();
 
 export const BoardThumbnail = ({
   board,
@@ -42,30 +43,44 @@ export const BoardThumbnail = ({
     if (!visible) {
       return;
     }
-    previewExports = previewExports
-      .catch(() => {})
-      .then(async () => {
-        if (!active) {
-          return undefined;
-        }
-        const blob = await exportToBlob({
-          ...boardPageExportOptions(
-            { elements: board.elements, files: board.files, view: board.view },
-            {
-              width: canvasSize.width,
-              height: canvasSize.height,
-              pixelRatio: canvasSize.pixelRatio,
-            },
-            280,
-          ),
-          mimeType: "image/png",
-        });
-        if (active && blob) {
-          url = URL.createObjectURL(blob);
-          setSource(url);
-        }
-      })
-      .catch(() => {});
+    const size = `${canvasSize.width}/${canvasSize.height}/${canvasSize.pixelRatio}/${board.updated}`;
+    const show = (blob: Blob) => {
+      url = URL.createObjectURL(blob);
+      setSource(url);
+    };
+    const cached = thumbnails.get(board);
+    if (cached?.size === size) {
+      show(cached.blob);
+    } else {
+      previewExports = previewExports
+        .catch(() => {})
+        .then(async () => {
+          if (!active) {
+            return undefined;
+          }
+          const blob = await exportToBlob({
+            ...boardPageExportOptions(
+              {
+                elements: board.elements,
+                files: board.files,
+                view: board.view,
+              },
+              {
+                width: canvasSize.width,
+                height: canvasSize.height,
+                pixelRatio: canvasSize.pixelRatio,
+              },
+              280,
+            ),
+            mimeType: "image/png",
+          });
+          if (active && blob) {
+            thumbnails.set(board, { size, blob });
+            show(blob);
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
       if (url) {
@@ -74,6 +89,7 @@ export const BoardThumbnail = ({
     };
   }, [
     visible,
+    board,
     board.elements,
     board.files,
     board.view,

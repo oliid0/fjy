@@ -32,7 +32,6 @@ import drawArcIcon from "./factory-gizmo-icons/draw_arc.svg?url";
 import drawArcDownIcon from "./factory-gizmo-icons/draw_arc_down.svg?url";
 import { TransientMessage } from "./TransientMessage";
 import { forwardEraseContact } from "./canvasContact";
-import { useNativeStraightedges } from "./nativeStraightedges";
 
 import type { PointerEvent as ReactPointerEvent } from "react";
 
@@ -174,10 +173,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   const [view, setView] = useState({
     x: 0,
     y: 0,
-    left: 0,
-    top: 0,
-    width: 0,
-    height: 0,
     scale: 1,
     hidden: false,
     selecting: false,
@@ -205,12 +200,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     }
   };
   const [error, setError] = useState("");
-  const nativeStraightedges = useNativeStraightedges(
-    api,
-    view,
-    widgets,
-    setError,
-  );
   const [pressed, setPressed] = useState("");
   const contacts = useRef(new Map<number, [number, number]>());
   const actionPress = useRef<
@@ -344,10 +333,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
             (document?.viewport?.scroll ?? 0) * (stage.width / 1000)
           : state.scrollY * state.zoom.value,
         scale: stage ? stage.width / 1000 : state.zoom.value,
-        left: state.offsetLeft,
-        top: state.offsetTop,
-        width: state.width,
-        height: state.height,
         hidden: !!state.viewModeEnabled,
         document: !!document,
         selecting: ["selection", "lasso"].includes(
@@ -358,10 +343,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         previous.x === nextView.x &&
         previous.y === nextView.y &&
         previous.scale === nextView.scale &&
-        previous.left === nextView.left &&
-        previous.top === nextView.top &&
-        previous.width === nextView.width &&
-        previous.height === nextView.height &&
         previous.hidden === nextView.hidden &&
         previous.selecting === nextView.selecting &&
         previous.document === nextView.document
@@ -934,9 +915,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     setPreview([]);
     ink(anglePoints(widget, mode));
   };
-  const browserWidgets = widgets.filter(
-    ({ id }) => !nativeStraightedges.has(id),
-  );
   return (
     <>
       <svg
@@ -981,7 +959,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
               strokeWidth={api.getAppState().currentItemStrokeWidth || 2}
             />
           )}
-          {browserWidgets.map((saved) => {
+          {widgets.map((saved) => {
             const widget =
               previewWidget?.id === saved.id ? previewWidget : saved;
             const { width, height } = gizmoLayout(

@@ -133,7 +133,9 @@ public class ClassroomPlugin extends Plugin {
             boolean local = memory.availMem >= 5L * 1024 * 1024 * 1024;
             preferences.edit().putBoolean("local", local).apply();
         }
-        call.resolve(new JSObject().put("local", preferences.getBoolean("local", false)));
+        boolean constrained = FcboardApplication.constrainedDevice(getContext());
+        call.resolve(new JSObject().put("local", !constrained && preferences.getBoolean("local", false))
+            .put("constrained", constrained));
     }
 
     @Override public void load() {

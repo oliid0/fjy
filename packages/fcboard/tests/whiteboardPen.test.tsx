@@ -23,7 +23,7 @@ const profile: NonNullable<UIOptions["inkProfile"]> = {
   touchPressure: true,
 };
 
-it("simulates touch pressure without the explicit firmware capability, preserving real pen pressure", () => {
+it("rejects missing pressure samples for every pointer type", () => {
   for (const device of [undefined, { ...profile, touchPressure: false }]) {
     for (const pointerType of ["touch", "mouse", "pen"]) {
       expect(
@@ -33,7 +33,7 @@ it("simulates touch pressure without the explicit firmware capability, preservin
           device,
           1,
         ).simulatePressure,
-      ).toBe(pointerType !== "pen");
+      ).toBe(true);
     }
   }
 });

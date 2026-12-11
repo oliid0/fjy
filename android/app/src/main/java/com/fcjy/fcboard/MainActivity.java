@@ -5,6 +5,7 @@ import android.view.WindowManager;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.CapacitorWebView;
 import com.getcapacitor.WebViewListener;
 import androidx.core.splashscreen.SplashScreen;
 import androidx.core.splashscreen.SplashScreenViewProvider;
@@ -20,7 +21,10 @@ public class MainActivity extends BridgeActivity {
     private SplashScreenViewProvider launchSplash;
     private final java.util.List<Runnable> startupCallbacks = new java.util.ArrayList<>();
     private boolean startupPending, startupReleased, webPresented;
-    private final Runnable startupFrameTimeout = this::presentWebTools;
+    private final Runnable startupFrameTimeout = () -> {
+        startup("web.frame-timeout");
+        presentWebTools();
+    };
     private final Runnable startupVisualTimeout = () -> {
         if (isFinishing() || isDestroyed() || webPresented) return;
         startup("web.visual-timeout");
@@ -61,8 +65,7 @@ public class MainActivity extends BridgeActivity {
         if (startupReleased || isFinishing() || isDestroyed()) return;
         startupReleased = true;
         removeLaunchSplash();
-        startup("board.usable");
-        reportFullyDrawn();
+        startup("board.input-enabled");
         boardInput().recheckTouchMapping();
     }
 
@@ -72,12 +75,11 @@ public class MainActivity extends BridgeActivity {
         boardWeb.removeCallbacks(startupVisualTimeout);
         boardWeb.removeCallbacks(startupFrameTimeout);
         releaseStartup();
+        startup("board.usable");
+        reportFullyDrawn();
         for (Runnable complete : startupCallbacks) complete.run();
         startupCallbacks.clear();
         nativeStartup.completeRestore();
-        getWindow().getDecorView().postDelayed(() -> {
-            if (!isDestroyed()) ((FcboardApplication) getApplication()).loadEmoji();
-        }, 1600);
     }
     private void removeLaunchSplash() {
         if (launchSplash != null) {
@@ -91,22 +93,11 @@ public class MainActivity extends BridgeActivity {
         android.util.Log.i("FcboardStartup",phase+" processMs="+(android.os.SystemClock.uptimeMillis()-android.os.Process.getStartUptimeMillis()));
         android.os.Trace.endSection();
     }
-    private NativeBoardToolbar toolbar;
-    private NativeToolbarPlugin toolbarPlugin;
-    void setToolbarPlugin(NativeToolbarPlugin plugin) { toolbarPlugin = plugin; }
-    NativeBoardToolbar boardToolbar() { return toolbar; }
-    boolean onNativeToolbar(MotionEvent event, int index) {
-        return toolbar != null && toolbar.contains(event.getX(index), event.getY(index));
-    }
-
     private android.widget.FrameLayout sceneLayer;
     private NativeSceneView openingScene;
-    private BoardWebView boardWeb;
+    private CapacitorWebView boardWeb;
     private NativeBoardStartup nativeStartup;
     private org.json.JSONObject openingProfile;
-    private final Runnable openWebTools = () -> {
-        if (!isDestroyed() && !isFinishing() && boardWeb != null) boardWeb.startNavigation();
-    };
     NativeBoardStartup nativeStartup() { return nativeStartup; }
 
     android.widget.FrameLayout sceneLayer() { return sceneLayer; }
@@ -122,18 +113,13 @@ public class MainActivity extends BridgeActivity {
         openingScene = new NativeSceneView(this, inkWork);
         sceneLayer.addView(openingScene, new android.widget.FrameLayout.LayoutParams(-1, -1));
         host.addView(sceneLayer, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        toolbar = new NativeBoardToolbar(this, (id, scroll) -> {
-            if (toolbarPlugin != null) toolbarPlugin.action(id, scroll);
-        });
-        boardWeb = new BoardWebView(this);
+        boardWeb = new CapacitorWebView(this, null);
         boardWeb.setId(com.getcapacitor.android.R.id.webview);
         boardWeb.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         if (openingProfile != null) {
             boardWeb.setAlpha(0f);
-            boardWeb.deferNavigation();
         }
         host.addView(boardWeb, new android.widget.FrameLayout.LayoutParams(-1, -1));
-        host.addView(toolbar, new android.widget.FrameLayout.LayoutParams(-1, -1));
         super.setContentView(host);
         startup("surface.preparing");
     }
@@ -148,6 +134,14 @@ public class MainActivity extends BridgeActivity {
     }
     void removeInkSurface(String owner,NativeInkView input){if(nativeScene!=null)nativeScene.removeInput(owner,input);}
     void setInkInput(NativeInkPlugin plugin) { inkInput = plugin; }
+    void prepareOpeningInput(NativeInkPlugin plugin) {
+        if (openingProfile == null || openingScene == null) return;
+        plugin.prepareOpeningPage(openingProfile, () -> {
+            if (isFinishing() || isDestroyed()) return;
+            releaseStartup();
+            startup("native.opening-page");
+        });
+    }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         return boardInput().dispatchKey(event) || super.dispatchKeyEvent(event);
     }
@@ -211,15 +205,17 @@ public class MainActivity extends BridgeActivity {
         SplashScreen splash = SplashScreen.installSplashScreen(this);
         bridgeBuilder.addWebViewListener(new WebViewListener() {
             @Override public void onPageStarted(android.webkit.WebView view) {
-                if (!startupReleased) startup("web.navigation");
+                if (!webPresented) startup("web.navigation");
             }
             @Override public void onPageCommitVisible(android.webkit.WebView view, String url) {
-                if (!startupReleased) startup("web.page-committed");
+                if (!webPresented) startup("web.page-committed");
             }
             @Override public void onPageLoaded(android.webkit.WebView view) {
-                if (!startupReleased) startup("web.page-loaded");
+                if (!webPresented) startup("web.page-loaded");
             }
         });
+        registerPlugin(NativeInkPlugin.class);
+        registerPlugin(NativeScenePlugin.class);
         registerPlugin(ClassroomPlugin.class);
         registerPlugin(RecordingExportPlugin.class);
         registerPlugin(RecordingCapturePlugin.class);
@@ -230,9 +226,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DigitalInkPlugin.class);
         registerPlugin(TranslationPlugin.class);
         registerPlugin(LocalInferencePlugin.class);
-        registerPlugin(NativeInkPlugin.class);
-        registerPlugin(NativeToolbarPlugin.class);
-        registerPlugin(NativeScenePlugin.class);
         registerPlugin(NativeEraserPlugin.class);
         registerPlugin(SystemSpeechPlugin.class);
         registerPlugin(NetworkPlugin.class);
@@ -258,19 +251,6 @@ public class MainActivity extends BridgeActivity {
             }
         });
         configureBoardWebView();
-        if (openingProfile != null && getBridge() != null && inkInput != null) {
-            inkInput.prepareOpeningPage(openingProfile, () -> {
-                if (isFinishing() || isDestroyed()) return;
-                boardWeb.removeCallbacks(openWebTools);
-                releaseStartup();
-                startup("native.opening-page");
-                boardWeb.postOnAnimation(openWebTools);
-            });
-            // Surface creation failure must still allow Capacitor's normal path.
-            boardWeb.postDelayed(openWebTools, 1400);
-        } else if (openingProfile != null && boardWeb != null) {
-            boardWeb.startNavigation();
-        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
@@ -311,7 +291,6 @@ public class MainActivity extends BridgeActivity {
         if (getBridge() != null) {
             getBridge().getWebView().removeCallbacks(startupVisualTimeout);
             getBridge().getWebView().removeCallbacks(startupFrameTimeout);
-            getBridge().getWebView().removeCallbacks(openWebTools);
         }
         startupCallbacks.clear();
         removeLaunchSplash();

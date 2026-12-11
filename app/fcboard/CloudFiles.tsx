@@ -139,7 +139,7 @@ export const CloudFiles = () => {
               });
           }}
         >
-          {busy ? t("fcboard.processing") : t("fcboard.save_cloud_file")}
+          {t("fcboard.save_cloud_file")}
         </button>
       </footer>
     </MaterialPanel>

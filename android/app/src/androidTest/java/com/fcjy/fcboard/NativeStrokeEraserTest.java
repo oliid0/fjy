@@ -1,5 +1,7 @@
 package com.fcjy.fcboard;
 
+import android.util.Base64;
+import java.nio.ByteBuffer;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -10,10 +12,26 @@ import static org.junit.Assert.*;
 /** Real Java worker kernel: sparse fast sweeps, brush support and retained state. */
 @RunWith(AndroidJUnit4.class)
 public class NativeStrokeEraserTest {
+    private static JSONArray decode(JSONObject result) throws Exception {
+        ByteBuffer data = ByteBuffer.wrap(Base64.decode(result.getString("pieces"), Base64.NO_WRAP));
+        JSONArray pieces = new JSONArray();
+        while (data.hasRemaining()) {
+            int count = data.getInt();
+            JSONArray piece = new JSONArray();
+            for (int point = 0; point < count; point++) {
+                JSONArray sample = new JSONArray();
+                for (int axis = 0; axis < 5; axis++) sample.put(data.getDouble());
+                piece.put(sample);
+            }
+            pieces.put(piece);
+        }
+        return pieces;
+    }
+
     @Test public void aSweepCutsOnlyThePrefixAndKeepsLaterInkAtTheSameCoordinates() throws Exception {
         JSONObject ink=stroke("live",0,false).put("samples",new JSONArray("[[0,0,0.2,0,0,0],[100,0,0.5,100,0,1],[0,0,0.8,200,0,2]]"));
         JSONObject cut=new JSONObject().put("at",1).put("path",new JSONArray("[[50,-30],[50,30]]")).put("width",10).put("height",12);
-        JSONArray pieces=new NativeStrokeEraser().clip(ink,new JSONArray().put(cut)).getJSONArray("pieces");
+        JSONArray pieces=decode(new NativeStrokeEraser().clip(ink,new JSONArray().put(cut)));
         assertEquals(2,pieces.length());assertEquals(43,pieces.getJSONArray(0).getJSONArray(1).getDouble(0),1e-9);
         JSONArray later=pieces.getJSONArray(1);assertEquals(57,later.getJSONArray(0).getDouble(0),1e-9);
         assertEquals("Later return stroke survives the same swept coordinates",0,later.getJSONArray(later.length()-1).getDouble(0),1e-9);
@@ -27,7 +45,7 @@ public class NativeStrokeEraserTest {
         NativeStrokeEraser kernel=new NativeStrokeEraser();
         kernel.synchronize(new JSONArray().put(stroke("ink",0,false)),new JSONArray());
         JSONObject patch=kernel.erase(new JSONArray("[[50,-30],[50,30]]"),10,12).getJSONObject(0);
-        JSONArray pieces=patch.getJSONArray("pieces"); assertEquals(2,pieces.length());
+        JSONArray pieces=decode(patch); assertEquals(2,pieces.length());
         JSONArray end=pieces.getJSONArray(0).getJSONArray(1),start=pieces.getJSONArray(1).getJSONArray(0);
         assertEquals(43,end.getDouble(0),1e-9); assertEquals(57,start.getDouble(0),1e-9);
         assertEquals(.458,end.getDouble(2),1e-9); assertEquals(67,start.getDouble(3),1e-9);
@@ -38,7 +56,7 @@ public class NativeStrokeEraserTest {
             NativeStrokeEraser kernel=new NativeStrokeEraser(); JSONObject brush=stroke("brush",0,true);
             if(rotated) brush.put("brushAngle",Math.PI/2);
             kernel.synchronize(new JSONArray().put(brush),new JSONArray());
-            JSONArray pieces=kernel.erase(new JSONArray("[[50,0],[50,0]]"),10,12).getJSONObject(0).getJSONArray("pieces");
+            JSONArray pieces=decode(kernel.erase(new JSONArray("[[50,0],[50,0]]"),10,12).getJSONObject(0));
             assertEquals(rotated?42.5:40,pieces.getJSONArray(0).getJSONArray(1).getDouble(0),1e-8);
             assertEquals(rotated?57.5:60,pieces.getJSONArray(1).getJSONArray(0).getDouble(0),1e-8);
         }
@@ -50,7 +68,7 @@ public class NativeStrokeEraserTest {
         kernel.synchronize(scene,new JSONArray());
         JSONArray patches=kernel.erase(new JSONArray("[[30,0],[30,0],[70,0]]"),10,12);
         assertEquals(1,patches.length()); assertEquals("near",patches.getJSONObject(0).getString("id"));
-        assertEquals(23,patches.getJSONObject(0).getJSONArray("pieces").getJSONArray(0).getJSONArray(1).getDouble(0),1e-9);
+        assertEquals(23,decode(patches.getJSONObject(0)).getJSONArray(0).getJSONArray(1).getDouble(0),1e-9);
         kernel.synchronize(new JSONArray().put(stroke("near",0,false)),new JSONArray());
         assertEquals(1,kernel.erase(new JSONArray("[[30,0],[30,0]]"),10,12).length());
         kernel.synchronize(new JSONArray(),new JSONArray().put("near"));
@@ -62,10 +80,10 @@ public class NativeStrokeEraserTest {
             NativeStrokeEraser batched=new NativeStrokeEraser(),separate=new NativeStrokeEraser();
             batched.synchronize(new JSONArray().put(ink),new JSONArray());separate.synchronize(new JSONArray().put(ink),new JSONArray());
             JSONArray points=new JSONArray("[[30,0],[30,0],[30,80],[160,80],[160,0],[160,0]]");
-            JSONArray actual=batched.erase(points,10,12).getJSONObject(0).getJSONArray("pieces"),expected=null;
+            JSONArray actual=decode(batched.erase(points,10,12).getJSONObject(0)),expected=null;
             for(int i=1;i<points.length();i++){
                 JSONArray patches=separate.erase(new JSONArray().put(points.getJSONArray(i-1)).put(points.getJSONArray(i)),10,12);
-                if(patches.length()>0)expected=patches.getJSONObject(0).getJSONArray("pieces");
+                if(patches.length()>0)expected=decode(patches.getJSONObject(0));
             }
             assertNotNull(expected);assertEquals(expected.length(),actual.length());
             for(int i=0;i<actual.length();i++){
@@ -81,7 +99,7 @@ public class NativeStrokeEraserTest {
         kernel.synchronize(new JSONArray().put(ink),new JSONArray());
         JSONArray sweep=new JSONArray();for(int i=0;i<128;i++)sweep.put(new JSONArray(new double[]{50,50}));
         JSONObject patch=kernel.erase(sweep,120,120).getJSONObject(0);
-        assertEquals("The whole stroke is covered, including its brush footprint",0,patch.getJSONArray("pieces").length());
+        assertEquals("The whole stroke is covered, including its brush footprint",0,decode(patch).length());
         assertEquals("No old ink or redundant patch returns on another sweep",0,kernel.erase(sweep,120,120).length());
     }
 

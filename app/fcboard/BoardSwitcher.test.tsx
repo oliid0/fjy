@@ -103,8 +103,8 @@ const setup = async () => {
     setActiveTool: vi.fn((tool) => {
       state = { ...state, activeTool: { ...state.activeTool, ...tool } };
     }),
-    resetScene: vi.fn(() => {
-      elements = [];
+    resetScene: vi.fn((options?: { elements?: readonly FcboardElement[] }) => {
+      elements = options?.elements ?? [];
     }),
     addFiles: vi.fn(),
     history: { clear: vi.fn() },

@@ -964,8 +964,11 @@ export const restoreAppState = (
   if (typeof inkPreferences.whiteboardDualPen === "boolean") {
     nextAppState.whiteboardDualPen = inkPreferences.whiteboardDualPen;
   }
-  if (typeof inkPreferences.whiteboardRedThickPen === "boolean") {
-    nextAppState.whiteboardRedThickPen = inkPreferences.whiteboardRedThickPen;
+  if (
+    "whiteboardRedThickPen" in inkPreferences &&
+    inkPreferences.whiteboardRedThickPen === true
+  ) {
+    nextAppState.whiteboardDualPen = true;
   }
   if (typeof inkPreferences.whiteboardHardNib === "boolean") {
     nextAppState.whiteboardHardNib = inkPreferences.whiteboardHardNib;

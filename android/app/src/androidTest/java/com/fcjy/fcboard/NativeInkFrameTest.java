@@ -17,6 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
@@ -185,18 +186,21 @@ public class NativeInkFrameTest {
             int edge=NativeScene.SIZE;
             LinkedBlockingQueue<NativeInkFrame> frames=new LinkedBlockingQueue<>();
             AtomicInteger color=new AtomicInteger(Color.RED), tiles=new AtomicInteger();
+            AtomicLong sceneVersion = new AtomicLong(1);
             AtomicBoolean presentationAvailable = new AtomicBoolean(true);
             NativeInkFrame.Producer producer=new NativeInkFrame.Producer(worker,
                 canvas->{tiles.incrementAndGet();canvas.drawColor(color.get());},()->true,
-                () -> null,frames::add,presentationAvailable::get);
+                () -> null,frames::add,presentationAvailable::get,sceneVersion::get);
             producer.resize(3*edge,edge,3*edge,edge);
             NativeInkFrame before=frames.poll(3,TimeUnit.SECONDS);
             assertNotNull(before);
+            assertEquals(1L, before.sceneVersion);
             assertEquals(3,tiles.getAndSet(0));
 
             presentationAvailable.set(false);
             worker.execute(()->{
                 color.set(Color.BLUE);
+                sceneVersion.set(2);
                 producer.invalidate(new RectF(3,3,9,9));
                 producer.invalidate(new RectF(2*edge+3,3,2*edge+9,9));
             });
@@ -206,6 +210,7 @@ public class NativeInkFrameTest {
             producer.presentationStarted();
             NativeInkFrame after=frames.poll(3,TimeUnit.SECONDS);
             assertNotNull(after);
+            assertEquals(2L, after.sceneVersion);
             assertEquals(2,tiles.get());
             tiles.set(0);
             producer.invalidate(new RectF(edge, 0, 2 * edge, edge), true);

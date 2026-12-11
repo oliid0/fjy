@@ -46,6 +46,23 @@ const stroke = () => ({
   simulatePressure: false,
   pressures: [0.2, 0.8],
 });
+const packedPieces = (pieces: number[][][]) => {
+  const size = pieces.reduce((sum, piece) => sum + 4 + 40 * piece.length, 0);
+  const bytes = new Uint8Array(size);
+  const view = new DataView(bytes.buffer);
+  let offset = 0;
+  for (const piece of pieces) {
+    view.setUint32(offset, piece.length);
+    offset += 4;
+    for (const point of piece) {
+      for (const value of point) {
+        view.setFloat64(offset, value);
+        offset += 8;
+      }
+    }
+  }
+  return btoa(String.fromCharCode(...bytes));
+};
 const path = [
   { x: 50, y: -30 },
   { x: 50, y: 30 },
@@ -53,12 +70,12 @@ const path = [
 it("clips a completed active contact in one native batch with its actual sample order", async () => {
   const ink = stroke();
   native.clip.mockResolvedValue({
-    pieces: [
+    pieces: packedPieces([
       [
         [0, 0, 0.2, 10, 0],
         [43, 0, 0.458, 53, 0],
       ],
-    ],
+    ]),
     nibHit: true,
   });
   const backend = createNativeEraserBackend("board");
@@ -135,7 +152,7 @@ it("reconstructs native intersections with the exact existing browser vector met
       {
         id: ink.id,
         nibHit: true,
-        pieces: [
+        pieces: packedPieces([
           [
             [0, 0, 0.2, 10, 0],
             [43, 0, 0.458, 53, 0],
@@ -144,7 +161,7 @@ it("reconstructs native intersections with the exact existing browser vector met
             [57, 0, 0.542, 67, 0],
             [100, 0, 0.8, 110, 0],
           ],
-        ],
+        ]),
       },
     ],
   });
@@ -179,7 +196,7 @@ it("drops an in-flight old-board response after native index reset", async () =>
   const backend = createNativeEraserBackend("board");
   backend.synchronize([ink], []);
   let finish!: (value: {
-    patches: { id: string; pieces: number[][][]; nibHit: boolean }[];
+    patches: { id: string; pieces: string; nibHit: boolean }[];
   }) => void;
   native.erase.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -188,7 +205,7 @@ it("drops an in-flight old-board response after native index reset", async () =>
   );
   const pending = backend.erase([ink], path, 10, 12);
   await backend.reset();
-  finish({ patches: [{ id: ink.id, pieces: [], nibHit: true }] });
+  finish({ patches: [{ id: ink.id, pieces: "", nibHit: true }] });
   expect(await pending).toEqual([]);
   expect(native.release).toHaveBeenCalledWith({ owner: "board" });
   backend.synchronize([ink], []);
@@ -223,7 +240,7 @@ it("preserves a new object version received while a native cut is in flight", as
   const backend = createNativeEraserBackend("board");
   backend.synchronize([ink], []);
   let finish!: (value: {
-    patches: { id: string; pieces: number[][][]; nibHit: boolean }[];
+    patches: { id: string; pieces: string; nibHit: boolean }[];
   }) => void;
   native.erase.mockReturnValueOnce(
     new Promise((resolve) => {
@@ -233,7 +250,7 @@ it("preserves a new object version received while a native cut is in flight", as
   const pending = backend.erase([], path, 10, 12);
   const moved = newElementWith(ink, { x: 300 });
   backend.synchronize([moved], []);
-  finish({ patches: [{ id: ink.id, pieces: [], nibHit: true }] });
+  finish({ patches: [{ id: ink.id, pieces: "", nibHit: true }] });
   const [stale] = await pending;
   expect(stale.source).toBe(ink);
   await backend.erase([], path, 10, 12);

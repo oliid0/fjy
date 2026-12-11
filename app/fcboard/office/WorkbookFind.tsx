@@ -325,7 +325,7 @@ export const WorkbookFind = ({
           {t("fcboard.office_all_sheets")}
         </label>
         <output role={failed ? "alert" : "status"} aria-live="polite">
-          {busy ? t("fcboard.processing") : status}
+          {!busy && status}
         </output>
       </div>
     </form>

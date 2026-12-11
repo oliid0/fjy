@@ -132,6 +132,10 @@ public class LocalInferencePlugin extends Plugin {
         main.post(() -> enqueue(call, input));
     }
     private void enqueue(PluginCall call, Bundle input) {
+        if (FcboardApplication.constrainedDevice(getContext())) {
+            call.reject("Use cloud translation on this device", "NATIVE_INFERENCE_FAILED");
+            return;
+        }
         String id = input.getString("id");
         if (closed || pending.size() >= 16 || pending.containsKey(id)) {
             call.reject("Native inference unavailable or queue full", "NATIVE_INFERENCE_FAILED");

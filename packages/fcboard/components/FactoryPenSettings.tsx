@@ -207,22 +207,33 @@ export const FactoryPenSettings = ({
 }: {
   app: {
     api: Pick<FcboardImperativeAPI, "updateScene" | "setActiveTool">;
-    props: { UIOptions: { inkProfile?: { penWidthMax?: 20 | 40 } } };
+    props: {
+      UIOptions: {
+        inkProfile?: { penWidthMax?: 20 | 40; dualPen?: boolean };
+        onLanguagePenSelect?: () => boolean;
+      };
+    };
   };
   state: UIAppState;
   close: () => void;
 }) => {
   useI18n();
   const base = state.currentItemPenMode === "brush" ? 15 : 4;
-  const thickness =
-    (state.currentItemStrokeWidth / DEFAULT_ELEMENT_PROPS.strokeWidth) * base;
+  const dual =
+    state.whiteboardDualPen ?? app.props.UIOptions.inkProfile?.dualPen ?? false;
+  const width =
+    dual && !state.whiteboardPenTip
+      ? switchWhiteboardTip({ ...state, whiteboardDualPen: true }, "fine")
+          .currentItemStrokeWidth
+      : state.currentItemStrokeWidth;
+  const thickness = (width / DEFAULT_ELEMENT_PROPS.strokeWidth) * base;
   const active =
     state.activeTool.type === "laser"
       ? "laser"
       : state.currentItemInkAssist || state.currentItemPenMode || "hard";
 
   return (
-    <div className="fc-factory-pen-settings">
+    <div className="fc-factory-pen-settings" data-dual-pen={dual || undefined}>
       <div
         className="fc-pen-tip-tabs"
         role="group"
@@ -232,10 +243,15 @@ export const FactoryPenSettings = ({
           <button
             key={tip}
             type="button"
-            aria-pressed={(state.whiteboardPenTip || "thick") === tip}
+            aria-pressed={
+              (state.whiteboardPenTip || (dual ? "fine" : "thick")) === tip
+            }
             onClick={() =>
               app.api.updateScene({
-                appState: switchWhiteboardTip(state, tip),
+                appState: switchWhiteboardTip(
+                  { ...state, whiteboardDualPen: dual },
+                  tip,
+                ),
               })
             }
           >
@@ -251,7 +267,10 @@ export const FactoryPenSettings = ({
         aria-label={t("fcboard.pen_type")}
         className="fc-pen-types"
       >
-        {pens.map(([mode, label, body, nib]) => (
+        {(dual
+          ? pens.filter(([mode]) => mode === "hard" || mode === "brush")
+          : pens
+        ).map(([mode, label, body, nib]) => (
           <button
             key={mode}
             type="button"
@@ -275,6 +294,13 @@ export const FactoryPenSettings = ({
                 : t(`fcboard.${label}`)
             }
             onClick={() => {
+              if (
+                mode === "language" &&
+                app.props.UIOptions.onLanguagePenSelect?.() === false
+              ) {
+                close();
+                return;
+              }
               if (mode === "laser") {
                 app.api.setActiveTool({ type: "laser" });
                 close();
@@ -337,6 +363,9 @@ export const FactoryPenSettings = ({
           onChange={(event) =>
             app.api.updateScene({
               appState: {
+                ...(dual
+                  ? { whiteboardPenTip: state.whiteboardPenTip || "fine" }
+                  : {}),
                 currentItemStrokeWidth:
                   (Number(event.target.value) / base) *
                   DEFAULT_ELEMENT_PROPS.strokeWidth,

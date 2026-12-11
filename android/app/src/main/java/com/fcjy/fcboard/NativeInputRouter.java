@@ -7,9 +7,7 @@ import java.util.*;
 /** One physical touchscreen may span several native canvases. Ownership belongs
  * to each pointer, while device/source/downTime and every historical sample stay intact. */
 final class NativeInputRouter {
-    interface Exclusion { boolean contains(MotionEvent event, int pointer); }
     private final Map<NativeInkView,RectF> surfaces;
-    private final Exclusion controls;
     private final Map<NativeInputStream,Map<Integer,NativeInkView>> captured=new HashMap<>();
     private final Set<NativeInputStream> boardGestures = new HashSet<>();
     private static final class Provisional {
@@ -21,11 +19,7 @@ final class NativeInputRouter {
         void move(float nextX,float nextY){travel+=(float)Math.hypot(nextX-x,nextY-y);x=nextX;y=nextY;}
     }
     private final Map<NativeInputStream,Provisional> provisional = new HashMap<>();
-    NativeInputRouter(Map<NativeInkView,RectF> surfaces){this(surfaces, (event,pointer)->false);}
-    NativeInputRouter(Map<NativeInkView,RectF> surfaces, Exclusion controls){
-        this.surfaces=surfaces;
-        this.controls=controls;
-    }
+    NativeInputRouter(Map<NativeInkView,RectF> surfaces){this.surfaces=surfaces;}
     void clear(){captured.clear();boardGestures.clear();provisional.clear();}
     void cancelDevice(int id){
         boardGestures.removeIf(stream -> stream.device == id);
@@ -43,8 +37,6 @@ final class NativeInputRouter {
     boolean dispatch(MotionEvent event,java.util.function.Consumer<MotionEvent> forward){
         NativeInputStream stream=new NativeInputStream(event);
         int action=event.getActionMasked(),changed=event.getActionIndex();
-        boolean onControl = (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
-            && controls.contains(event, changed);
         if (boardGestures.contains(stream)) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) boardGestures.remove(stream);
             return false;
@@ -58,7 +50,7 @@ final class NativeInputRouter {
                 firstFinger.move(event.getX(index),event.getY(index));
             }
         }
-        if (action == MotionEvent.ACTION_POINTER_DOWN && !onControl && pointers != null && event.getPointerCount() == 2) {
+        if (action == MotionEvent.ACTION_POINTER_DOWN && pointers != null && event.getPointerCount() == 2) {
             int first = 1 - changed;
             NativeInkView owner = pointers.get(event.getPointerId(first));
             RectF box = surfaces.get(owner);
@@ -80,7 +72,7 @@ final class NativeInputRouter {
             }
         }
         if(action==MotionEvent.ACTION_DOWN&&pointers!=null){for(NativeInkView view:new HashSet<>(pointers.values()))view.submitCancel(stream);captured.remove(stream);provisional.remove(stream);pointers=null;}
-        if(!onControl&&(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN)){
+        if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN){
             if(pointers==null)pointers=new HashMap<>();
             for(Map.Entry<NativeInkView,RectF> entry:surfaces.entrySet()){
                 RectF box=entry.getValue();

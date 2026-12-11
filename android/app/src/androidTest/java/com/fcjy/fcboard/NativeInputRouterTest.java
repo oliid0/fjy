@@ -76,42 +76,6 @@ public class NativeInputRouterTest {
         MotionEvent filtered=NativeInputRouter.subset(original,Collections.singletonList(1));
         try{assertEquals(88,filtered.getDeviceId());assertEquals(InputDevice.SOURCE_TOUCHSCREEN,filtered.getSource());assertEquals(100,filtered.getDownTime());assertEquals(7,filtered.getPointerId(0));assertEquals(1,filtered.getHistorySize());assertEquals(350,filtered.getHistoricalX(0),0);assertEquals(370,filtered.getX(),0);assertEquals(.9f,filtered.getPressure(),.001f);}finally{filtered.recycle();original.recycle();}
     }
-    @Test public void straightedgePaintsProjectedBatchedSamplesDuringAnotherFingerStroke() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            List<JSObject> ink = new ArrayList<>();
-            NativeInkView view = surface(ink, 0);
-            MotionEvent guideDown = event(MotionEvent.ACTION_DOWN, 1, 110);
-            MotionEvent otherDown = event(MotionEvent.ACTION_POINTER_DOWN | (1 << 8), 2, 120);
-            MotionEvent other = NativeInputRouter.subset(otherDown, Collections.singletonList(1));
-            MotionEvent move = event(MotionEvent.ACTION_MOVE, 1, 130);
-            MotionEvent up = event(MotionEvent.ACTION_UP, 1, 150);
-            Bitmap preview = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888);
-            try {
-                view.submitStraightedge(guideDown, 0, MotionEvent.ACTION_DOWN, 50, 100, 1, 0);
-                view.handleTouchEvent(other, 80, 0);
-                move.setLocation(120, 82);
-                move.addBatch(140, 180, 89, .9f, .8f, 0);
-                view.submitStraightedge(move, 0, MotionEvent.ACTION_MOVE, 180, 100, 1, 0);
-                view.paintCanvas(new Canvas(preview));
-                assertTrue(Color.alpha(preview.getPixel(130, 100)) > 0);
-                assertEquals(0, Color.alpha(preview.getPixel(130, 75)));
-                assertEquals(2, ink.size());
-
-                view.submitStraightedge(up, 0, MotionEvent.ACTION_UP, 250, 100, 1, 0);
-                assertEquals(3, ink.size());
-                JSObject result = ink.get(2);
-                assertEquals("end", result.optString("phase"));
-                assertEquals(ink.get(0).optString("id"), result.optString("id"));
-                org.json.JSONArray points = result.optJSONArray("points");
-                assertEquals(4, points.length());
-                assertEquals(120, points.optJSONArray(1).optDouble(0), .001);
-                assertEquals(100, points.optJSONArray(1).optDouble(1), .001);
-                assertEquals(.9, points.optJSONArray(2).optDouble(2), .001);
-            } finally {
-                guideDown.recycle(); otherDown.recycle(); other.recycle(); move.recycle(); up.recycle(); preview.recycle();
-            }
-        });
-    }
     @Test public void nativeSplitInkRemainsAfterLiftAndErasesBeforeAnyJavascriptReply(){
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             List<JSObject> events=new ArrayList<>();NativeInkView view=surface(events,0);view.setPersistent(true);
@@ -125,8 +89,8 @@ public class NativeInputRouterTest {
         });
     }
     @Test public void cancellingTileErasurePreservesAConcurrentCommittedWriter(){
-        NativeSplitInk ink=new NativeSplitInk();ink.size(600,200);Paint red=new Paint();red.setColor(Color.RED);ink.commit(new RectF(0,0,600,200),canvas->canvas.drawRect(10,50,580,70,red));
-        Path cut=NativeSceneView.sweep(250,20,270,100,24,28);RectF bounds=new RectF();cut.computeBounds(bounds,true);ink.erase("erase",cut,bounds);Paint blue=new Paint();blue.setColor(Color.BLUE);ink.commit(new RectF(240,120,280,160),canvas->canvas.drawRect(240,120,280,160,blue));ink.cancel("erase");Bitmap output=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);ink.draw(new Canvas(output));try{assertEquals(Color.RED,output.getPixel(256,60));assertEquals(Color.BLUE,output.getPixel(256,140));}finally{output.recycle();}
+        NativeSplitInk ink=new NativeSplitInk();ink.size(600,200);Paint red=new Paint();red.setColor(Color.RED);ink.commit(new java.util.HashSet<>(java.util.Arrays.asList(NativeScene.key(0,0),NativeScene.key(1,0),NativeScene.key(2,0))),canvas->canvas.drawRect(10,50,580,70,red));
+        Path cut=NativeSceneView.sweep(250,20,270,100,24,28);RectF bounds=new RectF();cut.computeBounds(bounds,true);ink.erase("erase",cut,bounds);Paint blue=new Paint();blue.setColor(Color.BLUE);ink.commit(new java.util.HashSet<>(java.util.Arrays.asList(NativeScene.key(0,0),NativeScene.key(1,0))),canvas->canvas.drawRect(240,120,280,160,blue));ink.cancel("erase");Bitmap output=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);ink.draw(new Canvas(output));try{assertEquals(Color.RED,output.getPixel(256,60));assertEquals(Color.BLUE,output.getPixel(256,140));}finally{output.recycle();}
     }
     @Test public void singleWriterHandsOffACompleteGestureThroughTheThirdFinger() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {

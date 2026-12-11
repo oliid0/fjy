@@ -310,7 +310,6 @@ export const BackgroundSettings = ({
           }
         }}
       />
-      {busy && <p role="status">{t("labels.loadingScene")}</p>}
       {error && (
         <TransientMessage role="alert" className="fc-error" message={error} />
       )}

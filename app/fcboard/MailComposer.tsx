@@ -868,11 +868,6 @@ export const MailComposer = ({
             </fieldset>
           </form>
         )}
-        {busy && (
-          <p className="fc-mail-feedback" role="status">
-            {t("fcboard.processing")}
-          </p>
-        )}
         {!deleting && error && (
           <p className="fc-mail-feedback" role="alert">
             {error}

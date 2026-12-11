@@ -332,7 +332,7 @@ it("rejects a whole invalid batch before changing any preference or background",
       { backgroundImage: "https://example.com/background.png" },
       { backgroundPattern: 1, backgroundImage: "data:image/png;base64,YQ==" },
       { backgroundColor: "red" },
-      { dualPen: true },
+      { dualPen: "yes" },
       { tip: "unknown" },
       { palmEraser: "yes" },
       { eraserSize: NaN },
@@ -544,7 +544,7 @@ it("moves two-color mode and pressure to General and preserves independent multi
     });
     const { activeTool } = api.getAppState();
     fireEvent.click(mode);
-    expect(api.getAppState().whiteboardRedThickPen).toBe(true);
+    expect(api.getAppState().whiteboardDualPen).toBe(true);
     expect(api.getAppState().activeTool).toEqual(activeTool);
     fireEvent.click(
       screen.getByRole("switch", { name: t("fcboard.pen_pressure") }),
@@ -555,8 +555,7 @@ it("moves two-color mode and pressure to General and preserves independent multi
       screen.getByRole("switch", { name: t("fcboard.multi_point_switch") }),
     );
     expect(api.getAppState().multiStroke).toBe(false);
-    expect(api.getAppState().whiteboardRedThickPen).toBe(true);
-    expect(api.getAppState().whiteboardDualPen).toBeUndefined();
+    expect(api.getAppState().whiteboardDualPen).toBe(true);
   } finally {
     panel.unmount();
     close();

@@ -110,20 +110,18 @@ export const DocumentObject = ({
   if (!api || !window) {
     return null;
   }
-  const pending = (
-    message: string,
-    role: "alert" | "status",
-    drag: ReactNode,
-  ) => (
+  const pending = (drag: ReactNode, error?: string) => (
     <section className="fc-document-window-view">
       <OfficeWindowHeader
         name={resource.title}
         close={() => close()}
         drag={drag}
       />
-      <div className="fc-document-object-status" role={role}>
-        {message}
-      </div>
+      {error && (
+        <div className="fc-document-object-status" role="alert">
+          {error}
+        </div>
+      )}
     </section>
   );
   return (
@@ -140,11 +138,9 @@ export const DocumentObject = ({
       >
         {(drag) =>
           error ? (
-            pending(error, "alert", drag)
+            pending(drag, error)
           ) : file ? (
-            <Suspense
-              fallback={pending(t("fcboard.processing"), "status", drag)}
-            >
+            <Suspense fallback={pending(drag)}>
               <FilePreview
                 key={key}
                 api={api}
@@ -158,7 +154,7 @@ export const DocumentObject = ({
               />
             </Suspense>
           ) : (
-            pending(t("fcboard.processing"), "status", drag)
+            pending(drag)
           )
         }
       </ResourceWindow>

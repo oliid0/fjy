@@ -121,7 +121,7 @@ export const BzdCodeDialog = ({
             type="submit"
             disabled={busy || (!code && input.length !== 4)}
           >
-            {busy ? t("fcboard.processing") : t("buttons.confirm")}
+            {t("buttons.confirm")}
           </button>
         </footer>
       </form>

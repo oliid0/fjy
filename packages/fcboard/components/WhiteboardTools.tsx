@@ -202,7 +202,8 @@ export const WhiteboardTools = ({
                 } as React.CSSProperties
               }
             />
-            {state.whiteboardDualPen && (
+            {(state.whiteboardDualPen ??
+              app.props.UIOptions.inkProfile?.dualPen) && (
               <FactoryIcon
                 name="penThickHead"
                 gradient={
@@ -216,7 +217,7 @@ export const WhiteboardTools = ({
                     "--fc-pen-color":
                       state.whiteboardPenTip === "thick"
                         ? state.currentItemStrokeColor
-                        : state.whiteboardPenTips?.thick?.color || "#26c255",
+                        : state.whiteboardPenTips?.thick?.color || "#ff0000",
                   } as React.CSSProperties
                 }
               />
@@ -362,7 +363,6 @@ export const WhiteboardTools = ({
       <ToolButton
         type="button"
         className="fc-board-tool"
-        data-board-toolbar="select"
         icon={<FactoryIcon name="select" />}
         aria-label={t("fcboard.select")}
         title={t("fcboard.select")}

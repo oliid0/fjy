@@ -38,7 +38,6 @@ import { LanguagePacks } from "./HandwritingLanguagePacks";
 import { openLanguagePacks } from "./languagePacks";
 import {
   SettingsNavigation,
-  SettingsSection,
   settingsParent,
   settingsPageTitle,
 } from "./SettingsNavigation";
@@ -54,7 +53,6 @@ import {
 import { boardCanvasSize, boardPageExportOptions } from "./boardExport";
 import { BoardSwitcher } from "./BoardSwitcher";
 import { BottomBarActions } from "./BottomBarActions";
-import { NativeToolbarBinding } from "./NativeToolbarBinding";
 import { NativeInkInteraction } from "./NativeInkInteraction";
 import { SkizzePen } from "./SkizzePen";
 import { BoardShare } from "./BoardShare";
@@ -120,6 +118,7 @@ import {
   currentSettings,
   customSpeechInput,
   loadAndroidModelDefaults,
+  localSpeechAndTranslationAllowed,
   loadSettings,
   saveSettings,
   SETTINGS_CHANGED,
@@ -342,9 +341,11 @@ export const Classroom = ({
     Awaited<ReturnType<typeof systemSpeechEngines>>
   >([]);
   const [narrationPending, setNarrationPending] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>("home");
   useEffect(() => {
     if (
       panel !== "settings" ||
+      settingsPage !== "ai" ||
       !settings.narrationEnabled ||
       settings.narrationProvider !== "system"
     ) {
@@ -372,8 +373,13 @@ export const Classroom = ({
       document.removeEventListener("visibilitychange", refresh);
       window.speechSynthesis?.removeEventListener?.("voiceschanged", refresh);
     };
-  }, [panel, settings.narrationEnabled, settings.narrationProvider]);
-  const [settingsPage, setSettingsPage] = useState<SettingsPage>("home");
+  }, [
+    panel,
+    settingsPage,
+    settings.narrationEnabled,
+    settings.narrationProvider,
+  ]);
+  const [focusModelKey, setFocusModelKey] = useState(false);
   const [languagePackContainer, setLanguagePackContainer] =
     useState<HTMLDivElement | null>(null);
   const [remember, setRemember] = useState(() => {
@@ -3881,6 +3887,7 @@ export const Classroom = ({
         "board.settings",
         "Open board background, pen, touch and recognition settings.",
         () => {
+          setFocusModelKey(false);
           setSettingsPage("home");
           setPanel("settings");
         },
@@ -3893,6 +3900,7 @@ export const Classroom = ({
             throw new Error(t("fcboard.this_panel_does_not_exist"));
           }
           if (args.panel === "settings") {
+            setFocusModelKey(args.focus === "apiKey");
             setSettingsPage("ai");
           }
           setPanel(args.panel as Panel);
@@ -3937,7 +3945,6 @@ export const Classroom = ({
       <BoardSwitcher api={api} />
       {boardPresented && <BoardFunctionGraphs api={api} />}
       <BottomBarActions api={api} />
-      <NativeToolbarBinding api={api} presented={boardPresented} />
       <NativeInkInteraction
         api={api}
         inkProfile={inkProfile}
@@ -4234,565 +4241,597 @@ export const Classroom = ({
                   onPageChange={setSettingsPage}
                   showHeader={false}
                 >
-                  <Suspense
-                    fallback={<p role="status">{t("labels.loadingScene")}</p>}
-                  >
-                    <BoardSettings api={api} device={inkProfile} />
-                  </Suspense>
-                  <SettingsSection id="language">
-                    <label>
-                      {t("labels.language")}
-                      <LanguageList />
-                    </label>
-
-                    <button
-                      type="button"
-                      className="fc-language-packs-entry"
-                      aria-label={t("fcboard.languagePacks.title")}
-                      onClick={() => openLanguagePacks()}
-                    >
-                      {t("fcboard.languagePacks.title")} ›
-                    </button>
-                  </SettingsSection>
-                  <SettingsSection id="languagePacks">
-                    <div ref={setLanguagePackContainer} />
-                  </SettingsSection>
-                  <SettingsSection id="ai">
-                    <label className="fc-settings-input">
-                      {t("fcboard.ai_endpoint")}
-                      <input
-                        type="url"
-                        required
-                        value={settings.endpoint}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            endpoint: event.target.value,
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="fc-settings-input">
-                      {t("fcboard.model_id_volcengine_endpoint_id")}
-                      <ModelInput
-                        value={settings.model}
-                        onSave={(value) =>
-                          setSettings({
-                            ...settings,
-                            model: value,
-                            modelSource: value ? "manual" : undefined,
-                          })
-                        }
-                      />
-                    </label>
-                    <label className="fc-settings-input">
-                      {t("fcboard.api_key")}
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        value={settings.apiKey}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            apiKey: event.target.value,
-                          })
-                        }
-                      />
-                    </label>
-
-                    <label>
-                      {t("fcboard.math_recognition")}
-                      <MaterialSelect
-                        aria-label={t("fcboard.math_recognition")}
-                        value={settings.mathRecognition}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            mathRecognition:
-                              event.target.value === "cloud"
-                                ? "cloud"
-                                : "local",
-                          })
-                        }
-                      >
-                        <option value="local">
-                          {t("fcboard.local_provider")}
-                        </option>
-                        <option value="cloud">
-                          {t("fcboard.cloud_provider")}
-                        </option>
-                      </MaterialSelect>
-                    </label>
-                    <label>
-                      {t("fcboard.translation_provider")}
-                      <MaterialSelect
-                        aria-label={t("fcboard.translation_provider")}
-                        value={settings.translationProvider}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            translationProvider:
-                              event.target.value === "cloud"
-                                ? "cloud"
-                                : "local",
-                          })
-                        }
-                      >
-                        <option value="local">
-                          {t("fcboard.local_provider")}
-                        </option>
-                        <option value="cloud">
-                          {t("fcboard.cloud_provider")}
-                        </option>
-                      </MaterialSelect>
-                    </label>
-
-                    <label className="fc-settings-input">
-                      {t("fcboard.ocr_model_id_blank_to_use_the_main_model")}
-                      <ModelInput
-                        value={settings.ocrModel}
-                        onSave={(value) =>
-                          setSettings({ ...settings, ocrModel: value })
-                        }
-                        placeholder={settings.model}
-                      />
-                    </label>
-                    <label className="fc-settings-input">
-                      {t("fcboard.image_generation_model_id")}
-                      <ModelInput
-                        value={settings.imageModel}
-                        onSave={(value) =>
-                          setSettings({ ...settings, imageModel: value })
-                        }
-                      />
-                    </label>
-
-                    {speechSelectionError && (
-                      <p role="alert">{speechSelectionError}</p>
+                  {settingsPage !== "language" &&
+                    settingsPage !== "languagePacks" &&
+                    settingsPage !== "ai" && (
+                      <Suspense fallback={null}>
+                        <BoardSettings api={api} device={inkProfile} />
+                      </Suspense>
                     )}
-                    <label>
-                      {t("fcboard.realtime_voice_service")}
-                      <MaterialSelect
-                        aria-label={t("fcboard.realtime_voice_service")}
-                        value={settings.speech}
-                        onChange={(event) =>
-                          void selectSpeech(
-                            "speech",
-                            event.target.value as Settings["speech"],
-                          )
-                        }
+                  {settingsPage === "language" && (
+                    <>
+                      <label>
+                        {t("labels.language")}
+                        <LanguageList />
+                      </label>
+
+                      <button
+                        type="button"
+                        className="fc-language-packs-entry"
+                        aria-label={t("fcboard.languagePacks.title")}
+                        onClick={() => openLanguagePacks()}
                       >
-                        <option
-                          value="cloud"
-                          disabled={!Capacitor.isNativePlatform()}
-                        >
-                          {t("fcboard.duplex_dialogue")}
-                        </option>
-                        {Capacitor.getPlatform() === "android" && (
-                          <option value="local">
-                            {t(
-                              "fcboard.built_in_offline_chinese_speech_android",
-                            )}
-                          </option>
-                        )}
-                        <option value="system">
-                          {t("fcboard.android_browser_speech_recognition")}
-                        </option>
-                        <option value="custom">
-                          {t("fcboard.custom_speech_transcription_service")}
-                        </option>
-                      </MaterialSelect>
-                    </label>
-                    <label>
-                      {t("fcboard.transcription_service")}
-                      <MaterialSelect
-                        aria-label={t("fcboard.transcription_service")}
-                        value={settings.transcription}
-                        onChange={(event) =>
-                          void selectSpeech(
-                            "transcription",
-                            event.target.value as Settings["transcription"],
-                          )
-                        }
-                      >
-                        <option
-                          value="cloud"
-                          disabled={!Capacitor.isNativePlatform()}
-                        >
-                          {t(
-                            "fcboard.doubao_cloud_streaming_speech_recommended",
-                          )}
-                        </option>
-                        {Capacitor.getPlatform() === "android" && (
-                          <option value="local">
-                            {t(
-                              "fcboard.built_in_offline_chinese_speech_android",
-                            )}
-                          </option>
-                        )}
-                        <option value="system">
-                          {t("fcboard.android_browser_speech_recognition")}
-                        </option>
-                        <option value="custom">
-                          {t("fcboard.custom_speech_transcription_service")}
-                        </option>
-                      </MaterialSelect>
-                    </label>
-                    {[settings.speech, settings.transcription].some(
-                      (provider) =>
-                        provider === "cloud" || provider === "custom",
-                    ) && (
+                        {t("fcboard.languagePacks.title")} ›
+                      </button>
+                    </>
+                  )}
+                  {settingsPage === "languagePacks" && (
+                    <>
+                      <div ref={setLanguagePackContainer} />
+                    </>
+                  )}
+                  {settingsPage === "ai" && (
+                    <>
                       <label className="fc-settings-input">
-                        {t("fcboard.speech_api_key")}
+                        {t("fcboard.ai_endpoint")}
                         <input
-                          type="password"
-                          autoComplete="off"
-                          value={settings.speechKey}
+                          type="url"
+                          required
+                          value={settings.endpoint}
                           onChange={(event) =>
                             setSettings({
                               ...settings,
-                              speechKey: event.target.value,
+                              endpoint: event.target.value,
                             })
                           }
                         />
                       </label>
-                    )}
-                    {settings.speech === "cloud" && (
-                      <>
-                        <label>
-                          {t("fcboard.realtime_voice_model")}
-                          <MaterialSelect
-                            aria-label={t("fcboard.realtime_voice_model")}
-                            value={settings.realtimeModel}
-                            onChange={(event) =>
-                              setSettings({
-                                ...currentSettings(),
-                                realtimeModel:
-                                  event.target.value === "seed-realtime"
-                                    ? "seed-realtime"
-                                    : "seeduplex",
-                              })
-                            }
-                          >
-                            <option value="seeduplex">Seeduplex</option>
-                            <option value="seed-realtime">Seed-Realtime</option>
-                          </MaterialSelect>
-                        </label>
-                        <label className="fc-settings-input">
-                          {t("fcboard.speech_voice")}
-                          <input
-                            value={settings.speechVoice}
-                            required
-                            onChange={(event) =>
-                              setSettings({
-                                ...settings,
-                                speechVoice: event.target.value,
-                              })
-                            }
-                          />
-                        </label>
-                        <label className="fc-settings-input">
-                          {t("fcboard.speech_speed")}
-                          <input
-                            type="number"
-                            min={-50}
-                            max={100}
-                            value={settings.speechSpeed}
-                            onChange={(event) =>
-                              setSettings({
-                                ...settings,
-                                speechSpeed: Math.max(
-                                  -50,
-                                  Math.min(100, Number(event.target.value)),
-                                ),
-                              })
-                            }
-                          />
-                        </label>
-                      </>
-                    )}
-                    {settings.transcription === "cloud" && (
-                      <label>
-                        {t("fcboard.speech_resource_id")}
-                        <MaterialSelect
-                          aria-label={t("fcboard.speech_resource_id")}
-                          value={settings.speechResource}
+                      <label className="fc-settings-input">
+                        {t("fcboard.model_id_volcengine_endpoint_id")}
+                        <ModelInput
+                          value={settings.model}
+                          onSave={(value) =>
+                            setSettings({
+                              ...settings,
+                              model: value,
+                              modelSource: value ? "manual" : undefined,
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="fc-settings-input">
+                        {t("fcboard.api_key")}
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          autoFocus={focusModelKey}
+                          value={settings.apiKey}
                           onChange={(event) =>
                             setSettings({
                               ...settings,
-                              speechResource: event.target.value,
+                              apiKey: event.target.value,
+                            })
+                          }
+                        />
+                      </label>
+
+                      <label>
+                        {t("fcboard.math_recognition")}
+                        <MaterialSelect
+                          aria-label={t("fcboard.math_recognition")}
+                          value={settings.mathRecognition}
+                          onChange={(event) =>
+                            setSettings({
+                              ...settings,
+                              mathRecognition:
+                                event.target.value === "cloud"
+                                  ? "cloud"
+                                  : "local",
                             })
                           }
                         >
-                          <option value="volc.seedasr.sauc.duration">
-                            Seed ASR 2.0 · duration
+                          <option value="local">
+                            {t("fcboard.local_provider")}
                           </option>
-                          <option value="volc.seedasr.sauc.concurrent">
-                            Seed ASR 2.0 · concurrent
-                          </option>
-                          <option value="volc.bigasr.sauc.duration">
-                            Big ASR 1.0 · duration
-                          </option>
-                          <option value="volc.bigasr.sauc.concurrent">
-                            Big ASR 1.0 · concurrent
+                          <option value="cloud">
+                            {t("fcboard.cloud_provider")}
                           </option>
                         </MaterialSelect>
                       </label>
-                    )}
-                    {(settings.speech === "custom" ||
-                      settings.transcription === "custom") && (
-                      <>
-                        <label className="fc-settings-input">
-                          {t("fcboard.transcription_endpoint")}
-                          <input
-                            type="url"
-                            required
-                            value={settings.speechEndpoint}
-                            onChange={(event) =>
-                              setSettings({
-                                ...settings,
-                                speechEndpoint: event.target.value,
-                              })
-                            }
-                            placeholder="https://…/v1/audio/transcriptions"
-                          />
-                        </label>
-                        <label className="fc-settings-input">
-                          {t("fcboard.transcription_model")}
-                          <input
-                            value={settings.speechModel}
-                            onChange={(event) =>
-                              setSettings({
-                                ...settings,
-                                speechModel: event.target.value,
-                              })
-                            }
-                          />
-                        </label>
-                      </>
-                    )}
+                      <label>
+                        {t("fcboard.translation_provider")}
+                        <MaterialSelect
+                          aria-label={t("fcboard.translation_provider")}
+                          value={settings.translationProvider}
+                          onChange={(event) =>
+                            setSettings({
+                              ...settings,
+                              translationProvider:
+                                event.target.value === "cloud"
+                                  ? "cloud"
+                                  : "local",
+                            })
+                          }
+                        >
+                          <option
+                            value="local"
+                            disabled={!localSpeechAndTranslationAllowed()}
+                          >
+                            {t("fcboard.local_provider")}
+                          </option>
+                          <option value="cloud">
+                            {t("fcboard.cloud_provider")}
+                          </option>
+                        </MaterialSelect>
+                      </label>
 
-                    <label>
-                      {t("fcboard.narration_service")}
-                      <Switch
-                        checked={settings.narrationEnabled}
-                        disabled={narrationPending}
-                        onChange={async (_, enabled) => {
-                          if (!enabled) {
-                            setSettings({
-                              ...currentSettings(),
-                              narrationEnabled: false,
-                            });
-                            return;
+                      <label className="fc-settings-input">
+                        {t("fcboard.ocr_model_id_blank_to_use_the_main_model")}
+                        <ModelInput
+                          value={settings.ocrModel}
+                          onSave={(value) =>
+                            setSettings({ ...settings, ocrModel: value })
                           }
-                          const current = currentSettings();
-                          if (current.narrationProvider === "custom") {
-                            try {
-                              customNarrationConfig(current);
+                          placeholder={settings.model}
+                        />
+                      </label>
+                      <label className="fc-settings-input">
+                        {t("fcboard.image_generation_model_id")}
+                        <ModelInput
+                          value={settings.imageModel}
+                          onSave={(value) =>
+                            setSettings({ ...settings, imageModel: value })
+                          }
+                        />
+                      </label>
+
+                      {speechSelectionError && (
+                        <p role="alert">{speechSelectionError}</p>
+                      )}
+                      <label>
+                        {t("fcboard.realtime_voice_service")}
+                        <MaterialSelect
+                          aria-label={t("fcboard.realtime_voice_service")}
+                          value={settings.speech}
+                          onChange={(event) =>
+                            void selectSpeech(
+                              "speech",
+                              event.target.value as Settings["speech"],
+                            )
+                          }
+                        >
+                          <option
+                            value="cloud"
+                            disabled={!Capacitor.isNativePlatform()}
+                          >
+                            {t("fcboard.duplex_dialogue")}
+                          </option>
+                          {Capacitor.getPlatform() === "android" && (
+                            <option
+                              value="local"
+                              disabled={!localSpeechAndTranslationAllowed()}
+                            >
+                              {t(
+                                "fcboard.built_in_offline_chinese_speech_android",
+                              )}
+                            </option>
+                          )}
+                          <option
+                            value="system"
+                            disabled={!localSpeechAndTranslationAllowed()}
+                          >
+                            {t("fcboard.android_browser_speech_recognition")}
+                          </option>
+                          <option
+                            value="custom"
+                            disabled={!localSpeechAndTranslationAllowed()}
+                          >
+                            {t("fcboard.custom_speech_transcription_service")}
+                          </option>
+                        </MaterialSelect>
+                      </label>
+                      <label>
+                        {t("fcboard.transcription_service")}
+                        <MaterialSelect
+                          aria-label={t("fcboard.transcription_service")}
+                          value={settings.transcription}
+                          onChange={(event) =>
+                            void selectSpeech(
+                              "transcription",
+                              event.target.value as Settings["transcription"],
+                            )
+                          }
+                        >
+                          <option
+                            value="cloud"
+                            disabled={!Capacitor.isNativePlatform()}
+                          >
+                            {t(
+                              "fcboard.doubao_cloud_streaming_speech_recommended",
+                            )}
+                          </option>
+                          {Capacitor.getPlatform() === "android" && (
+                            <option
+                              value="local"
+                              disabled={!localSpeechAndTranslationAllowed()}
+                            >
+                              {t(
+                                "fcboard.built_in_offline_chinese_speech_android",
+                              )}
+                            </option>
+                          )}
+                          <option
+                            value="system"
+                            disabled={!localSpeechAndTranslationAllowed()}
+                          >
+                            {t("fcboard.android_browser_speech_recognition")}
+                          </option>
+                          <option
+                            value="custom"
+                            disabled={!localSpeechAndTranslationAllowed()}
+                          >
+                            {t("fcboard.custom_speech_transcription_service")}
+                          </option>
+                        </MaterialSelect>
+                      </label>
+                      {[settings.speech, settings.transcription].some(
+                        (provider) =>
+                          provider === "cloud" || provider === "custom",
+                      ) && (
+                        <label className="fc-settings-input">
+                          {t("fcboard.speech_api_key")}
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            value={settings.speechKey}
+                            onChange={(event) =>
                               setSettings({
-                                ...current,
-                                narrationEnabled: true,
-                              });
-                            } catch (failure) {
-                              setError(errorMessage(failure));
+                                ...settings,
+                                speechKey: event.target.value,
+                              })
                             }
-                            return;
-                          }
-                          setNarrationPending(true);
-                          try {
-                            const engines = await systemSpeechEngines();
-                            const current = currentSettings();
-                            const engine = selectedNarrationEngine(
-                              engines,
-                              current.narrationEngine,
-                            );
-                            if (!engine) {
-                              setError(t("fcboard.install_system_tts"));
-                              return;
-                            }
-                            setTtsEngines(engines);
-                            setSettings({
-                              ...current,
-                              narrationEnabled: true,
-                              narrationEngine: engine,
-                            });
-                          } catch (failure) {
-                            setError(errorMessage(failure));
-                          } finally {
-                            setNarrationPending(false);
-                          }
-                        }}
-                      />
-                    </label>
-                    <label>
-                      {t("fcboard.narration_provider")}
-                      <MaterialSelect
-                        aria-label={t("fcboard.narration_provider")}
-                        value={settings.narrationProvider}
-                        disabled={narrationPending}
-                        onChange={(event) =>
-                          setSettings({
-                            ...currentSettings(),
-                            narrationProvider:
-                              event.target.value === "custom"
-                                ? "custom"
-                                : "system",
-                            narrationEnabled: false,
-                          })
-                        }
-                      >
-                        <option value="system">
-                          {t("fcboard.system_narration")}
-                        </option>
-                        <option value="custom">
-                          {t("fcboard.custom_narration")}
-                        </option>
-                      </MaterialSelect>
-                    </label>
-                    {settings.narrationProvider === "custom" && (
-                      <>
-                        {(
-                          [
-                            [
-                              "narrationEndpoint",
-                              "narration_endpoint",
-                              "url",
-                              "https://…/v1/audio/speech",
-                            ],
-                            [
-                              "narrationModel",
-                              "narration_model",
-                              "text",
-                              undefined,
-                            ],
-                            [
-                              "narrationVoice",
-                              "narration_voice_id",
-                              "text",
-                              undefined,
-                            ],
-                            [
-                              "narrationKey",
-                              "narration_api_key",
-                              "password",
-                              undefined,
-                            ],
-                          ] as const
-                        ).map(([field, label, type, placeholder]) => (
-                          <label className="fc-settings-input" key={field}>
-                            {t(`fcboard.${label}`)}
-                            <input
-                              type={type}
-                              autoComplete="off"
-                              placeholder={placeholder}
-                              value={settings[field]}
+                          />
+                        </label>
+                      )}
+                      {settings.speech === "cloud" && (
+                        <>
+                          <label>
+                            {t("fcboard.realtime_voice_model")}
+                            <MaterialSelect
+                              aria-label={t("fcboard.realtime_voice_model")}
+                              value={settings.realtimeModel}
                               onChange={(event) =>
                                 setSettings({
                                   ...currentSettings(),
-                                  [field]: event.target.value,
+                                  realtimeModel:
+                                    event.target.value === "seed-realtime"
+                                      ? "seed-realtime"
+                                      : "seeduplex",
+                                })
+                              }
+                            >
+                              <option value="seeduplex">Seeduplex</option>
+                              <option value="seed-realtime">
+                                Seed-Realtime
+                              </option>
+                            </MaterialSelect>
+                          </label>
+                          <label className="fc-settings-input">
+                            {t("fcboard.speech_voice")}
+                            <input
+                              value={settings.speechVoice}
+                              required
+                              onChange={(event) =>
+                                setSettings({
+                                  ...settings,
+                                  speechVoice: event.target.value,
                                 })
                               }
                             />
                           </label>
-                        ))}
-                      </>
-                    )}
-                    {settings.narrationProvider === "system" &&
-                      settings.narrationEnabled &&
-                      (ttsEngines.length ? (
+                          <label className="fc-settings-input">
+                            {t("fcboard.speech_speed")}
+                            <input
+                              type="number"
+                              min={-50}
+                              max={100}
+                              value={settings.speechSpeed}
+                              onChange={(event) =>
+                                setSettings({
+                                  ...settings,
+                                  speechSpeed: Math.max(
+                                    -50,
+                                    Math.min(100, Number(event.target.value)),
+                                  ),
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
+                      {settings.transcription === "cloud" && (
                         <label>
-                          {t("fcboard.system_tts_engines")}
+                          {t("fcboard.speech_resource_id")}
                           <MaterialSelect
-                            aria-label={t("fcboard.system_tts_engines")}
-                            value={selectedNarrationEngine(
-                              ttsEngines,
-                              settings.narrationEngine,
-                            )}
+                            aria-label={t("fcboard.speech_resource_id")}
+                            value={settings.speechResource}
                             onChange={(event) =>
                               setSettings({
-                                ...currentSettings(),
-                                narrationEngine: event.target.value,
+                                ...settings,
+                                speechResource: event.target.value,
                               })
                             }
                           >
-                            {ttsEngines.map(({ id, label }) => (
-                              <option key={id} value={id}>
-                                {label}
-                              </option>
-                            ))}
+                            <option value="volc.seedasr.sauc.duration">
+                              Seed ASR 2.0 · duration
+                            </option>
+                            <option value="volc.seedasr.sauc.concurrent">
+                              Seed ASR 2.0 · concurrent
+                            </option>
+                            <option value="volc.bigasr.sauc.duration">
+                              Big ASR 1.0 · duration
+                            </option>
+                            <option value="volc.bigasr.sauc.concurrent">
+                              Big ASR 1.0 · concurrent
+                            </option>
                           </MaterialSelect>
                         </label>
-                      ) : (
-                        <p role="status">{t("fcboard.install_system_tts")}</p>
-                      ))}
-
-                    <label className="fc-check">
-                      <input
-                        type="checkbox"
-                        checked={remember}
-                        onChange={(event) => {
-                          setRemember(event.target.checked);
-                          persistSettings(settings, event.target.checked);
-                        }}
-                      />
-                      {t(
-                        "fcboard.remember_keys_on_this_device_avoid_on_shared_displays",
                       )}
-                    </label>
+                      {(settings.speech === "custom" ||
+                        settings.transcription === "custom") && (
+                        <>
+                          <label className="fc-settings-input">
+                            {t("fcboard.transcription_endpoint")}
+                            <input
+                              type="url"
+                              required
+                              value={settings.speechEndpoint}
+                              onChange={(event) =>
+                                setSettings({
+                                  ...settings,
+                                  speechEndpoint: event.target.value,
+                                })
+                              }
+                              placeholder="https://…/v1/audio/transcriptions"
+                            />
+                          </label>
+                          <label className="fc-settings-input">
+                            {t("fcboard.transcription_model")}
+                            <input
+                              value={settings.speechModel}
+                              onChange={(event) =>
+                                setSettings({
+                                  ...settings,
+                                  speechModel: event.target.value,
+                                })
+                              }
+                            />
+                          </label>
+                        </>
+                      )}
 
-                    {Capacitor.getPlatform() === "android" && (
                       <label>
-                        {t("fcboard.voice_wake")}
+                        {t("fcboard.narration_service")}
                         <Switch
-                          checked={wakeEnabled}
-                          disabled={wakePending}
+                          checked={settings.narrationEnabled}
+                          disabled={narrationPending}
                           onChange={async (_, enabled) => {
-                            setWakePending(true);
+                            if (!enabled) {
+                              setSettings({
+                                ...currentSettings(),
+                                narrationEnabled: false,
+                              });
+                              return;
+                            }
+                            const current = currentSettings();
+                            if (current.narrationProvider === "custom") {
+                              try {
+                                customNarrationConfig(current);
+                                setSettings({
+                                  ...current,
+                                  narrationEnabled: true,
+                                });
+                              } catch (failure) {
+                                setError(errorMessage(failure));
+                              }
+                              return;
+                            }
+                            setNarrationPending(true);
                             try {
-                              setWakeEnabled(
-                                (
-                                  await NativeClassroom.setVoiceWake({
-                                    enabled,
-                                  })
-                                ).enabled,
+                              const engines = await systemSpeechEngines();
+                              const current = currentSettings();
+                              const engine = selectedNarrationEngine(
+                                engines,
+                                current.narrationEngine,
                               );
+                              if (!engine) {
+                                setError(t("fcboard.install_system_tts"));
+                                return;
+                              }
+                              setTtsEngines(engines);
+                              setSettings({
+                                ...current,
+                                narrationEnabled: true,
+                                narrationEngine: engine,
+                              });
                             } catch (failure) {
                               setError(errorMessage(failure));
                             } finally {
-                              setWakePending(false);
+                              setNarrationPending(false);
                             }
                           }}
                         />
                       </label>
-                    )}
+                      <label>
+                        {t("fcboard.narration_provider")}
+                        <MaterialSelect
+                          aria-label={t("fcboard.narration_provider")}
+                          value={settings.narrationProvider}
+                          disabled={narrationPending}
+                          onChange={(event) =>
+                            setSettings({
+                              ...currentSettings(),
+                              narrationProvider:
+                                event.target.value === "custom"
+                                  ? "custom"
+                                  : "system",
+                              narrationEnabled: false,
+                            })
+                          }
+                        >
+                          <option value="system">
+                            {t("fcboard.system_narration")}
+                          </option>
+                          <option value="custom">
+                            {t("fcboard.custom_narration")}
+                          </option>
+                        </MaterialSelect>
+                      </label>
+                      {settings.narrationProvider === "custom" && (
+                        <>
+                          {(
+                            [
+                              [
+                                "narrationEndpoint",
+                                "narration_endpoint",
+                                "url",
+                                "https://…/v1/audio/speech",
+                              ],
+                              [
+                                "narrationModel",
+                                "narration_model",
+                                "text",
+                                undefined,
+                              ],
+                              [
+                                "narrationVoice",
+                                "narration_voice_id",
+                                "text",
+                                undefined,
+                              ],
+                              [
+                                "narrationKey",
+                                "narration_api_key",
+                                "password",
+                                undefined,
+                              ],
+                            ] as const
+                          ).map(([field, label, type, placeholder]) => (
+                            <label className="fc-settings-input" key={field}>
+                              {t(`fcboard.${label}`)}
+                              <input
+                                type={type}
+                                autoComplete="off"
+                                placeholder={placeholder}
+                                value={settings[field]}
+                                onChange={(event) =>
+                                  setSettings({
+                                    ...currentSettings(),
+                                    [field]: event.target.value,
+                                  })
+                                }
+                              />
+                            </label>
+                          ))}
+                        </>
+                      )}
+                      {settings.narrationProvider === "system" &&
+                        settings.narrationEnabled &&
+                        (ttsEngines.length ? (
+                          <label>
+                            {t("fcboard.system_tts_engines")}
+                            <MaterialSelect
+                              aria-label={t("fcboard.system_tts_engines")}
+                              value={selectedNarrationEngine(
+                                ttsEngines,
+                                settings.narrationEngine,
+                              )}
+                              onChange={(event) =>
+                                setSettings({
+                                  ...currentSettings(),
+                                  narrationEngine: event.target.value,
+                                })
+                              }
+                            >
+                              {ttsEngines.map(({ id, label }) => (
+                                <option key={id} value={id}>
+                                  {label}
+                                </option>
+                              ))}
+                            </MaterialSelect>
+                          </label>
+                        ) : (
+                          <p role="status">{t("fcboard.install_system_tts")}</p>
+                        ))}
 
-                    <label>
-                      {t("fcboard.board_answer_style")}
-                      <MaterialSelect
-                        aria-label={t("fcboard.board_answer_style")}
-                        value={settings.answerStyle}
-                        onChange={(event) =>
-                          setSettings({
-                            ...settings,
-                            answerStyle: event.target
-                              .value as Settings["answerStyle"],
-                          })
-                        }
-                      >
-                        <option value="match">
-                          {t(
-                            "fcboard.match_the_selection_colour_size_and_font",
-                          )}
-                        </option>
-                        <option value="handwritten">
-                          {t("fcboard.handwriting")}
-                        </option>
-                        <option value="text">
-                          {t("fcboard.printed_text")}
-                        </option>
-                      </MaterialSelect>
-                    </label>
-                  </SettingsSection>
+                      <label className="fc-check">
+                        <input
+                          type="checkbox"
+                          checked={remember}
+                          onChange={(event) => {
+                            setRemember(event.target.checked);
+                            persistSettings(settings, event.target.checked);
+                          }}
+                        />
+                        {t(
+                          "fcboard.remember_keys_on_this_device_avoid_on_shared_displays",
+                        )}
+                      </label>
+
+                      {Capacitor.getPlatform() === "android" && (
+                        <label>
+                          {t("fcboard.voice_wake")}
+                          <Switch
+                            checked={wakeEnabled}
+                            disabled={wakePending}
+                            onChange={async (_, enabled) => {
+                              setWakePending(true);
+                              try {
+                                setWakeEnabled(
+                                  (
+                                    await NativeClassroom.setVoiceWake({
+                                      enabled,
+                                    })
+                                  ).enabled,
+                                );
+                              } catch (failure) {
+                                setError(errorMessage(failure));
+                              } finally {
+                                setWakePending(false);
+                              }
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      <label>
+                        {t("fcboard.board_answer_style")}
+                        <MaterialSelect
+                          aria-label={t("fcboard.board_answer_style")}
+                          value={settings.answerStyle}
+                          onChange={(event) =>
+                            setSettings({
+                              ...settings,
+                              answerStyle: event.target
+                                .value as Settings["answerStyle"],
+                            })
+                          }
+                        >
+                          <option value="match">
+                            {t(
+                              "fcboard.match_the_selection_colour_size_and_font",
+                            )}
+                          </option>
+                          <option value="handwritten">
+                            {t("fcboard.handwriting")}
+                          </option>
+                          <option value="text">
+                            {t("fcboard.printed_text")}
+                          </option>
+                        </MaterialSelect>
+                      </label>
+                    </>
+                  )}
                 </SettingsNavigation>
               </form>
             )}

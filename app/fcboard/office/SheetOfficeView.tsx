@@ -1403,11 +1403,6 @@ export const SheetOfficeView = ({
           formulaHost,
         )}
       <div className="fc-sheet-office-pane" aria-busy={!ready && !failed}>
-        {!ready && !failed && (
-          <span className="fc-sheet-loading" role="status">
-            {t("fcboard.processing")}
-          </span>
-        )}
         <iframe
           key={langCode}
           ref={frame}

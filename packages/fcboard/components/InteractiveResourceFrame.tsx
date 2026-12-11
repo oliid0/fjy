@@ -214,12 +214,6 @@ const SandboxedResourceFrame = ({
         }
       }
       preview.body.style.pointerEvents = "none";
-      const status = preview.createElement("p");
-      status.setAttribute("role", "status");
-      status.style.cssText =
-        "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:12px 18px;background:#fff;color:#17243c;border-radius:12px";
-      status.textContent = t("fcboard.resource_loading");
-      preview.body.append(status);
       return `<!doctype html>${preview.documentElement.outerHTML}`;
     } catch {
       return undefined;

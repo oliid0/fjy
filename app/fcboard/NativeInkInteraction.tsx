@@ -9,6 +9,7 @@ import {
 } from "@fcboard/element";
 import { colorToHex, MIN_FONT_SIZE } from "@fcboard/common";
 import {
+  switchWhiteboardPen,
   switchWhiteboardTip,
   thickContactThreshold,
   whiteboardInkStyle,
@@ -24,8 +25,6 @@ import type {
   UIOptions,
 } from "@fcboard/fcboard/types";
 
-import { handwritingBudget, prepareDigitalInk } from "./digitalInk";
-import { prepareMathWorker } from "./mathComputation";
 import { markBoardPresented } from "./boardStartup";
 import { inkAssistMode, prepareInkAssist } from "./inkRecognition";
 
@@ -93,7 +92,6 @@ type PenAppearance = {
   nib?: boolean;
   pressureEnabled: boolean;
   variation: number;
-  touchPressure: boolean;
   rainbow?: { colors: string[]; positions: number[] };
   gradient?: { colors: readonly string[]; size: number; x: number; y: number };
 };
@@ -135,8 +133,6 @@ const ink = registerPlugin<{
     dashed: boolean;
     palm: number;
     palmEnabled: boolean;
-    straightedgeEnabled: boolean;
-    straightedgeBlockedCount: number;
     eraserSize: number;
     blocked: number[][];
     selectionBounds?: number[];
@@ -176,8 +172,10 @@ const nativeColor = (value: string) => {
     : hex || value;
 };
 
-const boardControls =
-  'button,input,textarea,select,[aria-modal="true"],[role="dialog"],[role="menu"],[role="listbox"],[contenteditable="true"],.MuiPaper-root,.MuiModal-root,.fc-editor-properties,.fc-properties-popover,.fc-factory-color-wheel,.fc-combined-toolbox,.fc-resource-window,.fc-projection-window .fc-resource-window-drag,.fc-document-window-view:fullscreen,.fc-spotlight,.fc-curtain,.fc-split-board,.fc-shared-board-margin,.fc-factory-gizmos [data-gizmo],iframe,[data-native-resource-object-id]';
+const webGestureLayers =
+  ".fc-factory-shape-drawing, .fc-insertion-placement, .fc-selection-crop, .fc-recording-widget";
+
+const boardControls = `${webGestureLayers},button,input,textarea,select,[aria-modal="true"],[role="dialog"],[role="menu"],[role="listbox"],[contenteditable="true"],.MuiPaper-root,.MuiModal-root,.fc-editor-properties,.fc-properties-popover,.fc-factory-color-wheel,.fc-combined-toolbox,.fc-resource-window,.fc-projection-window .fc-resource-window-drag,.fc-document-window-view:fullscreen,.fc-spotlight,.fc-curtain,.fc-split-board,.fc-shared-board-margin,.fc-factory-gizmos [data-gizmo],iframe,[data-native-resource-object-id]`;
 
 const surfaceStamp = (api: FcboardImperativeAPI) => {
   const state = api.getAppState();
@@ -232,7 +230,7 @@ export const NativeInkInteraction = ({
     let sceneDisplay: "pending" | "native" | "web" = "pending";
     let inputConfiguration: Promise<void> | undefined;
     let startupReported = false;
-    let warmInk = 0;
+    let openingContacts = Promise.resolve();
     const reportStartup = (state: AppState, usingNative: boolean) => {
       if (
         !active ||
@@ -247,35 +245,20 @@ export const NativeInkInteraction = ({
       void ink
         .ready({ native: usingNative, owner: api.id })
         .then(async () => {
-          await contactQueue;
+          await openingContacts;
           if (active) {
             markBoardPresented();
             onBoardPresented?.();
-            warmInk = window.setTimeout(() => {
-              if (!document.hidden) {
-                prepareDigitalInk("en-US");
-                const state = api.getAppState();
-                if (
-                  state.activeTool.type === "freedraw" &&
-                  state.currentItemInkAssist
-                ) {
-                  prepareInkAssist(
-                    inkAssistMode(state.currentItemInkAssist),
-                    "board",
-                  );
-                }
-                void handwritingBudget().then(({ busy }) => {
-                  if (
-                    active &&
-                    !document.hidden &&
-                    !busy &&
-                    api.getAppState().cursorButton !== "down"
-                  ) {
-                    prepareMathWorker("calculation");
-                  }
-                });
-              }
-            }, 2400);
+            const state = api.getAppState();
+            if (
+              state.activeTool.type === "freedraw" &&
+              state.currentItemInkAssist
+            ) {
+              prepareInkAssist(
+                inkAssistMode(state.currentItemInkAssist),
+                "board",
+              );
+            }
           }
         })
         .catch((error) => {
@@ -543,10 +526,7 @@ export const NativeInkInteraction = ({
       );
       const threshold = thickContactThreshold(state, inkProfile) ?? 0;
       const dual =
-        !!(
-          state.whiteboardRedThickPen ||
-          (state.whiteboardDualPen ?? inkProfile?.dualPen)
-        ) &&
+        !!(state.whiteboardDualPen ?? inkProfile?.dualPen) &&
         Number.isFinite(threshold) &&
         threshold > 0;
       const thickStyle = dual
@@ -568,7 +548,6 @@ export const NativeInkInteraction = ({
           nib: data.nib,
           pressureEnabled: state.whiteboardPressure === true,
           variation: data.variation ?? 45,
-          touchPressure: inkProfile?.touchPressure === true,
           ...(data.pen === "rainbow" && !data.gradient
             ? {
                 rainbow: {
@@ -614,8 +593,6 @@ export const NativeInkInteraction = ({
             nativeStyle(style) &&
             nativeStyle(thickStyle)));
       const overlayPreview = !!api.getSceneProjection?.();
-      const rulerInteractive =
-        editingBoard && !overlayPreview && mode === "pen";
       configuredSurface = surfaceStamp(api);
       configuredTool = state.activeTool.type;
       token = JSON.stringify([
@@ -633,7 +610,6 @@ export const NativeInkInteraction = ({
         state.whiteboardPenTips,
         state.whiteboardPenWidths,
         state.whiteboardDualPen,
-        state.whiteboardRedThickPen,
         threshold,
         state.currentItemInkAssist,
         state.currentItemStrokeColor,
@@ -662,7 +638,7 @@ export const NativeInkInteraction = ({
         uiViewport = viewport;
         uiDirty = true;
       }
-      if ((enabled || rulerInteractive) && uiDirty) {
+      if (enabled && uiDirty) {
         uiDirty = false;
         uiBounds = [];
         gizmosDirty = true;
@@ -731,11 +707,7 @@ export const NativeInkInteraction = ({
           }
         }
       }
-      const blocked = enabled
-        ? [...uiBounds, ...gizmoBounds]
-        : rulerInteractive
-        ? uiBounds
-        : [];
+      const blocked = enabled ? [...uiBounds, ...gizmoBounds] : [];
       // Table, label and question surfaces retain their live composition path.
       // Only on-screen boxes can intercept a contact.
       if (enabled && mode === "pen") {
@@ -827,8 +799,6 @@ export const NativeInkInteraction = ({
         dashed: style.strokeStyle === "dashed",
         palm: state.palmEraserThreshold ?? inkProfile?.palmThreshold ?? 36,
         palmEnabled: state.palmEraser !== false && !!api.nativeEraserGesture,
-        straightedgeEnabled: rulerInteractive && !uiBlocksInk,
-        straightedgeBlockedCount: Math.min(512, uiBounds.length),
         eraserSize,
         blocked: blocked.slice(0, 512),
         selectionBounds: movesHtml ? undefined : selectionBounds,
@@ -853,7 +823,6 @@ export const NativeInkInteraction = ({
           supported:
             enabled &&
             mode === "pen" &&
-            !state.currentItemInkAssist &&
             !state.whiteboardBackground &&
             state.theme !== "dark" &&
             !state.scrollX &&
@@ -1037,8 +1006,9 @@ export const NativeInkInteraction = ({
     const listener = ink.addListener("contact", (contact) => {
       // A crossed pen must settle between the surrounding eraser batches.
       // Unaffected writers and selection retain their synchronous entry path.
+      const opening = contact.token === openingToken;
       if (
-        contact.token === openingToken ||
+        opening ||
         contact.mode === "erase" ||
         queuedContacts > 0 ||
         contact.pointsBinary ||
@@ -1060,6 +1030,9 @@ export const NativeInkInteraction = ({
           .finally(() => {
             queuedContacts--;
           });
+        if (opening) {
+          openingContacts = contactQueue;
+        }
       } else {
         void deliverContact(contact, generation).catch(fail);
       }
@@ -1089,7 +1062,62 @@ export const NativeInkInteraction = ({
             black: "#000000",
             white: "#ffffff",
           };
-          if (event.action === "red") {
+          const xbhColors: Record<string, string> = {
+            xbhBlue: "#3b52c8",
+            xbhRed: "#ff0000",
+            xbhBlack: "#000000",
+            xbhMarker: "#eecf00",
+          };
+          if (xbhColors[event.action]) {
+            const state = api.getAppState();
+            previousRedStyle = undefined;
+            api.updateScene({
+              appState: {
+                ...switchWhiteboardPen(
+                  state,
+                  event.action === "xbhMarker" ? "highlighter" : "hard",
+                ),
+                currentItemStrokeColor: xbhColors[event.action],
+                currentItemInkGradient: undefined,
+                currentItemInkAssist: undefined,
+              },
+            });
+            api.setActiveTool({ type: "freedraw" });
+          } else if (
+            event.action === "shapePen" ||
+            event.action === "textPen"
+          ) {
+            await classroomCommands.execute({
+              name: "canvas.inkAssist",
+              args: { mode: event.action === "shapePen" ? "shape" : "text" },
+            });
+          } else if (event.action === "undo") {
+            await classroomCommands.execute({
+              name: "canvas.action",
+              args: { action: "undo" },
+            });
+          } else if (event.action === "image") {
+            api.setActiveTool({ type: "image" });
+          } else if (
+            event.action === "penMenu" ||
+            event.action === "eraserMenu"
+          ) {
+            const pen = event.action === "penMenu";
+            const root = document.querySelector(
+              `.fcboard[data-fcboard-id="${api.id}"]`,
+            );
+            if (
+              !root?.querySelector(
+                pen ? ".fc-pen-properties" : ".fc-eraser-settings",
+              )
+            ) {
+              root
+                ?.querySelector<HTMLButtonElement>(
+                  pen ? "[data-toolbar-pen]" : "[data-toolbar-eraser]",
+                )
+                ?.click();
+            }
+          } else if (event.action === "red") {
             const state = api.getAppState();
             const restore =
               previousRedStyle &&
@@ -1201,7 +1229,10 @@ export const NativeInkInteraction = ({
           ) {
             return false;
           }
-          if (target instanceof SVGElement) {
+          if (
+            target instanceof SVGElement &&
+            !target.matches(webGestureLayers)
+          ) {
             geometryChanged ||=
               record.type === "childList" &&
               [...record.addedNodes, ...record.removedNodes].some(
@@ -1303,7 +1334,6 @@ export const NativeInkInteraction = ({
     schedule();
     return () => {
       active = false;
-      window.clearTimeout(warmInk);
       refreshProfile.current = undefined;
       generation++;
       document.documentElement.classList.remove(

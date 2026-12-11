@@ -44,6 +44,7 @@ class DigitalInkEngine implements AutoCloseable {
     private volatile long boardBusyUntil;
     private volatile boolean pressure;
     private int running;
+    private volatile boolean catalogReady;
     private java.util.concurrent.ScheduledFuture<?> admissionRetry;
     private final java.util.ArrayDeque<Ready> ready = new java.util.ArrayDeque<>();
     private final Set<Request> pending = ConcurrentHashMap.newKeySet();
@@ -374,7 +375,10 @@ class DigitalInkEngine implements AutoCloseable {
             running++;
             ModelPool.Lease<DigitalInkRecognizer> acquired = lease;
             actual.addOnCompleteListener(DIRECT, result -> {
-                try { acquired.release(result.isSuccessful()); }
+                try {
+                    if (result.isSuccessful()) catalogReady = true;
+                    acquired.release(result.isSuccessful());
+                }
                 finally {
                     if (!closed) {
                         try { worker.execute(() -> { running--; drain(); }); }
@@ -382,7 +386,10 @@ class DigitalInkEngine implements AutoCloseable {
                     }
                 }
             });
-            Tasks.withTimeout(actual, 25, TimeUnit.SECONDS).addOnCompleteListener(DIRECT, result -> dispatch(request, () -> {
+            // On clean installs SDK catalog registration can outlast the warm inference limit.
+            long timeLeft = Math.max(1, request.deadline - android.os.SystemClock.elapsedRealtime());
+            long timeout = catalogReady ? Math.min(25_000, timeLeft) : timeLeft;
+            Tasks.withTimeout(actual, timeout, TimeUnit.MILLISECONDS).addOnCompleteListener(DIRECT, result -> dispatch(request, () -> {
                 if (!result.isSuccessful()) throw failure(result);
                 if (request.warm) { succeed(request, new JSObject().put("prepared", true)); return; }
                 JSArray candidates = new JSArray();

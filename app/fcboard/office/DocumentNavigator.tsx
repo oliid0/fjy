@@ -266,17 +266,15 @@ export const DocumentNavigator = ({
                   }
                 }}
               />
-            ) : (
+            ) : failed || outline ? (
               <p role={failed ? "alert" : "status"}>
                 {t(
                   failed
                     ? "alerts.couldNotLoadInvalidFile"
-                    : outline
-                    ? "fcboard.document_no_outline"
-                    : "fcboard.processing",
+                    : "fcboard.document_no_outline",
                 )}
               </p>
-            ))}
+            ) : null)}
         </div>
       )}
     </aside>

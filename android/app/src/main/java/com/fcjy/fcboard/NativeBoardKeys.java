@@ -111,6 +111,26 @@ final class NativeBoardKeys {
             default: return 0;
         }
     }
+    // XBH DrawBoardActivity receives firmware keycodes directly at its window.
+    static String xbhAction(int key) {
+        switch (key) {
+            case 1001: return "new";
+            case 1002: return "next";
+            case 1003: return "previous";
+            case 1004: return "xbhBlue";
+            case 1005: return "xbhRed";
+            case 1006: return "xbhBlack";
+            case 1007: return "xbhMarker";
+            case 1008: return "shapePen";
+            case 1009: return "eraserMenu";
+            case 1010: return "undo";
+            case 1012: return "clear";
+            case 1013: return "textPen";
+            case 1014: return "image";
+            case 1019: return "penMenu";
+            default: return null;
+        }
+    }
     static String vendorAction(int key) {
         switch (key) {
             case 400: return "red";

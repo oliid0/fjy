@@ -1,17 +1,14 @@
-import React, { useEffect, useState } from "react";
-
-import type { Theme } from "@fcboard/element/types";
+import { useEffect, useState } from "react";
 
 import { defaultLang, isLanguageLoaded, languages, setLanguage } from "../i18n";
 
-import { LoadingMessage } from "./LoadingMessage";
+import type { ReactElement } from "react";
 
 import type { Language } from "../i18n";
 
 interface Props {
   langCode: Language["code"];
-  children: React.ReactElement;
-  theme?: Theme;
+  children: ReactElement;
 }
 
 export const InitializeApp = (props: Props) => {
@@ -29,5 +26,5 @@ export const InitializeApp = (props: Props) => {
     updateLang();
   }, [props.langCode]);
 
-  return loading ? <LoadingMessage theme={props.theme} /> : props.children;
+  return loading ? null : props.children;
 };

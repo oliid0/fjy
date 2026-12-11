@@ -164,7 +164,7 @@ export const WordOfficeView = ({
           dirty.current = true;
           onActivity();
         }}
-        loadingIndicator={<div role="status">{t("fcboard.processing")}</div>}
+        loadingIndicator={<></>}
       />
     </div>
   );

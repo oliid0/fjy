@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /** Retained, lazily allocated coverage tiles. Stable geometry is rasterized once,
  * while only tiles under the live tip are recomposited. ALPHA_8 preserves a
@@ -26,7 +27,11 @@ final class NativeInkRaster {
         Cut(Path path,int through){this.path=new Path(path);this.through=through;}
     }
     private final List<Cut> cuts=new ArrayList<>();
-    private final Map<String,List<Path>> pendingErasures = new HashMap<>();
+    private static final class FinishedCut {
+        final String gesture;
+        final Path path;
+        FinishedCut(String gesture, Path path) { this.gesture = gesture; this.path = path; }
+    }
     private final Paint clear=new Paint(Paint.ANTI_ALIAS_FLAG);
     private static final int SIZE = 256;
     private static final class Tile {
@@ -38,6 +43,8 @@ final class NativeInkRaster {
         final RectF previousTip = new RectF();
         Bitmap preview, erased;
         Canvas previewCanvas, erasedCanvas;
+        List<FinishedCut> finishedCuts;
+        int appliedFinishedCuts;
         Shader erasedMask, erasedColor;
         Shader stableMask, previewMask, stableColor, previewColor, pigment;
         long revision, previewRevision = -1, tipRevision = -1;
@@ -114,7 +121,7 @@ final class NativeInkRaster {
         for (Map.Entry<Long,Tile> entry : tiles.entrySet()) masks.put(entry.getKey(), entry.getValue().stable);
         return masks;
     }
-    void invalidateFinished(java.util.function.Consumer<RectF> invalidate) {
+    void invalidateFinished(Consumer<RectF> invalidate) {
         RectF damage = new RectF();
         for (Tile tile : tiles.values()) {
             damage.set(tile.painted);
@@ -122,36 +129,39 @@ final class NativeInkRaster {
         }
     }
     void eraseFinished(String gesture, Path cut, RectF area) {
-        pendingErasures.computeIfAbsent(gesture, ignored -> new ArrayList<>()).add(cut);
-        clearFinished(cut, area);
-    }
-    private void clearFinished(Path cut, RectF area) {
+        FinishedCut edit = new FinishedCut(gesture, cut);
         int right = Math.min((width-1)/SIZE, (int)Math.floor(area.right/SIZE));
         int bottom = Math.min((height-1)/SIZE, (int)Math.floor(area.bottom/SIZE));
         for (int y=Math.max(0,(int)Math.floor(area.top/SIZE)); y<=bottom; y++) {
             for (int x=Math.max(0,(int)Math.floor(area.left/SIZE)); x<=right; x++) {
                 Tile tile = tiles.get(NativeScene.key(x,y));
                 if (tile == null || !RectF.intersects(tile.painted, area)) continue;
-                if (tile.erased == null) {
-                    tile.erased = tile.stable.copy(Bitmap.Config.ALPHA_8,true);
-                    tile.erasedCanvas = new Canvas(tile.erased);
-                    tile.erasedCanvas.translate(-tile.x,-tile.y);
-                }
-                tile.erasedCanvas.drawPath(cut,clear);
+                if (tile.finishedCuts == null) tile.finishedCuts = new ArrayList<>();
+                tile.finishedCuts.add(edit);
             }
         }
     }
-    void cancelFinishedErase(String gesture) {
-        if (pendingErasures.remove(gesture) == null) return;
+    void cancelFinishedErase(String gesture, Consumer<RectF> invalidate) {
+        RectF damage = new RectF();
         for (Tile tile : tiles.values()) {
+            if (tile.finishedCuts == null || !tile.finishedCuts.removeIf(cut -> cut.gesture.equals(gesture))) continue;
+            tile.appliedFinishedCuts = 0;
             tile.erased = null;
             tile.erasedCanvas = null;
             tile.erasedMask = tile.erasedColor = null;
+            damage.set(tile.painted);
+            if (damage.intersect(tile.x, tile.y, tile.x + SIZE, tile.y + SIZE)) invalidate.accept(damage);
         }
-        RectF area = new RectF();
-        for (List<Path> paths : pendingErasures.values()) for (Path cut : paths) {
-            cut.computeBounds(area,true);
-            clearFinished(cut,area);
+    }
+    private void applyFinishedCuts(Tile tile) {
+        if (tile.finishedCuts == null || tile.appliedFinishedCuts == tile.finishedCuts.size()) return;
+        if (tile.erased == null) {
+            tile.erased = tile.stable.copy(Bitmap.Config.ALPHA_8,true);
+            tile.erasedCanvas = new Canvas(tile.erased);
+            tile.erasedCanvas.translate(-tile.x,-tile.y);
+        }
+        while (tile.appliedFinishedCuts < tile.finishedCuts.size()) {
+            tile.erasedCanvas.drawPath(tile.finishedCuts.get(tile.appliedFinishedCuts++).path, clear);
         }
     }
     void erase(Path path,int through){
@@ -232,6 +242,7 @@ final class NativeInkRaster {
             paintedBounds.set(tile.painted);
             if (live) paintedBounds.union(area);
             if (!paintedBounds.intersect(tileBounds) || target.quickReject(paintedBounds, Canvas.EdgeType.AA)) continue;
+            applyFinishedCuts(tile);
             int scope = target.save();
             target.clipRect(paintedBounds);
             if (pigment == null) {

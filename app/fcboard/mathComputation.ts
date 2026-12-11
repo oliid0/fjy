@@ -64,6 +64,23 @@ export const calculateAsync = async (
   signal?: AbortSignal,
 ): Promise<string> => {
   signal?.throwIfAborted();
+  // Two short integers and one operator need no symbolic engine. The bounds
+  // keep every intermediate exact in Number and the displayed result decimal.
+  const integers =
+    input.length <= 32 &&
+    /^\s*(-?\d{1,4})\s*([+*×-])\s*(-?\d{1,4})\s*[=＝]?\s*$/.exec(input);
+  if (integers) {
+    const left = Number(integers[1]);
+    const right = Number(integers[3]);
+    switch (integers[2]) {
+      case "+":
+        return String(left + right);
+      case "-":
+        return String(left - right);
+      default:
+        return String(left * right);
+    }
+  }
   if (
     typeof Worker === "undefined" &&
     /^[\d\s.eE+\-*/%()]+$/.test(calculationNotation(input))
@@ -137,17 +154,31 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
         undefined,
         signal?.reason || new DOMException("Aborted", "AbortError"),
       );
-    const timer = setTimeout(() => finish(), 6000);
+    // Cold WebViews can take longer to import the worker modules than to
+    // compute the expression. Bound startup and solver execution separately.
+    let timer = setTimeout(() => finish(), 20000);
+    let solving = false;
     signal?.addEventListener("abort", abort, { once: true });
     worker.onmessage = (
-      event: MessageEvent<Partial<MathWorkerResult> & { error?: unknown }>,
+      event: MessageEvent<
+        Partial<MathWorkerResult> & { error?: unknown; started?: boolean }
+      >,
     ) => {
       if (signal?.aborted) {
         abort();
         return;
       }
-      const payload: Partial<MathWorkerResult> = event.data;
-      const value = payload[result];
+      const payload = event.data;
+      if (payload.started) {
+        if (!solving) {
+          solving = true;
+          clearTimeout(timer);
+          timer = setTimeout(() => finish(), 6000);
+        }
+        return;
+      }
+      const values: Partial<MathWorkerResult> = payload;
+      const value = values[result];
       const valid =
         result === "answer"
           ? typeof value === "string" && !!value

@@ -11,18 +11,26 @@ self.onmessage = async (
   const input = event.data;
   try {
     if ("prepare" in input) {
-      const { prepareComputeEngine } = await import("./latexCalculation");
-      prepareComputeEngine();
       if (input.prepare === "function") {
         (await plotting()).prepareFunctionPlot();
       } else {
-        await computation();
+        const [{ prepareComputeEngine }] = await Promise.all([
+          import("./latexCalculation"),
+          computation(),
+        ]);
+        prepareComputeEngine();
       }
     } else if ("functionLatex" in input) {
       const { functionInkPlot } = await plotting();
+      self.postMessage({ started: true });
       self.postMessage({ plot: functionInkPlot(input.functionLatex) });
     } else {
-      const { calculateLocal } = await computation();
+      const [{ calculateLocal }, { prepareComputeEngine }] = await Promise.all([
+        computation(),
+        import("./latexCalculation"),
+      ]);
+      prepareComputeEngine();
+      self.postMessage({ started: true });
       self.postMessage({
         answer: calculateLocal(
           "latex" in input ? input.latex : input.expression,

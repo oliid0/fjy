@@ -28,7 +28,6 @@ const numeric = {
 } as const;
 const booleans = {
   dualPen: "whiteboardDualPen",
-  redThickPen: "whiteboardRedThickPen",
   hardNib: "whiteboardHardNib",
   pressure: "whiteboardPressure",
   palmEraser: "palmEraser",
@@ -64,7 +63,9 @@ export const canvasConfigurationSnapshot = (
           custom: state.whiteboardBackground?.pattern === 14,
         },
     pen: {
-      tip: state.whiteboardPenTip || "thick",
+      tip:
+        state.whiteboardPenTip ||
+        (state.whiteboardDualPen ?? device?.dualPen ? "fine" : "thick"),
       mode: state.currentItemInkAssist || state.currentItemPenMode || "hard",
       brushVariation: state.whiteboardBrushVariation ?? 45,
       hardNib:
@@ -72,7 +73,6 @@ export const canvasConfigurationSnapshot = (
         (state.whiteboardHardNib ?? device?.hardNib ?? false),
       hardNibAvailable: device?.hardNibAvailable !== false,
       dualPen: state.whiteboardDualPen ?? device?.dualPen ?? false,
-      redThickPen: state.whiteboardRedThickPen === true,
       pressure: state.whiteboardPressure === true,
       thickThreshold: threshold ?? null,
       fineThreshold:
@@ -162,16 +162,38 @@ export const canvasConfigurationPatch = (
     throw invalid();
   }
   if (
-    (patch.whiteboardDualPen || patch.whiteboardRedThickPen) &&
+    patch.whiteboardDualPen &&
     (!threshold || !Number.isFinite(threshold) || threshold <= 0)
   ) {
     throw invalid();
+  }
+  if (patch.whiteboardDualPen === true) {
+    patch.currentItemInkAssist = undefined;
+    if (state.currentItemPenMode !== "brush") {
+      patch.currentItemPenMode = "hard";
+    }
+    if (!state.whiteboardPenTip) {
+      Object.assign(patch, switchWhiteboardTip({ ...state, ...patch }, "fine"));
+    }
   }
   if ("tip" in input) {
     if (input.tip !== "fine" && input.tip !== "thick") {
       throw invalid();
     }
-    Object.assign(patch, switchWhiteboardTip(state, input.tip));
+    Object.assign(
+      patch,
+      switchWhiteboardTip(
+        {
+          ...state,
+          ...patch,
+          whiteboardDualPen:
+            patch.whiteboardDualPen ??
+            state.whiteboardDualPen ??
+            device?.dualPen,
+        },
+        input.tip,
+      ),
+    );
   }
   if ("eraserMode" in input) {
     if (!["stroke", "object", "region"].includes(String(input.eraserMode))) {

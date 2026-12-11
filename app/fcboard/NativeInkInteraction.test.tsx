@@ -20,7 +20,6 @@ import { selectedRegion } from "@fcboard/fcboard/lasso/region";
 import { API } from "@fcboard/fcboard/tests/helpers/api";
 
 import { NativeInkInteraction } from "./NativeInkInteraction";
-import { NativeToolbarBinding } from "./NativeToolbarBinding";
 import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
 import { drawPlot } from "./boardPlot";
 import { defaultPlot } from "./math";
@@ -29,7 +28,6 @@ import { render } from "./test/render";
 
 const backend = vi.hoisted(() => ({
   ready: vi.fn(),
-  activate: vi.fn(),
   configure: vi.fn(),
   remove: vi.fn(),
   acknowledge: vi.fn(),
@@ -62,7 +60,6 @@ vi.mock("@capacitor/core", () => ({
 beforeEach(() => {
   localStorage.removeItem(TOOLBAR_STORAGE);
   backend.ready.mockReset().mockResolvedValue(undefined);
-  backend.activate.mockReset().mockResolvedValue(undefined);
   backend.configure.mockReset().mockResolvedValue(undefined);
   backend.remove.mockReset().mockResolvedValue(undefined);
   backend.acknowledge.mockReset().mockResolvedValue(undefined);
@@ -260,14 +257,14 @@ it("commits Android strokes collected before Web startup to the real scene", asy
 });
 
 it.each([
-  ["pen", ".fc-pen-properties"],
-  ["eraser", ".fc-eraser-settings"],
-  ["shape", ".fc-insert-picker-expanded"],
-  ["toolbox", ".fc-combined-toolbox"],
-  ["menu", ".fc-material-menu"],
+  ["[data-toolbar-pen]", ".fc-pen-properties"],
+  ["[data-toolbar-eraser]", ".fc-eraser-settings"],
+  ["[data-toolbar-item='shape'] button", ".fc-insert-picker-expanded"],
+  ["[data-toolbar-item='toolbox'] button", ".fc-combined-toolbox"],
+  ["[data-testid='main-menu-trigger']", ".fc-material-menu"],
 ])(
-  "opens and closes the original %s popup from a native toolbar action",
-  async (id, panel) => {
+  "opens and closes the original popup directly from %s on Android",
+  async (selector, panel) => {
     await editor(
       <div className="app">
         <Fcboard UIOptions={{ unifiedToolbar: true }} />
@@ -275,36 +272,17 @@ it.each([
     );
     const api = window.h.app.api;
     act(() => api.setActiveTool({ type: "freedraw" }));
-    const toolbar = render(<NativeToolbarBinding api={api} presented />);
-    try {
-      await waitFor(() => expect(backend.activate).toHaveBeenCalledOnce());
-      await waitFor(() =>
-        expect(backend.synchronize).toHaveBeenCalledWith(
-          expect.objectContaining({
-            items: expect.arrayContaining(["shape", "toolbox"]),
-            controls: expect.objectContaining({
-              [id]: expect.objectContaining({ enabled: true }),
-            }),
-          }),
-        ),
-      );
-      expect(document.documentElement).toHaveClass("fc-android-toolbar");
-      fireEvent(window, new Event("resize"));
-      const click = () =>
-        act(() =>
-          backend.listeners.forEach((listener) => listener({ id, scroll: 0 })),
-        );
-      click();
-      await waitFor(() =>
-        expect(document.querySelector(panel)).toBeInTheDocument(),
-      );
-      click();
-      await waitFor(() =>
-        expect(document.querySelector(panel)).not.toBeInTheDocument(),
-      );
-    } finally {
-      toolbar.unmount();
-    }
+    render(<NativeInkInteraction api={api} />);
+    const button = document.querySelector<HTMLButtonElement>(selector)!;
+    expect(button).toBeVisible();
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(document.querySelector(panel)).toBeInTheDocument(),
+    );
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(document.querySelector(panel)).not.toBeInTheDocument(),
+    );
   },
 );
 
@@ -349,6 +327,22 @@ it("routes sideboard semantic buttons and leaves focused text input out of nativ
       );
     });
     expect(create).toHaveBeenCalledTimes(1);
+    for (const [action, color, mode] of [
+      ["xbhRed", "#ff0000", "hard"],
+      ["xbhRed", "#ff0000", "hard"],
+      ["xbhBlue", "#3b52c8", "hard"],
+      ["xbhMarker", "#eecf00", "highlighter"],
+    ]) {
+      await act(async () => {
+        backend.listeners.forEach((listener) =>
+          listener({ owner: api.id, action }),
+        );
+      });
+      expect(api.getAppState()).toMatchObject({
+        currentItemStrokeColor: color,
+        currentItemPenMode: mode,
+      });
+    }
     const originalTip = api.getAppState().whiteboardPenTip;
     await act(async () => {
       backend.listeners.forEach((listener) =>
@@ -494,6 +488,53 @@ it.each([
     expect(api.getAppState().cursorButton).toBe("up");
   },
 );
+it("routes pointer input to shape, placement, crop and recording layers while native ink is enabled", async () => {
+  await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
+  const api = window.h.app.api;
+  window.h.state.width = 1000;
+  window.h.state.height = 700;
+  act(() => api.setActiveTool({ type: "freedraw" }));
+  render(<NativeInkInteraction api={api} />);
+  await waitFor(() =>
+    expect(backend.configure.mock.calls.at(-1)?.[0].enabled).toBe(true),
+  );
+  const layers = [
+    [
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      "fc-factory-shape-drawing",
+    ],
+    [
+      document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      "fc-insertion-placement",
+    ],
+    [document.createElement("div"), "fc-selection-crop"],
+    [document.createElement("div"), "fc-recording-widget"],
+  ] as const;
+  for (const [node, className] of layers) {
+    node.setAttribute("class", className);
+    node.style.pointerEvents = "auto";
+    vi.spyOn(node, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(120, 150, 200, 150),
+    );
+    document.body.append(node);
+    try {
+      await waitFor(() =>
+        expect(backend.configure.mock.calls.at(-1)?.[0].blocked).toContainEqual(
+          [120, 150, 320, 300],
+        ),
+      );
+      node.style.pointerEvents = "none";
+      await waitFor(() =>
+        expect(
+          backend.configure.mock.calls.at(-1)?.[0].blocked,
+        ).not.toContainEqual([120, 150, 320, 300]),
+      );
+    } finally {
+      node.remove();
+    }
+  }
+});
+
 it("keeps movable SVG geometry controls and the split screen out of main native ink", async () => {
   await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
   const api = window.h.app.api;

@@ -8,7 +8,7 @@ import { thickContactThreshold } from "@fcboard/fcboard/whiteboardPen";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
-import { SettingsSection } from "./SettingsNavigation";
+import { useSettingsPage } from "./SettingsNavigation";
 import {
   applyCanvasConfiguration,
   canvasConfigurationPatch,
@@ -27,6 +27,7 @@ export const BoardSettings = ({
   device?: UIOptions["inkProfile"];
 }) => {
   useI18n();
+  const page = useSettingsPage();
   const [state, setState] = useState(() => api.getAppState());
   const [document, setDocument] = useState(
     () => !!classroomCommands.read("document"),
@@ -54,11 +55,9 @@ export const BoardSettings = ({
   };
   return (
     <>
-      <SettingsSection id="toolbar">
-        <ToolbarSettings />
-      </SettingsSection>
-      <SettingsSection id="background">
-        {document ? (
+      {page === "toolbar" && <ToolbarSettings />}
+      {page === "background" &&
+        (document ? (
           <p>
             {t(
               "fcboard.this_action_is_for_the_board_in_a_document_turn_pages_annotate_circle_undo_or_describe_what_to",
@@ -66,9 +65,8 @@ export const BoardSettings = ({
           </p>
         ) : (
           <BackgroundSettings state={state} onChange={update} />
-        )}
-      </SettingsSection>
-      <SettingsSection id="home">
+        ))}
+      {page === "home" && (
         <label>
           {t("fcboard.multi_point_switch")}
           <Switch
@@ -77,14 +75,14 @@ export const BoardSettings = ({
             onChange={(_, value) => update({ multiStroke: value })}
           />
         </label>
-      </SettingsSection>
-      <SettingsSection id="general">
+      )}
+      {page === "general" && (
         <>
           <label>
             {t("fcboard.factorySettings.dual_pen")}
             <Switch
-              checked={state.whiteboardRedThickPen === true}
-              onChange={(_, checked) => update({ redThickPen: checked })}
+              checked={state.whiteboardDualPen ?? device?.dualPen ?? false}
+              onChange={(_, checked) => update({ dualPen: checked })}
             />
           </label>
           <label>
@@ -196,8 +194,8 @@ export const BoardSettings = ({
             </output>
           </label>
         </>
-      </SettingsSection>
-      <SettingsSection id="touch">
+      )}
+      {page === "touch" && (
         <ThresholdSettings
           state={state}
           device={device}
@@ -218,7 +216,7 @@ export const BoardSettings = ({
             });
           }}
         />
-      </SettingsSection>
+      )}
       {error && (
         <TransientMessage role="alert" className="fc-error" message={error} />
       )}

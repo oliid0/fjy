@@ -213,7 +213,18 @@ final class BoardInputClient {
     boolean dispatchKey(KeyEvent event) {
         int device = event.getDeviceId(), code = event.getKeyCode();
         long identity = ((long) device << 32) | (code & 0xffffffffL);
-        if (event.getAction() == KeyEvent.ACTION_UP) return captured.remove(identity);
+        String xbh = NativeBoardKeys.xbhAction(code);
+        if (event.getAction() == KeyEvent.ACTION_UP) {
+            boolean owned = captured.remove(identity);
+            if (owned && xbh != null && code != 1019 && foreground && shortcuts && actions != null && !event.isCanceled()) {
+                actions.accept(xbh);
+            }
+            return owned;
+        }
+        if (xbh != null && event.getAction() == KeyEvent.ACTION_DOWN && foreground && shortcuts && actions != null) {
+            if (event.getRepeatCount() == 0 && captured.add(identity) && code == 1019) actions.accept(xbh);
+            return captured.contains(identity);
+        }
         if (event.getAction() != KeyEvent.ACTION_DOWN || !foreground || !healthy) return false;
         if (event.getRepeatCount() != 0) return captured.contains(identity);
         if (pending.size() >= MAX_PENDING) return false;

@@ -183,7 +183,6 @@ const APP_STATE_STORAGE_CONF = (<
   whiteboardPenTips: { browser: true, export: false, server: false },
   whiteboardPenTipsVersion: { browser: true, export: false, server: false },
   whiteboardDualPen: { browser: true, export: false, server: false },
-  whiteboardRedThickPen: { browser: true, export: false, server: false },
   whiteboardThickThreshold: { browser: true, export: false, server: false },
   whiteboardFineThreshold: { browser: true, export: false, server: false },
   currentItemInkAssist: { browser: true, export: false, server: false },

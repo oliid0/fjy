@@ -17,11 +17,11 @@ import type {
 const plugin = registerPlugin<{
   synchronize(options: { owner: string; payload: string }): Promise<void>;
   erase(options: { owner: string; payload: string }): Promise<{
-    patches: { id: string; pieces: number[][][]; nibHit: boolean }[];
+    patches: { id: string; pieces: string; nibHit: boolean }[];
   }>;
   release(options: { owner: string }): Promise<void>;
   clip(options: { payload: string }): Promise<{
-    pieces: number[][][];
+    pieces: string;
     nibHit: boolean;
   }>;
 }>("FcboardNativeEraser");
@@ -343,21 +343,34 @@ export const createNativeEraserBackend = (owner: string) => {
   return { erase, clip, synchronize, reset };
 };
 
-const decodePieces = (pieces: number[][][]) =>
-  pieces.map((piece) => {
-    if (!piece.length) {
-      throw new Error("Native eraser returned an empty fragment");
+const decodePieces = (packed: string) => {
+  const bytes = Uint8Array.from(atob(packed), (byte) => byte.charCodeAt(0));
+  const view = new DataView(bytes.buffer);
+  const pieces = [];
+  const pointBytes = 5 * Float64Array.BYTES_PER_ELEMENT;
+  let offset = 0;
+  while (offset < view.byteLength) {
+    const count = view.getUint32(offset);
+    offset += Uint32Array.BYTES_PER_ELEMENT;
+    if (!count || count > (view.byteLength - offset) / pointBytes) {
+      throw new Error("Native eraser returned invalid geometry");
     }
-    return piece.map((p) => {
-      if (p.length !== 5 || !p.every(Number.isFinite) || p[4] < 0) {
+    const piece = [];
+    for (let index = 0; index < count; index++, offset += pointBytes) {
+      const x = view.getFloat64(offset);
+      const y = view.getFloat64(offset + 8);
+      const pressure = view.getFloat64(offset + 16);
+      const distance = view.getFloat64(offset + 24);
+      const brushWidth = view.getFloat64(offset + 32);
+      if (
+        !Number.isFinite(x + y + pressure + distance + brushWidth) ||
+        brushWidth < 0
+      ) {
         throw new Error("Native eraser returned invalid geometry");
       }
-      return {
-        x: p[0],
-        y: p[1],
-        pressure: p[2],
-        distance: p[3],
-        brushWidth: p[4],
-      };
-    });
-  });
+      piece.push({ x, y, pressure, distance, brushWidth });
+    }
+    pieces.push(piece);
+  }
+  return pieces;
+};

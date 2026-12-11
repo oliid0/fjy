@@ -16,22 +16,18 @@ export type PenPreferences = Pick<
   | "whiteboardPenTip"
   | "whiteboardPenTips"
   | "whiteboardDualPen"
-  | "whiteboardRedThickPen"
   | "whiteboardThickThreshold"
 >;
 
-export const thickRed = "#d71e1e";
+const defaultThickColor = "#ff0000";
 
 export const thickContactThreshold = (
-  state: Pick<
-    PenPreferences,
-    "whiteboardThickThreshold" | "whiteboardRedThickPen"
-  >,
-  device?: { thickThreshold?: number },
+  state: Pick<PenPreferences, "whiteboardThickThreshold" | "whiteboardDualPen">,
+  device?: { thickThreshold?: number; dualPen?: boolean },
 ) =>
   state.whiteboardThickThreshold ??
   device?.thickThreshold ??
-  (state.whiteboardRedThickPen
+  (state.whiteboardDualPen ?? device?.dualPen
     ? 20 / Math.max(1, globalThis.devicePixelRatio || 1)
     : undefined);
 
@@ -40,11 +36,28 @@ export const switchWhiteboardTip = (
   state: PenPreferences,
   tip: "fine" | "thick",
 ) => {
-  const previous = state.whiteboardPenTip || "thick";
+  const previous =
+    state.whiteboardPenTip || (state.whiteboardDualPen ? "fine" : "thick");
+  const activeWidth =
+    state.whiteboardDualPen &&
+    !state.whiteboardPenTip &&
+    state.currentItemStrokeWidth === DEFAULT_ELEMENT_PROPS.strokeWidth
+      ? DEFAULT_ELEMENT_PROPS.strokeWidth / 2
+      : state.currentItemStrokeWidth;
   if (tip === previous) {
     return {
+      ...(state.whiteboardDualPen
+        ? {
+            whiteboardPenTip: tip,
+            currentItemPenMode:
+              state.currentItemPenMode === "brush"
+                ? ("brush" as const)
+                : ("hard" as const),
+            currentItemInkAssist: undefined,
+          }
+        : {}),
       currentItemStrokeColor: state.currentItemStrokeColor,
-      currentItemStrokeWidth: state.currentItemStrokeWidth,
+      currentItemStrokeWidth: activeWidth,
       currentItemInkGradient: state.currentItemInkGradient,
       whiteboardPenTipsVersion: 2 as const,
     };
@@ -55,7 +68,7 @@ export const switchWhiteboardTip = (
       mode: state.currentItemPenMode || "hard",
       color: state.currentItemStrokeColor,
       gradient: state.currentItemInkGradient,
-      width: state.currentItemStrokeWidth,
+      width: activeWidth,
       widths: state.whiteboardPenWidths,
       assist: state.currentItemInkAssist,
     },
@@ -63,8 +76,14 @@ export const switchWhiteboardTip = (
   // User-confirmed defaults: fine2, thick4; retain each edited profile.
   const next = profiles[tip] || {
     mode: "hard" as const,
-    color: state.currentItemStrokeColor,
-    gradient: state.currentItemInkGradient,
+    color:
+      state.whiteboardDualPen && tip === "thick"
+        ? defaultThickColor
+        : state.currentItemStrokeColor,
+    gradient:
+      state.whiteboardDualPen && tip === "thick"
+        ? undefined
+        : state.currentItemInkGradient,
     width: DEFAULT_ELEMENT_PROPS.strokeWidth * (tip === "fine" ? 0.5 : 1),
     widths: undefined,
     assist: undefined,
@@ -73,12 +92,13 @@ export const switchWhiteboardTip = (
     whiteboardPenTip: tip,
     whiteboardPenTipsVersion: 2 as const,
     whiteboardPenTips: profiles,
-    currentItemPenMode: next.mode,
+    currentItemPenMode:
+      state.whiteboardDualPen && next.mode !== "brush" ? "hard" : next.mode,
     currentItemStrokeColor: next.color,
     currentItemInkGradient: next.gradient,
     currentItemStrokeWidth: next.width,
     whiteboardPenWidths: next.widths,
-    currentItemInkAssist: next.assist,
+    currentItemInkAssist: state.whiteboardDualPen ? undefined : next.assist,
   };
 };
 
@@ -89,10 +109,7 @@ export const contactPenPreferences = <T extends PenPreferences>(
 ): T => {
   const threshold = thickContactThreshold(state, device);
   if (
-    !(
-      state.whiteboardRedThickPen ||
-      (state.whiteboardDualPen ?? device?.dualPen)
-    ) ||
+    !(state.whiteboardDualPen ?? device?.dualPen) ||
     !threshold ||
     !Number.isFinite(threshold) ||
     threshold <= 0
@@ -103,15 +120,12 @@ export const contactPenPreferences = <T extends PenPreferences>(
   const height = Number.isFinite(contact.height)
     ? Math.max(0, contact.height)
     : 0;
-  const size = width && height ? Math.min(width, height) : width || height;
+  const size = Math.min(width, height);
   const tip = size >= threshold ? "thick" : "fine";
   return {
     ...state,
-    ...switchWhiteboardTip(state, tip),
+    ...switchWhiteboardTip({ ...state, whiteboardDualPen: true }, tip),
     whiteboardPenTip: tip,
-    ...(tip === "thick" && state.whiteboardRedThickPen
-      ? { currentItemStrokeColor: thickRed, currentItemInkGradient: undefined }
-      : {}),
   };
 };
 
@@ -131,6 +145,7 @@ export const whiteboardInkStyle = (
     pointerType: string;
     pressure?: number;
     realPressure?: boolean;
+    isPrimary?: boolean;
   },
   device: UIOptions["inkProfile"] | undefined,
   sceneUnitsPerCssPixel: number,
@@ -140,13 +155,14 @@ export const whiteboardInkStyle = (
   const pressure =
     state.whiteboardPressure === true &&
     (contact.realPressure ??
-      (contact.pointerType === "pen" ||
-        (contact.pointerType === "touch" &&
-          (device?.touchPressure === true ||
-            (contact.pressure !== undefined &&
-              contact.pressure > 0 &&
-              contact.pressure < 1 &&
-              contact.pressure !== 0.5)))));
+      (contact.isPrimary !== false &&
+        (contact.pointerType === "pen" || contact.pointerType === "touch") &&
+        contact.pressure !== undefined &&
+        contact.pressure > 0 &&
+        contact.pressure < 1 &&
+        (contact.pressure !== 0.5 ||
+          contact.pointerType === "pen" ||
+          device?.touchPressure === true)));
   const nib =
     mode === "hard" &&
     state.currentItemInkAssist !== "shape" &&

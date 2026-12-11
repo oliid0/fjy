@@ -74,8 +74,12 @@ export const writeWorkspace = (value: Workspace, persist = false) => {
   return set("workspace", value, storage);
 };
 
-const sharePinned = (board: Board, current: Board, removed: Set<string>) => {
-  const shared = current.elements.filter(isBoardPinned);
+const sharePinned = (
+  board: Board,
+  shared: readonly FcboardElement[],
+  currentFiles: BinaryFiles,
+  removed: Set<string>,
+) => {
   if (!shared.length && !removed.size) {
     return board;
   }
@@ -89,8 +93,8 @@ const sharePinned = (board: Board, current: Board, removed: Set<string>) => {
     });
   const files = { ...board.files };
   for (const item of shared) {
-    if (item.type === "image" && item.fileId && current.files[item.fileId]) {
-      files[item.fileId] = current.files[item.fileId];
+    if (item.type === "image" && item.fileId && currentFiles[item.fileId]) {
+      files[item.fileId] = currentFiles[item.fileId];
     }
   }
   return {
@@ -306,28 +310,33 @@ export class BoardBook {
         current.view.whiteboardCustomBackground =
           previous.view.whiteboardCustomBackground;
       }
-      const shared = current.elements.filter(isBoardPinned);
-      const previousShared = previous.elements.filter(isBoardPinned);
-      const changedPins = !sameSceneVersions(shared, previousShared);
-      const pinnedIds = new Set(shared.map((item) => item.id));
-      const removed = new Set(
-        previousShared
-          .filter((item) => !pinnedIds.has(item.id))
-          .map((item) => item.id),
+      let boards = this.value.boards.map((board) =>
+        board.id === current.id ? current : board,
       );
+      if (boards.length > 1) {
+        const shared = current.elements.filter(isBoardPinned);
+        const previousShared = previous.elements.filter(isBoardPinned);
+        if (!sameSceneVersions(shared, previousShared)) {
+          const pinnedIds = new Set(shared.map((item) => item.id));
+          const removed = new Set(
+            previousShared
+              .filter((item) => !pinnedIds.has(item.id))
+              .map((item) => item.id),
+          );
+          boards = boards.map((board) =>
+            board.id === current.id
+              ? current
+              : sharePinned(board, shared, current.files, removed),
+          );
+        }
+      }
       this.value = {
         ...this.value,
         customBackground:
           choseCustom && validBackgroundImage(custom)
             ? custom
             : this.value.customBackground,
-        boards: this.value.boards.map((board) =>
-          board.id === current.id
-            ? current
-            : changedPins
-            ? sharePinned(board, current, removed)
-            : board,
-        ),
+        boards,
       };
       // Saving serializes every page. Wait for an idle gap instead of cloning
       // the workspace in the middle of a long pen or eraser gesture.
@@ -611,10 +620,12 @@ export class BoardBook {
     this.resultMoves.clear();
     const previousState = this.api.getAppState();
     classroomCommands.invalidate(source);
-    this.api.resetScene();
-    this.api.addFiles(Object.values(board.files));
+    this.api.resetScene({ elements: board.elements });
+    const files = Object.values(board.files);
+    if (files.length) {
+      this.api.addFiles(files);
+    }
     this.api.updateScene({
-      elements: board.elements,
       appState: {
         scrollX: board.view.scrollX,
         scrollY: board.view.scrollY,
@@ -632,7 +643,6 @@ export class BoardBook {
         whiteboardPenTips: previousState.whiteboardPenTips,
         whiteboardPenTipsVersion: previousState.whiteboardPenTipsVersion,
         whiteboardDualPen: previousState.whiteboardDualPen,
-        whiteboardRedThickPen: previousState.whiteboardRedThickPen,
         whiteboardThickThreshold: previousState.whiteboardThickThreshold,
         whiteboardFineThreshold: previousState.whiteboardFineThreshold,
         multiStroke: previousState.multiStroke,
@@ -675,7 +685,12 @@ export class BoardBook {
         ...next,
         boards: next.boards.map((board) =>
           board.id === next.active
-            ? sharePinned(board, current, new Set())
+            ? sharePinned(
+                board,
+                current.elements.filter(isBoardPinned),
+                current.files,
+                new Set(),
+              )
             : board,
         ),
       };

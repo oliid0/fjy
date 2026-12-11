@@ -745,6 +745,10 @@
 .app :is(.fcboard, .fc-classroom) .fc-factory-pen-settings {
   padding: 0 calc(16 * var(--fc-unit)) calc(16 * var(--fc-unit));
   font: 400 calc(14 * var(--fc-unit)) / 1.2 system-ui, sans-serif;
+  &[data-dual-pen] .fc-pen-types {
+    grid-template-columns: repeat(2, 1fr);
+    min-height: 0;
+  }
   .fc-pen-tip-tabs {
     height: calc(40 * var(--fc-unit));
     margin: 0 calc(-16 * var(--fc-unit));
@@ -956,14 +960,5 @@
   .fc-resource-window .fc-resource-window-drag {
     top: 1px;
     right: 2px;
-  }
-}
-
-// Android supplies the visible and accessible controls. Keep the original
-// layout in the document for menus that position themselves against an anchor.
-html.fc-android-toolbar .app .fcboard .fc-unified-toolbar {
-  visibility: hidden;
-  :is(.fc-toolbar-leading, .fc-drawing-tools, .fc-toolbar-trailing, .fc-toolbar-visibility) {
-    pointer-events: none;
   }
 }

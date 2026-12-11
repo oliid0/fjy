@@ -368,7 +368,6 @@ export interface AppState {
   whiteboardPenTip?: "fine" | "thick";
   whiteboardPenTipsVersion?: 2;
   whiteboardDualPen?: boolean;
-  whiteboardRedThickPen?: boolean;
   whiteboardThickThreshold?: number;
   whiteboardFineThreshold?: number;
   whiteboardPenTips?: Partial<
@@ -794,6 +793,7 @@ export type CanvasActions = Partial<{
 export type UIOptions = Partial<{
   /** Place drawing, navigation and host controls in one bottom toolbar. */
   unifiedToolbar: boolean;
+  onLanguagePenSelect: () => boolean;
   /** Device calibration in CSS pixels; independent of saved drawing preferences. */
   inkProfile: {
     hardPenWidth: number;
@@ -1017,7 +1017,6 @@ export interface FcboardImperativeAPI {
     typeof App
   >["registerNativeSceneRenderer"];
   setGizmoPreview?: InstanceType<typeof App>["setGizmoPreview"];
-  setNativeGizmos?: InstanceType<typeof App>["setNativeGizmos"];
   setSceneProjection?: InstanceType<typeof App>["setSceneProjection"];
   getSceneProjection?: () =>
     | import("./scene/types").SceneProjection

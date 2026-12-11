@@ -1,5 +1,7 @@
 package com.fcjy.fcboard;
 
+import android.util.Base64;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -27,7 +29,6 @@ final class NativeStrokeEraser {
             this.x=x; this.y=y; this.pressure=pressure; this.distance=distance; this.width=width;
         }
         Node mix(Node b, double t) { Node node=new Node(x+(b.x-x)*t,y+(b.y-y)*t,pressure+(b.pressure-pressure)*t,distance+(b.distance-distance)*t,width+(b.width-width)*t);node.source=b.source;return node; }
-        JSONArray json() { return new JSONArray(Arrays.asList(x,y,pressure,distance,width)); }
     }
     private static final class Stroke {
         String id;
@@ -226,9 +227,16 @@ final class NativeStrokeEraser {
         return touched;
     }
     JSONArray erase(JSONArray path,double width,double height) throws JSONException {
-        return erase(path,width,height,Integer.MAX_VALUE);
+        Set<String> changed = applySweep(path, width, height, Integer.MAX_VALUE);
+        JSONArray output = new JSONArray();
+        for (String id : changed) {
+            Stroke stroke = strokes.get(id);
+            output.put(result(stroke).put("id", id));
+        }
+        return output;
     }
-    private JSONArray erase(JSONArray path,double width,double height,int through) throws JSONException {
+
+    private Set<String> applySweep(JSONArray path, double width, double height, int through) throws JSONException {
         if(!Double.isFinite(width+height)||width<=0||height<=0||path.length()<2) throw new IllegalArgumentException("Invalid native sweep");
         List<Node> points=nodes(path,false);Set<String> changed=new LinkedHashSet<>();
         // Bound temporary candidate references even when JS returns thousands
@@ -247,23 +255,41 @@ final class NativeStrokeEraser {
                 if(cut(stroke,entry.getValue(),width,height,through)) changed.add(stroke.id);
             }
         }
-        JSONArray output=new JSONArray();
-        for(String id:changed){
-            Stroke stroke=strokes.get(id);unindex(stroke);index(stroke);JSONArray pieces=new JSONArray();
-            for(List<Node> piece:stroke.pieces){JSONArray samples=new JSONArray();for(Node node:piece)samples.put(node.json());pieces.put(samples);}
-            output.put(new JSONObject().put("id",id).put("pieces",pieces).put("nibHit",!stroke.nib));
+        for (String id : changed) {
+            Stroke stroke = strokes.get(id);
+            unindex(stroke);
+            index(stroke);
         }
-        return output;
+        return changed;
     }
+
+    private static JSONObject result(Stroke stroke) throws JSONException {
+        // Big-endian point count followed by five float64 values for each point.
+        // Keep fragment boundaries and exact geometry without formatting each number as JSON.
+        int size = 0;
+        for (List<Node> piece : stroke.pieces) {
+            size = Math.addExact(size, Math.addExact(Integer.BYTES,
+                Math.multiplyExact(piece.size(), 5 * Double.BYTES)));
+        }
+        ByteBuffer packed = ByteBuffer.allocate(size);
+        for (List<Node> piece : stroke.pieces) {
+            packed.putInt(piece.size());
+            for (Node point : piece) {
+                packed.putDouble(point.x).putDouble(point.y).putDouble(point.pressure)
+                    .putDouble(point.distance).putDouble(point.width);
+            }
+        }
+        return new JSONObject().put("pieces", Base64.encodeToString(packed.array(), Base64.NO_WRAP))
+            .put("nibHit", !stroke.nib);
+    }
+
     JSONObject clip(JSONObject update,JSONArray cuts) throws JSONException {
         synchronize(new JSONArray().put(update),new JSONArray());
         for(int i=0;i<cuts.length();i++){
             JSONObject cut=cuts.getJSONObject(i);int at=cut.getInt("at");
             if(at<0)throw new IllegalArgumentException("Invalid ink cut order");
-            erase(cut.getJSONArray("path"),cut.getDouble("width"),cut.getDouble("height"),at);
+            applySweep(cut.getJSONArray("path"),cut.getDouble("width"),cut.getDouble("height"),at);
         }
-        Stroke stroke=strokes.get(update.getString("id"));JSONArray pieces=new JSONArray();
-        for(List<Node> piece:stroke.pieces){JSONArray samples=new JSONArray();for(Node node:piece)samples.put(node.json());pieces.put(samples);}
-        return new JSONObject().put("pieces",pieces).put("nibHit",!stroke.nib);
+        return result(strokes.get(update.getString("id")));
     }
 }

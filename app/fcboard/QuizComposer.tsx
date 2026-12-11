@@ -248,7 +248,6 @@ export const QuizComposer = ({
                 ))}
               </ul>
             )}
-            {importing && <p role="status">{t("fcboard.processing")}</p>}
             {importError && <p role="alert">{importError}</p>}
             <textarea
               id={supplementId}

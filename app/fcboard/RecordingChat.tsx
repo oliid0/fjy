@@ -138,11 +138,7 @@ export const RecordingChat = ({
             {turn.role === "assistant" ? answer(turn.content) : turn.content}
           </p>
         ))}
-        {pending && (
-          <p data-role="assistant">
-            {draft ? answer(draft) : t("fcboard.processing")}
-          </p>
-        )}
+        {pending && draft && <p data-role="assistant">{answer(draft)}</p>}
         {error && <p role="alert">{error}</p>}
       </div>
       <form

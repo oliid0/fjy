@@ -61,12 +61,6 @@ public final class NativeScenePlugin extends Plugin {
                 preparedSurface = null;
             }
             entries.put(owner, entry);
-            Entry target=entry;
-            entry.view.whenPresented(() -> {
-                if (closed || entries.get(owner) != target) return;
-                target.presented = true;
-                finishFirstFrame(target, null, null);
-            });
         }
         return entry;
     }
@@ -113,7 +107,7 @@ public final class NativeScenePlugin extends Plugin {
                 ViewGroup.LayoutParams old=entry.view.getLayoutParams();
                 if(!(old instanceof FrameLayout.LayoutParams)||old.width!=bounds.width||old.height!=bounds.height||((FrameLayout.LayoutParams)old).leftMargin!=bounds.leftMargin||((FrameLayout.LayoutParams)old).topMargin!=bounds.topMargin)entry.view.setLayoutParams(bounds);
                 Entry target=entry;
-                boolean waitForFirstFrame = !entry.presented;
+                boolean waitForFirstFrame = !entry.presented || call.getBoolean("waitForPresentation", false);
                 if (waitForFirstFrame) {
                     finishFirstFrame(entry, "Native scene restarted", null);
                     entry.firstFrame = call;
@@ -159,7 +153,8 @@ public final class NativeScenePlugin extends Plugin {
             if(stroke!=null)masks.put(id,stroke);
         }
         worker.execute(()->{
-            android.os.Trace.beginSection("NativeScene.synchronize");
+            android.os.Trace.beginSection(data.optBoolean("reset")
+                ? "NativeScene.reset" : "NativeScene.synchronize");
             try{
                 if(closed||target.retired||target.epoch!=epoch){if(!first)call.resolve();return;}
                 State state=states.get(owner);
@@ -170,7 +165,11 @@ public final class NativeScenePlugin extends Plugin {
                 NativeScene.Frame frame=state.scene.synchronize(data,scale,received,eraseSamples,masks);
                 if(!closed)inkWork().execute(()->{
                     if(!closed&&!target.retired&&target.epoch==epoch){
-                        target.view.apply(frame);
+                        target.view.apply(frame, first ? () -> {
+                            if (closed || target.retired || target.epoch != epoch || target.firstFrame != call) return;
+                            target.presented = true;
+                            finishFirstFrame(target, null, null);
+                        } : null);
                         if(!target.reported){target.reported=true;MainActivity.startup("scene.installed");}
                     }
                     if(!first)call.resolve();

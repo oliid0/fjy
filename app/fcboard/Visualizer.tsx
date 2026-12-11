@@ -345,13 +345,9 @@ export const Visualizer = ({
                           {t("fcboard.visualizer.retry")}
                         </button>
                       </div>
-                    ) : !photos?.length ? (
+                    ) : !photos ? null : !photos.length ? (
                       <div className="fc-visualizer-message" role="status">
-                        {t(
-                          photos
-                            ? "fcboard.visualizer.empty"
-                            : "fcboard.processing",
-                        )}
+                        {t("fcboard.visualizer.empty")}
                       </div>
                     ) : (
                       photos.map((photo) => (
@@ -478,26 +474,17 @@ export const Visualizer = ({
                       hidden={camera !== "ready"}
                       aria-hidden="true"
                     />
-                    {camera !== "ready" && (
-                      <div
-                        className="fc-visualizer-message"
-                        role={camera === "error" ? "alert" : "status"}
-                      >
-                        {t(
-                          camera === "error"
-                            ? "fcboard.visualizer.cameraError"
-                            : "fcboard.processing",
-                        )}
-                        {camera === "error" && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCameraAttempt((attempt) => attempt + 1)
-                            }
-                          >
-                            {t("fcboard.visualizer.retry")}
-                          </button>
-                        )}
+                    {camera === "error" && (
+                      <div className="fc-visualizer-message" role="alert">
+                        {t("fcboard.visualizer.cameraError")}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCameraAttempt((attempt) => attempt + 1)
+                          }
+                        >
+                          {t("fcboard.visualizer.retry")}
+                        </button>
                       </div>
                     )}
                   </div>

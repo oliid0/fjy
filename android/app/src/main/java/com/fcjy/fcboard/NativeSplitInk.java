@@ -11,6 +11,7 @@ final class NativeSplitInk {
     private final Map<Long,Bitmap> tiles=new HashMap<>();
     private final Map<String,Map<Long,Bitmap>> backups=new HashMap<>();
     private final Paint image=new Paint(Paint.FILTER_BITMAP_FLAG),clear=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Rect drawClip = new Rect();
     private int width,height;
     NativeSplitInk(){clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));}
     private Canvas canvas(Bitmap bitmap,long key){Canvas canvas=new Canvas(bitmap);canvas.translate(-(int)(key>>32)*NativeScene.SIZE,-(int)key*NativeScene.SIZE);return canvas;}
@@ -22,6 +23,7 @@ final class NativeSplitInk {
     }
     void restore(Bitmap snapshot,int width,int height){
         tiles.clear();backups.clear();this.width=width;this.height=height;
+        if(snapshot==null)return;
         RectF viewport=new RectF(0,0,width,height);
         for(long key:cells(viewport)){
             Bitmap tile=Bitmap.createBitmap(NativeScene.SIZE,NativeScene.SIZE,Bitmap.Config.ARGB_8888);
@@ -29,8 +31,9 @@ final class NativeSplitInk {
         }
     }
     void size(int width,int height){this.width=width;this.height=height;}
-    void commit(RectF bounds,Consumer<Canvas> draw){
-        for(long key:cells(bounds)){
+    boolean isEmpty(){return tiles.isEmpty();}
+    void commit(Set<Long> coveredTiles, Consumer<Canvas> draw){
+        for(long key:coveredTiles){
             Bitmap tile=tiles.computeIfAbsent(key,k->Bitmap.createBitmap(NativeScene.SIZE,NativeScene.SIZE,Bitmap.Config.ARGB_8888));draw.accept(canvas(tile,key));
             // Cancelling a simultaneous eraser must retain a newly completed pen.
             for(Map<Long,Bitmap> saved:backups.values()){Bitmap before=saved.get(key);if(before!=null)draw.accept(canvas(before,key));}
@@ -42,5 +45,15 @@ final class NativeSplitInk {
     }
     void finish(String gesture){backups.remove(gesture);}
     void cancel(String gesture){Map<Long,Bitmap> saved=backups.remove(gesture);if(saved!=null)tiles.putAll(saved);}
-    void draw(Canvas canvas){for(Map.Entry<Long,Bitmap> tile:tiles.entrySet()){long key=tile.getKey();canvas.drawBitmap(tile.getValue(),(int)(key>>32)*NativeScene.SIZE,(int)key*NativeScene.SIZE,null);}}
+    void draw(Canvas canvas) {
+        if (tiles.isEmpty() || !canvas.getClipBounds(drawClip) ||
+                !drawClip.intersect(0, 0, width, height)) return;
+        int size = NativeScene.SIZE;
+        for (int row = drawClip.top / size; row <= (drawClip.bottom - 1) / size; row++) {
+            for (int column = drawClip.left / size; column <= (drawClip.right - 1) / size; column++) {
+                Bitmap tile = tiles.get(NativeScene.key(column, row));
+                if (tile != null) canvas.drawBitmap(tile, column * size, row * size, image);
+            }
+        }
+    }
 }

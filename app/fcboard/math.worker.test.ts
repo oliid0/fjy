@@ -11,6 +11,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(() => channel.postMessage.mockClear());
 
 it.each([
+  [{ expression: "2+2=" }, "4"],
   [{ expression: "sin30°" }, "1/2"],
   [{ expression: "sin30度=" }, "1/2"],
   [{ expression: "log2 4=" }, "2"],
@@ -57,5 +58,12 @@ it("natively parses LaTeX operators before sampling a function", async () => {
   } as MessageEvent);
   expect(channel.postMessage).toHaveBeenCalledWith({
     plot: expect.objectContaining({ expression: "sin(x)" }),
+  });
+});
+
+it("returns a renderable identity function through the real worker handler", async () => {
+  await channel.onmessage!({ data: { functionLatex: "y=x" } } as MessageEvent);
+  expect(channel.postMessage).toHaveBeenCalledWith({
+    plot: expect.objectContaining({ expression: "x", surface: false }),
   });
 });

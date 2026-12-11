@@ -454,8 +454,6 @@ export const RecordingPanel = (props: {
                     <div className="fc-recording-summary-empty">
                       {!props.hasKey ? (
                         <p>{t("fcboard.recordingSummaryKey")}</p>
-                      ) : props.phase === "summarizing" ? (
-                        <p role="status">{t("fcboard.processing")}</p>
                       ) : (
                         <button
                           type="button"

@@ -118,9 +118,9 @@ final class SystemVoiceSettings {
     }
 
     enum QuickToggle {
-        WIFI(Settings.ACTION_WIFI_SETTINGS, "wifi", "wi-fi", "wlan", "无线网络", "無線網路", "use wi-fi", "使用wlan"),
+        WIFI(Settings.ACTION_WIFI_SETTINGS, "wifi", "wi-fi", "wlan", "无线网络", "無線網路", "无线局域网", "無線區域網路", "use wi-fi", "使用wifi", "使用wlan", "开启wlan"),
         BLUETOOTH(Settings.ACTION_BLUETOOTH_SETTINGS, "bluetooth", "use bluetooth", "蓝牙", "藍牙", "使用蓝牙"),
-        LOCATION(Settings.ACTION_LOCATION_SOURCE_SETTINGS, "location", "location services", "use location", "gps", "定位", "位置", "位置服务", "定位服務", "使用位置信息"),
+        LOCATION(Settings.ACTION_LOCATION_SOURCE_SETTINGS, "location", "location services", "use location", "gps", "定位", "位置", "位置服务", "定位服务", "定位服務", "定位功能", "使用位置信息", "使用位置"),
         AIRPLANE(Settings.ACTION_AIRPLANE_MODE_SETTINGS, "airplane mode", "flight mode", "飞行模式", "飛航模式"),
         AUTO_ROTATE(Settings.ACTION_AUTO_ROTATE_SETTINGS, "auto rotate", "automatic rotation", "auto-rotate screen", "自动旋转", "自动旋转屏幕", "自動旋轉"),
         BATTERY_SAVER(Settings.ACTION_BATTERY_SAVER_SETTINGS, "battery saver", "use battery saver", "power saving mode", "省电模式", "节电模式", "省電模式"),
@@ -179,13 +179,15 @@ final class SystemVoiceSettings {
 
     static SystemVoiceActions.Status toggle(Context context, String target, boolean enabled) throws Exception {
         String name = normalize(target);
-        Page page = catalog(context).toggles.get(name);
         for (QuickToggle value : QuickToggle.values()) {
-            if (value.matches(name) || page != null && value.activity.equals(page.action)) {
-                return toggleWithAccessibility(context, value, enabled);
-            }
+            if (value.matches(name)) return toggleWithAccessibility(context, value, enabled);
         }
-        return page == null ? SystemVoiceActions.Status.UNHANDLED : launch(context, page, null);
+        Page page = catalog(context).toggles.get(name);
+        if (page == null) return SystemVoiceActions.Status.UNHANDLED;
+        for (QuickToggle value : QuickToggle.values()) {
+            if (value.activity.equals(page.action)) return toggleWithAccessibility(context, value, enabled);
+        }
+        return launch(context, page, null);
     }
 
     private static SystemVoiceActions.Status toggleWithAccessibility(Context context, QuickToggle toggle, boolean enabled)

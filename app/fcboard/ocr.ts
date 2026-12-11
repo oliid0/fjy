@@ -11,6 +11,7 @@ import {
   functionInkSides,
   hasStructuredMathInk,
   inkOnes,
+  columnInkOnes,
   logarithmInkParts,
   preservesMathInkStructure,
   mathInkLayout,
@@ -24,7 +25,9 @@ const columnOperand = (text: string, index: number) => {
     return;
   }
   try {
-    const value = mathNotation(repairMathInk(text, "calculation", false));
+    const value = mathNotation(
+      repairMathInk(text, "calculation", false),
+    ).replace(/(?<=\d)\s+(?=\d)/g, "");
     const pattern = index
       ? /^[+*/xX-]\s*\d+(?:\.\d+)?$/
       : /^[+-]?\d+(?:\.\d+)?$/;
@@ -273,19 +276,17 @@ export const recognizeHandwriting = async (
       );
 
     if (columnRows) {
+      const rowParts = columnRows.map((row, index) => {
+        const signed = index ? arithmeticInk(row, true) : undefined;
+        return { body: signed?.groups[1] ?? row, sign: signed?.operators[0] };
+      });
       const rows = await Promise.all(
-        columnRows.map(async (row, index) => {
-          const signed = index ? arithmeticInk(row, true) : undefined;
-          const body = signed?.groups[1] ?? row;
-          const digit = inkOnes(body);
-          const candidates = digit ? [digit] : await read(body);
+        rowParts.map(async ({ body, sign }, index) => {
+          const candidates = await read(body);
           return candidates
             .filter((candidate) => preservesMathInkStructure(body, candidate))
             .map((candidate) =>
-              columnOperand(
-                signed ? `${signed.operators[0]}${candidate}` : candidate,
-                index,
-              ),
+              columnOperand(sign ? `${sign}${candidate}` : candidate, index),
             )
             .find(Boolean);
         }),
@@ -300,6 +301,19 @@ export const recognizeHandwriting = async (
       );
       if (fullColumn) {
         return fullColumn;
+      }
+      const recovered = rowParts.map(({ body, sign }, index) => {
+        if (rows[index]) {
+          return rows[index];
+        }
+        const digit = (!index || sign) && columnInkOnes(body);
+        return digit ? `${sign ?? ""}${digit}` : undefined;
+      });
+      if (recovered.every(Boolean)) {
+        const candidate = await selectCandidate([recovered.join("\n")]);
+        if (candidate) {
+          return candidate;
+        }
       }
       throw unreadable();
     }

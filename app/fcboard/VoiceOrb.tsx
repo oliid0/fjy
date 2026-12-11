@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useRef, useState } from "react";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
@@ -33,11 +34,13 @@ export const VoiceOrb = ({
   const suppressClick = useRef(false);
   return (
     <>
-      {caption && (
-        <div className="fc-voice-caption" role="status">
-          <span title={caption}>{caption}</span>
-        </div>
-      )}
+      {caption &&
+        createPortal(
+          <div className="fc-voice-caption" role="status">
+            <span title={caption}>{caption}</span>
+          </div>,
+          document.body,
+        )}
       {!hidden && (
         <Tooltip
           title={t(

@@ -26,6 +26,8 @@ import {
   markSavedBoardExit,
 } from "../data/boardSession";
 
+import { voiceCamera } from "./voiceVideo";
+
 import { pageLocalization } from "./pageLocalization";
 
 import { recognitionPattern } from "./recognitionVocabulary";
@@ -614,12 +616,12 @@ export const Classroom = ({
   const transcript = useRef<TranscriptLine[]>([]);
   const [voiceCaption, setVoiceCaption] = useState("");
   useEffect(() => {
-    if (listening || voicePaused || !voiceCaption) {
+    if (!voiceCaption || (listening && voiceState === "speaking")) {
       return;
     }
     const expiry = setTimeout(() => setVoiceCaption(""), 6000);
     return () => clearTimeout(expiry);
-  }, [listening, voicePaused, voiceCaption]);
+  }, [listening, voiceState, voiceCaption]);
   const [interimTranscript, setInterimTranscript] =
     useState<TranscriptLine | null>(null);
   const [, refreshTranscript] = useState(0);
@@ -800,12 +802,17 @@ export const Classroom = ({
   );
 
   useEffect(() => {
-    if (!voicePaused || voiceTurns.current?.cloud) {
+    if (!voicePaused) {
       return;
     }
     const timer = setTimeout(() => {
-      voicePausedRef.current = false;
       setVoicePaused(false);
+      setVoiceCaption("");
+      // The paused cloud microphone can resume on its existing dialogue.
+      if (voiceTurns.current?.cloud) {
+        return;
+      }
+      voicePausedRef.current = false;
       voiceConversation.current = [];
       invalidateVoice(true);
     }, 5000);
@@ -1778,6 +1785,38 @@ export const Classroom = ({
           );
         },
         error: setVoiceCaption,
+        openCamera: (signal) => {
+          const capture = voiceCamera(signal);
+          const unregister = classroomCommands.register(
+            "voice.cameraFrame",
+            "@internal",
+            async () => {
+              signal.throwIfAborted();
+              const image = await capture();
+              signal.throwIfAborted();
+              if (!image) {
+                throw new Error("Camera frame unavailable");
+              }
+              return { image, source: "camera" };
+            },
+          );
+          signal.addEventListener("abort", unregister, { once: true });
+          return capture;
+        },
+        describeFrame: (image, question, signal) =>
+          chat(
+            [
+              {
+                role: "system",
+                content:
+                  "Answer the user’s spoken question using the supplied live image. For a slide explain its actual content. For a photographed exercise solve it. Respond directly in the user’s language.",
+              },
+              visualMessage(question, image),
+            ],
+            signal,
+            currentSettings(),
+            { maxTokens: 1200 },
+          ),
         captureBoard: async (signal) => {
           signal.throwIfAborted();
           const revision = classroomCommands.revision;
@@ -1795,6 +1834,8 @@ export const Classroom = ({
           const command = directCommand(text);
           return (
             !!taskCancellation(text) ||
+            (explicitBoardOperation(text) &&
+              !!currentSettings().apiKey.trim()) ||
             !!(
               command &&
               immediateVoiceCommands.has(command.name) &&
@@ -4019,7 +4060,7 @@ export const Classroom = ({
         <VoiceOrb
           hidden={wakeEnabled || (!listening && !voicePaused)}
           state={voicePaused ? "paused" : voiceState}
-          caption={voiceCaption}
+          caption={settings.voiceCaptions ? voiceCaption : undefined}
           onStop={() => {
             void toggleVoice().catch((failure) =>
               setVoiceCaption(errorMessage(failure)),
@@ -4498,6 +4539,18 @@ export const Classroom = ({
                           />
                         </label>
                       )}
+                      <label>
+                        {t("fcboard.voice_captions")}
+                        <Switch
+                          checked={settings.voiceCaptions}
+                          onChange={(_, checked) =>
+                            setSettings({
+                              ...currentSettings(),
+                              voiceCaptions: checked,
+                            })
+                          }
+                        />
+                      </label>
                       {settings.speech === "cloud" && (
                         <>
                           <label>

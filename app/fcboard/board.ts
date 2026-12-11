@@ -464,8 +464,22 @@ export const insertText = (
           ? viewport
           : {
               ...viewport,
-              left: placement.mode === "column" ? viewport.left : layout.x,
+              left:
+                placement.mode === "column" && bounds
+                  ? Math.max(
+                      viewport.left,
+                      Math.min(bounds.left, bounds.right - (right - left)),
+                    )
+                  : layout.x,
               top: layout.y,
+              ...(placement.mode === "column" && bounds
+                ? {
+                    right: Math.min(
+                      viewport.right,
+                      Math.max(bounds.right, viewport.left + right - left),
+                    ),
+                  }
+                : {}),
               // Font metrics and stroke glyphs have different widths. Retry a
               // smaller inline result before allowing the glyphs to wrap below.
               ...(inline

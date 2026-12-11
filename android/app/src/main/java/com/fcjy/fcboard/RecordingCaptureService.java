@@ -304,7 +304,7 @@ public final class RecordingCaptureService extends Service {
             began = SystemClock.elapsedRealtime();
             if (screen != null) screen.start();
             if (camera != null) camera.start();
-            sound = new RecordingAudio(this, soundFile, bytes -> {
+            sound = new RecordingAudio(this, android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, soundFile, bytes -> {
                 if (pcm.offer(bytes)) capture.post(this::sendNextPcm);
             }, failure -> capture.post(() -> fail(failure)));
             if (screen == null && camera == null) began = sound.startedAt;

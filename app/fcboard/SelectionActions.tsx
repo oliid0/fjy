@@ -1,4 +1,4 @@
-import { t, useI18n, getLanguage } from "@fcboard/fcboard/i18n";
+import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import { useEffect, useRef, useState } from "react";
 import Paper from "@mui/material/Paper";
@@ -46,6 +46,7 @@ import { generateImage, insertImageResult } from "./imageGeneration";
 import { readWidgets, solidWidgetKinds } from "./widgets";
 import { SolidActions } from "./SolidActions";
 import { boardInk, clipInk } from "./digitalInk";
+import { answerSelectionQuestion } from "./selectionQuestion";
 import { updateQuestionAnswer } from "./questionAnswer";
 import { readInsertions } from "./insertObjects";
 import { TableActions } from "./TableActions";
@@ -722,44 +723,12 @@ export const SelectionActions = ({ api }: { api: FcboardImperativeAPI }) => {
         }
         if (action === "question") {
           const settings = currentSettings();
-          const answer = await chat(
-            [
-              {
-                role: "system",
-                content: `You answer questions from a whiteboard. Read the selected handwriting silently, infer the user's question from the image and solve it. Begin with the actual answer, result or definition in ${
-                  getLanguage().code
-                }. Use diagrams as evidence. For a bare expression compute its result, and for a function explain its meaning and salient features. Copying, transliterating or restating the question is an invalid answer. Return only the answer in plain text and Unicode math. If the question is unreadable return ∅.`,
-              },
-              visualMessage(
-                selectedText
-                  ? `Solve or answer the question in this selection. Text extracted from the selection, for context: ${selectedText}`
-                  : "Solve or answer the handwritten question in this selection.",
-                image,
-              ),
-            ],
+          const answer = await answerSelectionQuestion(
+            image,
+            selectedText,
             signal,
             settings,
-            {
-              reasoningEffort: "low",
-              responseLanguage: "explicit",
-              maxTokens: 2048,
-            },
           );
-          signal.throwIfAborted();
-          const normalized = (value: string) =>
-            value
-              .normalize("NFKC")
-              .replace(/[\p{P}\p{Z}\s]+/gu, "")
-              .toLowerCase();
-          if (
-            answer.trim() === "∅" ||
-            (!!selectedText.trim() &&
-              normalized(answer) === normalized(selectedText))
-          ) {
-            throw new Error(
-              t("fcboard.no_content_recognized_select_the_area_again"),
-            );
-          }
           requireSourcePage();
           const written = snapshot.document
             ? await classroomCommands.execute({

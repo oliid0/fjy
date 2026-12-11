@@ -83,6 +83,15 @@ const compassArcGeometry = (gesture: Gesture) => {
     },
   };
 };
+const compassArcPath = (gesture: Gesture) => {
+  const arc = compassArcGeometry(gesture);
+  const command = `A ${arc.radius} ${arc.radius} 0 0 ${
+    gesture.sweep >= 0 ? 1 : 0
+  }`;
+  return `M ${arc.point(0)} ${command} ${arc.point(0.5)} ${command} ${arc.point(
+    1,
+  )}`;
+};
 const degrees = (value: number) => ((value + 540) % 360) - 180;
 
 const GizmoArtwork = memo(({ widget }: { widget: Widget }) => {
@@ -198,6 +207,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   const [preview, setPreview] = useState<[number, number][]>([]);
   const compassArc = useRef<SVGPathElement>(null);
   const [previewWidget, setPreviewWidget] = useState<Widget>();
+  const [newArtwork, setNewArtwork] = useState<ReadonlySet<string>>();
   const settleFrame = useRef(0);
   const settling = useRef<Gesture | undefined>(undefined);
   const documentPreview = (id?: string) => {
@@ -264,6 +274,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     active?: Gesture,
     committed = false,
     documentCommit?: Promise<unknown>,
+    arcCommit?: Promise<unknown>,
   ) => {
     cancelAnimationFrame(settleFrame.current);
     settleFrame.current = 0;
@@ -273,29 +284,33 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       "transform",
       transform(committed ? active.next : active.original),
     );
-    compassArc.current?.removeAttribute("d");
+    if (!arcCommit) {
+      compassArc.current?.removeAttribute("d");
+    }
     setPreview([]);
     const settle = () => {
       settleFrame.current = 0;
       settling.current = undefined;
       active?.controls?.removeAttribute("data-gizmo-active");
       setPreviewWidget(undefined);
+      compassArc.current?.removeAttribute("d");
     };
-    if (!committed || !active || !hasPreview) {
+    if (!active || (!committed && !hasPreview && !arcCommit)) {
       api.setGizmoPreview?.();
       documentPreview();
       settle();
       return;
     }
     settling.current = active;
-    setPreviewWidget(active.next);
+    setPreviewWidget(committed ? active.next : active.original);
     const restored = () => {
       if (settling.current === active) {
+        setNewArtwork(undefined);
         settleFrame.current = requestAnimationFrame(settle);
       }
     };
     if (view.document) {
-      void Promise.resolve(documentCommit)
+      void Promise.all([documentCommit, arcCommit])
         .catch(() => {
           active.controls?.setAttribute(
             "transform",
@@ -309,7 +324,16 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           }
         });
     } else if (api.setGizmoPreview) {
-      api.setGizmoPreview(undefined, restored);
+      const acknowledge = () => {
+        if (settling.current === active) {
+          api.setGizmoPreview?.(undefined, restored);
+        }
+      };
+      if (arcCommit) {
+        void arcCommit.then(acknowledge);
+      } else {
+        acknowledge();
+      }
     } else {
       restored();
     }
@@ -375,7 +399,23 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       const nextWidgets = readWidgets(api).filter((widget) =>
         factoryGizmoKinds.has(widget.kind),
       );
+      const added = nextWidgets.filter(
+        ({ id }) => !liveWidgetIds.current.has(id),
+      );
       liveWidgetIds.current = new Set(nextWidgets.map((widget) => widget.id));
+      if (
+        added.length &&
+        !document &&
+        !gesture.current &&
+        !settling.current &&
+        api.setGizmoPreview
+      ) {
+        setNewArtwork(
+          (previous) =>
+            new Set([...(previous ?? []), ...added.map(({ id }) => id)]),
+        );
+        api.setGizmoPreview(undefined, () => setNewArtwork(undefined));
+      }
       setWidgets((previous) =>
         JSON.stringify(previous) === JSON.stringify(nextWidgets)
           ? previous
@@ -481,7 +521,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     ) {
       return;
     }
-    void classroomCommands
+    return classroomCommands
       .execute({
         name: "canvas.ink",
         args: { strokes: [points], select: false },
@@ -556,6 +596,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       settling.current = undefined;
       cancelAnimationFrame(settleFrame.current);
       settleFrame.current = 0;
+      compassArc.current?.removeAttribute("d");
       if (previous.next.id === widget.id) {
         if (view.document) {
           documentPreview(widget.id);
@@ -810,16 +851,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           return;
         }
         if (active.action === "drawArc") {
-          const arc = compassArcGeometry(active);
-          const middle = arc.point(0.5);
-          const end = arc.point(1);
-          const command = `A ${arc.radius} ${arc.radius} 0 0 ${
-            active.sweep >= 0 ? 1 : 0
-          }`;
-          compassArc.current?.setAttribute(
-            "d",
-            `M ${arc.point(0)} ${command} ${middle} ${command} ${end}`,
-          );
+          compassArc.current?.setAttribute("d", compassArcPath(active));
         }
         if (isLine(active.action)) {
           setPreview([...active.points]);
@@ -877,6 +909,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     contacts.current.clear();
     let committed = false;
     let documentCommit: Promise<unknown> | undefined;
+    let arcCommit: Promise<unknown> | undefined;
     try {
       if (active.action === "delete") {
         void classroomCommands
@@ -909,13 +942,17 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
               arc.point(i / (count - 1)),
             );
           }
-          ink(active.points);
+          const pending = ink(active.points);
+          if (active.action === "drawArc" && pending) {
+            compassArc.current?.setAttribute("d", compassArcPath(active));
+            arcCommit = pending;
+          }
         }
       }
     } catch (failure) {
       setError(String(failure));
     } finally {
-      clearPreview(active, committed, documentCommit);
+      clearPreview(active, committed, documentCommit, arcCommit);
     }
   };
   handlers.current = { move, finish };
@@ -1227,7 +1264,8 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                 style={{ pointerEvents: "auto" }}
                 transform={transform(widget)}
               >
-                {previewWidget?.id === widget.id && (
+                {(previewWidget?.id === widget.id ||
+                  newArtwork?.has(widget.id)) && (
                   <GizmoArtwork widget={widget} />
                 )}
                 {widget.kind === "protractor" ? (

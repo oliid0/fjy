@@ -164,9 +164,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo root = service.getRootInActiveWindow();
             if (root != null) {
                 try {
-                    if (!packageName.contentEquals(String.valueOf(root.getPackageName()))) {
-                        if (clicked) return false;
-                    } else {
+                    if (packageName.contentEquals(String.valueOf(root.getPackageName()))) {
                         AccessibilityNodeInfo control = service.quickToggleControl(root, toggle);
                         if (control != null) {
                             try {
@@ -215,7 +213,7 @@ public final class VoiceAccessibilityService extends AccessibilityService {
                 toggle != SystemVoiceSettings.QuickToggle.LOCATION) return null;
             try {
                 return findWindowControl(window, node -> node.isCheckable() &&
-                    String.valueOf(node.getViewIdResourceName()).matches(".+:id/(switch_widget|switch_bar|switchWidget)"));
+                    String.valueOf(node.getViewIdResourceName()).matches(".+:id/(switch_widget|switch_bar|switchWidget|main_switch|switch_view)"));
             } catch (IllegalStateException | IllegalArgumentException ambiguous) { return null; }
         }
     }

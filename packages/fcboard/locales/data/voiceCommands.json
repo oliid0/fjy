@@ -6,6 +6,7 @@
     "\\b(?:then|afterwards|and then|and (?:start|open|insert|explain|generate))\\b"
   ],
   "operation": [
+    "^(?:现在)?(?:请|请帮我|帮我)?\\s*在(?:白板|画布)?(?:的)?(?:左上角|右上角|左下角|右下角|正中间|中间|居中位置|中央)(?:处|位置)?\\s*(?:写|手写|板书|绘制|画)",
     "^(?:请|帮我|麻烦你|请帮我|能不能|能帮我|可以帮我)?\\s*(?:在(?:当前)?(?:(?:白板|板|画布)[上里中]?(?:的)?)?(?:空白处|中间|中央|左侧|右侧)?\\s*)?(?:手写|板书|手绘|绘制|画(?:一个|个|一张|出|三角形|电路图|示意图|\\s*[yz]\\s*(?:=|等于))|写(?:下|上|一个|一段|个|标题)|插入|添加|移除|删除|擦掉|擦除|修改|更改|切换|打开|关闭|启动|开启|新建|保存|移动|放大|缩小|生成|出[几一二三四五六七八九十0-9]+道)",
     "^(?:please\\s+|(?:can|could|would) you\\s+)?(?:draw|sketch|handwrite|write|insert|add|remove|erase|delete|move|resize|change|switch|open|close|start|stop|save|create|generate|plot)\\b"
   ],

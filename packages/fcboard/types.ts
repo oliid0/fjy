@@ -793,7 +793,7 @@ export type CanvasActions = Partial<{
 export type UIOptions = Partial<{
   /** Place drawing, navigation and host controls in one bottom toolbar. */
   unifiedToolbar: boolean;
-  onLanguagePenSelect: () => boolean;
+  onInkAssistSelect: (mode: string) => boolean;
   /** Device calibration in CSS pixels; independent of saved drawing preferences. */
   inkProfile: {
     hardPenWidth: number;

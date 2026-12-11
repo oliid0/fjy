@@ -23,6 +23,39 @@ const profile: NonNullable<UIOptions["inkProfile"]> = {
   touchPressure: true,
 };
 
+it.each(["shape", "function", "calculation"] as const)(
+  "preserves uniform %s ink width with pressure and nib effects enabled",
+  (assist) => {
+    for (const pressure of [0.1, 0.5, 0.9]) {
+      const style = whiteboardInkStyle(
+        {
+          ...getDefaultAppState(),
+          currentItemInkAssist: assist,
+          whiteboardHardNib: true,
+          whiteboardPressure: true,
+        },
+        {
+          pointerType: "pen",
+          width: 2,
+          height: 2,
+          pressure,
+          realPressure: true,
+        },
+        profile,
+        1,
+      );
+      expect(style.customData.fcInk).toMatchObject({
+        version: 2,
+        pen: "hard",
+        pressure: false,
+        nib: false,
+        assist,
+      });
+      expect(style.strokeWidth).toBe(profile.hardPenWidth);
+    }
+  },
+);
+
 it("rejects missing pressure samples for every pointer type", () => {
   for (const device of [undefined, { ...profile, touchPressure: false }]) {
     for (const pointerType of ["touch", "mouse", "pen"]) {

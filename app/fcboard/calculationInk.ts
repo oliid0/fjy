@@ -1,4 +1,4 @@
-import type { InkInput } from "./digitalInk";
+import type { InkInput, InkPoint } from "./digitalInk";
 
 const boxes = (input: InkInput) =>
   input.flatMap((stroke, index) => {
@@ -27,7 +27,23 @@ const height = (box: { top: number; bottom: number }) => box.bottom - box.top;
 const width = (box: { left: number; right: number }) => box.right - box.left;
 
 /** Geometry identifies an ending, never the operands or arithmetic operation. */
-const calculationEnd = (bounds: ReturnType<typeof boxes>) => {
+const columnRule = (stroke: InkPoint[], box: StrokeBox) => {
+  const first = stroke[0];
+  const last = stroke.at(-1)!;
+  const dx = last[0] - first[0];
+  const dy = last[1] - first[1];
+  const span = width(box);
+  return (
+    Math.abs(dx) >= span * 0.85 &&
+    Math.abs(dy) <= Math.abs(dx) * 0.36 &&
+    stroke.every(
+      ([x, y]) =>
+        Math.abs((y - first[1]) * dx - (x - first[0]) * dy) <=
+        Math.abs(dx) * Math.max(2, span * 0.045),
+    )
+  );
+};
+const calculationEnd = (bounds: ReturnType<typeof boxes>, input: InkInput) => {
   const letters = bounds.slice(0, -1).filter((box) => height(box) > 4);
   const typical =
     letters.map(height).sort((a, b) => a - b)[Math.floor(letters.length / 2)] ||
@@ -68,11 +84,12 @@ const calculationEnd = (bounds: ReturnType<typeof boxes>) => {
   }
   if (
     rows.length >= 2 &&
-    height(last) <= Math.max(3, width(last) * 0.14) &&
-    width(last) >= Math.max(typical * 0.65, (right - left) * 0.7) &&
-    last.left <= left + typical * 0.3 &&
-    last.right >= right - typical * 0.3 &&
-    last.top >= bottom - typical * 0.12
+    columnRule(input[last.index], last) &&
+    width(last) >= Math.max(typical * 0.65, (right - left) * 0.52) &&
+    last.left <= left + typical * 0.65 &&
+    last.right >= right - typical * 0.42 &&
+    (last.top + last.bottom) / 2 >= bottom - typical * 0.16 &&
+    letters.every((box) => box.bottom <= last.bottom + typical * 0.08)
   ) {
     return "column";
   }
@@ -80,7 +97,7 @@ const calculationEnd = (bounds: ReturnType<typeof boxes>) => {
 
 export const calculationInk = (input: InkInput) => {
   const bounds = boxes(input);
-  const ending = calculationEnd(bounds);
+  const ending = calculationEnd(bounds, input);
   return {
     complete: ending !== undefined,
     strokes:
@@ -97,8 +114,8 @@ export const lastCalculationBoundary = (input: InkInput) => {
     const box = bounds[index];
     if (
       width(box) > 0 &&
-      height(box) <= Math.max(3, width(box) * 0.16) &&
-      calculationEnd(bounds.slice(0, index + 1))
+      columnRule(input[box.index], box) &&
+      calculationEnd(bounds.slice(0, index + 1), input)
     ) {
       return box.index + 1;
     }
@@ -458,17 +475,19 @@ const hookedOne = (stroke: InkInput[number], box: StrokeBox) => {
 };
 
 /** Check isolated number strokes only when the ink also defines their arithmetic context. */
-export const inkOnes = (ink: InkInput) => {
+const recognizeOnes = (ink: InkInput, allowTilt: boolean) => {
   const bounds = boxes(ink);
   if (
     !bounds.length ||
     bounds.length !== ink.length ||
     !bounds.every((box) => {
       const stroke = ink[box.index];
+      const slope = Math.abs(lineSlope(stroke) ?? 0);
       return (
         (vertical(box) &&
           width(box) <= Math.max(2, height(box) * 0.135) &&
-          Math.abs(lineSlope(stroke) || 0) >= 6) ||
+          slope >= 6) ||
+        (allowTilt && height(box) >= 18 && slope >= 3 && slope < 6) ||
         hookedOne(stroke, box)
       );
     })
@@ -488,6 +507,9 @@ export const inkOnes = (ink: InkInput) => {
     ? "1".repeat(bounds.length)
     : undefined;
 };
+
+export const inkOnes = (ink: InkInput) => recognizeOnes(ink, false);
+export const columnInkOnes = (ink: InkInput) => recognizeOnes(ink, true);
 
 /** Recover only detached, geometrically verified signs. Ink between signs stays with OCR. */
 export const arithmeticInk = (input: InkInput, prefix = false) => {
@@ -685,6 +707,65 @@ const fractionSides = (bar: StrokeBox, bounds: StrokeBox[]) => {
 
 type MathInkPart = InkInput | string;
 
+const enclosingParentheses = (ink: InkInput, bounds: StrokeBox[]) => {
+  const candidates = bounds.flatMap((box) => {
+    const stroke = ink[box.index];
+    const h = height(box);
+    const w = width(box);
+    if (stroke.length < 4 || h < 10 || w < h * 0.09 || w > h * 0.55) {
+      return [];
+    }
+    const first = stroke[0];
+    const last = stroke.at(-1)!;
+    if (Math.abs(first[1] - last[1]) < h * 0.85) {
+      return [];
+    }
+    const middle = stroke.filter(
+      ([, y]) => Math.abs(y - centerY(box)) < h * 0.19,
+    );
+    if (!middle.length) {
+      return [];
+    }
+    const endpoints = (first[0] + last[0]) / 2;
+    const bend =
+      middle.reduce((sum, [x]) => sum + x, 0) / middle.length - endpoints;
+    return Math.abs(bend) >= w * 0.46 &&
+      Math.abs(first[0] - last[0]) <= w * 0.45
+      ? [{ box, left: bend < 0 }]
+      : [];
+  });
+  for (const open of candidates
+    .filter(({ left }) => left)
+    .sort((a, b) => a.box.left - b.box.left)) {
+    for (const close of candidates
+      .filter(({ left }) => !left)
+      .sort((a, b) => b.box.right - a.box.right)) {
+      const span = height(open.box);
+      if (
+        close.box.left <= open.box.right ||
+        Math.abs(centerY(open.box) - centerY(close.box)) > span * 0.2 ||
+        Math.abs(height(close.box) - span) > span * 0.28
+      ) {
+        continue;
+      }
+      const owned = bounds.filter(
+        (box) =>
+          box.left >= open.box.right - 2 && box.right <= close.box.left + 2,
+      );
+      if (
+        owned.length &&
+        owned.every(
+          (box) =>
+            box.top >= open.box.top - span * 0.12 &&
+            box.bottom <= open.box.bottom + span * 0.12,
+        )
+      ) {
+        return { open: open.box, close: close.box, owned };
+      }
+    }
+  }
+};
+
 /** An ordered LaTeX template with untouched stroke groups for each ordinary row. */
 export const mathInkLayout = (input: InkInput): MathInkPart[] | undefined => {
   if (input.length > 96) {
@@ -721,6 +802,23 @@ export const mathInkLayout = (input: InkInput): MathInkPart[] | undefined => {
         ...visit(after, depth + 1),
       ];
     };
+    const group = enclosingParentheses(ink, bounds);
+    if (group) {
+      const result = compose(
+        [group.open, ...group.owned, group.close],
+        [
+          "(",
+          ...visit(
+            group.owned.map((box) => ink[box.index]),
+            depth + 1,
+          ),
+          ")",
+        ],
+      );
+      if (result) {
+        return result;
+      }
+    }
     for (const bar of [...bounds].sort((a, b) => width(b) - width(a))) {
       const sides = fractionSides(bar, bounds);
       if (sides) {
@@ -815,23 +913,30 @@ const mathStructure = (input: InkInput) => {
   const division = divisionSigns(bounds, typical).length > 0;
   const radical = radicalOperands(structuralInk, bounds) !== undefined;
   const fraction = bounds.some((bar) => fractionSides(bar, bounds));
-  const script = bounds.some(
+  const parentheses = enclosingParentheses(structuralInk, bounds);
+  const symbols = parentheses
+    ? bounds.filter(
+        (box) => box !== parentheses.open && box !== parentheses.close,
+      )
+    : bounds;
+  const script = symbols.some(
     (small) =>
       height(small) > 4 &&
-      bounds.some(
+      symbols.some(
         (base) =>
           base !== small &&
           (!columnRows ||
             rowByStroke.get(structuralInk[base.index]) ===
               rowByStroke.get(structuralInk[small.index])) &&
           besideBase(base, small) &&
-          !sharesBaseline(base, small, bounds) &&
+          !sharesBaseline(base, small, symbols) &&
           (raised(base, small) ||
             (small.top >= base.bottom - height(base) * 0.2 &&
               small.top <= base.bottom + height(base) * 0.65)),
       ),
   );
-  return { fraction, script, division, radical };
+  const group = (fraction || script || radical) && !!parentheses;
+  return { fraction, script, division, radical, group };
 };
 
 export const hasStructuredMathInk = (input: InkInput) => {
@@ -847,8 +952,9 @@ export const hasStructuredMathInk = (input: InkInput) => {
 };
 
 export const preservesMathInkStructure = (input: InkInput, text: string) => {
-  const { fraction, script, division, radical } = mathStructure(input);
+  const { fraction, script, division, radical, group } = mathStructure(input);
   return (
+    (!group || /\([^\r\n]+\)|\[[^\r\n]+\]/.test(text)) &&
     (!radical || /[√∛]|\\sqrt\b|\b(?:sqrt|cbrt|nthRoot)\s*\(/.test(text)) &&
     (!fraction || /\\(?:d?frac|over)\b|\//.test(text)) &&
     (!division || /[÷/∕／]|\\(?:div|d?frac|over)(?![A-Za-z])/.test(text)) &&

@@ -102,12 +102,15 @@ final class SystemVoiceVocabulary {
         int before = audio.getStreamVolume(stream);
         int target = direction == 0 ? min + step : Math.max(min, Math.min(max, before + direction * step));
         if (target == before) return SystemVoiceActions.Status.COMPLETED;
-        if (direction != 0 && percent == null) {
-            audio.adjustStreamVolume(stream, direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
-                AudioManager.FLAG_SHOW_UI);
+        try {
+            audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
             if (waitForVolume(audio, stream, target)) return SystemVoiceActions.Status.COMPLETED;
+        } catch (SecurityException restricted) {
+            if (direction == 0 || percent != null) return SystemVoiceActions.Status.FAILED;
         }
-        audio.setStreamVolume(stream, target, AudioManager.FLAG_SHOW_UI);
+        if (direction == 0 || percent != null) return SystemVoiceActions.Status.FAILED;
+        audio.adjustStreamVolume(stream, direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+            AudioManager.FLAG_SHOW_UI);
         return waitForVolume(audio, stream, target)
             ? SystemVoiceActions.Status.COMPLETED : SystemVoiceActions.Status.FAILED;
     }

@@ -1481,6 +1481,7 @@
     "speech_speed": "语速",
     "speech_service": "语音服务",
     "realtime_voice_service": "实时语音",
+    "voice_captions": "语音字幕",
     "realtime_voice_model": "实时语音模型",
     "transcription_service": "语音转写",
     "narration_service": "朗读服务",

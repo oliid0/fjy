@@ -129,6 +129,10 @@ export const contactPenPreferences = <T extends PenPreferences>(
   };
 };
 
+export const fixedRecognitionWidth = (
+  assist: AppState["currentItemInkAssist"],
+) => assist === "shape" || assist === "function" || assist === "calculation";
+
 /** One calibrated style for the main canvas and courseware's normalized coordinates. */
 export const whiteboardInkStyle = (
   state: PenPreferences &
@@ -151,8 +155,10 @@ export const whiteboardInkStyle = (
   sceneUnitsPerCssPixel: number,
 ) => {
   const pen = contactPenPreferences(state, contact, device);
-  const mode = pen.currentItemPenMode || "hard";
+  const fixedWidth = fixedRecognitionWidth(state.currentItemInkAssist);
+  const mode = fixedWidth ? "hard" : pen.currentItemPenMode || "hard";
   const pressure =
+    !fixedWidth &&
     state.whiteboardPressure === true &&
     (contact.realPressure ??
       (contact.isPrimary !== false &&
@@ -165,7 +171,7 @@ export const whiteboardInkStyle = (
           device?.touchPressure === true)));
   const nib =
     mode === "hard" &&
-    state.currentItemInkAssist !== "shape" &&
+    !fixedWidth &&
     device?.hardNibAvailable !== false &&
     (state.whiteboardHardNib ?? device?.hardNib ?? false);
   const fcInk: FactoryInkData = {

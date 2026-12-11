@@ -1,7 +1,7 @@
 import { hasLatexMath, mathNotation } from "./mathNotation";
 import { calculateAsync, requestMathWorker } from "./mathComputation";
 
-import { defaultPlot, explicitPolynomial } from "./plotModel";
+import { defaultPlot, standardFunction } from "./plotModel";
 
 import type { Plot } from "./math";
 
@@ -23,11 +23,9 @@ export const recognizeMath = async (
 ): Promise<MathResult> => {
   signal.throwIfAborted();
   if (mode === "function") {
-    // Explicit polynomials in this bounded grammar already have the plotter's
-    // expression format. More complex OCR results need the full parser.
     const simple =
-      text.length <= 32 && /^\s*y\s*[=＝]\s*([^\s=＝]+)\s*$/.exec(text);
-    if (simple && explicitPolynomial(simple[1])) {
+      text.length <= 40 && /^y\s*=\s*([^\s=]+)$/.exec(mathNotation(text));
+    if (simple && standardFunction(simple[1])) {
       return { kind: mode, plot: { ...defaultPlot, expression: simple[1] } };
     }
     const plot =

@@ -15,7 +15,11 @@ import type { FcboardTextElement } from "@fcboard/element/types";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
-import { currentSettings, SETTINGS_CHANGED } from "./settings";
+import {
+  currentSettings,
+  inkAssistCanStart,
+  SETTINGS_CHANGED,
+} from "./settings";
 
 import { insertMagicInk } from "./magicPen";
 import { InkRequests, extendsInkRequest } from "./inkRequests";
@@ -962,6 +966,9 @@ export const observeInkAssistance = (
         ].includes(String(args.mode))
       ) {
         throw new Error(t("fcboard.unknown_smart_pen_type"));
+      }
+      if (!inkAssistCanStart(String(args.mode))) {
+        throw new Error(t("fcboard.enter_the_key_in_the_api_key_field"));
       }
       api.updateScene({
         appState: {

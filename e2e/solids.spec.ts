@@ -16,10 +16,19 @@ for (const [kind, width, height, nets, face] of [
     await page
       .getByTestId(`factory-shape-${kind === "立方体" ? "cube" : "cylinder"}`)
       .click();
-    const start = { x: Math.max(30, width / 2 - 120), y: height / 2 - 100 };
+    // The cube projects 1.5 times the drag extent. Keep the entire object and
+    // the 16px lasso margin inside the narrow viewport as on the larger ones.
+    const dragWidth = Math.min(240, (width - 64) / 1.5);
+    const dragHeight = dragWidth * (200 / 240);
+    const start = {
+      x: (width - dragWidth * 1.5) / 2,
+      y: height / 2 - dragHeight / 2,
+    };
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    await page.mouse.move(start.x + 240, start.y + 200, { steps: 12 });
+    await page.mouse.move(start.x + dragWidth, start.y + dragHeight, {
+      steps: 12,
+    });
     await page.mouse.up();
     const solid = () =>
       page.evaluate(() => {

@@ -199,6 +199,83 @@ it("sends a requested board frame on the same Seed-Realtime connection before th
   }
 });
 
+it("shares board and camera frames on the live connection and stops both on mute", async () => {
+  vi.useFakeTimers();
+  saveSettings(
+    { ...defaults, speechKey: "speech-key", realtimeModel: "seed-realtime" },
+    false,
+  );
+  const captureBoard = vi.fn().mockResolvedValue("data:image/jpeg;base64,AQ==");
+  const camera = vi
+    .fn()
+    .mockResolvedValueOnce("")
+    .mockResolvedValue("data:image/jpeg;base64,Ag==");
+  const handle = await startDuplexSpeech({
+    ...view(),
+    captureBoard,
+    openCamera: () => camera,
+  });
+  try {
+    const input = await handle.listen(vi.fn(), vi.fn());
+    const frames = () =>
+      events()
+        .filter(({ type }) => type === "input_image_buffer.append")
+        .map(({ image }) => image);
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(frames()).toEqual(["AQ==", "AQ==", "Ag=="]);
+    expect(camera).toHaveBeenCalledWith(false);
+    await input.stop();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(frames()).toHaveLength(3);
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("returns a vision agent’s camera answer to Seeduplex and releases the camera on mute", async () => {
+  const frame = "data:image/jpeg;base64,AA==";
+  const question = "讲解镜头前的题";
+  const describeFrame = vi.fn().mockResolvedValue("答案是四");
+  const openCamera = vi.fn((_signal: AbortSignal) => async () => frame);
+  const handle = await startDuplexSpeech({
+    ...view(),
+    openCamera,
+    describeFrame,
+  });
+  try {
+    const input = await handle.listen(vi.fn(), vi.fn());
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      transcript: question,
+    });
+    emit({
+      type: "response.function_call_arguments.done",
+      items: [
+        {
+          name: "observe_camera",
+          call_id: "camera",
+          arguments: JSON.stringify({ user_text: question }),
+        },
+      ],
+    });
+    await waitFor(() =>
+      expect(events().at(-1)?.items?.[0]?.call_id).toBe("camera"),
+    );
+    expect(describeFrame).toHaveBeenCalledWith(
+      frame,
+      question,
+      expect.any(AbortSignal),
+    );
+    expect(JSON.parse(events().at(-1)?.items[0].content[0].text)).toMatchObject(
+      { state: "completed", answer: "答案是四" },
+    );
+    await input.stop();
+    expect(openCamera.mock.calls[0][0].aborted).toBe(true);
+  } finally {
+    await handle.cancel();
+  }
+});
+
 it("reconnects the Android microphone and resumes the server dialogue without replaying wake audio", async () => {
   mocks.platform.mockReturnValue("android");
   const handle = await startDuplexSpeech(view());
@@ -450,6 +527,31 @@ it("keeps the native microphone open during playback and submits each final tran
   }
 });
 
+it("replaces cumulative microphone hypotheses through punctuation and word corrections", async () => {
+  const handle = await startDuplexSpeech(view());
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    const revisions = [
+      "在左上角写",
+      "在左上角写流动定律在居中位置写第一节课",
+      "在左上角写流动定律，在居中位置写第一节课。",
+      "在左上角写牛顿定律，在居中位置写第一节课。",
+    ];
+    for (const delta of revisions) {
+      emit({
+        type: "conversation.item.input_audio_transcription.delta",
+        delta,
+      });
+    }
+    expect(transcript.mock.calls).toEqual(
+      revisions.map((text) => [text, false]),
+    );
+  } finally {
+    await handle.cancel();
+  }
+});
+
 it("submits a revised board question once and displays the model reply", async () => {
   const callbacks = view();
   const handle = await startDuplexSpeech(callbacks);
@@ -541,7 +643,7 @@ it("reports running work, then returns the result to a new read call in the same
       ],
     });
     const turn = receive.mock.lastCall![2] as DuplexTurn;
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(450);
     expect(
       events().find((e) => e.type === "conversation.item.create")?.items[0]
         .content[0].text,

@@ -461,17 +461,6 @@ export const registerBoardAgents = (
         ) {
           throw invalid();
         }
-        if (
-          Array.from(tasks.values()).filter(
-            ({ task }) => task.state === "running",
-          ).length >= 6
-        ) {
-          throw new Error(
-            t(
-              "fcboard.action_limit_reached_completed_work_is_preserved_describe_the_next_step_to_continue",
-            ),
-          );
-        }
         const request = new AbortController();
         const parent =
           args.signal instanceof AbortSignal ? args.signal : undefined;

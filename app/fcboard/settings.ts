@@ -21,6 +21,7 @@ export type Settings = {
   imageGenerationVersion?: number;
   speech: "cloud" | "local" | "system" | "custom";
   transcription: Settings["speech"];
+  voiceCaptions: boolean;
   realtimeModel: "seeduplex" | "seed-realtime";
   speechResource: string;
   speechEndpoint: string;
@@ -54,6 +55,7 @@ export const defaults: Settings = {
   apiKey: "",
   speech: "system",
   transcription: "system",
+  voiceCaptions: true,
   realtimeModel: "seeduplex",
   speechResource: "volc.seedasr.sauc.duration",
   speechEndpoint: "",
@@ -215,8 +217,21 @@ export const currentSettings = (): Settings => {
   }
 };
 
-export const languagePenCanStart = () =>
-  localSpeechAndTranslationAllowed() || !!currentSettings().apiKey.trim();
+export const inkAssistCanStart = (mode: string) => {
+  const settings = currentSettings();
+  if (mode === "language") {
+    return (
+      !!settings.apiKey.trim() ||
+      (settings.translationProvider === "local" &&
+        localSpeechAndTranslationAllowed())
+    );
+  }
+  return (
+    (mode !== "function" && mode !== "calculation") ||
+    settings.mathRecognition !== "cloud" ||
+    !!settings.apiKey.trim()
+  );
+};
 
 export const customSpeechInput = (
   settings = currentSettings(),

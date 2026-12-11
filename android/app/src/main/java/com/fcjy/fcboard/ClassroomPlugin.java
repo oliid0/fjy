@@ -50,6 +50,8 @@ import java.io.ByteArrayOutputStream;
 @CapacitorPlugin(name = "FcboardClassroom", permissions = @Permission(alias = "wakeMic", strings = Manifest.permission.RECORD_AUDIO))
 public class ClassroomPlugin extends Plugin {
     private final AiRequestClient aiTransport = new AiRequestClient();
+    private final java.util.concurrent.ExecutorService systemVoice = java.util.concurrent.Executors.newSingleThreadExecutor(
+        task -> new Thread(task, "system-voice-actions"));
 
     private void wakeStatus(PluginCall call) {
         call.resolve(new JSObject().put("enabled", VoiceWakeService.active != null && VoiceWakeService.permitted(getContext())));
@@ -264,11 +266,13 @@ public class ClassroomPlugin extends Plugin {
     }
 
     @PluginMethod public void systemVoiceAction(PluginCall call) {
-        try {
-            SystemVoiceActions.Status status = SystemVoiceActions.execute(getActivity(), call.getString("text", ""),
-                Boolean.TRUE.equals(call.getBoolean("deviceOnly")));
-            call.resolve(new JSObject().put("status", status.name().toLowerCase(java.util.Locale.ROOT)));
-        } catch (Exception error) { call.reject(error.toString()); }
+        systemVoice.execute(() -> {
+            try {
+                SystemVoiceActions.Status status = SystemVoiceActions.execute(getActivity(), call.getString("text", ""),
+                    Boolean.TRUE.equals(call.getBoolean("deviceOnly")));
+                call.resolve(new JSObject().put("status", status.name().toLowerCase(java.util.Locale.ROOT)));
+            } catch (Exception error) { call.reject(error.toString()); }
+        });
     }
 
     @PluginMethod
@@ -871,6 +875,7 @@ public class ClassroomPlugin extends Plugin {
         closeSignalResource();
         stopBoardShare();
         inputDiscovery.shutdownNow();
+        systemVoice.shutdownNow();
         imageEncoder.shutdownNow();
         if (receiver != null) { receiver.stop(); receiver = null; }
     }

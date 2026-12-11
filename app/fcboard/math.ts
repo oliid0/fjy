@@ -8,7 +8,7 @@ import {
   plotExpression,
   functionView,
   project3D,
-  explicitPolynomial,
+  standardFunction,
 } from "./plotModel";
 import { mathNodeLatex } from "./mathCalculation";
 import { compilePlotLatex } from "./latexCalculation";
@@ -103,14 +103,16 @@ export const sampleFunctionCurve = (
   view: CurveView,
   scope: Record<string, number> = {},
 ) => {
-  const polynomial = explicitPolynomial(expression);
-  if (polynomial) {
+  const analytic = standardFunction(expression);
+  if (analytic) {
     const shift = scope.z || 0;
     return sampleCurve(
-      (x) => polynomial.value(x) + shift,
+      (x) => analytic.value(x) + shift,
       (left, right) => {
-        const [min, max] = polynomial.range(left, right);
-        return [min + shift, max + shift];
+        const interval = analytic.range(left, right);
+        return interval
+          ? [interval[0] + shift, interval[1] + shift]
+          : undefined;
       },
       view,
     );

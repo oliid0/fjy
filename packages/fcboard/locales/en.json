@@ -1485,6 +1485,7 @@
     "speech_speed": "Speech speed",
     "speech_service": "Speech service",
     "realtime_voice_service": "Real-time voice",
+    "voice_captions": "Voice captions",
     "realtime_voice_model": "Real-time voice model",
     "transcription_service": "Speech transcription",
     "narration_service": "Read-aloud service",

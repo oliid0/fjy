@@ -1,0 +1,56 @@
+/** Own the camera only while the microphone is live. */
+export const voiceCamera = (signal: AbortSignal) => {
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  let stream: MediaStream | undefined;
+  const stop = () => {
+    stream?.getTracks().forEach((track) => track.stop());
+    video.srcObject = null;
+  };
+  signal.addEventListener("abort", stop, { once: true });
+  const ready = (async () => {
+    if (signal.aborted || !navigator.mediaDevices?.getUserMedia) {
+      return false;
+    }
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: "environment" },
+        width: { ideal: 960 },
+        height: { ideal: 720 },
+      },
+    });
+    if (signal.aborted) {
+      stop();
+      return false;
+    }
+    video.srcObject = stream;
+    await video.play();
+    return !signal.aborted;
+  })().catch(() => {
+    stop();
+    return false;
+  });
+  return async (waitForCamera = true) => {
+    if (
+      (waitForCamera && !(await ready)) ||
+      signal.aborted ||
+      !video.videoWidth ||
+      video.readyState < 2
+    ) {
+      return "";
+    }
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(
+      1,
+      960 / Math.max(video.videoWidth, video.videoHeight),
+    );
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    canvas
+      .getContext("2d")!
+      .drawImage(video, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.72);
+  };
+};

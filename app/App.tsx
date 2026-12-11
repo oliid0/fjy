@@ -70,7 +70,7 @@ import { nativeImagePicker } from "./fcboard/boardFile";
 
 import CustomStats from "./CustomStats";
 import { classroomCommands } from "./fcboard/commands";
-import { languagePenCanStart } from "./fcboard/settings";
+import { inkAssistCanStart } from "./fcboard/settings";
 import { Provider, useAtomValue, appJotaiStore } from "./app-jotai";
 import { STORAGE_KEYS, SYNC_BROWSER_TABS_TIMEOUT } from "./app_constants";
 import { AppFooter } from "./components/AppFooter";
@@ -562,15 +562,18 @@ const FcboardWrapper = () => {
     [],
   );
 
-  const onLanguagePenSelect = useCallback(() => {
-    if (languagePenCanStart()) {
-      return true;
-    }
-    excalidrawAPI?.setToast({
-      message: t("fcboard.enter_the_key_in_the_api_key_field"),
-    });
-    return false;
-  }, [excalidrawAPI]);
+  const onInkAssistSelect = useCallback(
+    (mode: string) => {
+      if (inkAssistCanStart(mode)) {
+        return true;
+      }
+      excalidrawAPI?.setToast({
+        message: t("fcboard.enter_the_key_in_the_api_key_field"),
+      });
+      return false;
+    },
+    [excalidrawAPI],
+  );
 
   // browsers generally prevent infinite self-embedding, there are
   // cases where it still happens, and while we disallow self-embedding
@@ -632,7 +635,8 @@ const FcboardWrapper = () => {
         }}
         UIOptions={{
           unifiedToolbar: true,
-          onLanguagePenSelect,
+          inkProfile,
+          onInkAssistSelect,
           library: false,
           canvasActions: {
             toggleTheme: false,

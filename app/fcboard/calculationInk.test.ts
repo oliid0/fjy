@@ -102,6 +102,86 @@ it("submits explicit math endings without waiting through the ordinary pause", a
   expect(calculationInk(vertical).strokes).toEqual(vertical.slice(0, 2));
 });
 
+it("keeps both operand rows when the rule rises toward the right", () => {
+  const ink: InkInput = [
+    [
+      [40, 16],
+      [47, 40],
+    ],
+    [
+      [64, 15],
+      [67, 41],
+    ],
+    [
+      [12, 70],
+      [30, 67],
+    ],
+    [
+      [21, 61],
+      [21, 78],
+    ],
+    [
+      [51, 59],
+      [70, 62],
+      [56, 77],
+      [75, 76],
+    ],
+    [
+      [12, 100],
+      [40, 95],
+      [72, 89],
+      [92, 84],
+    ],
+  ];
+  expect(calculationInk(ink)).toEqual({
+    complete: true,
+    strokes: ink.slice(0, -1),
+  });
+  expect(columnInkRows(ink)).toEqual([ink.slice(0, 2), ink.slice(2, 5)]);
+});
+
+it("recovers the enclosing parentheses around a two-dimensional fraction", () => {
+  const ink: InkInput = [
+    [
+      [17, 5],
+      [11, 17],
+      [8, 44],
+      [11, 68],
+      [17, 86],
+    ],
+    [
+      [94, 6],
+      [100, 18],
+      [103, 45],
+      [100, 69],
+      [94, 85],
+    ],
+    [
+      [48, 12],
+      [57, 35],
+    ],
+    [
+      [33, 43],
+      [79, 43],
+    ],
+    [
+      [48, 55],
+      [60, 74],
+    ],
+  ];
+  expect(mathInkLayout(ink)).toEqual([
+    "(",
+    "\\frac{",
+    [ink[2]],
+    "}{",
+    [ink[4]],
+    "}",
+    ")",
+  ]);
+  expect(preservesMathInkStructure(ink, "1/2")).toBe(false);
+  expect(preservesMathInkStructure(ink, "(\\frac{1}{2})")).toBe(true);
+});
+
 it("retains fraction bars, single minus signs, and incomplete equals signs", () => {
   for (const ink of [fraction, equals.slice(0, -1), equals.slice(0, 2)]) {
     expect(calculationInk(ink)).toEqual({ complete: false, strokes: ink });

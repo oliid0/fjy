@@ -974,13 +974,13 @@ describe("selection-driven classroom controls", () => {
         });
         expect(handwritingText(scene)).toContain("1+1=2");
         expect(
-          view.container.querySelector(".fc-voice-caption"),
+          document.body.querySelector(":scope > .fc-voice-caption"),
         ).toHaveTextContent(t("fcboard.assistant_completed"));
         await act(async () => {
           await vi.advanceTimersByTimeAsync(2500);
         });
         expect(
-          view.container.querySelector(".fc-voice-caption"),
+          document.body.querySelector(":scope > .fc-voice-caption"),
         ).toHaveTextContent(t("fcboard.assistant_completed"));
         expect(view.container.querySelector(".fc-voice-orb")).not.toBeNull();
         expect(scene.every((element) => element.type === "freedraw")).toBe(
@@ -1060,7 +1060,7 @@ describe("selection-driven classroom controls", () => {
           });
           expect(system).toHaveBeenLastCalledWith({ text, deviceOnly: true });
           expect(
-            view.container.querySelector(".fc-voice-caption"),
+            document.body.querySelector(":scope > .fc-voice-caption"),
           ).toHaveTextContent(t("fcboard.voice_opened"));
         }
         act(() => deliver("写一个标题"));
@@ -1068,7 +1068,7 @@ describe("selection-driven classroom controls", () => {
           await vi.advanceTimersByTimeAsync(450);
         });
         expect(
-          view.container.querySelector(".fc-voice-caption"),
+          document.body.querySelector(":scope > .fc-voice-caption"),
         ).toHaveTextContent(
           t(apiKey ? "fcboard.search_offline" : "fcboard.voice_requires_key"),
         );
@@ -3997,7 +3997,9 @@ describe("selection-driven classroom controls", () => {
     );
     expect(scene).toContainEqual(source);
     expect(chat.mock.calls[0][1]).toMatchObject({ aborted: false });
-    await act(async () => answer("42"));
+    await act(async () =>
+      answer(JSON.stringify({ question: "question and sketch", answer: "42" })),
+    );
     expect(
       scene.some((element) => element.type === "text" && element.text === "42"),
     ).toBe(true);
@@ -4814,9 +4816,12 @@ describe("selection-driven classroom controls", () => {
         image: "data:image/png;base64,selection" as DataURL,
       });
       const read = vi.spyOn(ocr, "recognizeHandwriting");
-      const chat = vi
-        .spyOn(ai, "chat")
-        .mockResolvedValue("F=ma，力等于质量乘以加速度。");
+      const chat = vi.spyOn(ai, "chat").mockResolvedValue(
+        JSON.stringify({
+          question: "牛顿第二定律是什么？",
+          answer: "F=ma，力等于质量乘以加速度。",
+        }),
+      );
       const generate = vi.spyOn(images, "generateImage");
       render(<SelectionActions api={api} />);
       askSelection();
@@ -4866,7 +4871,9 @@ describe("selection-driven classroom controls", () => {
         image: "data:image/png;base64,mixed" as DataURL,
       });
       const read = vi.spyOn(ocr, "recognizeHandwriting");
-      const chat = vi.spyOn(ai, "chat").mockResolvedValue("2");
+      const chat = vi
+        .spyOn(ai, "chat")
+        .mockResolvedValue(JSON.stringify({ question: "1+1", answer: "2" }));
       render(<SelectionActions api={api} />);
       askSelection();
       await waitFor(() => expect(scene).toHaveLength(2));
@@ -4875,6 +4882,30 @@ describe("selection-driven classroom controls", () => {
       expect(read).not.toHaveBeenCalled();
     },
   );
+  it("rejects transcription echoed as a handwritten answer", async () => {
+    selectText("牛顿第二定律是什么？");
+    vi.spyOn(ai, "boardContext").mockResolvedValue({
+      elements: scene,
+      text: "",
+      image: "data:image/png;base64,question" as DataURL,
+    });
+    const reply = vi.spyOn(ai, "chat").mockResolvedValue(
+      JSON.stringify({
+        question: "牛顿第二定律是什么？",
+        answer: "牛顿第二定律是什么",
+      }),
+    );
+    render(<SelectionActions api={api} />);
+    askSelection();
+    expect(
+      await screen.findByText(
+        t("fcboard.no_content_recognized_select_the_area_again"),
+      ),
+    ).toBeVisible();
+    expect(reply).toHaveBeenCalledTimes(1);
+    expect(scene).toHaveLength(1);
+  });
+
   it("delivers a late screenshot answer after its source is erased", async () => {
     selectText("1+1？");
     vi.spyOn(ai, "boardContext").mockResolvedValue({
@@ -4898,7 +4929,9 @@ describe("selection-driven classroom controls", () => {
       change.forEach((listener) => listener());
     });
     expect(chat.mock.calls[0][1]?.aborted).toBe(false);
-    await act(async () => finish("2"));
+    await act(async () =>
+      finish(JSON.stringify({ question: "1+1", answer: "2" })),
+    );
     expect(scene).toContainEqual(
       expect.objectContaining({ type: "text", text: "2" }),
     );
@@ -5080,7 +5113,11 @@ describe("selection-driven classroom controls", () => {
       }
       expect(chat.mock.calls[0][1]?.aborted).toBe(false);
       expect(chat.mock.calls[1][1]?.aborted).toBe(false);
-      await act(async () => finish[1]("second answer"));
+      await act(async () =>
+        finish[1](
+          JSON.stringify({ question: "second", answer: "second answer" }),
+        ),
+      );
       expect(
         scene.some(
           (element) =>
@@ -5089,7 +5126,11 @@ describe("selection-driven classroom controls", () => {
             element.strokeColor === second.strokeColor,
         ),
       ).toBe(true);
-      await act(async () => finish[0]("first answer"));
+      await act(async () =>
+        finish[0](
+          JSON.stringify({ question: "first", answer: "first answer" }),
+        ),
+      );
       expect(
         scene.some(
           (element) =>

@@ -220,19 +220,17 @@ it("returns immediately and keeps actual parent ownership across background navi
   }
 });
 
-it("bounds concurrent requests without queueing excess work", async () => {
+it("launches independent requests beyond six active agents", async () => {
   const host = setup();
   const model = vi
     .spyOn(ai, "chat")
     .mockImplementation(() => new Promise(() => {}));
   try {
     const tasks = await Promise.all(
-      Array.from({ length: 6 }, (_, i) => start(`画${i}`)),
+      Array.from({ length: 8 }, (_, i) => start(`画${i}`)),
     );
     expect(tasks.every((task) => task.state === "running")).toBe(true);
-    await waitFor(() => expect(model).toHaveBeenCalledTimes(6));
-    await expect(start("第七个")).rejects.toThrow();
-    expect(model).toHaveBeenCalledTimes(6);
+    await waitFor(() => expect(model).toHaveBeenCalledTimes(8));
   } finally {
     host.stop();
   }

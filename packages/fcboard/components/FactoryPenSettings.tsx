@@ -210,7 +210,7 @@ export const FactoryPenSettings = ({
     props: {
       UIOptions: {
         inkProfile?: { penWidthMax?: 20 | 40; dualPen?: boolean };
-        onLanguagePenSelect?: () => boolean;
+        onInkAssistSelect?: (mode: string) => boolean;
       };
     };
   };
@@ -294,10 +294,7 @@ export const FactoryPenSettings = ({
                 : t(`fcboard.${label}`)
             }
             onClick={() => {
-              if (
-                mode === "language" &&
-                app.props.UIOptions.onLanguagePenSelect?.() === false
-              ) {
+              if (app.props.UIOptions.onInkAssistSelect?.(mode) === false) {
                 return;
               }
               if (mode === "laser") {

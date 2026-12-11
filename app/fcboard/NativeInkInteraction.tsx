@@ -12,6 +12,7 @@ import {
   switchWhiteboardPen,
   switchWhiteboardTip,
   thickContactThreshold,
+  fixedRecognitionWidth,
   whiteboardInkStyle,
 } from "@fcboard/fcboard/whiteboardPen";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
@@ -528,7 +529,9 @@ export const NativeInkInteraction = ({
         return {
           pen: data.pen,
           nib: data.nib,
-          pressureEnabled: state.whiteboardPressure === true,
+          pressureEnabled:
+            state.whiteboardPressure === true &&
+            !fixedRecognitionWidth(data.assist),
           variation: data.variation ?? 45,
           ...(data.pen === "rainbow" && !data.gradient
             ? {

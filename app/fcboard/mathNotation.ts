@@ -265,6 +265,12 @@ export const repairMathInk = (
   }
   if (mode === "function") {
     text = text
+      // A name recognized as "Sinx" or "Inx" is a one-argument
+      // function. Keep the original variable and its later script layout.
+      .replace(
+        /(?<![A-Za-z\\])([s5][i1l!][nrm]|[lI1][nrm])(?=\s*[xX(])/gi,
+        (name) => (/^[s5]/i.test(name) ? "sin" : "ln"),
+      )
       .replace(/(?<![A-Za-z\\])[ABCEXYZ](?![A-Za-z])/g, (variable) =>
         variable.toLowerCase(),
       )

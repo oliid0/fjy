@@ -61,6 +61,7 @@ export const chat = async (
     quickVision?: boolean;
     reasoningEffort?: "low" | "medium";
     stream?: boolean;
+    visualModel?: string;
   } = {},
 ): Promise<string> => {
   const visual =
@@ -70,7 +71,9 @@ export const chat = async (
         Array.isArray(message.content) &&
         message.content.some((part) => part.type === "image_url"),
     );
-  const model = visual ? visionModel(settings) : settings.model.trim();
+  const model = visual
+    ? options.visualModel?.trim() || visionModel(settings)
+    : settings.model.trim();
   if (!settings.apiKey || !model) {
     throw new Error(
       t(

@@ -255,7 +255,7 @@ final class DuplexSpeech {
                     synchronized (session) {
                         if (session.closed || session.error != null) throw new IOException("The live speech session ended");
                         if (session.microphone == null) {
-                            session.microphone = new RecordingAudio(context, null, bytes -> {
+                            session.microphone = new RecordingAudio(context, android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION, null, bytes -> {
                                 if (session.closed || session.error != null || session.inputMuted) return;
                                 try {
                                     send(session, new JSObject().put("type", "input_audio_buffer.append")

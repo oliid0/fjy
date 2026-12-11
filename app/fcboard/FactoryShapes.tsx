@@ -450,7 +450,11 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
     if (gesture.current !== current) {
       return;
     }
-    cancel();
+    gesture.current = undefined;
+    if (previewFrame.current !== undefined) {
+      cancelAnimationFrame(previewFrame.current);
+      previewFrame.current = undefined;
+    }
     if (
       Math.hypot(
         current.end[0] - current.start[0],
@@ -471,19 +475,33 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         current.end[0] - current.start[0],
         current.end[1] - current.start[1],
       ]);
-      renderWidget(
-        api,
-        draggedFactoryShape(
-          current.index,
-          current.start,
-          current.end,
-          current.style,
-          current.id,
-        ),
-        true,
-        { exact: true },
+      const widget = draggedFactoryShape(
+        current.index,
+        current.start,
+        current.end,
+        current.style,
+        current.id,
       );
+      setPreview(widget);
+      const clear = () =>
+        setPreview((visible) => (visible?.id === widget.id ? null : visible));
+      renderWidget(api, widget, true, {
+        exact: true,
+        onDocumentCommit: (commit) => {
+          void commit
+            .catch((failure) => setError(String(failure)))
+            .finally(clear);
+        },
+      });
+      if (!documentStage) {
+        if (api.setGizmoPreview) {
+          api.setGizmoPreview(undefined, clear);
+        } else {
+          requestAnimationFrame(clear);
+        }
+      }
     } catch (failure) {
+      setPreview(null);
       setError(String(failure));
     }
   };
@@ -555,8 +573,16 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         }}
         onPointerMove={move}
         onPointerUp={finish}
-        onPointerCancel={cancel}
-        onLostPointerCapture={cancel}
+        onPointerCancel={(event) => {
+          if (gesture.current?.pointer === event.pointerId) {
+            cancel();
+          }
+        }}
+        onLostPointerCapture={(event) => {
+          if (gesture.current?.pointer === event.pointerId) {
+            cancel();
+          }
+        }}
       >
         <g
           transform={

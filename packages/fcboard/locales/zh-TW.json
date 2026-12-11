@@ -743,6 +743,7 @@
     "mmb": "滑鼠滾輪"
   },
   "fcboard": {
+    "voice_captions": "語音字幕",
     "transfer": {
       "title": "檔案快傳",
       "receive": "開啟檔案接收",

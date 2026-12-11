@@ -1,10 +1,5 @@
 import { simplify } from "points-on-curve";
-import {
-  distanceToLineSegment,
-  lineSegment,
-  pointFrom,
-  segmentsIntersectAt,
-} from "@fcboard/math";
+import { lineSegment, pointFrom, segmentsIntersectAt } from "@fcboard/math";
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 
@@ -46,18 +41,21 @@ const segments = (strokes: InkInput): [InkPoint, InkPoint][] =>
   strokes.flatMap((stroke) =>
     stroke.slice(1).map((point, i): [InkPoint, InkPoint] => [stroke[i], point]),
   );
-const distance = (point: InkPoint, lines: [InkPoint, InkPoint][]) => {
-  let nearest = Infinity;
-  for (const [a, b] of lines) {
-    nearest = Math.min(
-      nearest,
-      distanceToLineSegment(
-        pointFrom(...point),
-        lineSegment(pointFrom(...a), pointFrom(...b)),
-      ),
+const distance = ([x, y]: InkPoint, lines: [InkPoint, InkPoint][]) => {
+  let squared = Infinity;
+  for (const [[ax, ay], [bx, by]] of lines) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const length = dx * dx + dy * dy;
+    const t = length
+      ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / length))
+      : 0;
+    squared = Math.min(
+      squared,
+      (x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2,
     );
   }
-  return nearest;
+  return Math.sqrt(squared);
 };
 const samples = (lines: [InkPoint, InkPoint][], step: number): InkPoint[] =>
   lines.flatMap(([a, b]) => {
@@ -215,7 +213,10 @@ const straightShape = (strokes: InkInput): RecognizedShape | undefined => {
 
 /** A crossing star can overshoot its starting tip without changing its five edges. */
 const crossingStar = (stroke: InkPoint[], diagonal: number) => {
-  const path = simplify(stroke, diagonal * 0.035) as InkPoint[];
+  let path = simplify(stroke, diagonal * 0.035) as InkPoint[];
+  if (path.length > 6) {
+    path = simplify(stroke, diagonal * 0.052) as InkPoint[];
+  }
   if (path.length !== 6) {
     return;
   }
@@ -271,7 +272,7 @@ const roundedLoop = (stroke: InkPoint[], box: ReturnType<typeof bounds>) => {
     swept >= Math.PI * 1.84 &&
     swept <= Math.PI * 2.56 &&
     swept >= totalTurn * 0.9 &&
-    Math.sqrt(residual / stroke.length) <= 0.14 &&
+    Math.sqrt(residual / stroke.length) <= 0.16 &&
     !straightParts(stroke)
   );
 };
@@ -294,7 +295,7 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
     if (
       length >= diagonal * 0.9 &&
       points.every(
-        (p) => distance(p, [[first, last]]) <= Math.max(1.5, length * 0.035),
+        (p) => distance(p, [[first, last]]) <= Math.max(1.5, length * 0.04),
       )
     ) {
       return { kind: "shape", shape: "line", points: [first, last] };
@@ -319,6 +320,38 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
   }
   if (Math.min(box.width, box.height) < 8 || !Number.isFinite(diagonal)) {
     return straightShape(strokes);
+  }
+  if (strokes.length === 1) {
+    const corners = (simplify(points, diagonal * 0.044) as InkPoint[]).slice(
+      0,
+      -1,
+    );
+    if (corners.length === 3) {
+      const outline = [...corners, corners[0]];
+      const edges = segments([outline]);
+      const smallest = Math.min(
+        ...edges.map(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1])),
+      );
+      const turns = edges.map(([[ax, ay], [bx, by]], i) => {
+        const [, [cx, cy]] = edges[(i + 1) % edges.length];
+        return (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+      });
+      if (
+        smallest > diagonal * 0.16 &&
+        turns.every(
+          (turn) =>
+            Math.sign(turn) === Math.sign(turns[0]) &&
+            Math.abs(turn) > diagonal ** 2 * 0.018,
+        ) &&
+        points.every((point) => distance(point, edges) < diagonal * 0.065)
+      ) {
+        return {
+          kind: "shape",
+          shape: "triangle",
+          points: outline,
+        };
+      }
+    }
   }
   const wireframe = strokes.length > 3 ? straightShape(strokes) : undefined;
   if (
@@ -362,7 +395,7 @@ export const fitInkShape = (strokes: InkInput): RecognizedShape | undefined => {
         return (
           length > diagonal * 0.1 &&
           Math.abs(x * next[0] + y * next[1]) <
-            length * Math.hypot(...next) * 0.15
+            length * Math.hypot(...next) * 0.2
         );
       })
     ) {
@@ -638,9 +671,10 @@ export const recognizeAngleMark = (
       const radius = radii.reduce((sum, r) => sum + r, 0) / radii.length;
       if (
         radius < 3 ||
-        radius > edge * 0.3 ||
-        Math.hypot(center[0] - vertex[0], center[1] - vertex[1]) > edge * 0.3 ||
-        radii.some((r) => Math.abs(r - radius) > radius * 0.4)
+        radius > edge * 0.38 ||
+        Math.hypot(center[0] - vertex[0], center[1] - vertex[1]) >
+          edge * 0.35 ||
+        radii.some((r) => Math.abs(r - radius) > radius * 0.55)
       ) {
         continue;
       }
@@ -667,7 +701,7 @@ export const recognizeAngleMark = (
       };
       if (
         Math.abs(sweep) < 0.1 ||
-        marks.some((p) => angleFrom(p) < -0.15 || angleFrom(p) > 1.15)
+        marks.some((p) => angleFrom(p) < -0.24 || angleFrom(p) > 1.24)
       ) {
         continue;
       }

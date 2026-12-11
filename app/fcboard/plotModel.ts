@@ -59,13 +59,15 @@ export const plotSize = { width: 500, height: 440 };
 // These expressions have an exact numeric value and a continuous interval
 // on the real axis, including across the turning point of an even power.
 export const explicitPolynomial = (expression: string) => {
-  const match = /^(-?)x(?:\^([1-9]))?([+-]\d)?$/.exec(expression);
+  const match = /^(-?)x(?:\^(?:([1-9])|\(([1-9])\)))?([+-]\d)?$/.exec(
+    expression,
+  );
   if (!match) {
     return;
   }
-  const exponent = Number(match[2] || 1);
+  const exponent = Number(match[2] || match[3] || 1);
   const coefficient = match[1] ? -1 : 1;
-  const constant = Number(match[3] || 0);
+  const constant = Number(match[4] || 0);
   const value = (x: number) => coefficient * x ** exponent + constant;
   return {
     value,
@@ -78,4 +80,32 @@ export const explicitPolynomial = (expression: string) => {
       return [Math.min(a, b), Math.max(a, b)];
     },
   };
+};
+
+export const standardFunction = (expression: string) => {
+  if (expression === "log(x)") {
+    return {
+      value: Math.log,
+      range(left: number, right: number): [number, number] | undefined {
+        return left > 0 ? [Math.log(left), Math.log(right)] : undefined;
+      },
+    };
+  }
+  if (expression === "sin(x)") {
+    return {
+      value: Math.sin,
+      range(left: number, right: number): [number, number] {
+        const a = Math.sin(left);
+        const b = Math.sin(right);
+        const includes = (offset: number) =>
+          Math.ceil((left - offset) / (2 * Math.PI)) <=
+          Math.floor((right - offset) / (2 * Math.PI));
+        return [
+          includes(-Math.PI / 2) ? -1 : Math.min(a, b),
+          includes(Math.PI / 2) ? 1 : Math.max(a, b),
+        ];
+      },
+    };
+  }
+  return explicitPolynomial(expression);
 };

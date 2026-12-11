@@ -211,15 +211,26 @@ it("releases startup into the visible error/fallback path when native configurat
     }),
   );
 });
-it("commits Android strokes collected before Web startup to the real scene", async () => {
-  await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
+it("commits startup ink at the calibrated preview width through selection", async () => {
+  const inkProfile = {
+    hardPenWidth: 4 / 3,
+    brushPenWidth: 5,
+    palmThreshold: 36,
+    eraserSize: 60,
+  };
+  await editor(<Fcboard UIOptions={{ unifiedToolbar: true, inkProfile }} />);
   const api = window.h.app.api;
   act(() => {
-    api.updateScene({ appState: { width: 1000, height: 700 } });
+    api.updateScene({
+      appState: { width: 1000, height: 700, currentItemInkAssist: "function" },
+    });
     api.setActiveTool({ type: "freedraw" });
   });
-  render(<NativeInkInteraction api={api} />);
+  render(<NativeInkInteraction api={api} inkProfile={inkProfile} />);
   await waitFor(() => expect(backend.ready).toHaveBeenCalled());
+  expect(backend.configure.mock.lastCall?.[0].penWidth).toBe(
+    inkProfile.hardPenWidth,
+  );
   const contact = {
     owner: api.id,
     id: "opening-stroke",
@@ -243,9 +254,22 @@ it("commits Android strokes collected before Web startup to the real scene", asy
     );
   });
   expect(api.getSceneElements()).toMatchObject([
-    { id: contact.id, type: "freedraw", width: 50, height: 10 },
+    {
+      id: contact.id,
+      type: "freedraw",
+      width: 50,
+      height: 10,
+      strokeWidth: inkProfile.hardPenWidth,
+    },
   ]);
   expect(api.getAppState().cursorButton).toBe("up");
+  act(() => {
+    api.setActiveTool({ type: "lasso" });
+    api.updateScene({
+      appState: { selectedElementIds: { [contact.id]: true } },
+    });
+  });
+  expect(api.getSceneElements()[0].strokeWidth).toBe(inkProfile.hardPenWidth);
   await waitFor(() =>
     expect(backend.acknowledge).toHaveBeenCalledWith({
       owner: api.id,

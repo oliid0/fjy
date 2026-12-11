@@ -192,7 +192,7 @@ const inkPause = {
   shape: 1000,
   magic: 1600,
   calculation: 2000,
-  function: 2000,
+  function: 900,
   language: 3000,
 };
 const fastInkPause: typeof inkPause = {
@@ -200,7 +200,7 @@ const fastInkPause: typeof inkPause = {
   shape: 700,
   magic: 1000,
   calculation: 1200,
-  function: 1200,
+  function: 650,
   language: 1700,
 };
 

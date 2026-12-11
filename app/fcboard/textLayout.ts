@@ -114,7 +114,12 @@ export const layoutBoardText = (
       : [preferred];
   // If the question touches an edge, keep the original writing size and try
   // nearby space before shrinking it into the remaining narrow strip.
-  if (source && placement.mode !== "replace" && !centered) {
+  if (
+    source &&
+    placement.mode !== "replace" &&
+    placement.mode !== "column" &&
+    !centered
+  ) {
     candidates.push({ x: viewport.left, y: source.bottom + gap });
     candidates.push({ x: source.left, y: source.top, nearby: true });
   }
@@ -161,6 +166,14 @@ export const layoutBoardText = (
               ...viewport,
               left: x,
               top: y,
+              ...(placement.mode === "column" && source
+                ? {
+                    right: Math.min(
+                      viewport.right,
+                      Math.max(source.right, x + metrics.width),
+                    ),
+                  }
+                : {}),
               ...(origin.inline
                 ? { bottom: Math.min(viewport.bottom, y + metrics.height) }
                 : {}),

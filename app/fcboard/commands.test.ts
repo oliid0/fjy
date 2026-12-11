@@ -55,6 +55,11 @@ describe("component commands", () => {
     expect(directCommand("写下水循环然后打开计时器")).toBeNull();
     expect(explicitBoardOperation("在空白处画三角形")).toBe(true);
     expect(explicitBoardOperation("在白板空白处画三角形")).toBe(true);
+    expect(
+      explicitBoardOperation(
+        "现在帮我在左上角写牛顿定律，在居中位置写第一节课，在第一节课下面写牛顿定律的概念。",
+      ),
+    ).toBe(true);
     expect(explicitBoardOperation("为什么会下雨？")).toBe(false);
   });
   it.each([

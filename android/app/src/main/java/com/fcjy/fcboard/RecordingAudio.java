@@ -9,7 +9,6 @@ import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
-import android.media.MediaRecorder;
 import android.os.Process;
 import android.os.SystemClock;
 import java.io.File;
@@ -21,25 +20,37 @@ import java.util.function.Consumer;
 final class RecordingAudio implements AutoCloseable {
     static final int RATE = 16000;
     private final AudioRecord microphone;
+    private android.media.audiofx.AcousticEchoCanceler echoCanceler;
     final long startedAt;
     private final Thread worker;
     private volatile boolean paused;
     private volatile boolean closed;
     private volatile Throwable failure;
 
-    RecordingAudio(Context context, File file, Consumer<byte[]> audio, Consumer<Throwable> error) throws IOException {
+    RecordingAudio(Context context, int source, File file, Consumer<byte[]> audio, Consumer<Throwable> error) throws IOException {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             throw new SecurityException("Microphone permission is required to record");
         int buffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
         if (buffer <= 0) throw new IOException("Unsupported microphone format");
-        microphone = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
+        microphone = new AudioRecord(source, RATE,
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(buffer, 6400));
+        if (source == android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+            try {
+                if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = android.media.audiofx.AcousticEchoCanceler.create(microphone.getAudioSessionId());
+                    if (echoCanceler != null && !echoCanceler.getEnabled()) echoCanceler.setEnabled(true);
+                }
+            } catch (RuntimeException unavailable) {
+                android.util.Log.w("DuplexSpeech", "Device echo cancellation unavailable", unavailable);
+            }
+        }
         try {
             microphone.startRecording();
             if (microphone.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                 throw new IOException("Microphone did not start");
             startedAt = SystemClock.elapsedRealtime();
         } catch (IOException | RuntimeException failure) {
+            if (echoCanceler != null) echoCanceler.release();
             microphone.release();
             throw failure;
         }
@@ -146,6 +157,7 @@ final class RecordingAudio implements AutoCloseable {
         finally {
             try { worker.join(5000); }
             catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+            if (echoCanceler != null) echoCanceler.release();
             microphone.release();
         }
     }

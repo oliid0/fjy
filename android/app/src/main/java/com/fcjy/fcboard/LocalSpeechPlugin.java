@@ -88,7 +88,7 @@ public class LocalSpeechPlugin extends Plugin {
             ByteArrayOutputStream buffered = new ByteArrayOutputStream(3840);
             try {
                 microphoneId = id;
-                microphone = new RecordingAudio(getContext(), null, pcm -> {
+                microphone = new RecordingAudio(getContext(), android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION, null, pcm -> {
                     buffered.write(pcm, 0, pcm.length);
                     if (buffered.size() < 3200) return;
                     String data = Base64.encodeToString(buffered.toByteArray(), Base64.NO_WRAP);

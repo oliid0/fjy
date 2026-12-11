@@ -141,7 +141,7 @@ import { chat, visualMessage } from "./ai";
 
 import {
   currentSettings,
-  languagePenCanStart,
+  inkAssistCanStart,
   SETTINGS_CHANGED,
 } from "./settings";
 import { selectionPathBounds } from "./selection";
@@ -2021,9 +2021,8 @@ export const FilePreview = ({
             ["hard", "brush", "highlighter", "dashed", "rainbow"] as const
           ).find((value) => value === args.pen);
           const assist = inkAssistMode(args.pen);
-          if (assist === "language" && !languagePenCanStart()) {
-            setNotice(t("fcboard.enter_the_key_in_the_api_key_field"));
-            return;
+          if (assist && !inkAssistCanStart(assist)) {
+            throw new Error(t("fcboard.enter_the_key_in_the_api_key_field"));
           }
           if (args.pen !== undefined && !penMode && !assist) {
             throw new Error(t("fcboard.unknown_pen_type"));

@@ -42,6 +42,57 @@ const options = (signal = new AbortController().signal) => ({
 });
 afterEach(() => vi.restoreAllMocks());
 
+it("launches independent response tasks together and shares duplicate receipts", async () => {
+  const pending = new Map<string, (value: unknown) => void>();
+  const stop = classroomCommands.register(
+    "agent.start",
+    "Start a task",
+    ({ prompt }) =>
+      new Promise((resolve) => pending.set(String(prompt), resolve)),
+  );
+  const first = call("first", "board_task", {
+    prompt: "Research the definition",
+  });
+  const second = call("second", "board_task", {
+    prompt: "Prepare an illustration",
+  });
+  const post = vi
+    .spyOn(transport, "postAI")
+    .mockResolvedValueOnce(
+      response("parallel", [first, second, { ...first, call_id: "duplicate" }]),
+    )
+    .mockResolvedValueOnce(response("done", [done]));
+  const signal = new AbortController();
+  const result = runResponsesAgent({
+    ...options(signal.signal),
+    allowed: (name) => name === "agent.start",
+  });
+  try {
+    await vi.waitFor(() => expect(pending.size).toBe(2));
+    pending.get("Prepare an illustration")?.({
+      id: "task-2",
+      state: "running",
+    });
+    pending.get("Research the definition")?.({
+      id: "task-1",
+      state: "running",
+    });
+    await result;
+    expect(
+      (post.mock.calls[1][2].input as { output: string }[]).map(
+        ({ output }) => JSON.parse(output).result.id,
+      ),
+    ).toEqual(["task-1", "task-2", "task-1"]);
+  } finally {
+    signal.abort();
+    for (const resolve of pending.values()) {
+      resolve(undefined);
+    }
+    await result.catch(() => {});
+    stop();
+  }
+});
+
 it("continues native function calls using real call_id results and never replays an already committed call", async () => {
   const api = sceneAPI();
   const stop = registerCanvasCommands(api);

@@ -11,6 +11,20 @@ describe("unified bottom toolbar", () => {
     localStorage.removeItem(TOOLBAR_STORAGE);
     vi.restoreAllMocks();
   });
+  it("keeps the current pen and palette open when the host rejects a smart pen", async () => {
+    const check = vi.fn((mode) => mode !== "function");
+    await render(
+      <Fcboard
+        UIOptions={{ unifiedToolbar: true, onInkAssistSelect: check }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("fcboard.pen") }));
+    const fn = screen.getByRole("button", { name: t("fcboard.function_pen") });
+    fireEvent.click(fn);
+    expect(check).toHaveBeenCalledWith("function");
+    expect(fn).toBeVisible();
+    expect(window.h.state.currentItemInkAssist).toBeUndefined();
+  });
   it("updates pinned actions immediately and keeps all drawing controls when optional items are hidden", async () => {
     await render(
       <Fcboard UIOptions={{ unifiedToolbar: true }}>

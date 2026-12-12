@@ -1081,6 +1081,57 @@ describe("selection-driven classroom controls", () => {
     },
   );
 
+  it("cancels an in-flight drawing when the user says 不用画了", async () => {
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
+    nativeVoice.voiceCaptureOwner.mockResolvedValue(undefined);
+    nativeVoice.voiceWakeStatus.mockResolvedValue({ enabled: false });
+    nativeVoice.addListener.mockResolvedValue({
+      remove: () => Promise.resolve(),
+    });
+    nativeVoice.systemVoiceAction.mockResolvedValue({ status: "unhandled" });
+    saveSettings({ ...defaults, speech: "local", apiKey: "configured" }, false);
+    let deliver!: (text: string) => void;
+    vi.spyOn(localSpeech, "startLocalSpeech").mockImplementation(
+      async (onLine) => {
+        deliver = (text) => onLine({ time: 0, text });
+        return { stop: vi.fn(), cancel: vi.fn().mockResolvedValue(undefined) };
+      },
+    );
+    let drawing: AbortSignal | undefined;
+    const post = vi
+      .spyOn(transport, "postAI")
+      .mockImplementation(async (_url, _key, _body, signal) => {
+        drawing = signal;
+        return new Promise((_resolve, reject) =>
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          }),
+        );
+      });
+    const view = render(<Classroom api={api} />);
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        await classroomCommands.execute({ name: "voice.toggle" });
+      });
+      await act(async () => {
+        deliver("画个好看的人脸");
+        await vi.advanceTimersByTimeAsync(450);
+      });
+      expect(drawing?.aborted).toBe(false);
+      await act(async () => {
+        deliver("不用画了");
+        await vi.advanceTimersByTimeAsync(450);
+      });
+      expect(drawing?.aborted).toBe(true);
+      expect(post).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("lets the online agent choose an Activity for a complete compound request", async () => {
     saveSettings({ ...defaults, speech: "local", apiKey: "configured" }, false);
     vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");

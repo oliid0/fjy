@@ -1,3 +1,4 @@
+import { agentCommandCatalog } from "./realtimeTools";
 import { agentContext } from "./agent";
 import { appScreenPolicy } from "./appScreen";
 import {
@@ -47,6 +48,24 @@ export const runVoiceAgent = async (
     !["agent.say", "agent.checkpoint", "voice.speak"].includes(name) &&
     (!live || !["record.start", "voice.toggle", "agent.wait"].includes(name));
   const dispatch = async (command: Command, owner?: AbortSignal) => {
+    // Reject the captured failure before committing the batch, so a repair cannot duplicate its headings.
+    if (command.name === "canvas.ink" && Array.isArray(command.args?.labels)) {
+      const labels = command.args.labels;
+      const last = labels.at(-1)?.text;
+      if (
+        labels.length > 1 &&
+        typeof last === "string" &&
+        /的(?:概念|定义|原理|含义)$/u.test(last) &&
+        text
+          .trim()
+          .replace(/[。！.!]+$/u, "")
+          .endsWith(`写${last}`)
+      ) {
+        throw new Error(
+          "The final label repeats the requested topic. Supply the actual explanation at that position and resubmit the complete batch. No labels have been inserted.",
+        );
+      }
+    }
     const routed = voiceBoardCommand(command, text);
     const result = await executeBoardCommand(
       routed,
@@ -73,11 +92,7 @@ export const runVoiceAgent = async (
     {
       role: "system",
       content: `Understand the complete request and choose the fastest reliable available tools for each step. Simple app launches, exits, browser searches, screenshots, playback, volume, brightness and supported settings can use one system.action. For an exact whiteboard change call its component API. Inspect the accessibility tree for named controls in another app when necessary. Capture a screenshot only when the task actually needs visual evidence or the required control has no semantic action. Ask for a specific missing recipient or purchase detail before committing any irreversible action. Return actual observations and a useful answer in the user's requested language. Use canvas.inspect for current object IDs, selection, pen settings and bounds. Use canvas.text for editable writing, shapes.insert for factory shapes, canvas.ink for editable paths, canvas.tool for selection and the eraser, canvas.style for pen or object styles, and the registered commands for widgets, inserts and document controls. When asked to write a concept, definition, law or explanation, write its actual content. Copy literal wording when explicitly dictated or quoted. For several texts with explicit positions in a single utterance, put all labels in a single board_draw call; use one shared layout for labels placed relative to one another. Start independent research, visual analysis or generation with separate board_task calls in the same response, each with a complete goal. Keep dependent steps together. Keep new objects in free areas. Use existing IDs for corrections, moves and resizing. Discover unfamiliar tools with agent.tools. Use observe_visible_board when you need to read visible content not present in the structured state. Reobserve after a change if the next step depends on the picture. A screenshot with imageViewport can ground 0–1000 viewport coordinates; explicit board coordinates use scene mode. ${appScreenPolicy} Open real files by name, use record.open for cloud voice and let the user start recording. ${taskInstructions} Only claim actions the receipts verify; a running task or open picker is pending. Do not invent observations, IDs or extra actions. Keep dependent steps in order.
-${classroomCommands
-  .describe()
-  .split("\n")
-  .filter((line) => allowed(line.split(":")[0]))
-  .join("\n")}`,
+${agentCommandCatalog(allowed)}`,
     },
     ...history,
     { role: "user", content: [text, agentContext(initialState)].join("\n") },

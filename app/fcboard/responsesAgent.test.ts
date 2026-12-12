@@ -929,3 +929,57 @@ it.each(["dialog", "external"])(
     }
   },
 );
+
+it("dispatches a ready independent streaming task while a sibling still receives its arguments", async () => {
+  const started: string[] = [];
+  const stop = classroomCommands.register(
+    "agent.start",
+    "Start",
+    ({ prompt }) => {
+      started.push(String(prompt));
+      return { state: "running", id: String(prompt) };
+    },
+  );
+  const siblings = [
+    call("a", "board_task", { prompt: "research" }),
+    call("b", "board_task", { prompt: "illustrate" }),
+  ];
+  vi.spyOn(transport, "postAI")
+    .mockImplementationOnce(async (_url, _key, _body, _signal, chunk) => {
+      const emit = (event: object) =>
+        chunk(`data: ${JSON.stringify(event)}\n\n`);
+      siblings.forEach((item, output_index) =>
+        emit({
+          type: "response.output_item.added",
+          output_index,
+          item: { ...item, arguments: "" },
+        }),
+      );
+      emit({
+        type: "response.function_call_arguments.done",
+        output_index: 1,
+        arguments: siblings[1].arguments,
+      });
+      await vi.waitFor(() => expect(started).toEqual(["illustrate"]));
+      emit({
+        type: "response.function_call_arguments.done",
+        output_index: 0,
+        arguments: siblings[0].arguments,
+      });
+      emit({
+        type: "response.completed",
+        response: { id: "both", status: "completed", output: siblings },
+      });
+      return { status: 200, stream: true, data: "" };
+    })
+    .mockResolvedValueOnce(response("done", [done]));
+  try {
+    await runResponsesAgent({
+      ...options(),
+      allowed: (name) => name === "agent.start",
+    });
+    expect(started).toEqual(["illustrate", "research"]);
+  } finally {
+    stop();
+  }
+});

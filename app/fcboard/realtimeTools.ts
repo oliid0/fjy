@@ -464,6 +464,19 @@ export const describeBoardTools = (
   };
 };
 
+// Typed tools already carry their full contract in the Responses request.
+const typedCommands = new Set(bindings.map((binding) => binding.command));
+export const agentCommandCatalog = (allowed: (name: string) => boolean) =>
+  classroomCommands
+    .definitions()
+    .filter((tool) => allowed(tool.name))
+    .map((tool) =>
+      typedCommands.has(tool.name)
+        ? tool.name
+        : `${tool.name}: ${tool.description}`,
+    )
+    .join("\n");
+
 const occurrence = {
   type: "integer",
   minimum: 1,

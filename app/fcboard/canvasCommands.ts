@@ -182,7 +182,7 @@ export const registerCanvasCommands = (
       8 / api.getAppState().zoom.value,
     );
   };
-  const inspectScene = () => {
+  const inspectScene = (offset = 0, end?: number) => {
     const document = classroomCommands.read("document") as
       | {
           id?: string;
@@ -225,7 +225,7 @@ export const registerCanvasCommands = (
         selection: document.selection || [],
         total: ink.length,
         truncated: ink.length > 300,
-        elements: ink.map((stroke) => {
+        elements: ink.slice(offset, end).map((stroke) => {
           const bounds = documentStrokeBounds(stroke);
           return {
             id: stroke.id,
@@ -292,7 +292,7 @@ export const registerCanvasCommands = (
       selection: selectedBoardElements(api).map((element) => element.id),
       total: elements.length,
       truncated: elements.length > 300,
-      elements: elements.map((element) => ({
+      elements: elements.slice(offset, end).map((element) => ({
         id: element.id,
         type: element.type,
         bounds: getCommonBounds([element]),
@@ -349,6 +349,12 @@ export const registerCanvasCommands = (
     ) {
       throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
     }
+    const offset = Number(args.offset || 0);
+    const limit = Number(args.limit || 300);
+    if (!args.query && args.ids === undefined) {
+      const state = inspectScene(offset, offset + limit);
+      return { ...state, offset, truncated: offset + limit < state.total };
+    }
     const state = inspectScene();
     const ids =
       args.ids === undefined
@@ -374,8 +380,6 @@ export const registerCanvasCommands = (
               text.toLocaleLowerCase().includes(query),
           )),
     );
-    const offset = Number(args.offset || 0);
-    const limit = Number(args.limit || 300);
     return {
       ...state,
       total: elements.length,
@@ -1690,9 +1694,17 @@ export const registerCanvasCommands = (
       () => !!recentWriting && recentSurface === classroomCommands.revision,
     ),
     classroomCommands.context("canvas", inspect),
-    classroomCommands.context("canvas.ids", () =>
-      inspectScene().elements.map((element) => element.id),
-    ),
+    classroomCommands.context("canvas.ids", () => {
+      const document = classroomCommands.read("document") as
+        | { ink?: InkStroke[] }
+        | undefined;
+      return document
+        ? (document.ink ?? []).map((stroke) => stroke.id)
+        : api
+            .getSceneElements()
+            .filter((element) => !element.isDeleted)
+            .map((element) => element.id);
+    }),
     classroomCommands.context("canvas.viewport", () =>
       classroomCommands.has("document.draw")
         ? (

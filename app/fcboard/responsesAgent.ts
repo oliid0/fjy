@@ -48,8 +48,20 @@ class FunctionStream {
   private ready = new Map<number, Item>();
   private delivered = new Set<string>();
   private drain() {
-    while (this.functionOrder.length && this.ready.has(this.functionOrder[0])) {
-      const index = this.functionOrder.shift()!;
+    for (let i = 0; i < this.functionOrder.length; ) {
+      const index = this.functionOrder[i];
+      const independent = this.items.get(index)?.name === "board_task";
+      if (i && !independent) {
+        break;
+      }
+      if (!this.ready.has(index)) {
+        if (!independent) {
+          break;
+        }
+        i++;
+        continue;
+      }
+      this.functionOrder.splice(i, 1);
       const item = this.ready.get(index)!;
       if (
         typeof item.call_id === "string" &&
@@ -374,6 +386,18 @@ export const runResponsesAgent = async (options: {
       document: classroomCommands.read("document"),
       revision: classroomCommands.revision,
     });
+  const containsObjects = (ids: string[]) => {
+    const allIds = classroomCommands.read("canvas.ids") as string[] | undefined;
+    if (allIds) {
+      const visible = new Set(allIds);
+      return ids.every((id) => visible.has(id));
+    }
+    const canvas = classroomCommands.read("canvas") as
+      | { elements?: { id: string }[] }
+      | undefined;
+    const visible = new Set(canvas?.elements?.map((element) => element.id));
+    return ids.every((id) => visible.has(id));
+  };
   const surface = () => {
     const document = classroomCommands.read("document") as
       | { id?: string; page?: number }
@@ -478,15 +502,6 @@ export const runResponsesAgent = async (options: {
       surface(),
       normalizedInk ? observedViewport.value : undefined,
     ]);
-    const observedIds = new Set(
-      (
-        (
-          classroomCommands.read("canvas") as
-            | { elements?: { id: string }[] }
-            | undefined
-        )?.elements || []
-      ).map((element) => element.id),
-    );
     const insertion =
       /^(?:canvas\.(?:ink|text|shapes|resource)|shapes\.insert|insert\.object|tools\.insert|resources\.(?:generate|use)|agent\.start|canvas\.animate|[\w.]+\.generate)$/.test(
         command.name,
@@ -495,9 +510,7 @@ export const runResponsesAgent = async (options: {
     if (
       cached &&
       (cached.state === state() ||
-        (insertion &&
-          cached.ids.length &&
-          cached.ids.every((id) => observedIds.has(id))))
+        (cached.ids.length && containsObjects(cached.ids)))
     ) {
       result = cached.result;
     } else {

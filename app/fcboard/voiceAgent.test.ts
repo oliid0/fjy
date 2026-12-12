@@ -717,3 +717,49 @@ it("rejects a write request answered only by voice_answer or completion text", a
     release();
   }
 });
+
+it("repairs the three-position dictated board before committing a topic in place of its definition", async () => {
+  const write = vi.fn().mockResolvedValue({ ids: ["a", "b", "c"] });
+  const stop = classroomCommands.register("canvas.ink", "Write labels", write);
+  const request =
+    "现在帮我在左上角写牛顿定律，在居中位置写第一节课，在第一节课下面写牛顿定律的概念。";
+  const labels = (last: string) => [
+    { text: "牛顿定律", position: [40, 40] },
+    { text: "第一节课", position: [400, 160] },
+    { text: last, position: [400, 240] },
+  ];
+  const output = (id: string, data: unknown[]) => ({
+    status: 200,
+    stream: false,
+    data: JSON.stringify({ id, status: "completed", output: data }),
+  });
+  const batch = (id: string, last: string) =>
+    output(id, [
+      {
+        type: "function_call",
+        name: "board_draw",
+        call_id: id,
+        arguments: JSON.stringify({ labels: labels(last) }),
+      },
+    ]);
+  const definition = "合外力等于质量乘以加速度，方向与加速度一致。";
+  const post = vi
+    .spyOn(transport, "postAI")
+    .mockResolvedValueOnce(batch("initial", "牛顿定律的概念"))
+    .mockResolvedValueOnce(batch("repair", definition))
+    .mockResolvedValueOnce(
+      output("done", [
+        { type: "message", content: [{ type: "output_text", text: "已写好" }] },
+      ]),
+    );
+  try {
+    await runVoiceAgent(request, [], new AbortController().signal);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0].labels).toEqual(labels(definition));
+    expect(JSON.stringify(post.mock.calls[1][2].input)).toContain(
+      "actual explanation",
+    );
+  } finally {
+    stop();
+  }
+});

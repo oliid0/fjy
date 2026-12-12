@@ -209,6 +209,13 @@ const cloudVoiceConfiguration = (settings: Settings) =>
 const taskCancellation = (text: string) => {
   const command = text.trim().replace(/[.!?。！？]+$/, "");
   if (
+    /^(?:请)?(?:先)?(?:不用|不要|别|停止)(?:再|继续)?(画|写)(?:了|吧)?$/u.test(
+      command,
+    )
+  ) {
+    return command.includes("画") ? "drawing" : "writing";
+  }
+  if (
     /^(?:请)?取消(?:所有|全部|当前|上一个|刚才的)?(?:后台)?任务$/u.test(
       command,
     ) ||
@@ -223,6 +230,16 @@ const immediateVoiceCommands = new Set([
   "voice.interrupt",
   "tools.timer",
   "tools.calculator",
+  "tools.curtain",
+  "tools.rollcall",
+  "tools.split",
+  "tools.vote",
+  "tools.insert",
+  "shapes.insert",
+  "canvas.tool",
+  "canvas.style",
+  "document.next",
+  "document.previous",
   "record.open",
 ]);
 
@@ -662,6 +679,9 @@ export const Classroom = ({
   const [summaryStreaming, setSummaryStreaming] = useState(false);
   const [summaryError, setSummaryError] = useState("");
   const assistantRequests = useRef(new Set<AbortController>());
+  const voiceWork = useRef(
+    new Map<AbortSignal, { text: string; order: number }>(),
+  );
   const cancelAssistantRequests = useCallback(() => {
     assistantRequests.current.forEach((request) => request.abort());
   }, []);
@@ -1970,6 +1990,7 @@ export const Classroom = ({
     const settings = currentSettings();
     const canPlan = !!settings.apiKey.trim() && navigator.onLine !== false;
     const order = ++voiceReplyOrder.current.next;
+    voiceWork.current.set(signal, { text, order });
     const generation = ++assistantGeneration.current;
     const current = () =>
       !signal.aborted && generation === assistantGeneration.current;
@@ -2044,13 +2065,41 @@ export const Classroom = ({
               | import("./boardAgents").BoardTask[]
               | undefined
           )?.filter((task) => task.state === "running") ?? [];
-        const selected = all ? tasks : tasks.slice(-1);
+        const intent =
+          cancellation === "drawing"
+            ? /画|绘|draw|sketch|illustrat|pen\.generate/i
+            : cancellation === "writing"
+            ? /写|板书|write|handwrit|canvas\.text/i
+            : undefined;
+        const orders = voiceTaskResults.current?.tasks;
+        const requests = [...assistantRequests.current].filter((request) => {
+          const work = voiceWork.current.get(request.signal);
+          return (
+            request.signal !== signal &&
+            work &&
+            (!intent || intent.test(work.text))
+          );
+        });
+        const matching = tasks.filter(
+          (task) =>
+            !intent ||
+            intent.test([task.prompt, task.command, task.role].join(" ")),
+        );
+        const latest = Math.max(
+          -1,
+          ...requests.map((r) => voiceWork.current.get(r.signal)!.order),
+          ...matching.map((task) => orders?.get(task.id) ?? -1),
+        );
+        const selected = all
+          ? tasks
+          : latest < 0
+          ? matching.slice(-1)
+          : tasks.filter((task) => orders?.get(task.id) === latest);
         let cancelled = 0;
-        if (all) {
-          for (const request of assistantRequests.current) {
-            if (request.signal !== signal) {
-              request.abort();
-            }
+        for (const request of requests) {
+          if (all || voiceWork.current.get(request.signal)?.order === latest) {
+            request.abort();
+            cancelled++;
           }
         }
         for (const task of selected) {
@@ -2069,17 +2118,6 @@ export const Classroom = ({
             : t("fcboard.no_running_background_tasks"),
         });
         return;
-      }
-      if (Capacitor.getPlatform() === "android") {
-        const result = await NativeClassroom.systemVoiceAction({
-          text,
-          deviceOnly: true,
-        });
-        signal.throwIfAborted();
-        if (result?.status && result.status !== "unhandled") {
-          await publish({ state: result.status });
-          return;
-        }
       }
       const direct = directCommand(text);
       if (
@@ -2105,6 +2143,17 @@ export const Classroom = ({
           await complete(result, routed);
         }
         return;
+      }
+      if (Capacitor.getPlatform() === "android") {
+        const result = await NativeClassroom.systemVoiceAction({
+          text,
+          deviceOnly: true,
+        });
+        signal.throwIfAborted();
+        if (result?.status && result.status !== "unhandled") {
+          await publish({ state: result.status });
+          return;
+        }
       }
       if (Capacitor.getPlatform() === "android" && !canPlan) {
         const result = await NativeClassroom.systemVoiceAction({
@@ -2241,6 +2290,7 @@ export const Classroom = ({
         throw failure;
       }
     } finally {
+      voiceWork.current.delete(request.signal);
       assistantRequests.current.delete(request);
       signal.removeEventListener("abort", abort);
     }

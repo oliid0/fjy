@@ -11,7 +11,11 @@ import {
 } from "./commands";
 import { currentSettings, visionModel } from "./settings";
 import { agentResponsesEndpoint, runResponsesAgent } from "./responsesAgent";
-import { describeBoardTools, isBoardObservation } from "./realtimeTools";
+import {
+  agentCommandCatalog,
+  describeBoardTools,
+  isBoardObservation,
+} from "./realtimeTools";
 import {
   boardObservationState,
   boardViewContext,
@@ -201,11 +205,7 @@ export const registerBoardAgents = (
         role: "system",
         content: `You are an independent whiteboard task agent. Plan from the complete goal, conversation, structured state and current tools. Choose the fastest reliable tool for each step. Use canvas.inspect for exact editable coordinates and ui.inspect for live controls. Request observe_visible_board when current visual content is needed and missing from structured state. Write words with canvas.text presentation=handwritten. Compose arbitrary editable drawings with canvas.ink batch paths/curves/independent text labels in inspected scene or viewport coordinates. Use canvas.text position/fontSize for any precise writing. Use canvas.style target=pen for future strokes and target=selection for object styles. Inspect real IDs/bounds before editing geometry, size, layer order or erasing. Keep new objects inside the actual viewport at a sensible size. Use pen.generate for complex editable artwork; use simple ink/text immediately when sufficient. Discover component tools and their live parameters for every other capability. ${appScreenPolicy} Preserve prior successful results and replan unfinished or failed steps. Use image.generate when the user wants an inserted illustration. Keep navigation and dependent actions in order. For a long multi-step goal, save completed/remaining work and actual object IDs with agent.checkpoint; do not lose or repeat committed work after a correction. Delegate independent research, visuals, or quiz generation to separate agents with distinct goals and use agent.update for corrections. Call agent.say only for content the user should hear; it returns immediately so board work can continue. Use identical text for simultaneous writing/narration. Keep task bookkeeping internal; use speech for requested teaching or conversational content, including a verified outcome when requested. Verify actual results, never guess IDs or repeat successful operations. Do not manage voice sessions or obsolete lesson playback. Use the supplied real function tools.\nRole: ${
           task.role
-        }\n${classroomCommands
-          .describe()
-          .split("\n")
-          .filter((line) => permitted(line.split(":")[0]))
-          .join("\n")}`,
+        }\n${agentCommandCatalog(permitted)}`,
       },
       visualMessage(
         agentContext({

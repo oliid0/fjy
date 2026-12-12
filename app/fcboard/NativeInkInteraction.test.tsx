@@ -1269,3 +1269,93 @@ it("routes idle floating graph touches to its DOM plane, then restores native wr
   });
   expect(document.getElementById(`fc-inline-function-${ids[0]}`)).toBeNull();
 });
+
+it("commits a function then a calculation while a lifted eraser awaits vector reconciliation", async () => {
+  await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
+  const api = window.h.app.api;
+  window.h.state.width = 1000;
+  window.h.state.height = 700;
+  act(() => api.setActiveTool({ type: "eraser" }));
+  render(<NativeInkInteraction api={api} />);
+  await waitFor(() =>
+    expect(backend.configure.mock.lastCall?.[0].mode).toBe("erase"),
+  );
+  expect(backend.configure.mock.lastCall?.[0].openingProfile.supported).toBe(
+    true,
+  );
+  let finish!: () => void;
+  backend.erase.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = () => resolve({ patches: [] });
+    }),
+  );
+  const send = (id: string, mode: string) => {
+    const token = backend.configure.mock.lastCall![0].token;
+    for (const phase of ["start", "end"]) {
+      backend.listeners.forEach((listener) =>
+        listener({
+          owner: api.id,
+          id,
+          token,
+          mode,
+          phase,
+          width: 10,
+          height: 12,
+          pointerType: "touch",
+          nativeSequence: mode === "erase" && phase === "start" ? 1 : 2,
+          points:
+            phase === "start"
+              ? [[100, 100, 0.5]]
+              : [
+                  [100, 100, 0.5],
+                  [240, 100, 0.5],
+                ],
+        }),
+      );
+    }
+  };
+  await act(async () => send("old", "erase"));
+  await waitFor(() => expect(backend.erase).toHaveBeenCalledTimes(1));
+  for (const assist of ["function", "calculation"] as const) {
+    const last = backend.configure.mock.lastCall![0].token;
+    act(() => {
+      api.setActiveTool({ type: "freedraw" });
+      api.updateScene({ appState: { currentItemInkAssist: assist } });
+    });
+    await waitFor(() =>
+      expect(backend.configure.mock.lastCall![0].token).not.toBe(last),
+    );
+    await act(async () => send(assist, "pen"));
+    expect(api.getSceneElements().at(-1)).toMatchObject({
+      id: assist,
+      customData: { fcInk: { assist } },
+    });
+  }
+  await act(async () => finish());
+  expect(api.getSceneElements().map((element) => element.id)).toEqual([
+    "function",
+    "calculation",
+  ]);
+  expect(api.getAppState().errorMessage).toBeNull();
+});
+
+it("keeps native pen input full size while releasing the blank interaction bitmap until selection", async () => {
+  await editor(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
+  const api = window.h.app.api;
+  act(() => {
+    api.updateScene({ appState: { width: 1000, height: 700 } });
+    api.setActiveTool({ type: "freedraw" });
+  });
+  render(<NativeInkInteraction api={api} />);
+  const overlay = document.querySelector<HTMLCanvasElement>(
+    "canvas.fcboard__canvas.interactive",
+  )!;
+  await waitFor(() => expect(overlay.width).toBe(1));
+  expect(overlay.style.width).toBe("1000px");
+  expect(overlay.style.height).toBe("700px");
+  act(() => api.setActiveTool({ type: "lasso" }));
+  await waitFor(() => expect(overlay.width).toBeGreaterThan(1));
+  expect(overlay.height).toBeGreaterThan(1);
+  act(() => api.setActiveTool({ type: "eraser" }));
+  await waitFor(() => expect(overlay.width).toBe(1));
+});

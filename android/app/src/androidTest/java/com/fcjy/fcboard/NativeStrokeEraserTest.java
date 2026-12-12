@@ -103,4 +103,20 @@ public class NativeStrokeEraserTest {
         assertEquals("No old ink or redundant patch returns on another sweep",0,kernel.erase(sweep,120,120).length());
     }
 
+
+    @Test public void binarySamplesGiveTheSameIntersectionsAsLegacyCoordinates() throws Exception {
+        JSONObject data=stroke("binary",0,false);
+        JSONArray points=data.getJSONArray("samples");
+        ByteBuffer bytes=ByteBuffer.allocate(points.length()*40);
+        for (int i=0;i<points.length();i++) for (int k=0;k<5;k++) bytes.putDouble(points.getJSONArray(i).getDouble(k));
+        NativeStrokeEraser original=new NativeStrokeEraser(),packed=new NativeStrokeEraser();
+        original.synchronize(new JSONArray().put(data),new JSONArray());
+        data.remove("samples");
+        data.put("samplesBinary",Base64.encodeToString(bytes.array(),Base64.NO_WRAP));
+        packed.synchronize(new JSONArray().put(data),new JSONArray());
+        JSONArray path=new JSONArray();
+        for (int i=0;i<=140;i++) path.put(new JSONArray(new double[]{50,i-70}));
+        assertEquals(original.erase(path,10,10).getJSONObject(0).getString("pieces"),
+            packed.erase(path,10,10).getJSONObject(0).getString("pieces"));
+    }
 }

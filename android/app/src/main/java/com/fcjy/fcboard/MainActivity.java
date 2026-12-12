@@ -172,9 +172,11 @@ public class MainActivity extends BridgeActivity {
         if (input != null && input.dispatchInput(event, this::windowTouch)) {
             // Early ink is already available beneath the launch cover.
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) removeLaunchSplash();
-            // Finger MOVE packets can batch at vsync. NativeInkView consumes every historical sample.
+            // Interactive panels report pens as fingers. Start delivery now,
+            // keeping any history supplied by the digitizer on the same stream.
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN &&
-                    event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
+                    (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS ||
+                     event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER)) {
                 getWindow().getDecorView().requestUnbufferedDispatch(event);
             }
             return true;

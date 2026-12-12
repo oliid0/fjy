@@ -378,3 +378,28 @@ it("drops a reset page before a yielded dense first-erase can submit its old geo
     vi.useRealTimers();
   }
 });
+
+it("transfers dense strokes as exact binary coordinates, pressure, distance and width", async () => {
+  const ink = stroke();
+  const dense = newElementWith(ink, {
+    points: Array.from({ length: 350 }, (_, i) =>
+      pointFrom<LocalPoint>(i * 1.125, i % 3),
+    ),
+    pressures: Array.from({ length: 350 }, (_, i) => i / 350),
+  });
+  const backend = createNativeEraserBackend("dense");
+  backend.synchronize([dense], []);
+  await backend.erase([dense], path, 10, 12);
+  const update = native.erase.mock.lastCall![0].updates[0];
+  const { samples } = strokeGeometry.prepareNativeEraseStroke(dense);
+  expect(update.samples).toBeUndefined();
+  expect(update.samplesBinary).toBe(
+    btoa(
+      atob(
+        packedPieces([
+          samples.map((p) => [p.x, p.y, p.pressure, p.distance, p.brushWidth]),
+        ]),
+      ).slice(4),
+    ),
+  );
+});

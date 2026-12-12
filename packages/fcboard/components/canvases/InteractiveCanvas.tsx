@@ -33,6 +33,7 @@ import type {
 import type { DOMAttributes } from "react";
 
 type InteractiveCanvasProps = {
+  nativeScene?: boolean;
   containerRef: React.RefObject<HTMLDivElement | null>;
   canvas: HTMLCanvasElement | null;
   elementsMap: RenderableElementsMap;
@@ -83,12 +84,42 @@ type InteractiveCanvasProps = {
 export const INTERACTIVE_SCENE_ANIMATION_KEY = "animateInteractiveScene";
 
 const InteractiveCanvas = (props: InteractiveCanvasProps) => {
+  // Native ink is composited below this pointer target. Keep its CSS box
+  // but avoid clearing and uploading an empty 4K overlay for every stroke.
+  const state = props.appState;
+  const emptyOverlay =
+    props.nativeScene &&
+    (state.activeTool.type === "freedraw" ||
+      state.activeTool.type === "eraser") &&
+    !props.renderScrollbars &&
+    !props.selectedElements.length &&
+    !state.collaborators.size &&
+    !state.selectionElement &&
+    !state.selectedLinearElement &&
+    !state.editingTextElement &&
+    !state.editingGroupId &&
+    !state.frameToHighlight &&
+    !state.elementsToHighlight?.length &&
+    !state.activeLockedId &&
+    !state.suggestedBinding &&
+    !state.croppingElementId &&
+    !state.snapLines.length &&
+    !state.searchMatches?.matches.length;
   const isComponentMounted = useRef(false);
   const rendererParams = useRef(null as InteractiveSceneRenderConfig | null);
 
   useEffect(() => {
     if (!isComponentMounted.current) {
       isComponentMounted.current = true;
+      return;
+    }
+
+    if (emptyOverlay) {
+      rendererParams.current = null;
+      props.renderInteractiveSceneCallback({
+        atLeastOneVisibleElement: props.visibleElements.length > 0,
+        elementsMap: props.elementsMap,
+      });
       return;
     }
 
@@ -173,8 +204,11 @@ const InteractiveCanvas = (props: InteractiveCanvasProps) => {
       AnimationController.start<InteractiveSceneRenderAnimationState>(
         INTERACTIVE_SCENE_ANIMATION_KEY,
         ({ deltaTime, state }) => {
+          if (!rendererParams.current) {
+            return;
+          }
           const nextAnimationState = renderInteractiveScene({
-            ...rendererParams.current!,
+            ...rendererParams.current,
             deltaTime,
             animationState: state,
           }).animationState;
@@ -209,8 +243,8 @@ const InteractiveCanvas = (props: InteractiveCanvasProps) => {
             ? CURSOR_TYPE.GRAB
             : CURSOR_TYPE.AUTO,
       }}
-      width={props.appState.width * props.scale}
-      height={props.appState.height * props.scale}
+      width={emptyOverlay ? 1 : props.appState.width * props.scale}
+      height={emptyOverlay ? 1 : props.appState.height * props.scale}
       ref={props.handleCanvasRef}
       onContextMenu={props.onContextMenu}
       onPointerMove={props.onPointerMove}
@@ -277,6 +311,7 @@ const areEqual = (
 ) => {
   // This could be further optimised if needed, as we don't have to render interactive canvas on each scene mutation
   if (
+    prevProps.nativeScene !== nextProps.nativeScene ||
     prevProps.selectionNonce !== nextProps.selectionNonce ||
     prevProps.sceneNonce !== nextProps.sceneNonce ||
     prevProps.scale !== nextProps.scale ||

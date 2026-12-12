@@ -191,10 +191,14 @@ final class NativeInkRaster {
         draw(target,color,tip,tipRevision,Integer.MAX_VALUE);
     }
     void draw(Canvas target, Paint color, Path tip, long tipRevision,int source) {
+        // For solid opaque ink the tip can be blended directly over stable
+        // coverage. Translucent/gradient ink needs a single combined mask.
+        boolean direct = !tip.isEmpty() && color.getAlpha() == 255 && color.getShader() == null
+            && color.getPathEffect() == null && cuts.isEmpty();
         RectF area = bounds(tip, color); style(color);
         int left = Math.max(0, (int)Math.floor(area.left / SIZE)), top = Math.max(0, (int)Math.floor(area.top / SIZE));
         int right = Math.min((width - 1) / SIZE, (int)Math.floor(area.right / SIZE)), bottom = Math.min((height - 1) / SIZE, (int)Math.floor(area.bottom / SIZE));
-        if (!tip.isEmpty()) for (int row = top; row <= bottom; row++) for (int col = left; col <= right; col++) tile(col, row);
+        if (!direct && !tip.isEmpty()) for (int row = top; row <= bottom; row++) for (int col = left; col <= right; col++) tile(col, row);
         Shader pigment = color.getShader();
         image.setColor(pigment == null ? color.getColor() : Color.WHITE);
         image.setAlpha(color.getAlpha());
@@ -205,7 +209,7 @@ final class NativeInkRaster {
           for (int col = Math.max(0, visibleBounds.left) / SIZE; col <= lastCol; col++) {
             Tile tile = tiles.get(NativeScene.key(col, row));
             if (tile == null) continue;
-            boolean live = !tip.isEmpty() && tile.x <= area.right && tile.x + SIZE >= area.left && tile.y <= area.bottom && tile.y + SIZE >= area.top;
+            boolean live = !direct && !tip.isEmpty() && tile.x <= area.right && tile.x + SIZE >= area.left && tile.y <= area.bottom && tile.y + SIZE >= area.top;
             if (live) {
                 if (tile.preview == null) {
                     tile.preview = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ALPHA_8);
@@ -256,5 +260,6 @@ final class NativeInkRaster {
             target.restoreToCount(scope);
           }
         }
+        if (direct && !target.quickReject(area, Canvas.EdgeType.AA)) target.drawPath(tip, color);
     }
 }

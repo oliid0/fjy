@@ -69,7 +69,7 @@ it("keeps inference available outside the initial static import closure", () => 
   ).not.toThrow();
 });
 
-it.each(["@cortex-js/compute-engine", "mathjs"])(
+it.each(["@cortex-js/compute-engine", "mathjs", "mathjax-full"])(
   "keeps %s off the startup import graph while allowing deferred math",
   (packageName) => {
     const math = chunk("math", [], [`/node_modules/${packageName}/index.js`]);

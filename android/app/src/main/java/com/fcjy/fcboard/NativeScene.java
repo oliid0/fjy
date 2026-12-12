@@ -103,6 +103,7 @@ final class NativeScene {
         RectF selectionBounds;
         String selectionThrough="",selectionKey="";
         boolean reset;
+        Matrix reprojectCuts;
         Bitmap background;
         int backgroundColor=Color.TRANSPARENT;
         int backgroundOpacity = 255;
@@ -365,7 +366,16 @@ final class NativeScene {
         if(!Float.isFinite(nextZoom+nextX+nextY)||nextZoom<=0)throw new IllegalArgumentException("Invalid native scene viewport");
         String nextView=nextWidth+":"+nextHeight+":"+nextZoom+":"+nextX+":"+nextY;
         frame.reset=data.optBoolean("reset")||!nextView.equals(viewport);
-        if(data.optBoolean("reset")){rasterEraseThrough=0;nodes.clear();buckets.clear();rasterTiles.clear();}
+        if (data.optBoolean("reset")) {
+            reconciledThrough = rasterEraseThrough = 0;
+            nodes.clear(); buckets.clear(); rasterTiles.clear();
+        } else if (frame.reset && !viewport.isEmpty()) {
+            // A camera move can finish before vector clipping. The pending
+            // eraser footprints belong to this board in scene coordinates.
+            frame.reprojectCuts = new Matrix();
+            frame.reprojectCuts.setScale(nextZoom / zoom, nextZoom / zoom);
+            frame.reprojectCuts.postTranslate((nextX - scrollX) * nextZoom, (nextY - scrollY) * nextZoom);
+        }
         if(frame.reset){selectionPixels.clear();selectionIdleTiles.clear();rasterTiles.clear();viewport=nextView;width=nextWidth;height=nextHeight;zoom=nextZoom;scrollX=nextX;scrollY=nextY;buckets.clear();for(Node node:nodes.values()){node.cells.clear();index(node,dirty);}}
         Set<String> selected=new HashSet<>();JSONArray selectedIds=data.optJSONArray("selectionIds");
         if(selectedIds!=null)for(int i=0;i<selectedIds.length();i++)selected.add(selectedIds.getString(i));
@@ -407,7 +417,12 @@ final class NativeScene {
         for(int i=0;i<removed.length();i++){String id=removed.getString(i);Node old=nodes.remove(id);if(old!=null){if(!rasterErasure)rebuild.addAll(old.cells);unindex(old,vectorCells);}frame.removed.add(id);}
         for(int i=0;i<updates.length();i++){
             JSONObject update=updates.getJSONObject(i);frame.eraseThrough=Math.max(frame.eraseThrough,update.optLong("through",0));
-            Node node=new Node(update,authoritative),old=nodes.put(node.id,node);
+            Node old = nodes.get(update.getString("id"));
+            // Resending an existing stroke (e.g. a viewport redraw) does not
+            // make it newer than an unacknowledged physical eraser sweep.
+            long birth = old != null && old.ink ? old.through : authoritative;
+            Node node = new Node(update, birth);
+            nodes.put(node.id, node);
             if (old == null && !frame.reset && node.ink && node.image == null && node.nib == null && node.clip == null) {
                 node.inputMasks = masks.get(node.id);
             }
@@ -622,7 +637,25 @@ final class NativeSceneView extends NativeCanvasView {
             selectionMatrix.mapRect(oldSelection,selectionCoverage);
             selectionDamage.union(oldSelection);
         }
-        if(frame.reset){tiles.clear();pendingCuts.clear();elements.clear();if(hasFrame){cuts.clear();cutsByCell.clear();backups.clear();}}
+        if (frame.reset) {
+            tiles.clear(); pendingCuts.clear(); elements.clear();
+            if (frame.reprojectCuts != null) {
+                cutsByCell.clear();
+                for (Map<NativeScene.Part,Bitmap> saved : backups.values()) saved.clear();
+                for (int i = 0; i < cuts.size(); i++) {
+                    NativeScene.Cut prior = cuts.get(i);
+                    Path path = new Path();
+                    prior.path.transform(frame.reprojectCuts, path);
+                    RectF bounds = new RectF();
+                    path.computeBounds(bounds, true);
+                    NativeScene.Cut projected = new NativeScene.Cut(prior.gesture, prior.sequence, path, bounds);
+                    cuts.set(i, projected);
+                    indexCut(projected);
+                }
+            } else if (hasFrame) {
+                cuts.clear(); cutsByCell.clear(); backups.clear();
+            }
+        }
         hasFrame=true;
         Map<Long,NativeScene.Tile> previousIdle = selectedIdle;
         selected=frame.selected;selectedIdle=frame.selectedIdle;selectionBounds=frame.selectionBounds;selectionKey=frame.selectionKey;
@@ -757,11 +790,16 @@ final class NativeSceneView extends NativeCanvasView {
     synchronized long enqueueErase(String gesture, Path path, RectF bounds){
         backups.computeIfAbsent(gesture,k->new IdentityHashMap<>());
         NativeScene.Cut cut=new NativeScene.Cut(gesture,++sequence,path,bounds);cuts.add(cut);
+        indexCut(cut);
+        return sequence;
+    }
+
+    private void indexCut(NativeScene.Cut cut) {
+        RectF bounds = cut.bounds;
         int left=Math.max(0,(int)Math.floor(bounds.left/NativeScene.SIZE)),top=Math.max(0,(int)Math.floor(bounds.top/NativeScene.SIZE));
         int right=Math.min((getWidth()-1)/NativeScene.SIZE,(int)Math.floor(bounds.right/NativeScene.SIZE)),bottom=Math.min((getHeight()-1)/NativeScene.SIZE,(int)Math.floor(bounds.bottom/NativeScene.SIZE));
         for(int row=top;row<=bottom;row++)for(int col=left;col<=right;col++){long key=NativeScene.key(col,row);cutsByCell.computeIfAbsent(key, ignored -> new ArrayList<>()).add(cut);
             if(tiles.containsKey(key) || selectedIdle.containsKey(key)) queueCut(key, cut);}
-        return sequence;
     }
     synchronized void finishErase(String gesture){backups.remove(gesture);}
     synchronized void cancelErase(String gesture){

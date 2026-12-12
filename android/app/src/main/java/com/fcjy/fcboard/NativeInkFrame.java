@@ -23,21 +23,23 @@ final class NativeInkFrame {
     final Rect damage;
     final boolean ready;
     final long sceneVersion;
+    final long sampleTime;
     final int baseColor, columns;
     private final Bitmap[] tiles;
 
     NativeInkFrame(int width, int height, Bitmap[] tiles, int baseColor, Rect damage, boolean ready) {
-        this(width, height, tiles, baseColor, damage, ready, 0);
+        this(width, height, tiles, baseColor, damage, ready, 0, 0);
     }
 
     private NativeInkFrame(int width, int height, Bitmap[] tiles, int baseColor, Rect damage, boolean ready,
-            long sceneVersion) {
+            long sceneVersion, long sampleTime) {
         this.width = width;
         this.height = height;
         this.tiles = tiles;
         this.damage = damage;
         this.ready = ready;
         this.sceneVersion = sceneVersion;
+        this.sampleTime = sampleTime;
         this.baseColor = baseColor;
         columns = (width + TILE - 1) / TILE;
     }
@@ -77,9 +79,38 @@ final class NativeInkFrame {
         private boolean scheduled;
         private long frameIntervalNanos = Math.round(1_000_000_000d / 60);
         private long lastCaptureNanos;
+        private long lastSampleTime;
         private BitSet dirty = new BitSet();
+        // A null entry for a dirty tile means the entire tile needs repainting.
+        private Rect[] clips = new Rect[0];
         private final Rect damage = new Rect();
         private NativeInkFrame previous;
+        // Only the Surface consumer retires frames. Web overlays can retain a
+        // bitmap in a display list and therefore never feed this pool.
+        private final java.util.ArrayDeque<Bitmap> spare = new java.util.ArrayDeque<>();
+        private final Paint copy = new Paint();
+        private final Canvas tileCanvas = new Canvas();
+
+        void retire(NativeInkFrame old, NativeInkFrame shown) {
+            if (old == null || old.width != shown.width || old.height != shown.height) return;
+            synchronized (spare) {
+                for (int i = 0; i < old.tiles.length && spare.size() < 16; i++) {
+                    Bitmap tile = old.tiles[i];
+                    if (tile != null && tile != shown.tiles[i] && tile.getWidth() == TILE
+                            && tile.getHeight() == TILE) spare.addLast(tile);
+                }
+            }
+        }
+
+        private Bitmap acquire(int w, int h) {
+            if (w == TILE && h == TILE) {
+                synchronized (spare) {
+                    Bitmap tile = spare.pollLast();
+                    if (tile != null) return tile;
+                }
+            }
+            return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        }
 
         Producer(ScheduledExecutorService worker, Consumer<Canvas> paint, BooleanSupplier ready,
                 Consumer<NativeInkFrame> publish) {
@@ -101,6 +132,7 @@ final class NativeInkFrame {
             this.publish = publish;
             this.presentationAvailable = presentationAvailable;
             this.sceneVersion = sceneVersion;
+            copy.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
         }
 
         synchronized void setRefreshRate(float refreshRate) {
@@ -111,6 +143,7 @@ final class NativeInkFrame {
         synchronized void restart() {
             generation++;
             previous = null;
+            lastSampleTime = 0;
             invalidate(null);
         }
 
@@ -123,6 +156,7 @@ final class NativeInkFrame {
             this.height = height;
             generation++;
             previous = null;
+            lastSampleTime = 0;
             dirty.clear();
             invalidate(null);
         }
@@ -132,11 +166,20 @@ final class NativeInkFrame {
         }
 
         synchronized void invalidate(RectF area, boolean exactTileBounds) {
+            invalidate(area, exactTileBounds, 0);
+        }
+
+        synchronized void invalidateInk(RectF area, long sampleTime) {
+            invalidate(area, false, sampleTime);
+        }
+
+        private void invalidate(RectF area, boolean exactTileBounds, long sampleTime) {
             if (width <= 0 || height <= 0 || viewWidth <= 0 || viewHeight <= 0) return;
             int columns = (width + TILE - 1) / TILE;
             int rows = (height + TILE - 1) / TILE;
             if (area == null) {
                 dirty.set(0, columns * rows);
+                clips = new Rect[columns * rows];
                 damage.set(0, 0, width, height);
             } else {
                 // A replaced, pixel-aligned scene tile cannot affect its eight neighbours.
@@ -147,9 +190,18 @@ final class NativeInkFrame {
                 int top = Math.max(0, (int)Math.floor(area.top * height / viewHeight - fringe));
                 int bottom = Math.min(height, (int)Math.ceil(area.bottom * height / viewHeight + fringe));
                 if (left >= right || top >= bottom) return;
+                lastSampleTime = Math.max(lastSampleTime, sampleTime);
                 damage.union(left, top, right, bottom);
                 for (int row = top / TILE; row <= (bottom - 1) / TILE; row++) {
-                    dirty.set(row * columns + left / TILE, row * columns + (right - 1) / TILE + 1);
+                    for (int col = left / TILE; col <= (right - 1) / TILE; col++) {
+                        int index = row * columns + col;
+                        if (!dirty.get(index)) {
+                            dirty.set(index);
+                            clips[index] = new Rect(left, top, right, bottom);
+                        } else if (clips[index] != null) {
+                            clips[index].union(left, top, right, bottom);
+                        }
+                    }
                 }
             }
             schedule();
@@ -167,19 +219,24 @@ final class NativeInkFrame {
 
         private void render() {
             final BitSet regions;
+            final Rect[] patches;
             final int w, h, logicalWidth, logicalHeight, columns, stamp, baseColor;
             final Bitmap[] tiles;
             final Rect frameDamage;
-            final long version;
+            final long version, sampleTime;
             synchronized (this) {
                 if (dirty.isEmpty() || !ready.getAsBoolean()) { scheduled = false; return; }
                 lastCaptureNanos = System.nanoTime();
                 regions = dirty;
+                patches = clips;
+                clips = new Rect[patches.length];
                 dirty = new BitSet();
                 frameDamage = new Rect(damage);
                 damage.setEmpty();
                 stamp = generation;
                 version = sceneVersion.getAsLong();
+                sampleTime = lastSampleTime;
+                lastSampleTime = 0;
                 w = width;
                 h = height;
                 logicalWidth = viewWidth;
@@ -196,14 +253,15 @@ final class NativeInkFrame {
             Integer color = uniformColor.get();
             if (color != null) {
                 Arrays.fill(tiles, null);
-                publishFrame(w, h, stamp, tiles, color, frameDamage, version);
+                publishFrame(w, h, stamp, tiles, color, frameDamage, version, sampleTime);
             } else {
-                renderTiles(regions, w, h, logicalWidth, logicalHeight, columns, stamp, tiles, baseColor, frameDamage, version);
+                renderTiles(regions, patches, w, h, logicalWidth, logicalHeight, columns, stamp,
+                    tiles, baseColor, frameDamage, version, sampleTime);
             }
         }
 
-        private void renderTiles(BitSet regions, int w, int h, int logicalWidth, int logicalHeight,
-                int columns, int stamp, Bitmap[] tiles, int baseColor, Rect damage, long version) {
+        private void renderTiles(BitSet regions, Rect[] patches, int w, int h, int logicalWidth, int logicalHeight,
+                int columns, int stamp, Bitmap[] tiles, int baseColor, Rect damage, long version, long sampleTime) {
             synchronized (this) {
                 if (stamp != generation) { scheduled = false; if (!dirty.isEmpty()) schedule(); return; }
             }
@@ -215,18 +273,32 @@ final class NativeInkFrame {
                     int top = (index / columns) * TILE;
                     int right = Math.min(left + TILE, w);
                     int bottom = Math.min(top + TILE, h);
-                    Bitmap tile = Bitmap.createBitmap(right - left, bottom - top, Bitmap.Config.ARGB_8888);
-                    Canvas canvas = new Canvas(tile);
+                    Rect patch = patches[index];
+                    boolean partial = patch != null && patch.intersect(left, top, right, bottom)
+                        && patch.width() * patch.height() < (right - left) * (bottom - top);
+                    // Retain pixels outside this finger's damage, even when another
+                    // pointer at the opposite edge invalidates the same frame.
+                    Bitmap previousTile = tiles[index];
+                    Bitmap tile = acquire(right - left, bottom - top);
+                    Canvas canvas = tileCanvas;
+                    canvas.setBitmap(tile);
+                    if (partial) {
+                        if (previousTile == null) tile.eraseColor(baseColor);
+                        else canvas.drawBitmap(previousTile, 0, 0, copy);
+                        canvas.clipRect(patch.left - left, patch.top - top, patch.right - left, patch.bottom - top);
+                        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+                    } else tile.eraseColor(Color.TRANSPARENT);
                     canvas.translate(-left, -top);
                     canvas.scale((float)w / logicalWidth, (float)h / logicalHeight);
                     paint.accept(canvas);
+                    canvas.setBitmap(null);
                     tiles[index] = tile;
                     regions.clear(index);
                     if (!regions.isEmpty() && android.os.SystemClock.uptimeMillis() >= deadline) {
                         // Input already queued on this worker can run between tile slices.
                         try {
-                            worker.execute(() -> renderTiles(regions, w, h, logicalWidth, logicalHeight,
-                                columns, stamp, tiles, baseColor, damage, version));
+                            worker.execute(() -> renderTiles(regions, patches, w, h, logicalWidth, logicalHeight,
+                                columns, stamp, tiles, baseColor, damage, version, sampleTime));
                         } catch (java.util.concurrent.RejectedExecutionException closing) { /* Worker shutdown. */ }
                         return;
                     }
@@ -234,13 +306,14 @@ final class NativeInkFrame {
             } finally {
                 android.os.Trace.endSection();
             }
-            publishFrame(w, h, stamp, tiles, baseColor, damage, version);
+            publishFrame(w, h, stamp, tiles, baseColor, damage, version, sampleTime);
         }
 
-        private void publishFrame(int w, int h, int stamp, Bitmap[] tiles, int baseColor, Rect damage, long version) {
+        private void publishFrame(int w, int h, int stamp, Bitmap[] tiles, int baseColor, Rect damage,
+                long version, long sampleTime) {
             synchronized (this) {
                 if (stamp == generation) {
-                    previous = new NativeInkFrame(w, h, tiles, baseColor, damage, ready.getAsBoolean(), version);
+                    previous = new NativeInkFrame(w, h, tiles, baseColor, damage, ready.getAsBoolean(), version, sampleTime);
                     publish.accept(previous);
                 }
                 scheduled = false;

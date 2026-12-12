@@ -605,4 +605,31 @@ public class NativeSceneTest {
         });
     }
 
+
+    @Test public void pendingEraseSurvivesSamePageRepaintAndPanButNotPageReplacement() throws Exception {
+        NativeScene scene = new NativeScene();
+        JSONObject ink = ink("old","a0","M20 60 L580 60","#ff0000",true,-1);
+        JSONArray content = new JSONArray().put(ink);
+        NativeScene.Frame first = scene.synchronize(update(content,true),1,0,java.util.Collections.emptyList());
+        NativeScene.Frame resend = scene.synchronize(update(content,false),1,1,java.util.Collections.emptyList());
+        NativeScene.Frame moved = scene.synchronize(update(content,false).put("scrollX",50),1,1,java.util.Collections.emptyList());
+        NativeScene.Frame other = scene.synchronize(update(content,true),1,1,java.util.Collections.emptyList());
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            NativeSceneView view=surface();
+            view.apply(first);
+            view.erase("lifted",250,20,270,100,24,28);
+            view.finishErase("lifted");
+            view.apply(resend);
+            Bitmap same=pixels(view);
+            assertEquals(0,Color.alpha(same.getPixel(256,60)));
+            view.apply(moved);
+            Bitmap pan=pixels(view);
+            assertEquals(0,Color.alpha(pan.getPixel(306,60)));
+            assertEquals(128,Color.alpha(pan.getPixel(256,60)));
+            view.apply(other);
+            Bitmap page=pixels(view);
+            assertEquals(128,Color.alpha(page.getPixel(256,60)));
+            same.recycle(); pan.recycle(); page.recycle();
+        });
+    }
 }

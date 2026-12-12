@@ -26,6 +26,40 @@ const plugin = registerPlugin<{
   }>;
 }>("FcboardNativeEraser");
 
+// Match the worker's big-endian float64 result format. Large, interpolated
+// centerlines otherwise parse five decimal JSON numbers per sample on Android.
+const encodeSamples = (
+  samples: ReturnType<typeof prepareNativeEraseStroke>["samples"],
+) => {
+  if (samples.length < 64) {
+    return {
+      samples: samples.map((p) => [
+        p.x,
+        p.y,
+        p.pressure,
+        p.distance,
+        p.brushWidth,
+      ]),
+    };
+  }
+  const bytes = new Uint8Array(samples.length * 40);
+  const view = new DataView(bytes.buffer);
+  let offset = 0;
+  for (const p of samples) {
+    view.setFloat64(offset, p.x);
+    view.setFloat64(offset + 8, p.y);
+    view.setFloat64(offset + 16, p.pressure);
+    view.setFloat64(offset + 24, p.distance);
+    view.setFloat64(offset + 32, p.brushWidth);
+    offset += 40;
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+  }
+  return { samplesBinary: btoa(chunks.join("")) };
+};
+
 type Cached = {
   source: FcboardFreeDrawElement;
   version: number;
@@ -94,13 +128,7 @@ export const createNativeEraserBackend = (owner: string) => {
         brush: geometry.brush,
         brushAngle: geometry.brushAngle,
         brushAspect: geometry.brushAspect,
-        samples: samples.map((p) => [
-          p.x,
-          p.y,
-          p.pressure,
-          p.distance,
-          p.brushWidth,
-        ]),
+        ...encodeSamples(samples),
         nibOutline: geometry.nibOutline.map((p) => [p.x, p.y]),
       };
     }
@@ -109,6 +137,7 @@ export const createNativeEraserBackend = (owner: string) => {
   let preparationTimer: ReturnType<typeof setTimeout> | undefined;
   let indexing: Promise<void> | undefined;
   let sweeps = 0;
+  let submittedEpoch: number | undefined;
   const schedulePreparation = () => {
     if (
       preparationTimer !== undefined ||
@@ -269,7 +298,7 @@ export const createNativeEraserBackend = (owner: string) => {
     const removals = [...removed];
     removals.forEach((id) => indexed.delete(id));
     removed.clear();
-    const result = await plugin.erase({
+    const pending = plugin.erase({
       owner,
       payload: JSON.stringify({
         updates,
@@ -279,6 +308,10 @@ export const createNativeEraserBackend = (owner: string) => {
         height,
       }),
     });
+    // The native worker now owns a frozen set of candidates. Ink added
+    // after this point cannot be included in this eraser's vector result.
+    submittedEpoch = stamp;
+    const result = await pending;
     if (epoch !== stamp) {
       return [];
     }
@@ -324,6 +357,9 @@ export const createNativeEraserBackend = (owner: string) => {
       }
       return stamp === epoch ? await cut(...args) : [];
     } finally {
+      if (submittedEpoch === stamp) {
+        submittedEpoch = undefined;
+      }
       sweeps--;
       schedulePreparation();
     }
@@ -340,11 +376,21 @@ export const createNativeEraserBackend = (owner: string) => {
     removed.clear();
     return plugin.release({ owner });
   };
-  return { erase, clip, synchronize, reset };
+  return {
+    erase,
+    clip,
+    synchronize,
+    reset,
+    submitted: () => submittedEpoch === epoch,
+  };
 };
 
 const decodePieces = (packed: string) => {
-  const bytes = Uint8Array.from(atob(packed), (byte) => byte.charCodeAt(0));
+  const binary = atob(packed);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
   const view = new DataView(bytes.buffer);
   const pieces = [];
   const pointBytes = 5 * Float64Array.BYTES_PER_ELEMENT;

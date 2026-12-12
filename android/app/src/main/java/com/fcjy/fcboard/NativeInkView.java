@@ -176,7 +176,7 @@ final class NativeInkView extends View {
         long nativeSequence, sentSequence, liftedAt;
         final StrokePoints points = new StrokePoints();
         NativeInkRaster coverage() { return brush == null ? raster : brush.coverage(); }
-        final RectF bounds=new RectF(), tipDamage=new RectF();
+        final RectF bounds=new RectF(), tipDamage=new RectF(), batchDamage=new RectF();
         final Path path = new Path();
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         float major, minor, lastX, lastY, rasterX, rasterY;
@@ -306,7 +306,11 @@ final class NativeInkView extends View {
         Contact contact = new Contact(); contact.token = token; contact.mode = candidate ? "palm" : erase ? "erase" : mode; contact.palm = temporary;
         contact.stream = new NativeInputStream(event);
         contact.strokeErase = strokeErase;
-        if(contact.mode.equals("pen"))contact.elementId=contact.id;
+        if (contact.mode.equals("pen")) {
+            contact.elementId = contact.id;
+            NativeSceneView scene = retainedScene.get();
+            if (scene != null) contact.nativeSequence = scene.sequence();
+        }
         int tool = event.getToolType(index);
         contact.pointerType = tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER ? "pen" : tool == MotionEvent.TOOL_TYPE_MOUSE ? "mouse" : "touch";
         float major = event.getTouchMajor(index), minor = event.getTouchMinor(index);
@@ -393,6 +397,7 @@ final class NativeInkView extends View {
         else for(int i=0;i<deferred.points.size();i++){
             sample(contact,(deferred.points.get(i,0)-x)*scale,(deferred.points.get(i,1)-y)*scale,deferred.points.get(i,2),i==0);
         }
+        renderSamples(contact, event.getEventTime());
         if (!candidate) { emit(contact, "start", false); contact.sent = 1; }
         contact.awaitingFrame = erase && !candidate;
         return contact;
@@ -438,6 +443,9 @@ final class NativeInkView extends View {
             android.os.Trace.beginSection("NativeInk.input");
             try{
                 long now=android.os.SystemClock.uptimeMillis(), delay=now-retained.getEventTime();
+                if (android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()) {
+                    android.os.Trace.setCounter("Fcboard ink input age ms", delay);
+                }
                 BoardPerformance.reportInputDelay(delay);
                 if(delay>=50&&now-lastInputReport>=1000){
                     lastInputReport=now;
@@ -529,8 +537,8 @@ final class NativeInkView extends View {
                 contact=start(event,index,false,false,false,offsetX,offsetY,contact);active.remove(key(event,index));
             }
             if (contact != null && !contact.mode.equals("palm")) {
-                for (int h=0;h<event.getHistorySize();h++) sample(contact,event.getHistoricalX(index,h)-offsetX,event.getHistoricalY(index,h)-offsetY,event.getHistoricalPressure(index,h),false);
-                sample(contact, event.getX(index)-offsetX, event.getY(index)-offsetY, event.getPressure(index), false); finish(contact);
+                samplePointer(contact, event, index, offsetX, offsetY);
+                finish(contact);
             }
             boolean handled = ownedDevices.contains(device);
             if (action == MotionEvent.ACTION_UP) ownedDevices.remove(device);
@@ -547,6 +555,16 @@ final class NativeInkView extends View {
             }
         }
         sample(contact, event.getX(i)-offsetX, event.getY(i)-offsetY, event.getPressure(i), false);
+        renderSamples(contact, event.getEventTime());
+    }
+    private void renderSamples(Contact contact, long sampleTime) {
+        NativeSceneView surface = display;
+        if (surface != null && !contact.batchDamage.isEmpty()) {
+            // Preserve each historical point, then send a single local update
+            // for this contact after its newest position has been drawn.
+            surface.requestInkRender(contact.batchDamage, sampleTime);
+            contact.batchDamage.setEmpty();
+        }
     }
     private void sample(Contact contact, float px, float py, float pressure, boolean first) {
         if(contact.mode.equals("transform")){
@@ -589,7 +607,10 @@ final class NativeInkView extends View {
             float ox = (contact.points.get(0,0) - x) * scale, oy = (contact.points.get(0,1) - y) * scale;
             damage.union(ox - 2, oy - 2, ox + 2, oy + 2);
         }
-        requestRender(damage);
+        NativeSceneView surface = display;
+        if (!overlayPreview && surface != null && (contact.mode.equals("pen") || contact.mode.equals("erase"))) {
+            contact.batchDamage.union(damage);
+        } else requestRender(damage);
         if(first)contact.bounds.set(damage);else contact.bounds.union(damage);
         contact.points.add(x + px / scale, y + py / scale, pressure);
         geometry(contact,px,py,pressure,first,contact.points.size()-1);

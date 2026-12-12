@@ -51,7 +51,7 @@ export const assertClientRuntimeBoundary = (bundle: ClientBundle) => {
       );
     }
     const math = Object.keys(chunk.modules).find((id) =>
-      /\/node_modules\/(?:@cortex-js\/compute-engine|mathjs)\//.test(
+      /\/node_modules\/(?:@cortex-js\/compute-engine|mathjs|mathjax-full)\//.test(
         id.replace(/\\/g, "/"),
       ),
     );

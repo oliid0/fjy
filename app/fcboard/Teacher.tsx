@@ -11,7 +11,6 @@ import {
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
-import { generateQuiz } from "./quiz";
 import { generateQuizImage } from "./quizRequests";
 import { boardContext } from "./ai";
 import { classroomCommands } from "./commands";
@@ -259,18 +258,20 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
         );
         request.signal.throwIfAborted();
       }
-      const visible =
+      const [{ generateQuiz }, visible] = await Promise.all([
+        import("./quiz"),
         (bank?.length ? {} : sourceContext) ||
-        (classroomCommands.has("canvas.snapshot")
-          ? ((await classroomCommands.execute({
-              name: "canvas.snapshot",
-              args: { signal: request.signal },
-            })) as { text?: string; image?: string })
-          : classroomCommands.has("document.snapshot")
-          ? ((await classroomCommands.execute({
-              name: "document.snapshot",
-            })) as { text?: string; image?: string })
-          : await boardContext(api, questionWhole));
+          (classroomCommands.has("canvas.snapshot")
+            ? (classroomCommands.execute({
+                name: "canvas.snapshot",
+                args: { signal: request.signal },
+              }) as Promise<{ text?: string; image?: string }>)
+            : classroomCommands.has("document.snapshot")
+            ? (classroomCommands.execute({
+                name: "document.snapshot",
+              }) as Promise<{ text?: string; image?: string }>)
+            : boardContext(api, questionWhole)),
+      ]);
       request.signal.throwIfAborted();
       capturing.current.delete(id);
       if (mounted.current) {

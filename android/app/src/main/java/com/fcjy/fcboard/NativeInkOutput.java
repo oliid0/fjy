@@ -21,6 +21,9 @@ import java.util.BitSet;
 /** Owns the ink surface's OpenGL context on its presentation thread. */
 @OptIn(markerClass = UnstableApi.class)
 final class NativeInkOutput {
+    private static final int EGL_MUTABLE_RENDER_BUFFER_BIT_KHR = 0x1000;
+    private static final int EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID = 0x314C;
+    private boolean frontSupported, front, disableFront, invalidateBack;
     private static final int EGL_BUFFER_AGE = 0x313D;
     private static final int DAMAGE_HISTORY = 8;
     private final Surface target;
@@ -56,7 +59,21 @@ final class NativeInkOutput {
         display = GlUtil.getDefaultEglDisplay();
         EGLConfig[] configurations = new EGLConfig[1];
         int[] count = new int[1];
-        GlUtil.checkGlException(EGL14.eglChooseConfig(display, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888,
+        String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
+        String extensionList = extensions == null ? "" : " " + extensions + " ";
+        frontSupported = !disableFront && extensionList.contains(" EGL_KHR_mutable_render_buffer ")
+            && extensionList.contains(" EGL_ANDROID_front_buffer_auto_refresh ");
+        if (frontSupported) {
+            int[] base = GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888;
+            int[] attributes = java.util.Arrays.copyOf(base, base.length + 2);
+            attributes[base.length - 1] = EGL14.EGL_SURFACE_TYPE;
+            attributes[base.length] = EGL14.EGL_WINDOW_BIT | EGL_MUTABLE_RENDER_BUFFER_BIT_KHR;
+            attributes[base.length + 1] = EGL14.EGL_NONE;
+            frontSupported = EGL14.eglChooseConfig(display, attributes, 0, configurations, 0, 1, count, 0)
+                && count[0] > 0;
+            if (!frontSupported) EGL14.eglGetError();
+        }
+        if (!frontSupported) GlUtil.checkGlException(EGL14.eglChooseConfig(display, GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888,
             0, configurations, 0, 1, count, 0) && count[0] > 0, "Ink surface requires RGBA8888");
         EGLConfig configuration = configurations[0];
         context = EGL14.eglCreateContext(display, configuration, EGL14.EGL_NO_CONTEXT,
@@ -65,8 +82,6 @@ final class NativeInkOutput {
         window = EGL14.eglCreateWindowSurface(display, configuration, target, new int[]{EGL14.EGL_NONE}, 0);
         GlUtil.checkGlException(!EGL14.EGL_NO_SURFACE.equals(window), "Unable to attach ink surface");
         GlUtil.checkGlException(EGL14.eglMakeCurrent(display, window, window, context), "Unable to bind ink surface");
-        String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
-        String extensionList = extensions == null ? "" : " " + extensions + " ";
         bufferAgeSupported = extensionList.contains(" EGL_EXT_buffer_age ");
         // Keep the existing EXT path where the driver already supports it.
         partialUpdateSupported = !bufferAgeSupported && extensionList.contains(" EGL_KHR_partial_update ")
@@ -91,6 +106,49 @@ final class NativeInkOutput {
     }
 
     void present(NativeInkFrame frame) throws GlUtil.GlException {
+        present(frame, false);
+    }
+
+    boolean isFrontBuffered() { return front; }
+
+    private boolean beginFront() {
+        if (!frontSupported) return false;
+        if (!EGL14.eglSurfaceAttrib(display, window, EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID, EGL14.EGL_TRUE)
+                || !EGL14.eglSurfaceAttrib(display, window, EGL14.EGL_RENDER_BUFFER, EGL14.EGL_SINGLE_BUFFER)) {
+            EGL14.eglSurfaceAttrib(display, window, EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID, EGL14.EGL_FALSE);
+            EGL14.eglGetError();
+            frontSupported = false;
+            disableFront = true;
+            return false;
+        }
+        return true;
+    }
+
+    // A switch back only flushes the front buffer. The next back buffer
+    // has undefined contents, including on drivers advertising buffer age.
+    private void endFront() {
+        if (!front) return;
+        front = false;
+        invalidateBack = true;
+        history.clear();
+        if (!EGL14.eglSurfaceAttrib(display, window, EGL_FRONT_BUFFER_AUTO_REFRESH_ANDROID, EGL14.EGL_FALSE)
+                || !EGL14.eglSurfaceAttrib(display, window, EGL14.EGL_RENDER_BUFFER, EGL14.EGL_BACK_BUFFER)
+                || !EGL14.eglSwapBuffers(display, window)) {
+            disableFront = true;
+            EGL14.eglGetError();
+            reset();
+        }
+    }
+
+    void settle(NativeInkFrame frame) throws GlUtil.GlException {
+        // Draw the settled frame in back-buffer mode before another gesture can
+        // enter front-buffer mode. An idle mode change alone leaves undefined
+        // contents if the next operation immediately switches modes again.
+        if (front) present(frame, false);
+    }
+
+    void present(NativeInkFrame frame, boolean live) throws GlUtil.GlException {
+        if (front && (!live || width != frame.width || height != frame.height)) endFront();
         if (program == null) initialize();
         boolean resized = width != frame.width || height != frame.height;
         if (resized) {
@@ -107,7 +165,17 @@ final class NativeInkOutput {
         else for (int index = 0; index < textures.length; index++) {
             if (frame.tileAt(index) != uploaded[index]) changed.set(index);
         }
-        int age = surfaceBufferAge();
+        // Only incremental ink is eligible. Page replacement and clears must
+        // remain atomic. Switching modes requires one complete back-buffer draw.
+        boolean incremental = changed.cardinality() < textures.length
+            && (frame.damage.left != 0 || frame.damage.top != 0
+                || frame.damage.right != width || frame.damage.bottom != height);
+        if (front && !incremental) {
+            endFront();
+            if (program == null) { present(frame, false); return; }
+        }
+        boolean entering = !front && !invalidateBack && live && incremental && beginFront();
+        int age = front ? 1 : entering || invalidateBack ? 0 : surfaceBufferAge();
         BitSet damage = (BitSet)changed.clone();
         if (age <= 0 || age > history.size() + 1) damage.set(0, textures.length);
         else {
@@ -118,7 +186,7 @@ final class NativeInkOutput {
             }
         }
         boolean full = damage.cardinality() == textures.length;
-        if (!full && partialUpdateSupported) {
+        if (!front && !full && partialUpdateSupported) {
             int rectangles = damageRectangles(damage, frame.columns, width, height, bufferDamage);
             if (!setDamageRegion(display.getNativeHandle(), window.getNativeHandle(), bufferDamage, rectangles)) {
                 EGL14.eglGetError();
@@ -135,9 +203,24 @@ final class NativeInkOutput {
         } finally {
             android.os.Trace.endSection();
         }
-        android.os.Trace.beginSection("NativeInk.swap");
+        android.os.Trace.beginSection(front ? "NativeInk.frontFlush" : "NativeInk.swap");
         try {
-            if (!swap(frame, changed)) {
+            if (front) {
+                // Android refreshes this buffer at scanout. Do not acquire or
+                // queue another window buffer between successive tip patches.
+                GLES20.glFlush();
+            } else if (entering) {
+                if (!EGL14.eglSwapBuffers(display, window)
+                        || !EGL14.eglQueryContext(display, context, EGL14.EGL_RENDER_BUFFER, bufferAge, 0)
+                        || bufferAge[0] != EGL14.EGL_SINGLE_BUFFER) {
+                    disableFront = true;
+                    EGL14.eglGetError();
+                    reset();
+                    present(frame, false);
+                    return;
+                }
+                front = true;
+            } else if (!swap(frame, changed)) {
                 GlUtil.checkEglException("Unable to post ink frame");
                 throw new GlUtil.GlException("Unable to post ink frame");
             }
@@ -145,6 +228,8 @@ final class NativeInkOutput {
             android.os.Trace.endSection();
         }
         baseColor = frame.baseColor;
+        invalidateBack = false;
+        if (front) return;
         if (history.size() == DAMAGE_HISTORY) history.removeLast();
         history.addFirst(changed);
     }
@@ -253,6 +338,8 @@ final class NativeInkOutput {
     }
 
     void reset() {
+        if (frontSupported) disableFront = true;
+        front = frontSupported = invalidateBack = false;
         if (!EGL14.EGL_NO_DISPLAY.equals(display)) {
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
             if (!EGL14.EGL_NO_SURFACE.equals(window)) EGL14.eglDestroySurface(display, window);

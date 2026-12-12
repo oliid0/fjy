@@ -2533,6 +2533,10 @@ class App extends React.Component<AppProps, AppState> {
                             />
                           )}
                           <InteractiveCanvas
+                            nativeScene={
+                              !!this.nativeSceneRenderer &&
+                              !this.sceneProjection
+                            }
                             app={this}
                             containerRef={this.excalidrawContainerRef}
                             canvas={this.interactiveCanvas}
@@ -10116,7 +10120,9 @@ class App extends React.Component<AppProps, AppState> {
           );
           this.store.scheduleCapture();
         }
-        this.setState({ cursorButton: "up" });
+        if (!this.nativeInkDrafts.size) {
+          this.setState({ cursorButton: "up" });
+        }
       }
     };
     if (input.nativeSequence && input.nativeSequence <= current.through) {
@@ -10378,7 +10384,9 @@ class App extends React.Component<AppProps, AppState> {
         id: input.id,
       };
       this.nativeInkDrafts.set(input.id, element);
-      this.setState({ cursorButton: "down" });
+      if (this.nativeInkDrafts.size === 1) {
+        this.setState({ cursorButton: "down" });
+      }
       this.onInkProgressEmitter.trigger(element, "start");
       return;
     }

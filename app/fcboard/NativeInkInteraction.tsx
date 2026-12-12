@@ -292,6 +292,7 @@ export const NativeInkInteraction = ({
     >();
     let contactQueue = Promise.resolve();
     let queuedContacts = 0;
+    let settlingLift: Contact | undefined;
     let generation = 0;
     const apply = (
       contact: Contact,
@@ -806,13 +807,15 @@ export const NativeInkInteraction = ({
       if (!overlayPreview) {
         options.openingProfile = {
           supported:
-            enabled &&
-            mode === "pen" &&
+            // Fresh scratch boards restore the pen at origin and unit zoom,
+            // even if the previous board ended on the eraser or selection.
+            !state.viewModeEnabled &&
+            nativeStyle(style) &&
+            nativeStyle(thickStyle) &&
             !state.whiteboardBackground &&
             state.theme !== "dark" &&
-            !state.scrollX &&
-            !state.scrollY &&
-            state.zoom.value === 1 &&
+            !options.appearance.gradient &&
+            !options.thick?.appearance.gradient &&
             !api.getSceneProjection?.(),
           background: nativeColor(state.viewBackgroundColor || "#ffffff"),
           multiStroke: options.multiStroke,
@@ -936,6 +939,9 @@ export const NativeInkInteraction = ({
         void ink.acknowledge({ owner: api.id, id: contact.id }).catch(() => {});
       } else if (contact.phase === "end") {
         const acknowledge = () => {
+          if (!active || generation !== received) {
+            return;
+          }
           void ink
             .acknowledge({
               owner: api.id,
@@ -986,12 +992,54 @@ export const NativeInkInteraction = ({
     };
     const deliverContact = async (contact: Contact, received: number) => {
       projectionTap(contact);
-      await handleContact(contact, received);
+      const lifted =
+        contact.mode === "erase" &&
+        contact.phase === "end" &&
+        contact.nativeSequence;
+      if (lifted) {
+        settlingLift = contact;
+      }
+      try {
+        await handleContact(contact, received);
+      } finally {
+        if (settlingLift === contact) {
+          settlingLift = undefined;
+        }
+      }
     };
     const listener = ink.addListener("contact", (contact) => {
       // A crossed pen must settle between the surrounding eraser batches.
       // Unaffected writers and selection retain their synchronous entry path.
       const opening = contact.token === openingToken;
+      // A completed stroke eraser can take seconds to reconcile. Its index
+      // is frozen after submission. Start the next writer with the pen active
+      // at contact time, even if the user switches assists before the eraser replies.
+      if (
+        !opening &&
+        queuedContacts === 1 &&
+        settlingLift &&
+        eraser.submitted() &&
+        contact.mode === "pen" &&
+        !contact.cuts?.length &&
+        !contact.cutsJson &&
+        (contact.nativeSequence ?? 0) >= settlingLift.nativeSequence!
+      ) {
+        if (contact.pointsBinary) {
+          const received = generation;
+          const writer = decodeContact(contact)
+            .then((decoded) => {
+              if (active && received === generation) {
+                return deliverContact(decoded, received);
+              }
+            })
+            .catch(fail);
+          // The next eraser must see both the new stroke and the old cuts.
+          contactQueue = Promise.all([contactQueue, writer]).then(() => {});
+        } else {
+          void deliverContact(contact, generation).catch(fail);
+        }
+        return;
+      }
       if (
         opening ||
         contact.mode === "erase" ||
@@ -1284,6 +1332,7 @@ export const NativeInkInteraction = ({
       classroomCommands.onInvalidate(() => {
         generation++;
         contactQueue = Promise.resolve();
+        settlingLift = undefined;
         token = "";
         previous = "";
         for (const [id, { mode }] of contacts) {

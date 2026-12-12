@@ -201,8 +201,8 @@ public class NativeInkFrameTest {
             worker.execute(()->{
                 color.set(Color.BLUE);
                 sceneVersion.set(2);
-                producer.invalidate(new RectF(3,3,9,9));
-                producer.invalidate(new RectF(2*edge+3,3,2*edge+9,9));
+                producer.invalidateInk(new RectF(3,3,9,9), 18);
+                producer.invalidateInk(new RectF(2*edge+3,3,2*edge+9,9), 21);
             });
             assertNull(frames.poll(120, TimeUnit.MILLISECONDS));
             assertEquals(0,tiles.get());
@@ -211,11 +211,13 @@ public class NativeInkFrameTest {
             NativeInkFrame after=frames.poll(3,TimeUnit.SECONDS);
             assertNotNull(after);
             assertEquals(2L, after.sceneVersion);
+            assertEquals(21L, after.sampleTime);
             assertEquals(2,tiles.get());
             tiles.set(0);
             producer.invalidate(new RectF(edge, 0, 2 * edge, edge), true);
             NativeInkFrame canonical = frames.poll(3, TimeUnit.SECONDS);
             assertNotNull(canonical);
+            assertEquals(0L, canonical.sampleTime);
             assertEquals(1, tiles.get());
             assertSame(after.tileAt(0), canonical.tileAt(0));
             assertSame(after.tileAt(2), canonical.tileAt(2));
@@ -232,5 +234,35 @@ public class NativeInkFrameTest {
                 assertEquals(Color.RED,output.getPixel(2*edge+5,5));
             }finally{output.recycle();}
         }finally{worker.shutdownNow();}
+    }
+
+    @Test public void tipDamageIsClippedAndOnlyReleasedTilesAreReused() throws Exception {
+        ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
+        try {
+            int size=NativeInkFrame.TILE;
+            LinkedBlockingQueue<NativeInkFrame> frames=new LinkedBlockingQueue<>();
+            AtomicInteger color=new AtomicInteger(Color.RED);
+            NativeInkFrame.Producer producer=new NativeInkFrame.Producer(worker,
+                canvas -> canvas.drawColor(color.get()), () -> true, frames::add);
+            producer.resize(size,size,size,size);
+            NativeInkFrame a=frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(a);
+            color.set(Color.BLUE);
+            producer.invalidate(new RectF(10,10,20,20));
+            NativeInkFrame b=frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(b);
+            assertEquals(Color.RED,a.tileAt(0).getPixel(15,15));
+            assertEquals(Color.BLUE,b.tileAt(0).getPixel(15,15));
+            assertEquals(Color.RED,b.tileAt(0).getPixel(40,40));
+            producer.retire(a,b);
+            color.set(Color.GREEN);
+            producer.invalidate(new RectF(30,30,50,50));
+            NativeInkFrame c=frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(c);
+            assertSame(a.tileAt(0),c.tileAt(0));
+            assertEquals(Color.RED,b.tileAt(0).getPixel(40,40));
+            assertEquals(Color.BLUE,c.tileAt(0).getPixel(15,15));
+            assertEquals(Color.GREEN,c.tileAt(0).getPixel(40,40));
+        } finally { worker.shutdownNow(); }
     }
 }

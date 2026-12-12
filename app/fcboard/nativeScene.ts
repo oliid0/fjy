@@ -619,7 +619,7 @@ export const createNativeSceneRenderer = (
         epoch: stamp,
         revision: request,
         reset,
-        waitForPresentation: !!config.renderConfig.onGizmoRestored,
+        waitForPresentation: reset || !!config.renderConfig.onGizmoRestored,
         viewportWidth,
         x: state.offsetLeft,
         y: state.offsetTop,

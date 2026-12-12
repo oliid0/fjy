@@ -199,6 +199,13 @@ final class NativeScene {
     private long rasterizedNodes;
     private final Map<Long,TreeMap<String,Node>> buckets=new HashMap<>();
     private final Bitmap mask=Bitmap.createBitmap(SIZE,SIZE,Bitmap.Config.ALPHA_8);
+    private final Canvas maskCanvas = new Canvas(mask);
+    private final Matrix tileTransform = new Matrix();
+    private final Matrix gradientTransform = new Matrix();
+    private final Paint inkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint nibPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint maskColor = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Rect maskBounds = new Rect(0, 0, SIZE, SIZE);
     private final Paint imagePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private int width,height;
     private float zoom=1,scrollX,scrollY;
@@ -246,32 +253,62 @@ final class NativeScene {
             buckets.computeIfAbsent(key,k->new TreeMap<>()).put(node.order+"\u0000"+node.id,node);node.cells.add(key);dirty.add(key);
         }
     }
-    private Matrix matrix(Tile tile) { Matrix matrix=new Matrix();matrix.setTranslate(scrollX,scrollY);matrix.postScale(zoom,zoom);matrix.postTranslate(-tile.x,-tile.y);return matrix; }
-    private void draw(Node node,Tile tile,Canvas target) {
-        rasterizedNodes++;
-        Matrix position=matrix(tile);
-        if(node.image!=null){target.save();target.concat(position);target.drawBitmap(node.image,null,node.bounds,imagePaint);target.restore();return;}
-        Bitmap coverageMask = mask;
-        if (node.inputMasks != null) {
-            coverageMask = node.inputMasks.get(key(tile.x/SIZE, tile.y/SIZE));
-            if (coverageMask == null) return;
-        } else {
-            mask.eraseColor(Color.TRANSPARENT);Canvas coverage=new Canvas(mask);coverage.concat(position);
-            if(node.clip!=null)coverage.clipPath(node.clip);
-            coverage.drawPath(node.path,node.geometry);
-            if(node.nib!=null){Paint fill=new Paint(node.geometry);fill.setStyle(Paint.Style.FILL);fill.setPathEffect(null);coverage.drawPath(node.nib,fill);}
+    private void drawPaths(Node node, Canvas canvas, Paint paint) {
+        if (node.clip != null) canvas.clipPath(node.clip);
+        canvas.drawPath(node.path, paint);
+        if (node.nib != null) {
+            nibPaint.set(paint);
+            nibPaint.setStyle(Paint.Style.FILL);
+            nibPaint.setPathEffect(null);
+            canvas.drawPath(node.nib, nibPaint);
         }
-        Paint color=new Paint(Paint.ANTI_ALIAS_FLAG);
-        if (node.pigment == null) {
-            color.setColor(node.solidColor);
-            color.setAlpha(node.alpha);
-            target.drawBitmap(coverageMask, null, new Rect(0, 0, SIZE, SIZE), color);
+    }
+
+    private void draw(Node node, Tile tile, Canvas target) {
+        rasterizedNodes++;
+        tileTransform.setTranslate(scrollX, scrollY);
+        tileTransform.postScale(zoom, zoom);
+        tileTransform.postTranslate(-tile.x, -tile.y);
+        if (node.image != null || (node.inputMasks == null && node.pigment == null && node.alpha == 255)) {
+            int save = target.save();
+            target.concat(tileTransform);
+            if (node.image != null) {
+                target.drawBitmap(node.image, null, node.bounds, imagePaint);
+            } else {
+                inkPaint.set(node.geometry);
+                inkPaint.setColor(node.solidColor);
+                drawPaths(node, target, inkPaint);
+            }
+            target.restoreToCount(save);
             return;
         }
-        Matrix pigmentPosition=new Matrix(node.transform);pigmentPosition.postConcat(position);node.pigment.setLocalMatrix(pigmentPosition);
-        color.setColor(Color.WHITE);color.setAlpha(node.alpha);
-        color.setShader(new ComposeShader(node.pigment,new BitmapShader(coverageMask,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP),PorterDuff.Mode.DST_IN));
-        target.drawRect(0,0,SIZE,SIZE,color);
+
+        Bitmap coverage = mask;
+        if (node.inputMasks != null) {
+            coverage = node.inputMasks.get(key(tile.x / SIZE, tile.y / SIZE));
+            if (coverage == null) return;
+        } else {
+            mask.eraseColor(Color.TRANSPARENT);
+            int saved = maskCanvas.save();
+            maskCanvas.concat(tileTransform);
+            drawPaths(node, maskCanvas, node.geometry);
+            maskCanvas.restoreToCount(saved);
+        }
+        if (node.pigment == null) {
+            maskColor.setColor(node.solidColor);
+            maskColor.setAlpha(node.alpha);
+            target.drawBitmap(coverage, null, maskBounds, maskColor);
+            return;
+        }
+        gradientTransform.set(node.transform);
+        gradientTransform.postConcat(tileTransform);
+        node.pigment.setLocalMatrix(gradientTransform);
+        maskColor.setColor(Color.WHITE);
+        maskColor.setAlpha(node.alpha);
+        maskColor.setShader(new ComposeShader(node.pigment, new BitmapShader(coverage,
+            Shader.TileMode.CLAMP, Shader.TileMode.CLAMP), PorterDuff.Mode.DST_IN));
+        target.drawRect(0, 0, SIZE, SIZE, maskColor);
+        maskColor.setShader(null);
     }
     private Map<Long, Rect> eraseRaster(List<Cut> samples,long through){
         Map<Long, Rect> changed = new HashMap<>();
@@ -625,6 +662,7 @@ final class NativeSceneView extends NativeCanvasView {
         if (android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()) {
             android.os.Trace.setCounter("Fcboard scene objects", elements.size());
         }
+        if (frame.reset) return;  // apply() submits the complete replacement once.
         if(repaintAll)requestRender();
         else {
             if(selectionDamage!=null){

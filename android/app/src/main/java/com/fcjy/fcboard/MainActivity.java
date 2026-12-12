@@ -64,7 +64,6 @@ public class MainActivity extends BridgeActivity {
     private void releaseStartup() {
         if (startupReleased || isFinishing() || isDestroyed()) return;
         startupReleased = true;
-        removeLaunchSplash();
         startup("board.input-enabled");
         boardInput().recheckTouchMapping();
     }
@@ -75,6 +74,7 @@ public class MainActivity extends BridgeActivity {
         boardWeb.removeCallbacks(startupVisualTimeout);
         boardWeb.removeCallbacks(startupFrameTimeout);
         releaseStartup();
+        removeLaunchSplash();
         startup("board.usable");
         reportFullyDrawn();
         for (Runnable complete : startupCallbacks) complete.run();
@@ -170,6 +170,8 @@ public class MainActivity extends BridgeActivity {
         if (input != null && input.blocksPointer(event)) return true;
         visualControl.physicalTouch(getWindow(), event);
         if (input != null && input.dispatchInput(event, this::windowTouch)) {
+            // Early ink is already available beneath the launch cover.
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) removeLaunchSplash();
             // Finger MOVE packets can batch at vsync. NativeInkView consumes every historical sample.
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN &&
                     event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS) {
@@ -246,7 +248,7 @@ public class MainActivity extends BridgeActivity {
         hideBoardSystemBars();
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         splash.setOnExitAnimationListener(provider -> {
-            if (startupReleased || getBridge() == null) provider.remove();
+            if (webPresented || getBridge() == null) provider.remove();
             else {
                 launchSplash = provider;
                 startup("splash.attached");

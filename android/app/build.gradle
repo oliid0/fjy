@@ -32,6 +32,8 @@ android {
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
     packagingOptions {
+        // ART can map the APK dex directly instead of extracting it on cold start.
+        dex { useLegacyPackaging = false }
         resources { pickFirsts += ["META-INF/LICENSE.txt", "META-INF/NOTICE.txt", "META-INF/LICENSE.md", "META-INF/NOTICE.md"] }
     }
     if (releaseSigningFile) {

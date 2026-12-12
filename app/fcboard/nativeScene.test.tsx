@@ -530,6 +530,10 @@ it("retains the installed frame while a new board epoch is rasterized and sends 
     });
     await waitFor(() => expect(install).toBeDefined());
     expect(native.remove).not.toHaveBeenCalled();
+    expect(native.synchronize.mock.calls.at(-1)![0]).toMatchObject({
+      reset: true,
+      waitForPresentation: true,
+    });
     expect(document.documentElement).toHaveClass("fc-native-scene");
     await act(async () => install());
     expect(document.documentElement).toHaveClass("fc-native-scene");

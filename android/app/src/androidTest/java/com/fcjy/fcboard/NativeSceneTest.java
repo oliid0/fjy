@@ -129,6 +129,33 @@ public class NativeSceneTest {
             finally{output.recycle();}
         });
     }
+    @Test public void opaqueInkIsClippedAndRestoredOnTheFirstFrameAfterReturningToItsPage() throws Exception {
+        NativeScene worker = new NativeScene();
+        JSONObject stroke = ink("ink", "a0", "M20 60 L580 60", "#ff0000", true, 0)
+            .put("opacity", 1).put("clip", new JSONArray("[30,30,520,80,0]"));
+        JSONObject page = update(new JSONArray().put(stroke), true).put("backgroundColor", "#ffffff");
+        NativeScene.Frame first = worker.synchronize(page, 1, 0, java.util.Collections.emptyList());
+        NativeScene.Frame empty = worker.synchronize(update(new JSONArray(), true)
+            .put("backgroundColor", "#ffffff"), 1, 0, java.util.Collections.emptyList());
+        NativeScene.Frame restored = worker.synchronize(page, 1, 0, java.util.Collections.emptyList());
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            NativeSceneView view = surface();
+            view.apply(first);
+            view.apply(empty);
+            Bitmap blank = pixels(view);
+            try { assertEquals(Color.WHITE, blank.getPixel(256, 60)); }
+            finally { blank.recycle(); }
+            view.apply(restored);
+            Bitmap output = pixels(view);
+            try {
+                assertEquals(Color.WHITE, output.getPixel(25, 60));
+                assertEquals(Color.RED, output.getPixel(255, 60));
+                assertEquals(Color.RED, output.getPixel(256, 60));
+                assertEquals(Color.WHITE, output.getPixel(555, 60));
+            } finally { output.recycle(); }
+        });
+    }
+
     @Test public void retainedPixelsEraseAcrossTileSeamsWithoutAnyJavascriptAcknowledgement()throws Exception{
         NativeScene scene=new NativeScene();NativeScene.Frame frame=scene.synchronize(update(new JSONArray().put(ink("ink","a0","M20 60 L580 60","#ff0000",true,-1)),true),1,0,java.util.Collections.emptyList());
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{

@@ -1426,7 +1426,7 @@ it("recognizes a complete courseware calculation after the short equals pause", 
   pointer("pointerup", 210, 115);
   pointer("pointerdown", 180, 125);
   pointer("pointerup", 210, 125);
-  await act(async () => vi.advanceTimersByTimeAsync(199));
+  await act(async () => vi.advanceTimersByTimeAsync(79));
   expect(recognize).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   const { ink } = classroomCommands.read("document") as {

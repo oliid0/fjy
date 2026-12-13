@@ -18,7 +18,7 @@ const enterText = async (page: Page, text: string, select = true) => {
   await editor.press("Escape");
   await page.keyboard.press("v");
   if (select) {
-    await page.keyboard.press("Control+a");
+    await page.keyboard.press("ControlOrMeta+a");
   }
 };
 
@@ -440,7 +440,9 @@ test("selected handwriting sends its PNG only after asking AI", async ({
   await page.route(
     "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
     async (route) => {
-      const messages = route.request().postDataJSON().messages;
+      const { messages, response_format } = route.request().postDataJSON();
+      expect(response_format?.type).toBe("json_object");
+      expect(messages[0].content).toContain("handwritten question");
       expect(
         messages.some(
           (message: { role: string; content: unknown }) =>
@@ -459,7 +461,10 @@ test("selected handwriting sends its PNG only after asking AI", async ({
           choices: [
             {
               finish_reason: "stop",
-              message: { role: "assistant", content: "64" },
+              message: {
+                role: "assistant",
+                content: JSON.stringify({ question: "8 × 8", answer: "64" }),
+              },
             },
           ],
         },
@@ -474,7 +479,7 @@ test("selected handwriting sends its PNG only after asking AI", async ({
   await page.mouse.move(260, 260, { steps: 8 });
   await page.mouse.up();
   await page.keyboard.press("v");
-  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ControlOrMeta+a");
   await expect(page.getByRole("toolbar", { name: "选区操作" })).toBeVisible();
   expect(requests).toBe(0);
   await page.getByRole("button", { name: "AI", exact: true }).click();

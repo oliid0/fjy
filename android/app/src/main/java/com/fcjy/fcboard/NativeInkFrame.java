@@ -26,13 +26,23 @@ final class NativeInkFrame {
     final long sampleTime;
     final int baseColor, columns;
     private final Bitmap[] tiles;
+    // Tokens identify the exact texture baseline without retaining a chain of frames.
+    final Object token = new Object();
+    private final Object baseline;
+    private final Rect[] patches;
+
+    Rect uploadPatch(int index, Object uploadedToken) {
+        return uploadedToken != null && uploadedToken == baseline && patches != null ? patches[index] : null;
+    }
 
     NativeInkFrame(int width, int height, Bitmap[] tiles, int baseColor, Rect damage, boolean ready) {
-        this(width, height, tiles, baseColor, damage, ready, 0, 0);
+        this(width, height, tiles, baseColor, damage, ready, 0, 0, null, null);
     }
 
     private NativeInkFrame(int width, int height, Bitmap[] tiles, int baseColor, Rect damage, boolean ready,
-            long sceneVersion, long sampleTime) {
+            long sceneVersion, long sampleTime, Object baseline, Rect[] patches) {
+        this.baseline = baseline;
+        this.patches = patches;
         this.width = width;
         this.height = height;
         this.tiles = tiles;
@@ -77,6 +87,10 @@ final class NativeInkFrame {
         private final LongSupplier sceneVersion;
         private int viewWidth, viewHeight, width, height, generation;
         private boolean scheduled;
+        private volatile boolean frontBuffered;
+        private long composeNanos;
+
+        void setFrontBuffered(boolean active) { frontBuffered = active; }
         private long frameIntervalNanos = Math.round(1_000_000_000d / 60);
         private long lastCaptureNanos;
         private long lastSampleTime;
@@ -210,8 +224,13 @@ final class NativeInkFrame {
         private void schedule() {
             if (!scheduled && !dirty.isEmpty() && presentationAvailable.getAsBoolean() && !worker.isShutdown()) {
                 scheduled = true;
+                // A front-buffer flush does not queue a window buffer. Allow a second
+                // tip update per refresh only while the worker has spare capacity.
+                boolean tip = frontBuffered && lastSampleTime != 0 && dirty.cardinality() <= 4
+                    && composeNanos < frameIntervalNanos / 3;
+                long interval = tip ? Math.max(8_333_333L, frameIntervalNanos / 2) : frameIntervalNanos;
                 long delay = lastCaptureNanos == 0 ? 0 :
-                    Math.max(0, frameIntervalNanos - (System.nanoTime() - lastCaptureNanos));
+                    Math.max(0, interval - (System.nanoTime() - lastCaptureNanos));
                 try { worker.schedule(this::render, delay, TimeUnit.NANOSECONDS); }
                 catch (java.util.concurrent.RejectedExecutionException closing) { scheduled = false; }
             }
@@ -253,7 +272,7 @@ final class NativeInkFrame {
             Integer color = uniformColor.get();
             if (color != null) {
                 Arrays.fill(tiles, null);
-                publishFrame(w, h, stamp, tiles, color, frameDamage, version, sampleTime);
+                publishFrame(w, h, stamp, tiles, color, frameDamage, version, sampleTime, null);
             } else {
                 renderTiles(regions, patches, w, h, logicalWidth, logicalHeight, columns, stamp,
                     tiles, baseColor, frameDamage, version, sampleTime);
@@ -276,6 +295,7 @@ final class NativeInkFrame {
                     Rect patch = patches[index];
                     boolean partial = patch != null && patch.intersect(left, top, right, bottom)
                         && patch.width() * patch.height() < (right - left) * (bottom - top);
+                    if (!partial) patches[index] = null;
                     // Retain pixels outside this finger's damage, even when another
                     // pointer at the opposite edge invalidates the same frame.
                     Bitmap previousTile = tiles[index];
@@ -306,14 +326,16 @@ final class NativeInkFrame {
             } finally {
                 android.os.Trace.endSection();
             }
-            publishFrame(w, h, stamp, tiles, baseColor, damage, version, sampleTime);
+            publishFrame(w, h, stamp, tiles, baseColor, damage, version, sampleTime, patches);
         }
 
         private void publishFrame(int w, int h, int stamp, Bitmap[] tiles, int baseColor, Rect damage,
-                long version, long sampleTime) {
+                long version, long sampleTime, Rect[] patches) {
             synchronized (this) {
                 if (stamp == generation) {
-                    previous = new NativeInkFrame(w, h, tiles, baseColor, damage, ready.getAsBoolean(), version, sampleTime);
+                    previous = new NativeInkFrame(w, h, tiles, baseColor, damage, ready.getAsBoolean(), version, sampleTime,
+                        previous == null ? null : previous.token, patches);
+                    composeNanos = System.nanoTime() - lastCaptureNanos;
                     publish.accept(previous);
                 }
                 scheduled = false;

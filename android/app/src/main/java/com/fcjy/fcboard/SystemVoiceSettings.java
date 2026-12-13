@@ -193,7 +193,7 @@ final class SystemVoiceSettings {
     private static SystemVoiceActions.Status toggleWithAccessibility(Context context, QuickToggle toggle, boolean enabled)
         throws Exception {
         if (Boolean.valueOf(enabled).equals(toggle.state(context))) return SystemVoiceActions.Status.COMPLETED;
-        if (toggle == QuickToggle.WIFI && Build.VERSION.SDK_INT < 29) {
+        if (toggle == QuickToggle.WIFI) {
             android.net.wifi.WifiManager wifi = context.getApplicationContext().getSystemService(android.net.wifi.WifiManager.class);
             if (wifi != null) {
                 try {
@@ -201,6 +201,19 @@ final class SystemVoiceSettings {
                 } catch (SecurityException ignored) { /* Use the system Settings control. */ }
             }
         }
+        try {
+            if (toggle == QuickToggle.BLUETOOTH && (Build.VERSION.SDK_INT < 31 ||
+                    context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+                android.bluetooth.BluetoothManager manager = context.getSystemService(android.bluetooth.BluetoothManager.class);
+                android.bluetooth.BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+                if (adapter != null && (enabled ? adapter.enable() : adapter.disable()))
+                    return SystemVoiceActions.Status.DISPATCHED;
+            }
+            if (toggle == QuickToggle.AUTO_ROTATE && Settings.System.canWrite(context) &&
+                    Settings.System.putInt(context.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, enabled ? 1 : 0)
+                    && Boolean.valueOf(enabled).equals(toggle.state(context))) return SystemVoiceActions.Status.COMPLETED;
+        } catch (SecurityException ignored) { /* Fall back to the system control below. */ }
         Intent intent = systemActivity(context, toggle.activity);
         if (intent == null) return SystemVoiceActions.Status.FAILED;
         String packageName = intent.getComponent().getPackageName();

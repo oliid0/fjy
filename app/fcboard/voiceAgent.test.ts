@@ -576,22 +576,7 @@ it("drops visual output if the user switches pages before a requested image arri
         begin();
       }),
   );
-  const post = vi.spyOn(transport, "postAI").mockResolvedValueOnce({
-    status: 200,
-    stream: false,
-    data: JSON.stringify({
-      id: "waiting",
-      status: "completed",
-      output: [
-        {
-          type: "function_call",
-          name: "observe_visible_board",
-          call_id: "observe",
-          arguments: "{}",
-        },
-      ],
-    }),
-  });
+  const post = vi.spyOn(transport, "postAI");
   try {
     const task = runVoiceAgent("解释这页", [], new AbortController().signal);
     const rejected = expect(task).rejects.toMatchObject({ name: "AbortError" });
@@ -599,7 +584,7 @@ it("drops visual output if the user switches pages before a requested image arri
     classroomCommands.invalidate();
     done();
     await rejected;
-    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).not.toHaveBeenCalled();
   } finally {
     release();
   }
@@ -763,3 +748,41 @@ it("repairs the three-position dictated board before committing a topic in place
     stop();
   }
 });
+
+it.each([
+  ["讲解这页课件", "canvas.snapshot"],
+  ["帮我解答摄像头前的题目", "voice.cameraFrame"],
+])(
+  "provides the requested live image on the first agent call for %s",
+  async (question, name) => {
+    const image = "data:image/jpeg;base64,AQ==";
+    const capture = vi.fn().mockResolvedValue({ image });
+    const release = classroomCommands.register(name, "@internal", capture);
+    const post = vi.spyOn(transport, "postAI").mockResolvedValue({
+      status: 200,
+      stream: false,
+      data: JSON.stringify({
+        id: "look",
+        status: "completed",
+        output: [
+          {
+            type: "function_call",
+            name: "voice_answer",
+            call_id: "answer",
+            arguments: JSON.stringify({ text: "结果为四" }),
+          },
+        ],
+      }),
+    });
+    try {
+      expect(
+        await runVoiceAgent(question, [], new AbortController().signal),
+      ).toBe("结果为四");
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(post.mock.calls[0][2].input)).toContain(image);
+      expect(capture).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+    }
+  },
+);

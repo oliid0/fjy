@@ -16,4 +16,5 @@ add_library(board_evdev SHARED board_evdev.cpp)
 target_compile_features(board_evdev PRIVATE cxx_std_17)
 
 add_library(ink_egl SHARED ink_egl.cpp)
-target_link_libraries(ink_egl PRIVATE EGL)
+target_compile_features(ink_egl PRIVATE cxx_std_17)
+target_link_libraries(ink_egl PRIVATE EGL GLESv2 jnigraphics)

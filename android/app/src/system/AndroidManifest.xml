@@ -1,6 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:sharedUserId="android.uid.system">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- System-only privileges merged over the shared normal manifest. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
@@ -33,6 +32,5 @@
 
     <application
         android:hardwareAccelerated="true"
-        android:persistent="true"
         android:largeHeap="true" />
 </manifest>

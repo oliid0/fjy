@@ -13,6 +13,6 @@ interface IVoiceAccessibility {
     String editWindow(int windowId, String selector, String text, boolean submit);
     boolean scrollWindow(int windowId, String selector, String direction);
     ParcelFileDescriptor inspectExternal(out Bundle info);
-    boolean touchExternal(String id, String frameId, in double[] points);
+    boolean touchExternal(String id, String frameId, in double[] points, int taps);
     void cancelExternal(String id);
 }

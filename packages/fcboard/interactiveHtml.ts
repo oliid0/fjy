@@ -3,7 +3,7 @@ import { calculatorResourceId } from "@fcboard/common";
 import { restoreCalculatorState } from "./calculatorInput";
 
 import resourceRuntime from "./interactiveResourceRuntime.js?raw";
-import { validateVisualization } from "./visualizationRuntime";
+import { validateVisualization } from "./visualizationValidation";
 
 import type { CalculatorState } from "./calculatorInput";
 

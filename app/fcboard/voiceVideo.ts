@@ -3,6 +3,7 @@ export const voiceCamera = (signal: AbortSignal) => {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
+  const canvas = document.createElement("canvas");
   let stream: MediaStream | undefined;
   const stop = () => {
     stream?.getTracks().forEach((track) => track.stop());
@@ -41,16 +42,25 @@ export const voiceCamera = (signal: AbortSignal) => {
     ) {
       return "";
     }
-    const canvas = document.createElement("canvas");
     const scale = Math.min(
       1,
       960 / Math.max(video.videoWidth, video.videoHeight),
     );
-    canvas.width = Math.round(video.videoWidth * scale);
-    canvas.height = Math.round(video.videoHeight * scale);
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
+    if (canvas.width !== width) {
+      canvas.width = width;
+    }
+    if (canvas.height !== height) {
+      canvas.height = height;
+    }
     canvas
       .getContext("2d")!
       .drawImage(video, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL("image/jpeg", 0.72);
+    let image = canvas.toDataURL("image/jpeg", 0.72);
+    if (image.length > 256023) {
+      image = canvas.toDataURL("image/jpeg", 0.48);
+    }
+    return image;
   };
 };

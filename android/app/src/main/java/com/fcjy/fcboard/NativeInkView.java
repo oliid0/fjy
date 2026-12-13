@@ -620,7 +620,8 @@ final class NativeInkView extends View {
         RectF area=new RectF();cut.computeBounds(area,true);
         if(scene!=null)contact.nativeSequence=scene.enqueueErase(contact.id,cut,area);
         // All the sweep segments in one MotionEvent share one presentation.
-        requestRender(area);
+        if (!overlayPreview && display != null) contact.batchDamage.union(area);
+        else requestRender(area);
         if(splitInk!=null){splitInk.size(getWidth(),getHeight());splitInk.erase(contact.id,cut,area);}
         // A pen lifted before this sample may still be awaiting its scene frame.
         // Defer its mask work until presentation. If the scene installs it first,

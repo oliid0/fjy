@@ -222,11 +222,19 @@ it("shares board and camera frames on the live connection and stops both on mute
         .filter(({ type }) => type === "input_image_buffer.append")
         .map(({ image }) => image);
     await vi.advanceTimersByTimeAsync(3500);
-    expect(frames()).toEqual(["AQ==", "AQ==", "Ag=="]);
+    expect(frames()).toEqual([
+      "AQ==",
+      "AQ==",
+      "AQ==",
+      "Ag==",
+      "AQ==",
+      "Ag==",
+      "AQ==",
+    ]);
     expect(camera).toHaveBeenCalledWith(false);
     await input.stop();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(frames()).toHaveLength(3);
+    expect(frames()).toHaveLength(7);
   } finally {
     await handle.cancel();
   }
@@ -709,6 +717,78 @@ it("reports running work, then returns the result to a new read call in the same
         (event) => event.type === "speech_text_buffer.replacement.append",
       ),
     ).toBe(false);
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("binds an early screen observation to its final transcript and delegates oversized frames once", async () => {
+  saveSettings(
+    { ...defaults, speechKey: "speech-key", realtimeModel: "seed-realtime" },
+    false,
+  );
+  const image = `data:image/jpeg;base64,${"A".repeat(256004)}`;
+  const captureBoard = vi.fn().mockResolvedValue(image);
+  const describeFrame = vi
+    .fn()
+    .mockResolvedValue("The slide explains gravity.");
+  const handle = await startDuplexSpeech({
+    ...view(),
+    captureBoard,
+    describeFrame,
+  });
+  try {
+    await handle.listen(vi.fn(), vi.fn());
+    emit({ type: "input_audio_buffer.speech_started", question_id: "page" });
+    const call = {
+      type: "response.function_call_arguments.done",
+      question_id: "page",
+      items: [
+        {
+          name: "observe_whiteboard",
+          call_id: "page-read",
+          arguments: JSON.stringify({ user_text: "讲解课件" }),
+        },
+      ],
+    };
+    emit(call);
+    expect(describeFrame).not.toHaveBeenCalled();
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      question_id: "page",
+      transcript: "讲解这页课件",
+    });
+    await waitFor(() =>
+      expect(events().at(-1)?.items?.[0].call_id).toBe("page-read"),
+    );
+    emit(call);
+    expect(describeFrame).toHaveBeenCalledTimes(1);
+    expect(describeFrame).toHaveBeenCalledWith(
+      image,
+      "讲解这页课件",
+      expect.any(AbortSignal),
+    );
+    expect(events().at(-1)?.items[0].content[0].text).toContain("gravity");
+  } finally {
+    await handle.cancel();
+  }
+});
+
+it("keeps sending the screen at the negotiated rate without a camera provider", async () => {
+  vi.useFakeTimers();
+  saveSettings(
+    { ...defaults, speechKey: "speech-key", realtimeModel: "seed-realtime" },
+    false,
+  );
+  const captureBoard = vi.fn().mockResolvedValue("data:image/jpeg;base64,AQ==");
+  const handle = await startDuplexSpeech({ ...view(), captureBoard });
+  try {
+    const input = await handle.listen(vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(captureBoard).toHaveBeenCalledTimes(3);
+    await input.stop();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(captureBoard).toHaveBeenCalledTimes(3);
   } finally {
     await handle.cancel();
   }

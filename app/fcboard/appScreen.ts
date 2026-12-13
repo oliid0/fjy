@@ -22,7 +22,7 @@ const point = {
 export const screenInspect = "ui.screen.inspect";
 export const screenTouch = "ui.screen.touch";
 export const appScreenPolicy =
-  "Use system.action for Android app entry and exit, browser searches and URLs, system Back and Home, recent apps, device settings and user-requested system screenshots. Use registered whiteboard commands for pens, erasers, text, shapes, selections, objects and widgets. If identifying a target requires the visible screen and ui.screen.touch is available, ground the gesture on the current screenshot's frameId or call ui.screen.inspect. Never apply semantic and coordinate actions to the same intended effect. If input was delivered or interrupted, inspect the new screen or semantic state before making another attempt or reporting success. Use system.apps.find to resolve an unfamiliar installed app before trying to launch it. For another app requested by the user, system.window.inspect reports visible labels, editable fields and scroll areas. Use system.window.click for named controls, system.window.edit to fill or submit a field, and system.window.scroll for an accessible list. If the required control has no semantic action, request ui.screen.inspect with scope=external and use its frame for one tap or one single-finger swipe.";
+  "Use system.intent for alarm, timer, draft messages, notes or supported app links and system.calendarEvent for scheduled events. Use system.action for Android app entry and exit, browser searches and URLs, system Back and Home, recent apps, device settings and user-requested system screenshots. Use registered whiteboard commands for pens, erasers, text, shapes, selections, objects and widgets. If identifying a target requires the visible screen and ui.screen.touch is available, ground the gesture on the current screenshot's frameId or call ui.screen.inspect. Never apply semantic and coordinate actions to the same intended effect. If input was delivered or interrupted, inspect the new screen or semantic state before making another attempt or reporting success. Use system.apps.find to resolve an unfamiliar installed app before trying to launch it. For another app requested by the user, system.window.inspect reports visible labels, editable fields and scroll areas. Use system.window.click for named controls, system.window.edit to fill or submit a field, and system.window.scroll for an accessible list. If the required control has no semantic action, request ui.screen.inspect with scope=external and use its frame for a single tap, double tap or one single-finger swipe.";
 
 export const registerAppScreenCommands = () => {
   if (Capacitor.getPlatform() !== "android") {
@@ -217,6 +217,70 @@ export const registerAppScreenCommands = () => {
       },
     ),
     classroomCommands.register(
+      "system.intent",
+      "Request a local alarm (hour and minute in 24-hour time) or timer (seconds), start a note with message, open a draft with message and recipient (sms phone, email address, whatsapp international number), or open wechat sharing for contact selection. link uses a user-supplied https, weixin, whatsapp, geo, market, maps, tg, zoommtg or dingtalk URL. Never infer a recipient. A draft still needs user confirmation.",
+      async ({
+        kind,
+        title,
+        message,
+        recipient,
+        hour,
+        minute,
+        seconds,
+        url,
+        signal,
+      }) => {
+        if (signal instanceof AbortSignal) {
+          signal.throwIfAborted();
+        }
+        const result = await NativeClassroom.openVoiceIntent({
+          kind,
+          title,
+          message,
+          recipient,
+          hour,
+          minute,
+          seconds,
+          url,
+        });
+        return {
+          ...result,
+          awaitingUserChoice: result.status === "opened" && kind !== "link",
+        };
+      },
+      {
+        returns:
+          "dispatched means the clock accepted a request. opened means an editor, chooser or link opened. No message delivery or saving is confirmed.",
+        parameters: {
+          type: "object",
+          properties: {
+            kind: {
+              type: "string",
+              enum: [
+                "alarm",
+                "timer",
+                "note",
+                "sms",
+                "email",
+                "wechat",
+                "whatsapp",
+                "link",
+              ],
+            },
+            hour: { type: "integer", minimum: 0, maximum: 23 },
+            minute: { type: "integer", minimum: 0, maximum: 59 },
+            seconds: { type: "integer", minimum: 1, maximum: 86400 },
+            title: { type: "string", maxLength: 256 },
+            recipient: { type: "string", maxLength: 256 },
+            message: { type: "string", maxLength: 8000 },
+            url: { type: "string", maxLength: 4096 },
+          },
+          required: ["kind"],
+          additionalProperties: false,
+        },
+      },
+    ),
+    classroomCommands.register(
       "system.calendarEvent",
       "Open the Android calendar editor with a title and exact start and end times (Unix milliseconds). The user saves the event in the calendar.",
       async ({ title, start, end }) => {
@@ -287,7 +351,7 @@ export const registerAppScreenCommands = () => {
     ),
     classroomCommands.register(
       screenTouch,
-      "Send a real finger gesture at visible targets in the current app screenshot. Use its frameId and paths in 0–1000 coordinates. One path with a single point taps, durationMs=650 holds, taps=2 double taps. Two or more points in a path swipe or drag. Two paths move two fingers together for pinch, zoom or rotation. External frames accept one path with one point for a tap or two points for a straight swipe. Omit durationMs and taps for external frames. Wait for the new screenshot and verify the effect before reporting it. During voice sessions leave starting microphone recording to the user.",
+      "Send a real finger gesture at visible targets in the current app screenshot. Use its frameId and paths in 0–1000 coordinates. One path with a single point taps, durationMs=650 holds, taps=2 double taps. Two or more points in a path swipe or drag. Two paths move two fingers together for pinch, zoom or rotation. External frames accept one path with one point for a tap or double tap (taps=2), or two points for a straight swipe. Omit durationMs for external frames. Wait for the new screenshot and verify the effect before reporting it. During voice sessions leave starting microphone recording to the user.",
       async ({ frameId, paths, durationMs, taps, signal }) => {
         const owner = signal instanceof AbortSignal ? signal : undefined;
         owner?.throwIfAborted();
@@ -310,7 +374,9 @@ export const registerAppScreenCommands = () => {
           if (
             !Array.isArray(path) ||
             (path.length !== 1 && path.length !== 2) ||
-            (taps !== undefined && taps !== 1) ||
+            (taps !== undefined &&
+              taps !== 1 &&
+              !(taps === 2 && path.length === 1)) ||
             (durationMs !== undefined &&
               durationMs !== (path.length === 1 ? 48 : 300)) ||
             !path.every(
@@ -327,7 +393,7 @@ export const registerAppScreenCommands = () => {
             )
           ) {
             throw new Error(
-              "An external frame supports one tap or a straight swipe",
+              "An external frame supports one tap, double tap or a straight swipe",
             );
           }
           externalPath = path;
@@ -353,6 +419,7 @@ export const registerAppScreenCommands = () => {
               frameId,
               startX,
               startY,
+              ...(taps === 2 ? { taps: 2 as const } : {}),
               ...(end ? { endX: end[0], endY: end[1] } : {}),
             });
           } else {

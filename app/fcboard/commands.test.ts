@@ -33,6 +33,13 @@ describe("component commands", () => {
   });
   it("routes common speech to the same controls without model calls", () => {
     expect(directCommand("下一页")).toEqual({ name: "document.next" });
+    expect(directCommand("打开菜单")?.name).toBe("board.menu");
+    expect(directCommand("打开白板设置")?.name).toBe("board.settings");
+    expect(directCommand("打开工具箱")?.name).toBe("tools.open");
+    expect(directCommand("打开一键投屏")?.name).toBe("projection.start");
+    expect(directCommand("打开文件快传")?.name).toBe("files.receive");
+    expect(directCommand("扫码分享")?.name).toBe("board.share");
+    expect(directCommand("保存文件")?.name).toBe("board.saveFile");
     expect(directCommand("暂停讲解")).toBeNull();
     expect(directCommand("帮我新建白板")?.name).toBe("board.new");
     expect(directCommand("帮我画一条经过这些点的抛物线")).toBeNull();

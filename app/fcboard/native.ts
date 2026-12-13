@@ -258,6 +258,9 @@ export const Classroom = registerPlugin<{
   searchLaunchableApps(options: {
     query: string;
   }): Promise<{ matches: { label: string; packageName: string }[] }>;
+  openVoiceIntent(
+    options: Record<string, unknown>,
+  ): Promise<{ status: "opened" | "dispatched" }>;
   systemVoiceAction(options: { text: string; deviceOnly?: boolean }): Promise<{
     status:
       | "unhandled"
@@ -272,6 +275,7 @@ export const Classroom = registerPlugin<{
   inspectAppScreen(): Promise<AppScreenFrame>;
   inspectExternalScreen(): Promise<AppScreenFrame>;
   touchExternalScreen(options: {
+    taps?: 2;
     id: string;
     frameId: string;
     startX: number;

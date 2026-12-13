@@ -227,6 +227,23 @@ const taskCancellation = (text: string) => {
   }
 };
 const immediateVoiceCommands = new Set([
+  "system.intent",
+  "board.menu",
+  "board.settings",
+  "tools.open",
+  "board.share",
+  "board.new",
+  "board.step",
+  "board.save",
+  "board.saveFile",
+  "projection.start",
+  "projection.stop",
+  "files.receive",
+  "tools.spotlight",
+  "canvas.select",
+  "canvas.action",
+  "canvas.erase",
+  "panel.close",
   "voice.interrupt",
   "tools.timer",
   "tools.calculator",
@@ -1835,7 +1852,11 @@ export const Classroom = ({
             ],
             signal,
             currentSettings(),
-            { maxTokens: 1200 },
+            {
+              maxTokens: 1200,
+              quickVision: true,
+              responseLanguage: "explicit",
+            },
           ),
         captureBoard: async (signal) => {
           signal.throwIfAborted();
@@ -2043,16 +2064,17 @@ export const Classroom = ({
       command: import("./commands").Command,
     ) => {
       const receipt = result as
-        | { state?: string; awaitingUserChoice?: boolean }
+        | { state?: string; status?: string; awaitingUserChoice?: boolean }
         | undefined;
       return publish({
-        state: receipt?.awaitingUserChoice
-          ? "dispatched"
-          : receipt?.state === "running"
-          ? "running"
-          : command.name === "tools.timer" && command.args?.action === "close"
-          ? "closed"
-          : "completed",
+        state:
+          receipt?.awaitingUserChoice || receipt?.status === "dispatched"
+            ? "dispatched"
+            : receipt?.state === "running"
+            ? "running"
+            : command.name === "tools.timer" && command.args?.action === "close"
+            ? "closed"
+            : "completed",
       });
     };
     try {
@@ -3977,6 +3999,19 @@ export const Classroom = ({
             args.signal instanceof AbortSignal ? args.signal : undefined,
           );
           return classroomCommands.read("document");
+        },
+      ),
+      classroomCommands.register(
+        "board.menu",
+        "Open the main whiteboard menu.",
+        () => {
+          api.updateScene({
+            appState: {
+              toolbarHidden: false,
+              openMenu: "canvas",
+              openPopup: null,
+            },
+          });
         },
       ),
       classroomCommands.register(

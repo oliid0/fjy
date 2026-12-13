@@ -14,7 +14,7 @@ import {
   languagePenSource,
 } from "./localTranslation";
 import { columnCalculation } from "./columnCalculation";
-import { calculationInk } from "./calculationInk";
+import { calculationInk, functionInkSides } from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import {
   currentTextInkLanguage,
@@ -123,6 +123,10 @@ export const prepareInkAssist = (
   const prepare = () => {
     if (math) {
       prepareMathWorker(selected);
+      if (selected === "function" && surface === "board") {
+        // Load Vega while the user is writing, outside the launch path.
+        void import("./boardPlot").catch(() => {});
+      }
     }
     const inkLanguage =
       selected === "magic"
@@ -207,7 +211,11 @@ const fastInkPause: typeof inkPause = {
 export const inkRecognitionDelay = (mode: InkAssistMode, ink?: InkInput) => {
   void handwritingBudget();
   if (mode === "calculation" && ink && calculationInk(ink).complete) {
-    return 200;
+    return 80;
+  }
+  // A relation with a right hand side can be revised when more ink arrives.
+  if (mode === "function" && ink && functionInkSides(ink)) {
+    return 280;
   }
   return (fastHandwriting() ? fastInkPause : inkPause)[mode];
 };

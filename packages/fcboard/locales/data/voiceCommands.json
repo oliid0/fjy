@@ -12,6 +12,41 @@
   ],
   "rules": [
     {
+      "patterns": ["^(?:请|帮我)?(?:开启|打开)(?:快传|文件快传|一键上屏|局域网快传)$", "^(?:enable|open|start)(?:lan)?filereception$"],
+      "compact": true,
+      "command": {
+        "name": "files.receive",
+        "args": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "patterns": ["^(?:请|帮我)?打开(?:白板)?(?:主)?菜单$", "^(?:please)?open(?:the)?(?:main)?menu$"],
+      "compact": true,
+      "command": { "name": "board.menu" }
+    },
+    {
+      "patterns": ["^(?:请|帮我)?打开白板设置$", "^(?:please)?open(?:the)?(?:white)?boardsettings$"],
+      "compact": true,
+      "command": { "name": "board.settings" }
+    },
+    {
+      "patterns": ["^(?:请|帮我)?打开工具箱$", "^(?:please)?open(?:the)?toolbox$"],
+      "compact": true,
+      "command": { "name": "tools.open" }
+    },
+    {
+      "patterns": ["^(?:请|帮我)?(?:打开)?扫码分享(?:白板)?$"],
+      "compact": true,
+      "command": { "name": "board.share" }
+    },
+    {
+      "patterns": ["^(?:请|帮我)?保存文件$"],
+      "compact": true,
+      "command": { "name": "board.saveFile" }
+    },
+    {
       "patterns": [
         "^(?:刚才(?:的)?(?:标题|文字|字)?|标题|文字)?(?:写错了?|写得不对|写錯了?)[，,。\\s]*(?:把(?:它|标题|文字))?(?:请)?(?:改成|改为|改為|换成|換成)\\s*[：:]?\\s*(.+?)[。]?$",
         "^(?:请)?(?:把)?(?:刚才的?|上一个|这个)?(?:标题|这段文字)(?:改成|改为|换成)\\s*(.+?)[。]?$",
@@ -51,7 +86,7 @@
       "command": { "name": "tools.vote", "args": { "action": "open" } }
     },
     {
-      "patterns": ["^(?:请|帮我)?(?:开启|启动|开始)投屏$", "^(?:please)?start(?:screen)?projection$"],
+      "patterns": ["^(?:请|帮我)?(?:开启|启动|开始|打开)(?:一键)?投屏$", "^(?:please)?start(?:screen)?projection$"],
       "compact": true,
       "command": { "name": "projection.start" }
     },
@@ -316,17 +351,7 @@
       }
     },
     {
-      "patterns": ["^(?:开启|打开)(?:快传|一键上屏|局域网快传)$", "^(?:enable|open|start)(?:lan)?filereception$"],
-      "compact": true,
-      "command": {
-        "name": "files.receive",
-        "args": {
-          "enabled": true
-        }
-      }
-    },
-    {
-      "patterns": ["^(?:关闭|停止)(?:快传|一键上屏|局域网快传)$", "^(?:disable|close|stop)(?:lan)?filereception$"],
+      "patterns": ["^(?:请|帮我)?(?:关闭|停止)(?:快传|文件快传|一键上屏|局域网快传)$", "^(?:disable|close|stop)(?:lan)?filereception$"],
       "compact": true,
       "command": {
         "name": "files.receive",

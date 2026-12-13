@@ -95,7 +95,7 @@ it("submits explicit math endings without waiting through the ordinary pause", a
   vi.useFakeTimers();
   for (const ink of [equals, vertical]) {
     expect(calculationInk(ink).complete).toBe(true);
-    expect(inkRecognitionDelay("calculation", ink)).toBe(200);
+    expect(inkRecognitionDelay("calculation", ink)).toBe(80);
     expect(vi.getTimerCount()).toBe(0);
   }
   expect(calculationInk(equals).strokes).toBe(equals);
@@ -516,5 +516,9 @@ it("separates the handwritten y=x² at an equals sign drawn in three strokes", (
     ...right,
   ];
   expect(functionInkSides(ink)).toEqual([left, right]);
+  expect(inkRecognitionDelay("function", ink)).toBe(280);
+  expect(inkRecognitionDelay("function", left)).toBe(
+    inkRecognitionDelay("function"),
+  );
   expect(hasStructuredMathInk(right)).toBe(true);
 });

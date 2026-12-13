@@ -120,11 +120,13 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             long activity = lastInkActivity;
             boolean live = activity != 0 && SystemClock.uptimeMillis() - activity < INK_IDLE_MS;
             target.present(frame, live);
+            producer.setFrontBuffered(target.isFrontBuffered());
             posted = true;
             if (frame.sampleTime != 0 && android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("Fcboard ink submit age ms", SystemClock.uptimeMillis() - frame.sampleTime);
             }
         } catch (GlUtil.GlException | IllegalArgumentException | IllegalStateException unavailable) {
+            producer.setFrontBuffered(false);
             target.reset();
             android.util.Log.w("NativeInk", "Surface presentation unavailable", unavailable);
         } finally {
@@ -169,6 +171,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             frame = presented;
         }
         try {
+            producer.setFrontBuffered(false);
             target.settle(frame);
         } catch (GlUtil.GlException | IllegalArgumentException | IllegalStateException unavailable) {
             target.reset();

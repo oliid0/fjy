@@ -5,11 +5,16 @@ import {
   screenInspect,
   screenTouch,
 } from "./appScreen";
-import { classroomCommands, executeBoardCommand } from "./commands";
+import {
+  classroomCommands,
+  executeBoardCommand,
+  directCommand,
+} from "./commands";
 import { Classroom } from "./native";
 
 vi.mock("./native", () => ({
   Classroom: {
+    openVoiceIntent: vi.fn(),
     inspectSystemWindow: vi.fn(),
     clickSystemWindow: vi.fn(),
     editSystemWindow: vi.fn(),
@@ -218,9 +223,16 @@ it.each([false, true])(
       };
       await expect(executeBoardCommand(lookOutside)).resolves.toEqual(external);
       await expect(
-        executeBoardCommand({ ...press, args: { ...press.args, taps: 2 } }),
+        executeBoardCommand({
+          ...press,
+          args: { ...press.args, taps: swipe ? 2 : 3 },
+        }),
       ).rejects.toThrow("one tap");
-      await expect(executeBoardCommand(press)).resolves.toMatchObject({
+      await expect(
+        executeBoardCommand(
+          swipe ? press : { ...press, args: { ...press.args, taps: 2 } },
+        ),
+      ).resolves.toMatchObject({
         status: "delivered",
         scope: "external",
       });
@@ -234,10 +246,40 @@ it.each([false, true])(
         frameId: external.frameId,
         startX: 230,
         startY: 190,
-        ...(swipe ? { endX: 230, endY: 630 } : {}),
+        ...(swipe ? { endX: 230, endY: 630 } : { taps: 2 }),
       });
     } finally {
       stop();
     }
   },
 );
+
+it("dispatches exact system shortcuts without mistaking a board timer or multi-step request for an alarm", async () => {
+  vi.spyOn(Capacitor, "getPlatform").mockReturnValue("android");
+  const stop = registerAppScreenCommands();
+  try {
+    const open = vi
+      .mocked(Classroom.openVoiceIntent)
+      .mockResolvedValue({ status: "dispatched" });
+    const alarm = directCommand("帮我设置一个下午三点半的闹钟");
+    await expect(executeBoardCommand(alarm!)).resolves.toMatchObject({
+      status: "dispatched",
+    });
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "alarm", hour: 15, minute: 30 }),
+    );
+    expect(directCommand("设个25:90的闹钟")).toBeNull();
+    expect(directCommand("设个7点的闹钟然后打开微信")).toBeNull();
+    expect(directCommand("开始系统计时器三分钟")).toMatchObject({
+      name: "system.intent",
+      args: { kind: "timer", seconds: 180 },
+    });
+    expect(directCommand("开始计时三分钟")?.name).toBe("tools.timer");
+    expect(directCommand("记一条待办：备课")).toMatchObject({
+      name: "system.intent",
+      args: { kind: "note", message: "备课" },
+    });
+  } finally {
+    stop();
+  }
+});

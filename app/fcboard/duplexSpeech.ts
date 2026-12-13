@@ -118,7 +118,12 @@ export const startDuplexSpeech = async (options: {
         pcmPrefix?: readonly string[];
       }
     | undefined;
-  type ReadCall = { callId: string; questionId?: string; text: string };
+  type ReadCall = {
+    callId: string;
+    questionId?: string;
+    text: string;
+    source?: "board" | "camera";
+  };
   let latestQuestion: ReturnType<typeof createQuestion> | undefined;
   let earlyCalls: ReadCall[] = [];
   const taskReads = new Set<AbortController>();
@@ -229,15 +234,13 @@ export const startDuplexSpeech = async (options: {
     clearTimeout(frameTimer);
   };
   const startVideo = () => {
-    if (!options.openCamera) {
-      return;
-    }
     stopVideo();
     const owner = new AbortController();
     videoOwner = owner;
-    cameraFrame = options.openCamera(owner.signal);
-    let camera = false;
+    cameraFrame = options.openCamera?.(owner.signal);
+    let camera = !options.captureBoard;
     const next = async () => {
+      const started = performance.now();
       try {
         if (
           !requestedFrames &&
@@ -246,9 +249,11 @@ export const startDuplexSpeech = async (options: {
           ready &&
           !owner.signal.aborted
         ) {
-          const uri = camera
-            ? await cameraFrame?.(false)
-            : await options.captureBoard?.(owner.signal);
+          const uri =
+            (camera && (await cameraFrame?.(false))) ||
+            (!owner.signal.aborted && !requestedFrames
+              ? await options.captureBoard?.(owner.signal)
+              : undefined);
           const image = uri?.split("data:image/jpeg;base64,")[1];
           if (
             image &&
@@ -265,9 +270,15 @@ export const startDuplexSpeech = async (options: {
       } catch {
         // The next fresh frame can be sent when the camera or uplink is available.
       } finally {
-        camera = !camera;
+        camera = !!cameraFrame && (!camera || !options.captureBoard);
         if (!owner.signal.aborted) {
-          frameTimer = setTimeout(() => void next(), 1000);
+          // Respect the negotiated 2 fps including capture and transport time.
+          const remaining =
+            500 - (performance.now() - Math.max(started, lastFrameAt));
+          frameTimer = setTimeout(
+            () => void next(),
+            Math.max(100, Math.ceil(remaining)),
+          );
         }
       }
     };
@@ -277,53 +288,64 @@ export const startDuplexSpeech = async (options: {
   };
   const shareBoardFrame = (callId: string, question: string, camera: boolean) =>
     answerTool(callId, async (signal, current) => {
-      const captured = camera
-        ? await cameraFrame?.()
-        : await options.captureBoard?.(signal);
+      // Requested observations take precedence over ambient frames.
+      let captured: string | undefined;
+      requestedFrames++;
+      try {
+        captured = camera
+          ? await cameraFrame?.()
+          : await options.captureBoard?.(signal);
+        if (!current()) {
+          return { state: "cancelled" };
+        }
+        if (!captured) {
+          return {
+            state: "failed",
+            detail: "The requested visual source has no current frame.",
+          };
+        }
+        const prefix = "data:image/jpeg;base64,";
+        const image = captured.startsWith(prefix)
+          ? captured.slice(prefix.length)
+          : "";
+        if (visionEnabled && image && image.length <= 256000) {
+          while (current() && performance.now() - lastFrameAt < 500) {
+            const delay = Math.ceil(500 - (performance.now() - lastFrameAt));
+            await new Promise((resolve) => setTimeout(resolve, delay));
+          }
+          if (!current()) {
+            return { state: "cancelled" };
+          }
+          lastFrameAt = performance.now();
+          try {
+            await send({ type: "input_image_buffer.append", image });
+            return {
+              state: "observed",
+              detail: `A fresh ${
+                camera ? "camera" : "whiteboard"
+              } frame was uploaded. Use this image for your answer. No board action was executed.`,
+            };
+          } catch (error) {
+            if (!options.describeFrame) {
+              throw error;
+            }
+          }
+        }
+      } finally {
+        requestedFrames--;
+      }
       if (!current()) {
         return { state: "cancelled" };
       }
-      if (!captured) {
-        return {
-          state: "failed",
-          detail: "The requested visual source has no current frame.",
-        };
-      }
-      if (!visionEnabled && options.describeFrame) {
+      if (options.describeFrame) {
         return {
           state: "completed",
           answer: await options.describeFrame(captured, question, signal),
         };
       }
-      const prefix = "data:image/jpeg;base64,";
-      const image = captured.startsWith(prefix)
-        ? captured.slice(prefix.length)
-        : "";
-      if (!image || image.length > 256000) {
-        return {
-          state: "failed",
-          detail:
-            "No board frame was uploaded. Ask the board agent to inspect it.",
-        };
-      }
-      requestedFrames++;
-      try {
-        while (current() && performance.now() - lastFrameAt < 500) {
-          const delay = Math.ceil(500 - (performance.now() - lastFrameAt));
-          await new Promise((resolve) => setTimeout(resolve, delay));
-        }
-        if (!current()) {
-          return { state: "cancelled" };
-        }
-        lastFrameAt = performance.now();
-        await send({ type: "input_image_buffer.append", image });
-      } finally {
-        requestedFrames--;
-      }
       return {
-        state: "observed",
-        detail:
-          "A fresh frame of the requested source was uploaded. Use this image for your answer. No board action was executed.",
+        state: "failed",
+        detail: "No frame uploaded. Ask the board agent to inspect it.",
       };
     });
   const startNativeInput = async () => {
@@ -392,7 +414,8 @@ export const startDuplexSpeech = async (options: {
     }
     opening = (async () => {
       visionEnabled =
-        settings.realtimeModel === "seed-realtime" && !!options.captureBoard;
+        settings.realtimeModel === "seed-realtime" &&
+        !!(options.captureBoard || options.openCamera);
       lastFrameAt = -Infinity;
       let failure: unknown;
       for (let attempt = 0; attempt < 3 && !closed; attempt++) {
@@ -694,17 +717,14 @@ export const startDuplexSpeech = async (options: {
               (visionEnabled || options.describeFrame) &&
               typeof args?.user_text === "string"
             ) {
-              if (latestQuestion?.matches(args.user_text)) {
-                void shareBoardFrame(
-                  item.call_id,
-                  args.user_text,
-                  item.name === "observe_camera",
-                );
-              } else {
-                void answerTool(item.call_id, async () => ({
-                  state: "cancelled",
-                }));
-              }
+              const questionId = item.question_id ?? event.question_id;
+              calls.push({
+                callId: item.call_id,
+                questionId:
+                  typeof questionId === "string" ? questionId : undefined,
+                text: args.user_text,
+                source: item.name === "observe_camera" ? "camera" : "board",
+              });
               continue;
             }
             if (
@@ -912,30 +932,33 @@ export const startDuplexSpeech = async (options: {
       }
     };
     return {
-      matches(candidate: string) {
-        return current() && normalize(candidate) === normalize(text);
-      },
       startImmediately() {
         if (immediate) {
           start();
         }
       },
       read(next: ReadCall[]) {
-        if (!current() || finalSent) {
+        if (!current()) {
           return;
         }
         for (const call of next) {
-          if (
-            (call.questionId && questionId
-              ? call.questionId !== questionId
-              : normalize(call.text) !== normalize(text)) ||
-            !claimCall(call.callId)
-          ) {
-            continue;
+          const matches =
+            call.questionId && questionId
+              ? call.questionId === questionId
+              : normalize(call.text) === normalize(text);
+          if (call.source) {
+            if (matches) {
+              void shareBoardFrame(call.callId, text, call.source === "camera");
+            } else {
+              void answerTool(call.callId, async () => ({
+                state: "cancelled",
+              }));
+            }
+          } else if (!finalSent && matches && claimCall(call.callId)) {
+            calls.push(call);
           }
-          calls.push(call);
         }
-        if (!calls.length) {
+        if (finalSent || !calls.length) {
           return;
         }
         clearTimeout(readTimer);

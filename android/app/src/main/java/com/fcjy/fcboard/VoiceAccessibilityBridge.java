@@ -30,8 +30,8 @@ public final class VoiceAccessibilityBridge extends Service {
             try { return VoiceAccessibilityService.visualControl().inspect(info); }
             catch (Exception error) { throw new IllegalStateException(error.getMessage(), error); }
         }
-        public boolean touchExternal(String id, String frameId, double[] points) {
-            try { return VoiceAccessibilityService.visualControl().touch(id, frameId, points); }
+        public boolean touchExternal(String id, String frameId, double[] points, int taps) {
+            try { return VoiceAccessibilityService.visualControl().touch(id, frameId, points, taps); }
             catch (Exception error) { throw new IllegalStateException(error.getMessage(), error); }
         }
         public void cancelExternal(String id) { VoiceAccessibilityService.visualControl().cancel(id); }

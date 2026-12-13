@@ -38,6 +38,7 @@ final class NativeInkOutput {
     private final int[] bufferAge = new int[1];
     private final ArrayDeque<BitSet> history = new ArrayDeque<>(DAMAGE_HISTORY);
     private int width, height, baseColor;
+    private Object uploadedToken;
     private Bitmap[] uploaded = new Bitmap[0];
     private int[] textures = new int[0];
     private int[] bufferDamage = new int[0];
@@ -265,13 +266,21 @@ final class NativeInkOutput {
                 textures[index] = GlUtil.createTexture(tile);
             } else {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[index]);
-                if (tile != uploaded[index]) GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tile);
+                if (tile != uploaded[index]) {
+                    android.graphics.Rect patch = frame.uploadPatch(index, uploadedToken);
+                    if (patch == null || patch.width() * patch.height() > tileWidth * tileHeight / 2
+                            || !DamageSwapLibrary.AVAILABLE || !uploadPatch(tile,
+                                patch.left - left, patch.top - top, patch.width(), patch.height())) {
+                        GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tile);
+                    }
+                }
             }
             uploaded[index] = tile;
             GLES20.glViewport(left, bottom, tileWidth, tileHeight);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
         }
         GlUtil.checkGlError();
+        uploadedToken = frame.token;
     }
 
     static int damageRectangles(BitSet damage, int columns, int width, int height, int[] rectangles) {
@@ -312,6 +321,7 @@ final class NativeInkOutput {
         return EGL14.eglSwapBuffers(display, window);
     }
 
+    private static native boolean uploadPatch(Bitmap tile, int x, int y, int width, int height);
     private static native boolean swapBuffersWithDamage(long display, long surface,
         int[] rectangles, int count);
     private static native boolean setDamageRegion(long display, long surface, int[] rectangles, int count);
@@ -352,6 +362,7 @@ final class NativeInkOutput {
         window = EGL14.EGL_NO_SURFACE;
         program = null;
         vertices = null;
+        uploadedToken = null;
         uploaded = new Bitmap[0];
         textures = new int[0];
         bufferDamage = new int[0];

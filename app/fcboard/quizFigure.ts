@@ -1,7 +1,4 @@
-import {
-  validateVisualization,
-  visualizationSvg,
-} from "@fcboard/fcboard/visualizationRuntime";
+import { validateVisualization } from "@fcboard/fcboard/visualizationValidation";
 
 import type { InteractiveResource } from "@fcboard/fcboard/interactiveHtml";
 import type { Visualization } from "@fcboard/fcboard/visualizationRuntime";
@@ -163,6 +160,9 @@ export const quizFigureResource = async (
   const value = validateQuizFigure(input);
   title = title.slice(0, 160);
   if (value.mode === "vega" || value.mode === "vega-lite") {
+    const { visualizationSvg } = await import(
+      "@fcboard/fcboard/visualizationRuntime"
+    );
     const svg = await visualizationSvg(value);
     return {
       id: crypto.randomUUID(),

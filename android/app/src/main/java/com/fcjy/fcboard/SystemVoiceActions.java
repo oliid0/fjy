@@ -58,7 +58,14 @@ final class SystemVoiceActions {
             .replaceFirst("(?i)(?:[。！？.!?]+|\\s+please|[吧呀])+$", "").trim()
             .replaceAll("\\s+", " ");
         if (COMPOUND.matcher(text).find()) return Status.UNHANDLED;
-        if (deviceOnly) return SystemVoiceVocabulary.execute(context, text, true);
+        if (deviceOnly) {
+            Status device = SystemVoiceVocabulary.execute(context, text, true);
+            if (device != Status.UNHANDLED) return device;
+            // Resolve exact installed app labels locally even with an agent key.
+            Matcher open = OPEN_APP.matcher(text);
+            if (open.matches()) return launchLabel(context, open.group(1).trim(), Status.UNHANDLED);
+            return Status.UNHANDLED;
+        }
         int navigation = VoiceAccessibilityService.actionFor(text);
         if (navigation >= 0) {
             if (navigation == AccessibilityService.GLOBAL_ACTION_HOME) {

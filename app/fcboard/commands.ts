@@ -218,6 +218,7 @@ export const classroomCommands = new CommandRouter();
 
 const cancellable = new Set([
   "pen.generate",
+  "system.intent",
   "agent.start",
   "agent.say",
   "agent.update",
@@ -522,6 +523,50 @@ const timerCommand = (text: string): Command | null => {
 /** Localized exact labels and unambiguous speech shortcuts share the component routes. */
 export const directCommand = (text: string): Command | null => {
   const request = text.trim();
+  if (classroomCommands.has("system.intent")) {
+    const phrase = request
+      .normalize("NFKC")
+      .replace(/^(?:(?:请|帮我|给我|麻烦你)\s*)+/u, "")
+      .replace(/[。！？!]+$/u, "");
+    const alarm = phrase.match(
+      /^(?:设置|设|定)(?:一个|个)?(?:系统)?(早上|上午|下午|晚上)?([零一二三四五六七八九两十\d]{1,3})(?:点|:)(半|[零一二三四五六七八九十\d]{1,3}分?)?的?闹钟$/u,
+    );
+    if (alarm) {
+      const [, period, hours, minutes] = alarm;
+      let hour = timerAmount(hours);
+      const minute =
+        minutes === "半" ? 30 : timerAmount(minutes?.replace(/分$/, ""));
+      if (
+        hour >= 0 &&
+        hour < 24 &&
+        minute >= 0 &&
+        minute < 60 &&
+        (!period || (hour > 0 && hour <= 12))
+      ) {
+        if (period) {
+          hour = (hour % 12) + (/下午|晚上/.test(period) ? 12 : 0);
+        }
+        return { name: "system.intent", args: { kind: "alarm", hour, minute } };
+      }
+    }
+    if (phrase.includes("系统计时器") || phrase.includes("系统倒计时")) {
+      const seconds = timerCommand(
+        phrase.replace(/系统计时器(?=.)/u, "计时").replace("系统", ""),
+      )?.args?.seconds;
+      if (typeof seconds === "number" && seconds <= 86400) {
+        return { name: "system.intent", args: { kind: "timer", seconds } };
+      }
+    }
+    const note = phrase.match(
+      /^(?:记下|记|写|新建)(?:一条|一个|个)?(?:待办|备忘录|笔记)[:，, ]*(.+)$/u,
+    );
+    if (note && !compoundRequests.some((pattern) => pattern.test(phrase))) {
+      return {
+        name: "system.intent",
+        args: { kind: "note", message: note[1] },
+      };
+    }
+  }
   const timer = timerCommand(request);
   if (timer) {
     return timer;

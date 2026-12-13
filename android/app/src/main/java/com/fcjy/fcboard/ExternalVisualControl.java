@@ -160,8 +160,9 @@ final class ExternalVisualControl {
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
     }
 
-    boolean touch(String id, String frameId, double[] points) throws Exception {
-        if (Build.VERSION.SDK_INT < 34 || points == null || (points.length != 2 && points.length != 4)) {
+    boolean touch(String id, String frameId, double[] points, int taps) throws Exception {
+        if (Build.VERSION.SDK_INT < 34 || points == null || (points.length != 2 && points.length != 4)
+                || (taps != 1 && !(taps == 2 && points.length == 2))) {
             throw new IllegalArgumentException("Invalid Android window gesture");
         }
         for (double coordinate : points) {
@@ -209,8 +210,10 @@ final class ExternalVisualControl {
                     Path path = new Path();
                     path.moveTo(start.x(), start.y());
                     if (swipe) path.lineTo(end.x(), end.y());
-                    GestureDescription gesture = new GestureDescription.Builder()
-                        .addStroke(new GestureDescription.StrokeDescription(path, 0, swipe ? 300 : 48)).build();
+                    GestureDescription.Builder builder = new GestureDescription.Builder()
+                        .addStroke(new GestureDescription.StrokeDescription(path, 0, swipe ? 300 : 48));
+                    if (taps == 2) builder.addStroke(new GestureDescription.StrokeDescription(path, 140, 48));
+                    GestureDescription gesture = builder.build();
                     if (touch.done().isDone()) return;
                     if (!service.dispatchGesture(gesture, new AccessibilityService.GestureResultCallback() {
                         @Override public void onCompleted(GestureDescription gesture) { touch.done().complete(true); }

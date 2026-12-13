@@ -240,10 +240,11 @@ public class ClassroomPlugin extends Plugin {
             call.reject("Invalid Android window gesture");
             return;
         }
+        int taps = call.getInt("taps", 1);
         double[] points = endX == null ? new double[]{startX, startY} : new double[]{startX, startY, endX, endY};
         imageEncoder.execute(() -> {
             try (WorkerBinding binding = new WorkerBinding(getContext(), VoiceAccessibilityBridge.class)) {
-                boolean delivered = IVoiceAccessibility.Stub.asInterface(binding.await()).touchExternal(id, frame, points);
+                boolean delivered = IVoiceAccessibility.Stub.asInterface(binding.await()).touchExternal(id, frame, points, taps);
                 call.resolve(new JSObject().put("frameId", frame)
                     .put("status", delivered ? "delivered" : "interrupted")
                     .put("dispatched", delivered ? 1 : 0));
@@ -263,6 +264,16 @@ public class ClassroomPlugin extends Plugin {
             call.resolve(new JSObject().put("matches",
                 SystemVoiceActions.searchLaunchableApps(getContext(), call.getString("query", ""))));
         } catch (Exception error) { call.reject(error.getMessage(), error); }
+    }
+
+    @PluginMethod public void openVoiceIntent(PluginCall call) {
+        systemVoice.execute(() -> {
+            try {
+                SystemVoiceActions.Status status = VoiceIntent.open(getActivity(), call.getData());
+                if (status == SystemVoiceActions.Status.FAILED) call.reject("No application accepted the requested action");
+                else call.resolve(new JSObject().put("status", status.name().toLowerCase(java.util.Locale.ROOT)));
+            } catch (RuntimeException error) { call.reject(error.getMessage(), error); }
+        });
     }
 
     @PluginMethod public void systemVoiceAction(PluginCall call) {
@@ -662,9 +673,14 @@ public class ClassroomPlugin extends Plugin {
                 imageEncoder.execute(() -> {
                     try {
                         ByteArrayOutputStream output = new ByteArrayOutputStream();
-                        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, output)) {
-                            call.reject("Screen encoding failed");
-                            return;
+                        for (int quality = 85; ; quality -= 20) {
+                            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)) {
+                                call.reject("Screen encoding failed");
+                                return;
+                            }
+                            // Live JPEG events have a 256000-character base64 budget.
+                            if (maxSide != 720 || output.size() <= 192000 || quality <= 45) break;
+                            output.reset();
                         }
                         data.put("image", "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP));
                         call.resolve(data);

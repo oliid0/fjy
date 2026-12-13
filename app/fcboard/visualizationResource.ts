@@ -1,7 +1,4 @@
-import {
-  visualizationSvg,
-  validateVisualization,
-} from "@fcboard/fcboard/visualizationRuntime";
+import { validateVisualization } from "@fcboard/fcboard/visualizationValidation";
 import { validateInteractiveResource } from "@fcboard/fcboard/interactiveHtml";
 
 /** Store a compact, real SVG preview plus the editable JSON specification.
@@ -11,6 +8,9 @@ export const createVisualizationResource = async (
   value: unknown,
 ) => {
   const visualization = validateVisualization(value);
+  const { visualizationSvg } = await import(
+    "@fcboard/fcboard/visualizationRuntime"
+  );
   const svg = await visualizationSvg(visualization);
   const document = window.document.implementation.createHTMLDocument(title);
   const style = document.createElement("style");

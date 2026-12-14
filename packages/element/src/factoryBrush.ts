@@ -201,7 +201,7 @@ export const factoryBrushSamples = (
   const previous = sampleTraces.get(element);
   const subpixel = element.customData?.fcInk?.subpixel === true;
   const cached =
-    previous?.unit === unit && previous.subpixel === subpixel
+    previous && previous.unit === unit && previous.subpixel === subpixel
       ? previous
       : undefined;
   let shared = 0;

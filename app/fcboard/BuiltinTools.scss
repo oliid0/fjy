@@ -479,6 +479,24 @@
 }
 
 .fc-voting {
+  .ShareDialog__active__qrcode {
+    flex: none;
+    width: min(156px, 100%);
+    margin-inline: auto;
+    background: white;
+
+    svg {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+  }
+
+  .fc-builtin-body > a {
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
   .fc-vote-chart svg {
     display: block;
     max-width: 100%;

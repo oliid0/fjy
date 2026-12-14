@@ -121,9 +121,13 @@ for (const { bend, start, turn, visible, untouched } of [
         },
         { x, y },
       );
-    await expect
-      .poll(async () => (await pixel(200, visible))[0])
-      .toBeLessThan(100);
+    // A newly allocated transparent canvas also has a zero red channel.
+    // Wait for an opaque ink pixel before checking the surrounding white.
+    const hasInk = async () => {
+      const [red, green, blue, alpha] = await pixel(200, visible);
+      return alpha === 255 && Math.max(red, green, blue) < 100;
+    };
+    await expect.poll(hasInk).toBe(true);
     expect(await pixel(200, untouched)).toEqual([255, 255, 255, 255]);
     const arm = (start + turn) / 2;
     const left = await pixel(150, arm);
@@ -142,9 +146,7 @@ for (const { bend, start, turn, visible, untouched } of [
     await expect.poll(() => pixel(200, visible)).toEqual([255, 255, 255, 255]);
     expect(await pixel(150, arm)).toEqual(left);
     await page.getByTestId("button-undo").click();
-    await expect
-      .poll(async () => (await pixel(200, visible))[0])
-      .toBeLessThan(100);
+    await expect.poll(hasInk).toBe(true);
   });
 }
 

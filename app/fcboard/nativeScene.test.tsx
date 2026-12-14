@@ -282,7 +282,13 @@ it("updates selection membership without retransmitting unchanged scene geometry
 
 it("reconciles a viewport change made while a previous native snapshot is still in flight", async () => {
   const api = await setup();
-  act(() => api.updateScene({ elements: [ink(100)] }));
+  const text = API.createElement({
+    type: "text",
+    text: "Retained caption",
+    x: 220,
+    y: 160,
+  });
+  act(() => api.updateScene({ elements: [ink(100), text] }));
   let finish!: () => void;
   native.synchronize.mockReturnValueOnce(
     new Promise<void>((resolve) => {
@@ -300,6 +306,10 @@ it("reconciles a viewport change made while a previous native snapshot is still 
     await waitFor(() =>
       expect(native.synchronize.mock.calls.at(-1)?.[0].scrollX).toBe(100),
     );
+    const update = native.synchronize.mock.calls.at(-1)![0];
+    expect(update.nodes.map((node: { id: string }) => node.id)).toEqual([
+      text.id,
+    ]);
     expect(native.synchronize.mock.calls.at(-1)![0].background).toBeUndefined();
     expect(
       native.synchronize.mock.calls.at(-1)![0].backgroundColor,

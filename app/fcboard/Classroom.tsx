@@ -118,13 +118,14 @@ import {
   saveRecordings,
 } from "./recording";
 import {
+  constrainedAndroid,
   currentSettings,
   customSpeechInput,
   loadAndroidModelDefaults,
-  localSpeechAndTranslationAllowed,
   loadSettings,
   saveSettings,
   SETTINGS_CHANGED,
+  teachingToolVisibility,
   validateEndpoint,
 } from "./settings";
 import { selectionSignature } from "./selection";
@@ -2934,7 +2935,12 @@ export const Classroom = ({
         if (live && configuration && Capacitor.getPlatform() === "android") {
           await preconnectDuplex.current?.();
         }
-        if (live && resume && voicePausedRef.current) {
+        if (
+          live &&
+          resume &&
+          voicePausedRef.current &&
+          teachingToolVisibility().voiceCommands
+        ) {
           await onWake.current?.("", true);
         }
       } catch (failure) {
@@ -4508,10 +4514,7 @@ export const Classroom = ({
                             })
                           }
                         >
-                          <option
-                            value="local"
-                            disabled={!localSpeechAndTranslationAllowed()}
-                          >
+                          <option value="local">
                             {t("fcboard.local_provider")}
                           </option>
                           <option value="cloud">
@@ -4562,10 +4565,7 @@ export const Classroom = ({
                             {t("fcboard.duplex_dialogue")}
                           </option>
                           {Capacitor.getPlatform() === "android" && (
-                            <option
-                              value="local"
-                              disabled={!localSpeechAndTranslationAllowed()}
-                            >
+                            <option value="local">
                               {t(
                                 "fcboard.built_in_offline_chinese_speech_android",
                               )}
@@ -4573,13 +4573,13 @@ export const Classroom = ({
                           )}
                           <option
                             value="system"
-                            disabled={!localSpeechAndTranslationAllowed()}
+                            disabled={constrainedAndroid()}
                           >
                             {t("fcboard.android_browser_speech_recognition")}
                           </option>
                           <option
                             value="custom"
-                            disabled={!localSpeechAndTranslationAllowed()}
+                            disabled={constrainedAndroid()}
                           >
                             {t("fcboard.custom_speech_transcription_service")}
                           </option>
@@ -4608,7 +4608,7 @@ export const Classroom = ({
                           {Capacitor.getPlatform() === "android" && (
                             <option
                               value="local"
-                              disabled={!localSpeechAndTranslationAllowed()}
+                              disabled={constrainedAndroid()}
                             >
                               {t(
                                 "fcboard.built_in_offline_chinese_speech_android",
@@ -4617,13 +4617,13 @@ export const Classroom = ({
                           )}
                           <option
                             value="system"
-                            disabled={!localSpeechAndTranslationAllowed()}
+                            disabled={constrainedAndroid()}
                           >
                             {t("fcboard.android_browser_speech_recognition")}
                           </option>
                           <option
                             value="custom"
-                            disabled={!localSpeechAndTranslationAllowed()}
+                            disabled={constrainedAndroid()}
                           >
                             {t("fcboard.custom_speech_transcription_service")}
                           </option>

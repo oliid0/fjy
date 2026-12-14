@@ -1,77 +1,77 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { t } from "@fcboard/fcboard/i18n";
 
-import { CloudFiles } from "./CloudFiles";
+import { CloudDrive } from "./CloudFiles";
+import { boardDrive } from "./boardFile";
 import { classroomCommands } from "./commands";
 import { render } from "./test/render";
 
-it("keeps cloud retrieval errors editable for retry without requiring an upload key", async () => {
+vi.mock("@capacitor/core", async (load) => {
+  const actual = await load<typeof import("@capacitor/core")>();
+  return {
+    ...actual,
+    Capacitor: { ...actual.Capacitor, getPlatform: () => "android" },
+  };
+});
+
+it("browses cloud folders and imports an actual downloaded File through the board command", async () => {
+  vi.spyOn(boardDrive, "status").mockResolvedValue({
+    google: { available: true, connected: true },
+    baidu: { available: false, connected: false },
+    onedrive: { available: true, connected: false },
+  });
+  const file = new File(["<bzd />"], "Board.bzd");
+  vi.spyOn(boardDrive, "list")
+    .mockResolvedValueOnce({
+      entries: [{ folder: true, id: "lesson", name: "Lesson" }],
+    })
+    .mockResolvedValueOnce({
+      entries: [{ folder: false, id: "board", name: file.name }],
+    });
+  const download = vi.spyOn(boardDrive, "download").mockResolvedValue(file);
   const open = vi.fn().mockResolvedValue({ pages: 1 });
   const stop = classroomCommands.register("board.open", "@internal", open);
-  const view = render(<CloudFiles />);
+  const view = render(<CloudDrive />);
   try {
     await act(() => classroomCommands.execute({ name: "files.cloud" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: t("fcboard.retrieve_cloud_file") }),
+    fireEvent.click(screen.getByRole("button", { name: "Google Drive" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lesson /" }));
+    fireEvent.click(await screen.findByRole("button", { name: file.name }));
+    await waitFor(() =>
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ file })),
     );
-    const input = await screen.findByRole("textbox", {
-      name: t("fcboard.cloud_transfer.code"),
-    });
-    const confirm = screen.getByRole("button", { name: t("buttons.confirm") });
-    expect(confirm).toBeDisabled();
-    fireEvent.change(input, { target: { value: "Ab12" } });
-    open.mockRejectedValueOnce(new Error("Incorrect extraction code"));
-    fireEvent.click(confirm);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Incorrect extraction code",
+    expect(download).toHaveBeenCalledWith(
+      "google",
+      { folder: false, id: "board", name: file.name },
+      expect.any(AbortSignal),
     );
-    expect(input).toHaveValue("Ab12");
-    expect(input).toBeEnabled();
-    fireEvent.change(input, { target: { value: "Cd34" } });
-    fireEvent.click(confirm);
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(open).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        code: "Cd34",
-        endpoint: "https://101.96.199.53/",
-        signal: expect.any(AbortSignal),
-      }),
-    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   } finally {
     view.unmount();
     stop();
+    vi.restoreAllMocks();
   }
 });
 
-it("aborts an in-progress cloud read when the code dialog closes and suppresses a late error", async () => {
-  let reject!: (error: Error) => void;
-  let signal!: AbortSignal;
-  const stop = classroomCommands.register("board.open", "@internal", (args) => {
-    signal = args.signal as AbortSignal;
-    return new Promise((_, fail) => {
-      reject = fail;
-    });
+it("aborts in-flight browsing when the cloud dialog closes", async () => {
+  vi.spyOn(boardDrive, "status").mockResolvedValue({
+    google: { available: true, connected: true },
+    baidu: { available: false, connected: false },
+    onedrive: { available: true, connected: false },
   });
-  const view = render(<CloudFiles />);
+  const list = vi
+    .spyOn(boardDrive, "list")
+    .mockImplementation(() => new Promise(() => {}));
+  const view = render(<CloudDrive />);
   try {
     await act(() => classroomCommands.execute({ name: "files.cloud" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: t("fcboard.retrieve_cloud_file") }),
-    );
-    fireEvent.change(await screen.findByRole("textbox"), {
-      target: { value: "Ab12" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: t("buttons.confirm") }));
-    await waitFor(() => expect(signal).toBeDefined());
+    fireEvent.click(screen.getByRole("button", { name: "Google Drive" }));
+    const signal = list.mock.calls[0][3];
     fireEvent.click(screen.getByRole("button", { name: t("buttons.close") }));
     expect(signal.aborted).toBe(true);
-    await act(async () => {
-      reject(new Error("Late network error"));
-    });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
   } finally {
     view.unmount();
-    stop();
+    vi.restoreAllMocks();
   }
 });

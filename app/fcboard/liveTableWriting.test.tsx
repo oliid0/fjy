@@ -209,6 +209,60 @@ it("keeps ordinary cell writing on the ink overlay without republishing a static
   expect(table().width).toBe(360);
 });
 
+it("uses native bounds for live layout and commits the real points in the same undo entry", () => {
+  const trackBounds = vi.fn();
+  const contact = {
+    id: "native-table",
+    width: 1,
+    height: 1,
+    pointerType: "pen",
+  };
+  act(() => {
+    api.nativeInk!({
+      ...contact,
+      phase: "start",
+      points: [[205, 145, 0.7]],
+      trackBounds,
+    });
+    api.nativeInk!({
+      ...contact,
+      phase: "bounds",
+      points: [
+        [180, 135, 0],
+        [300, 190, 0],
+      ],
+    });
+  });
+  expect(trackBounds).toHaveBeenCalledTimes(1);
+  expect(table().columnWidths).toEqual([220, 120, 120]);
+  expect(api.getSceneElements().some(({ id }) => id === contact.id)).toBe(
+    false,
+  );
+
+  act(() => {
+    api.nativeInk!({
+      ...contact,
+      phase: "end",
+      points: [
+        [205, 145, 0.7],
+        [300, 190, 0.5],
+        [180, 135, 0.8],
+      ],
+    });
+  });
+  const ink = api.getSceneElements().find(({ id }) => id === contact.id);
+  expect(ink?.type === "freedraw" && ink.points).toEqual([
+    [0, 0],
+    [95, 45],
+    [-25, -10],
+  ]);
+  Keyboard.undo();
+  expect(table().width).toBe(360);
+  expect(api.getSceneElements().some(({ id }) => id === contact.id)).toBe(
+    false,
+  );
+});
+
 it("never restores an old table after replacing the page during a live stroke", () => {
   pointer("pointerdown", 205, 145);
   pointer("pointermove", 290, 175);

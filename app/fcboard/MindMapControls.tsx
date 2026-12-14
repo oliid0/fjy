@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ButtonBase from "@mui/material/ButtonBase";
 import { CaptureUpdateAction } from "@fcboard/fcboard";
-import { getLanguage, t, useI18n } from "@fcboard/fcboard/i18n";
+import { t, useI18n } from "@fcboard/fcboard/i18n";
 import { isPalmContact } from "@fcboard/fcboard/eraser/stroke";
 
+import type { FcboardElement } from "@fcboard/element/types";
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
 import { classroomCommands } from "./commands";
@@ -16,19 +17,6 @@ import {
   insertionWritingTargets,
   insertionWritingAt,
 } from "./insertionWriting";
-import { createNarrator } from "./narration";
-import {
-  customNarrationConfig,
-  synthesizeCustomNarration,
-} from "./customNarration";
-import { boardInk } from "./digitalInk";
-import { recognizeHandwriting } from "./ocr";
-import { handwritingImage } from "./handwritingImage";
-import { currentSettings, SETTINGS_CHANGED } from "./settings";
-import {
-  selectedNarrationEngine,
-  systemSpeechEngines,
-} from "./nativeNarration";
 import { TransientMessage } from "./TransientMessage";
 import deleteIcon from "./mindmap-assets/g_delete_note.svg?url";
 import moveIcon from "./mindmap-assets/note_move.svg?url";
@@ -79,27 +67,6 @@ export const MindMapControls = ({
   inkProfile?: UIOptions["inkProfile"];
 }) => {
   useI18n();
-  const [narrator] = useState(createNarrator);
-  const [readService, setReadService] = useState<
-    { engine: string } | { custom: ReturnType<typeof customNarrationConfig> }
-  >();
-  const reading = useRef<AbortController | undefined>(undefined);
-  const readingSurface = useRef<string | undefined>(undefined);
-  const [readingId, setReadingId] = useState<string>();
-  const [papers, setPapers] = useState<
-    {
-      key: string;
-      id: string;
-      text: string;
-      hasInk: boolean;
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      left: number;
-      top: number;
-    }[]
-  >([]);
   const [view, setView] = useState<NodeView>();
   const [error, setError] = useState("");
   const selected = useRef<SelectedNode | undefined>(undefined);
@@ -140,17 +107,14 @@ export const MindMapControls = ({
   }, [api, surface]);
   useEffect(() => {
     let disposed = false;
-    const writing = new Map<
-      string,
-      ReturnType<typeof api.getSceneElements>[number]
-    >();
+    const writing = new Map<string, FcboardElement>();
     const stopScene = api.onSceneMutation?.((updates, removed) => {
       for (const id of removed) {
         writing.delete(id);
       }
       for (const element of updates) {
         const kind = element.customData?.fcInsertion?.kind;
-        if (!element.isDeleted && (kind === "fourline" || kind === "mindmap")) {
+        if (!element.isDeleted && kind === "mindmap") {
           writing.set(element.id, element);
         } else {
           writing.delete(element.id);
@@ -160,63 +124,7 @@ export const MindMapControls = ({
     const refresh = () => {
       const choice = selected.current;
       const current = surface();
-      if (reading.current && readingSurface.current !== current.key) {
-        reading.current.abort();
-        reading.current = undefined;
-        narrator.stop();
-        setReadingId(undefined);
-      }
       const state = api.getAppState();
-      const doc = current.document;
-      const scene = stopScene ? [...writing.values()] : api.getSceneElements();
-      const gridParts = doc
-        ? documentWritingParts(
-            (doc.ink || []).filter(
-              (stroke) => stroke.insertion?.kind === "fourline",
-            ),
-          )
-        : boardWritingParts(
-            scene.filter(
-              (item) => item.customData?.fcInsertion?.kind === "fourline",
-            ),
-          );
-      const grids = state.toolbarHidden
-        ? []
-        : insertionWritingTargets(gridParts).map((grid) => {
-            const zoom = doc ? doc.viewport.width / 1000 : state.zoom.value;
-            const id = grid.insertion.id;
-            const cx = grid.x + grid.width / 2;
-            const cy = grid.y + grid.height / 2;
-            const x =
-              cx +
-              (grid.width * Math.cos(grid.angle) +
-                grid.height * Math.sin(grid.angle)) /
-                2;
-            const y =
-              cy +
-              (grid.width * Math.sin(grid.angle) -
-                grid.height * Math.cos(grid.angle)) /
-                2;
-            return {
-              key: current.key,
-              id,
-              text: grid.text || "",
-              x: grid.x,
-              y: grid.y,
-              width: grid.width,
-              height: grid.height,
-              hasInk: grid.hasInk,
-              left: doc
-                ? doc.viewport.left + x * zoom
-                : (x + state.scrollX) * zoom + (state.offsetLeft || 0),
-              top: doc
-                ? doc.viewport.top + (y - doc.viewport.scroll) * zoom
-                : (y + state.scrollY) * zoom + (state.offsetTop || 0),
-            };
-          });
-      setPapers((previous) =>
-        JSON.stringify(previous) === JSON.stringify(grids) ? previous : grids,
-      );
       if (
         !choice ||
         choice.surface !== current.key ||
@@ -234,6 +142,7 @@ export const MindMapControls = ({
         setView(undefined);
         return;
       }
+      const scene = stopScene ? [...writing.values()] : api.getSceneElements();
       const parts = current.document
         ? documentWritingParts(
             current.document.ink.filter(
@@ -484,8 +393,6 @@ export const MindMapControls = ({
     window.addEventListener("keydown", key);
     return () => {
       disposed = true;
-      reading.current?.abort();
-      narrator.stop();
       void cancelDrag().catch(() => {});
       stopScene?.();
       stop();
@@ -501,7 +408,7 @@ export const MindMapControls = ({
       window.removeEventListener("resize", cancel);
       window.removeEventListener("keydown", key);
     };
-  }, [api, surface, cancelDrag, fail, inkProfile, narrator]);
+  }, [api, surface, cancelDrag, fail, inkProfile]);
   const act = async (action: "add" | "clear" | "delete") => {
     const choice = selected.current;
     if (!choice || surface().key !== choice.surface) {
@@ -560,188 +467,10 @@ export const MindMapControls = ({
     }
     refreshRef.current();
   };
-  useEffect(() => {
-    let generation = 0;
-    let preference: string | undefined;
-    const refresh = () => {
-      const current = ++generation;
-      const settings = currentSettings();
-      const custom = settings.narrationProvider === "custom";
-      const next = settings.narrationEnabled
-        ? JSON.stringify(
-            custom
-              ? [
-                  "custom",
-                  settings.narrationEndpoint,
-                  settings.narrationModel,
-                  settings.narrationVoice,
-                  settings.narrationKey,
-                ]
-              : ["system", settings.narrationEngine],
-          )
-        : undefined;
-      if (preference !== next) {
-        reading.current?.abort();
-        narrator.stop();
-        setReadService(undefined);
-        preference = next;
-      }
-      if (!settings.narrationEnabled) {
-        return;
-      }
-      if (custom) {
-        try {
-          setReadService({ custom: customNarrationConfig(settings) });
-        } catch {
-          setReadService(undefined);
-        }
-        return;
-      }
-      void systemSpeechEngines()
-        .catch(() => [])
-        .then((engines) => {
-          if (generation === current) {
-            const engine = selectedNarrationEngine(
-              engines,
-              settings.narrationEngine,
-            );
-            setReadService(engine ? { engine } : undefined);
-          }
-        });
-    };
-    refresh();
-    window.addEventListener(SETTINGS_CHANGED, refresh);
-    window.speechSynthesis?.addEventListener?.("voiceschanged", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      generation++;
-      window.removeEventListener(SETTINGS_CHANGED, refresh);
-      window.speechSynthesis?.removeEventListener?.("voiceschanged", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [narrator]);
-
-  const readPaper = async (paper: typeof papers[number]) => {
-    if (!readService) {
-      return;
-    }
-    reading.current?.abort();
-    narrator.stop();
-    const request = new AbortController();
-    reading.current = request;
-    readingSurface.current = paper.key;
-    setReadingId(paper.id);
-    setError("");
-    const doc = surface().document;
-    const strokes =
-      doc?.ink.filter(
-        (stroke) =>
-          stroke.insertion?.id === paper.id &&
-          stroke.insertion.inkCell !== undefined,
-      ) || [];
-    const elements = api
-      .getSceneElements()
-      .filter(
-        (item) =>
-          item.type === "freedraw" &&
-          item.customData?.fcInsertion?.id === paper.id,
-      );
-    const points = doc
-      ? strokes.map((stroke) => stroke.points)
-      : boardInk(elements);
-    const configuredLanguage = currentSettings().inkLanguage;
-    const language =
-      configuredLanguage === "auto" ? undefined : configuredLanguage;
-    try {
-      const handwriting = points.length
-        ? await recognizeHandwriting(
-            async () => handwritingImage(points),
-            request.signal,
-            () => {},
-            "text",
-            undefined,
-            points,
-            language,
-            false,
-            { width: paper.width, height: paper.height },
-          )
-        : "";
-      if (request.signal.aborted || surface().key !== paper.key) {
-        return;
-      }
-      const text = [paper.text, handwriting].filter(Boolean).join(" ");
-      if (text) {
-        const pronunciationLanguage =
-          language ||
-          (/\p{Script=Hiragana}|\p{Script=Katakana}/u.test(text)
-            ? "ja-JP"
-            : /\p{Script=Hangul}/u.test(text)
-            ? "ko-KR"
-            : /\p{Script=Han}/u.test(text)
-            ? "zh-CN"
-            : /[a-z]/i.test(text)
-            ? "en-US"
-            : getLanguage().code);
-        await narrator.speak(text, {
-          language: pronunciationLanguage,
-          ...("custom" in readService
-            ? {
-                audio: (signal: AbortSignal) =>
-                  synthesizeCustomNarration(text, readService.custom, signal),
-              }
-            : readService),
-        });
-        await narrator.finished;
-      }
-    } catch (error) {
-      if (!request.signal.aborted) {
-        fail(error);
-      }
-    } finally {
-      if (reading.current === request) {
-        reading.current = undefined;
-        setReadingId(undefined);
-      }
-    }
-  };
   const uiUnit =
     api.getAppState().width < 620 ? 1.1 : 1 / (window.devicePixelRatio || 1);
   return (
     <>
-      {readService &&
-        papers.map((paper) => (
-          <ButtonBase
-            key={paper.id}
-            type="button"
-            aria-label={t("fcboard.pronunciation")}
-            aria-busy={paper.id === readingId}
-            disabled={paper.id === readingId || (!paper.text && !paper.hasInk)}
-            style={{
-              position: "fixed",
-              pointerEvents: "auto",
-              zIndex: 45,
-              left: paper.left - 12,
-              top: paper.top - 10,
-              transform: "translateX(-50%)",
-              width: 44,
-              height: 44,
-              touchAction: "manipulation",
-              color: "#174b3e",
-            }}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => void readPaper(paper)}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="currentColor" d="M3 9h4l5-4v14l-5-4H3z" />
-              <path
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                d="M15 8q4 4 0 8m3-11q7 7 0 14"
-              />
-            </svg>
-          </ButtonBase>
-        ))}
       {view && (
         <div
           data-mindmap-controls

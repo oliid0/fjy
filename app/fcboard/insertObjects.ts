@@ -3,8 +3,9 @@ import {
   convertToFcboardElements,
 } from "@fcboard/fcboard";
 import { pointFrom } from "@fcboard/math";
-import { randomId } from "@fcboard/common";
+import { getFontString, getLineHeight, randomId } from "@fcboard/common";
 import { getCommonBounds } from "@fcboard/element";
+import { wrapText } from "@fcboard/element/textWrapping";
 import { t } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
@@ -34,6 +35,7 @@ export type InsertNodeStyle = {
   width: number;
   height: number;
   color: string;
+  fill?: string;
   opacity: number;
   direction: string;
   columns: number;
@@ -47,6 +49,7 @@ export type InsertObject = {
   columns: number;
   cells: string[];
   color?: string;
+  fill?: string;
   strokeWidth?: number;
   opacity?: number;
   columnWidths?: number[];
@@ -68,7 +71,11 @@ export type InsertObject = {
   height: number;
 };
 
-/** Native HTableObject, HMindMappingOBject and HAlphabetObject, represented by editable scene objects. */
+const validFrameFill = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^(?:transparent|#[\da-f]{3,4}|#[\da-f]{6}|#[\da-f]{8})$/i.test(value);
+
+/** Editable frame geometry and its independent writing content. */
 export const configureInsertion = (
   object: InsertObject,
   args: Record<string, unknown>,
@@ -95,6 +102,15 @@ export const configureInsertion = (
       throw new Error(t("fcboard.invalid_insertion_data"));
     }
     next.color = args.color;
+    if (object.kind === "fourline" && args.fill === undefined) {
+      next.fill = args.color;
+    }
+  }
+  if (args.fill !== undefined) {
+    if (!validFrameFill(args.fill)) {
+      throw new Error(t("fcboard.invalid_insertion_data"));
+    }
+    next.fill = args.fill;
   }
   for (const key of ["strokeWidth", "opacity"] as const) {
     if (args[key] !== undefined) {
@@ -242,6 +258,7 @@ export const configureInsertion = (
           ) ||
           typeof style.color !== "string" ||
           !/^#[a-f0-9]{6}$/i.test(style.color) ||
+          (style.fill !== undefined && !validFrameFill(style.fill)) ||
           !Number.isFinite(style.opacity) ||
           style.opacity < 0 ||
           style.opacity > 100 ||
@@ -482,9 +499,45 @@ export const mindMapNodes = (object: InsertObject) => {
     width: object.nodeStyles?.[index]?.width ?? object.nodeSize?.width ?? 140,
     height: object.nodeStyles?.[index]?.height ?? object.nodeSize?.height ?? 48,
     color: object.nodeStyles?.[index]?.color ?? "#0ed49f",
+    fill: object.nodeStyles?.[index]?.fill,
     opacity: object.nodeStyles?.[index]?.opacity ?? 100,
     direction: object.nodeStyles?.[index]?.direction ?? "right",
   }));
+};
+
+const tableCellFont = { fontFamily: 2, fontSize: 22 } as const;
+const tableCellLabel = (text: string, columnWidth: number) => {
+  const width = Math.max(20, columnWidth - 16);
+  return { text: wrapText(text, getFontString(tableCellFont), width), width };
+};
+
+const fitTableLabels = (object: InsertObject) => {
+  if (object.kind !== "table" || !object.cells.some(Boolean)) {
+    return object;
+  }
+  const columns = tableTrackSizes(
+    object.columnWidths,
+    object.columns,
+    object.width,
+  );
+  const rows = tableTrackSizes(object.rowHeights, object.rows, object.height);
+  const lineHeight =
+    getLineHeight(tableCellFont.fontFamily) * tableCellFont.fontSize;
+  let height = object.height;
+  const cells = Math.min(object.cells.length, object.rows * object.columns);
+  for (let index = 0; index < cells && height < 100000; index++) {
+    const text = object.cells[index];
+    if (!text) {
+      continue;
+    }
+    const row = Math.floor(index / object.columns);
+    const label = tableCellLabel(text, columns[index % object.columns]);
+    const missing = 16 + label.text.split("\n").length * lineHeight - rows[row];
+    const growth = Math.max(0, Math.min(missing, 100000 - height));
+    rows[row] += growth;
+    height += growth;
+  }
+  return { ...object, height, rowHeights: rows };
 };
 
 export const insertionShapes = (object: InsertObject): InsertShape[] => {
@@ -539,7 +592,7 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
         y: 0,
         width,
         height,
-        backgroundColor: object.color || "#0ed49f",
+        backgroundColor: object.fill ?? object.color ?? "#0ed49f",
         fillStyle: "solid",
         strokeColor: "transparent",
         roughness: 0,
@@ -575,6 +628,8 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
         width,
         height,
         strokeColor: color,
+        backgroundColor: object.fill ?? "transparent",
+        fillStyle: "solid",
         roughness: 0,
         strokeWidth: 1.3,
       },
@@ -604,15 +659,16 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
     for (let row = 0; row < object.rows; row++) {
       for (let column = 0; column < object.columns; column++) {
         const index = row * object.columns + column;
-        if (object.cells[index]) {
+        const text = object.cells[index];
+        if (text) {
           shapes.push({
             type: "text",
             x: xs[column] + 8,
             y: ys[row] + 8,
-            width: Math.max(20, columns[column] - 16),
-            text: object.cells[index],
-            fontSize: Math.min(22, rows[row] / 2),
-            fontFamily: 2,
+            ...tableCellLabel(text, columns[column]),
+            ...tableCellFont,
+            originalText: text,
+            autoResize: false,
             strokeColor: color,
             insertionText: index,
           });
@@ -675,7 +731,7 @@ export const insertionShapes = (object: InsertObject): InsertShape[] => {
         roughness: 0,
         roundness: { type: 3, value: 15 * (node.width / 300) },
         fillStyle: "solid",
-        backgroundColor: node.color,
+        backgroundColor: node.fill ?? node.color,
         strokeColor: node.color,
         opacity: node.opacity,
         insertionText: index,
@@ -720,6 +776,7 @@ export const readDocumentInsertions = (ink: readonly InkStroke[]) =>
         text: stroke.text || "",
         originalText: stroke.originalText,
         strokeColor: stroke.color,
+        backgroundColor: stroke.fill ?? "transparent",
         width:
           ["mindmap", "table", "fourline"].includes(
             stroke.insertion?.kind || "",
@@ -752,6 +809,7 @@ export const readSceneInsertions = (
     text?: string;
     originalText?: string;
     strokeColor: string;
+    backgroundColor?: string;
     opacity?: number;
     customData?: FcboardElement["customData"];
   }[],
@@ -804,6 +862,9 @@ export const readSceneInsertions = (
           object.position = { x: element.x, y: element.y };
           object.width = element.width || object.width;
           object.height = element.height || object.height;
+          if (validFrameFill(element.backgroundColor)) {
+            object.fill = element.backgroundColor;
+          }
           if (object.kind === "fourline") {
             object.color =
               element.strokeColor === "transparent"
@@ -813,9 +874,17 @@ export const readSceneInsertions = (
           }
         }
         if (object.kind === "mindmap") {
-          object.nodePositions = mindMapNodes(object).map(({ x, y }) => ({
-            x,
-            y,
+          const nodes = mindMapNodes(object);
+          object.nodePositions = nodes.map(({ x, y }) => ({ x, y }));
+          const priorStyles = object.nodeStyles;
+          object.nodeStyles = nodes.map((node, index) => ({
+            width: node.width,
+            height: node.height,
+            color: node.color,
+            fill: node.fill,
+            opacity: node.opacity,
+            direction: node.direction,
+            columns: priorStyles?.[index]?.columns ?? node.depth + 1,
           }));
           for (const item of elements) {
             const meta = item.customData?.fcInsertion;
@@ -828,21 +897,22 @@ export const readSceneInsertions = (
                 x: item.x - object.position.x,
                 y: item.y - object.position.y,
               };
-              if (item.width && item.height) {
-                if (object.nodeStyles?.[meta.textIndex]) {
-                  object.nodeStyles[meta.textIndex] = {
-                    ...object.nodeStyles[meta.textIndex],
-                    width: item.width,
-                    height: item.height,
-                    color: /^#[\da-f]{6}$/i.test(item.strokeColor)
-                      ? item.strokeColor
-                      : object.nodeStyles[meta.textIndex].color,
-                    opacity:
-                      item.opacity ?? object.nodeStyles[meta.textIndex].opacity,
-                  };
-                } else {
+              const style = object.nodeStyles[meta.textIndex];
+              if (item.width && item.height && style) {
+                if (!priorStyles?.[meta.textIndex]) {
                   object.nodeSize = { width: item.width, height: item.height };
                 }
+                Object.assign(style, {
+                  width: item.width,
+                  height: item.height,
+                  color: /^#[\da-f]{6}$/i.test(item.strokeColor)
+                    ? item.strokeColor
+                    : style.color,
+                  fill: validFrameFill(item.backgroundColor)
+                    ? item.backgroundColor
+                    : style.fill,
+                  opacity: item.opacity ?? style.opacity,
+                });
               }
             }
           }
@@ -938,14 +1008,6 @@ export const growWritingInsertion = (
   object: InsertObject,
   { target, width, height, left, top, right, bottom }: WritingGrowth,
 ): InsertObject => {
-  if (object.kind === "fourline") {
-    return {
-      ...object,
-      position: { x: target.x - left, y: target.y - top },
-      width,
-      height,
-    };
-  }
   const nodes = mindMapNodes(object);
   const cell = target.index;
   const origin = nodes[cell];
@@ -975,6 +1037,7 @@ export const growWritingInsertion = (
       width: index === cell ? width : node.width,
       height: index === cell ? height : node.height,
       color: node.color,
+      fill: node.fill,
       opacity: node.opacity,
       direction: node.direction,
       columns: object.nodeStyles?.[index]?.columns ?? node.depth + 1,
@@ -1028,7 +1091,7 @@ export const renderInsertion = async (
     removeIds?: readonly string[];
   } = {},
 ) => {
-  object = configureInsertion(object, object);
+  object = fitTableLabels(configureInsertion(object, object));
   const existing = classroomCommands.has("document.insertion")
     ? []
     : api.getSceneElements();

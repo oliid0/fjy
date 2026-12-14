@@ -159,7 +159,7 @@ it("commits a completed native contact once with real pen metadata, composition 
     width: 2,
     height: 2,
     pointerType: "pen",
-    realPressure: true,
+    pressureSamples: true,
     points: [
       [100, 120, 0.3],
       [120, 140, 0.7],

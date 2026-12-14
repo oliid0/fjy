@@ -1,6 +1,6 @@
 import { OverflowLabel } from "@fcboard/fcboard/components/OverflowLabel";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import ButtonBase from "@mui/material/ButtonBase";
 import { ToolbarExtras, convertToFcboardElements } from "@fcboard/fcboard";
 import { getCommonBounds } from "@fcboard/element";
@@ -13,7 +13,10 @@ import {
 } from "@fcboard/fcboard/components/icons";
 import { FactoryIcon } from "@fcboard/fcboard/components/FactoryIcon";
 
-import { useToolbarItems } from "@fcboard/fcboard/toolbarPreferences";
+import {
+  TeachingToolVisibility,
+  useToolbarItems,
+} from "@fcboard/fcboard/toolbarPreferences";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
@@ -112,6 +115,7 @@ export const TeachingTools = ({
 }) => {
   useI18n();
   const pinned = useToolbarItems();
+  const { voiceCommands } = useContext(TeachingToolVisibility);
   const setOpen = (value: boolean) => {
     window.dispatchEvent(
       new Event(value ? "fcboard:toolbox-open" : "fcboard:toolbox-close"),
@@ -921,6 +925,9 @@ export const TeachingTools = ({
       <FactoryIcon name="questions" />,
     ],
   ] as const;
+  const visibleActions = actions.filter(
+    ([, command]) => command !== "voice.toggle" || voiceCommands,
+  );
   const actionIds = {
     "visualizer.open": "files",
     "canvas.summary": "summary",
@@ -984,7 +991,7 @@ export const TeachingTools = ({
               onInsert={(kind) => attempt(() => insert(kind))}
             />
           ))}
-        {actions
+        {visibleActions
           .filter((entry) => !pinned.includes(actionIds[entry[1]]))
           .map(actionButton)}
       </ToolbarExtras>
@@ -1008,7 +1015,7 @@ export const TeachingTools = ({
           )}
         </ToolbarExtras>
       ))}
-      {actions.map((entry) => (
+      {visibleActions.map((entry) => (
         <ToolbarExtras key={entry[1]} toolId={actionIds[entry[1]]}>
           {actionButton(entry)}
         </ToolbarExtras>

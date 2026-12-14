@@ -12,6 +12,14 @@ import type { WorkbookExtension } from "./officeSheets";
 
 type OfficeExtension = "docx" | "dotx" | "pptx" | WorkbookExtension;
 
+export type DriveProvider = "baidu" | "google" | "onedrive";
+export type DriveStatus = Record<
+  DriveProvider,
+  { available: boolean; connected: boolean }
+>;
+export type DriveItem = { id: string; name: string; folder: boolean };
+type DrivePage = { entries: DriveItem[]; next?: string };
+
 const engine = registerPlugin<{
   begin(options: {
     size: number;
@@ -23,6 +31,13 @@ const engine = registerPlugin<{
     id: string;
     name: string;
   }): Promise<{ saved: boolean; uri?: string }>;
+  drive(options: {
+    action: string;
+    provider?: DriveProvider;
+    requestId: string;
+    [key: string]: string | undefined;
+  }): Promise<unknown>;
+  cancelDrive(options: { requestId: string }): Promise<void>;
   readAsset(options: {
     path: string;
     transform?: Parameters<BzdAssetLoader>[1];
@@ -47,6 +62,36 @@ const isAbort = (error: unknown) =>
   typeof error === "object" &&
   "name" in error &&
   error.name === "AbortError";
+
+const readFileChunks = async (
+  id: string,
+  size: number,
+  signal?: AbortSignal,
+) => {
+  if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE) {
+    throw new Error("BZD file is too large or unavailable");
+  }
+  const chunks: ArrayBuffer[] = [];
+  for (let offset = 0; offset < size; ) {
+    signal?.throwIfAborted();
+    const { data, next } = await engine.read({ id, offset });
+    signal?.throwIfAborted();
+    const bytes = Uint8Array.from(atob(data), (character) =>
+      character.charCodeAt(0),
+    );
+    if (
+      !bytes.length ||
+      bytes.length > 262144 ||
+      next !== offset + bytes.length ||
+      next > size
+    ) {
+      throw new Error("Incomplete board file read");
+    }
+    chunks.push(bytes.buffer as ArrayBuffer);
+    offset = next;
+  }
+  return chunks;
+};
 
 /** Image-only selection for the editor's image and background controls. */
 export const pickImageFile = async (
@@ -115,25 +160,7 @@ export const pickImageFile = async (
     ) {
       throw new Error("Image file is too large or unavailable");
     }
-    const chunks: ArrayBuffer[] = [];
-    for (let offset = 0; offset < selected.size; ) {
-      signal?.throwIfAborted();
-      const { data, next } = await engine.read({ id, offset });
-      signal?.throwIfAborted();
-      const bytes = Uint8Array.from(atob(data), (character) =>
-        character.charCodeAt(0),
-      );
-      if (
-        !bytes.length ||
-        bytes.length > 262144 ||
-        next !== offset + bytes.length ||
-        next > selected.size
-      ) {
-        throw new Error("Incomplete board file read");
-      }
-      chunks.push(bytes.buffer as ArrayBuffer);
-      offset = next;
-    }
+    const chunks = await readFileChunks(id, selected.size, signal);
     if (
       ![
         "image/jpeg",
@@ -239,13 +266,15 @@ const saveBrowserFile = async (
     throw error;
   }
 };
-const saveNativeFile = async (
+type NativeFileMetadata =
+  | { kind: "jpg" | "pdf"; pages: { page: number; size: number }[] }
+  | { kind: "document-pdf" | OfficeExtension };
+
+const withStagedFile = async <T>(
   blob: Blob,
-  name: string,
-  metadata?:
-    | { kind: "jpg" | "pdf"; pages: { page: number; size: number }[] }
-    | { kind: "document-pdf" | OfficeExtension },
-  signal?: AbortSignal,
+  metadata: NativeFileMetadata | undefined,
+  signal: AbortSignal | undefined,
+  consumeFile: (id: string) => Promise<T>,
 ) => {
   signal?.throwIfAborted();
   const { id } = await engine.begin({ size: blob.size, ...metadata });
@@ -261,15 +290,25 @@ const saveNativeFile = async (
       });
     }
     signal?.throwIfAborted();
+    return await consumeFile(id);
+  } finally {
+    await engine.close({ id }).catch(() => {});
+  }
+};
+
+const saveNativeFile = (
+  blob: Blob,
+  name: string,
+  metadata?: NativeFileMetadata,
+  signal?: AbortSignal,
+) =>
+  withStagedFile(blob, metadata, signal, async (id) => {
     const cancel = () => {
       void engine.cancelBrowser({ id }).catch(() => {});
     };
     signal?.addEventListener("abort", cancel, { once: true });
     try {
-      const result = await engine.save({
-        id,
-        name,
-      });
+      const result = await engine.save({ id, name });
       signal?.throwIfAborted();
       return result.saved;
     } catch (error) {
@@ -278,9 +317,83 @@ const saveNativeFile = async (
     } finally {
       signal?.removeEventListener("abort", cancel);
     }
+  });
+
+const drive = async <T>(
+  action: string,
+  provider: DriveProvider | undefined,
+  signal: AbortSignal,
+  args?: Record<string, string>,
+): Promise<T> => {
+  signal.throwIfAborted();
+  const requestId = crypto.randomUUID();
+  const cancel = () => {
+    void engine.cancelDrive({ requestId }).catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return (await engine.drive({ action, provider, requestId, ...args })) as T;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
   } finally {
-    await engine.close({ id }).catch(() => {});
+    signal.removeEventListener("abort", cancel);
   }
+};
+
+export const boardDrive = {
+  status: (signal: AbortSignal) =>
+    drive<DriveStatus>("status", undefined, signal),
+  login: (provider: DriveProvider, signal: AbortSignal) =>
+    drive<{ code: string; url: string; pollAfter: number }>(
+      "login",
+      provider,
+      signal,
+    ),
+  poll: (provider: DriveProvider, signal: AbortSignal) =>
+    drive<{ connected: boolean; pollAfter?: number }>("poll", provider, signal),
+  verify: (provider: DriveProvider, signal: AbortSignal) =>
+    drive<void>("verify", provider, signal),
+  logout: (provider: DriveProvider, signal: AbortSignal) =>
+    drive<void>("logout", provider, signal),
+  list: (
+    provider: DriveProvider,
+    folder: string,
+    cursor: string,
+    signal: AbortSignal,
+  ) => drive<DrivePage>("list", provider, signal, { folder, cursor }),
+  upload: (
+    provider: DriveProvider,
+    folder: string,
+    name: string,
+    xml: string,
+    signal: AbortSignal,
+  ) =>
+    withStagedFile(
+      new Blob([xml], { type: "application/xml" }),
+      undefined,
+      signal,
+      (id) => drive<void>("upload", provider, signal, { id, folder, name }),
+    ),
+  download: async (
+    provider: DriveProvider,
+    item: DriveItem,
+    signal: AbortSignal,
+  ) => {
+    const { id, size } = await drive<{ id: string; size: number }>(
+      "download",
+      provider,
+      signal,
+      { fileId: item.id },
+    );
+    try {
+      return new File(await readFileChunks(id, size, signal), item.name, {
+        type: "application/xml",
+      });
+    } finally {
+      await engine.close({ id }).catch(() => {});
+    }
+  },
 };
 
 export const saveDocumentPdf = async (

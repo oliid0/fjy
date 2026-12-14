@@ -73,8 +73,7 @@ export const Classroom = registerPlugin<{
   notePermission(): Promise<void>;
   floatNote(options: {
     id: string;
-    title: string;
-    eraser: string;
+    epoch: number;
     dismiss: string;
     image: string;
     x: number;
@@ -87,8 +86,15 @@ export const Classroom = registerPlugin<{
     alpha: number;
     dashed: boolean;
     rubber: number;
-  }): Promise<{ image: string }>;
+    erase: boolean;
+    palmEnabled: boolean;
+    palmThreshold: number;
+  }): Promise<{ image?: string }>;
   dismissNote(options: { id: string }): Promise<void>;
+  addListener(
+    event: "noteBackground",
+    listener: (event: { epoch: number }) => void,
+  ): Promise<PluginListenerHandle>;
   getAppVersion(): Promise<{ name: string; code: number }>;
   readDocumentClipboard(): Promise<{
     text?: string;

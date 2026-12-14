@@ -1,3 +1,7 @@
+import {
+  fourLineFence,
+  insideFourLineFence,
+} from "@fcboard/fcboard/whiteboardPen";
 import { randomId, FONT_FAMILY, getLineHeight } from "@fcboard/common";
 
 import type { FcboardElement } from "@fcboard/element/types";
@@ -18,6 +22,7 @@ type WritingPart = {
   rectangle: boolean;
   text?: string;
   color?: string;
+  fill?: string;
   insertion: Insertion;
   groupIds: readonly string[];
 };
@@ -53,6 +58,7 @@ export const boardWritingParts = (
                 : undefined,
             insertion,
             color: element.strokeColor,
+            fill: element.backgroundColor,
             groupIds: element.groupIds,
           },
         ]
@@ -94,6 +100,7 @@ export const documentWritingParts = (
           stroke.points.length === 5,
         text: stroke.originalText || stroke.text,
         color: stroke.color,
+        fill: stroke.fill ?? "transparent",
         insertion: stroke.insertion,
         groupIds: [stroke.insertion.id],
       },
@@ -207,7 +214,11 @@ export const insertionWritingForStroke = (
   const target =
     insertionWritingAt(targets, points[0]) ||
     [...targets].reverse().find((candidate) => {
-      if (candidate.angle || (!candidate.text && !candidate.hasInk)) {
+      if (
+        candidate.insertion.kind === "fourline" ||
+        candidate.angle ||
+        (!candidate.text && !candidate.hasInk)
+      ) {
         return false;
       }
       const { x, y } = localPoint(candidate, points[0]);
@@ -221,6 +232,20 @@ export const insertionWritingForStroke = (
     });
   if (!target) {
     return;
+  }
+  if (target.insertion.kind === "fourline") {
+    const fence = fourLineFence(target);
+    return points.every(([x, y]) => insideFourLineFence(fence, x, y))
+      ? {
+          target,
+          width: target.width,
+          height: target.height,
+          left: 0,
+          top: 0,
+          right: 0,
+          bottom: 0,
+        }
+      : undefined;
   }
   const margin = Math.max(2, strokeWidth);
   let left = 0;

@@ -13,6 +13,7 @@ import com.getcapacitor.JSObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.json.JSONArray;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
@@ -107,6 +108,77 @@ public class NativeInputTest {
             for(JSObject event:events){assertEquals("pen",event.optString("mode"));assertNotEquals("cancel",event.optString("phase"));}
         });
     }
+    @Test public void writingFenceEndsAtFirstExitEvenIfTheContactReenters() throws Exception {
+        NativeInkView.WritingFence fence = new NativeInkView.WritingFence(
+            new JSONArray("[55,55,45,45,1,0]"));
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> events = new ArrayList<>();
+            NativeInkView view = surface(events, "pen");
+            view.setWritingFences(Collections.singletonList(fence));
+            motion(view, MotionEvent.ACTION_DOWN, 11, 1, 2, 2, 20, 20);
+            motion(view, MotionEvent.ACTION_MOVE, 11, 1, 2, 2, 60, 30);
+            motion(view, MotionEvent.ACTION_MOVE, 11, 1, 2, 2, 120, 30);
+            motion(view, MotionEvent.ACTION_MOVE, 11, 1, 2, 2, 80, 30);
+            motion(view, MotionEvent.ACTION_UP, 11, 1, 2, 2, 80, 30);
+            assertEquals(2, events.size());
+            JSObject ended = events.get(1);
+            assertEquals("end", ended.optString("phase"));
+            assertTrue(ended.optBoolean("bounded"));
+            JSONArray points = ended.optJSONArray("points");
+            assertNotNull(points);
+            assertEquals(2, points.length());
+            assertEquals(60, points.optJSONArray(1).optDouble(0), .001);
+        });
+    }
+
+    @Test public void fourFingersKeepTheirOwnPressure() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> events = new ArrayList<>();
+            NativeInkView view = surface(events, "pen");
+            JSObject style = new JSObject().put("pen", "hard").put("pressureEnabled", true);
+            view.configure("pen", true, 0, 0, 1, 12, 1, 1, "#ff0000", false, 36,
+                Collections.emptyList(), null, 0, "pen", false, 60, style);
+            float[] forces = {.2f, .4f, .6f, .8f};
+            for (int count = 1; count <= forces.length; count++) {
+                int action = count == 1 ? MotionEvent.ACTION_DOWN
+                    : MotionEvent.ACTION_POINTER_DOWN | ((count - 1) << 8);
+                motion(view, action, 11, count, 2, 2, 20, 20, forces);
+            }
+            motion(view, MotionEvent.ACTION_MOVE, 11, 4, 2, 2, 120, 20, forces);
+            for (int count = forces.length; count > 0; count--) {
+                int action = count == 1 ? MotionEvent.ACTION_UP
+                    : MotionEvent.ACTION_POINTER_UP | ((count - 1) << 8);
+                motion(view, action, 11, count, 2, 2, 120, 20, forces);
+                JSObject lift = events.get(events.size() - 1);
+                assertTrue(lift.optBoolean("pressureSamples"));
+                JSONArray points = lift.optJSONArray("points");
+                assertNotNull(points);
+                for (int i = 0; i < points.length(); i++) {
+                    assertEquals(forces[count - 1], points.optJSONArray(i).optDouble(2), .0001);
+                }
+            }
+        });
+    }
+
+    @Test public void sizeOnlyTouchUsesDiameterUntilTheDeviceReportsPressure() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            List<JSObject> events = new ArrayList<>();
+            NativeInkView view = surface(events, "pen");
+            JSObject style = new JSObject().put("pen", "hard").put("pressureEnabled", true);
+            view.configure("pen", true, 0, 0, 1, 12, 1, 1, "#ff0000", false, 36,
+                Collections.emptyList(), null, 0, "pen", false, 60, style);
+            motion(view, MotionEvent.ACTION_DOWN, 11, 1, 8, 6, 20, 20, new float[]{1});
+            motion(view, MotionEvent.ACTION_MOVE, 11, 1, 15, 12, 50, 20, new float[]{1});
+            motion(view, MotionEvent.ACTION_UP, 11, 1, 15, 12, 90, 20, new float[]{.8f});
+            JSObject lift = events.get(events.size() - 1);
+            assertTrue(lift.optBoolean("pressureSamples"));
+            JSONArray points = lift.optJSONArray("points");
+            assertEquals(1.0 / 3, points.optJSONArray(0).optDouble(2), .0001);
+            assertEquals(.5, points.optJSONArray(1).optDouble(2), .0001);
+            assertEquals(.8, points.optJSONArray(2).optDouble(2), .0001);
+        });
+    }
+
     @Test public void turnsReachTheRealContactAndSurviveLiftWithoutInventedSamples() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             for (boolean pressure : new boolean[]{false, true}) {
@@ -592,12 +664,16 @@ public class NativeInputTest {
         motion(view,action,device,count,major,major,x,y);
     }
     private static void motion(NativeInkView view, int action, int device, int count, float major,float minor, float x, float y) {
+        motion(view, action, device, count, major, minor, x, y, null);
+    }
+    private static void motion(NativeInkView view, int action, int device, int count, float major,
+            float minor, float x, float y, float[] pressures) {
         MotionEvent.PointerProperties[] properties=new MotionEvent.PointerProperties[count];
         MotionEvent.PointerCoords[] coordinates=new MotionEvent.PointerCoords[count];
         for(int i=0;i<count;i++) {
             properties[i]=new MotionEvent.PointerProperties(); properties[i].id=i; properties[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
             coordinates[i]=new MotionEvent.PointerCoords(); coordinates[i].x=x+i*3; coordinates[i].y=y+i*3;
-            coordinates[i].pressure=.5f; coordinates[i].touchMajor=major; coordinates[i].touchMinor=minor;
+            coordinates[i].pressure=pressures == null ? .5f : pressures[i]; coordinates[i].touchMajor=major; coordinates[i].touchMinor=minor;
         }
         long now=SystemClock.uptimeMillis();
         if(action==MotionEvent.ACTION_DOWN) downTimes.put(device,now);

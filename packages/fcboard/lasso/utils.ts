@@ -4,6 +4,7 @@ import {
   polygonFromPoints,
   lineSegment,
   polygonIncludesPointNonZero,
+  pointFrom,
 } from "@fcboard/math";
 
 import { type Bounds } from "@fcboard/common";
@@ -79,12 +80,24 @@ export const getLassoSelectedElementIds = (input: {
     .slice(1)
     .map((point, index) => lineSegment(path[index], point))
     .concat([lineSegment(path[path.length - 1], path[0])]);
-  const unlockedElements = elements.filter((el) => !el.locked && !el.isDeleted);
+  // If no boundary can touch an ink box, the winding number is constant
+  // throughout it. Keep inclusive edge bounds for closed and self-crossing paths.
+  const edgeBounds = lassoSegments.map(
+    ([[x1, y1], [x2, y2]]): Bounds => [
+      Math.min(x1, x2),
+      Math.min(y1, y2),
+      Math.max(x1, x2),
+      Math.max(y1, y2),
+    ],
+  );
   // as the path might not enclose a shape anymore, clear before checking
   enclosedElements.clear();
   intersectedElements.clear();
   const lassoBounds = getLassoBounds(lassoPath);
-  for (const element of unlockedElements) {
+  for (const element of elements) {
+    if (element.locked || element.isDeleted) {
+      continue;
+    }
     // First check if the lasso segment intersects the element's axis-aligned
     // bounding box as it is much faster than checking intersection against
     // the element's shape
@@ -95,6 +108,28 @@ export const getLassoSelectedElementIds = (input: {
       !intersectedElements.has(element.id) &&
       !enclosedElements.has(element.id)
     ) {
+      if (
+        element.type === "freedraw" &&
+        element.points.length > 1 &&
+        !element.boundElements?.length &&
+        !edgeBounds.some(
+          (edge) =>
+            edge[0] <= elementBounds[2] &&
+            edge[2] >= elementBounds[0] &&
+            edge[1] <= elementBounds[3] &&
+            edge[3] >= elementBounds[1],
+        )
+      ) {
+        if (
+          polygonIncludesPointNonZero(
+            pointFrom<GlobalPoint>(elementBounds[0], elementBounds[1]),
+            lassoPolygon,
+          )
+        ) {
+          enclosedElements.add(element.id);
+        }
+        continue;
+      }
       // A word circle can be wholly inside a text/image object without
       // touching its outer corners or edges (TextShape/ImageShape in x.apk).
       const inside =
@@ -145,11 +180,19 @@ const enclosureTest = (
     return false;
   }
 
-  return segments.some((segment) => {
-    return segment.some((point) =>
-      polygonIncludesPointNonZero(point, lassoPolygon),
-    );
-  });
+  let previous: GlobalPoint | undefined;
+  for (const segment of segments) {
+    for (const point of segment) {
+      if (previous && point[0] === previous[0] && point[1] === previous[1]) {
+        continue;
+      }
+      if (polygonIncludesPointNonZero(point, lassoPolygon)) {
+        return true;
+      }
+      previous = point;
+    }
+  }
+  return false;
 };
 
 const intersectionTest = (
@@ -158,6 +201,10 @@ const intersectionTest = (
   elementsMap: ElementsMap,
 ): boolean => {
   const boundTextElement = getBoundTextElement(element, elementsMap);
+  const text = boundTextElement && {
+    ...boundTextElement,
+    ...computeBoundTextPosition(element, boundTextElement, elementsMap),
+  };
 
   return lassoSegments.some(
     (lassoSegment) =>
@@ -168,12 +215,9 @@ const intersectionTest = (
         0,
         true,
       ).length > 0 ||
-      (!!boundTextElement &&
+      (!!text &&
         intersectElementWithLineSegment(
-          {
-            ...boundTextElement,
-            ...computeBoundTextPosition(element, boundTextElement, elementsMap),
-          },
+          text,
           elementsMap,
           lassoSegment,
           0,

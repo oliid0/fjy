@@ -43,6 +43,9 @@ public final class FcboardApplication extends Application implements Configurati
     }
     // Load the provider while Android constructs the activity and registers its
     // plugins. Keep WebView UI work on the normal activity initialization path.
+    private NativeBoardStartup boardStartup;
+    NativeBoardStartup boardStartup() { return boardStartup; }
+
     private boolean webPreparationStarted;
     @androidx.annotation.OptIn(markerClass = androidx.webkit.WebViewCompat.ExperimentalAsyncStartUp.class)
     void prepareBoardWebView() {
@@ -72,6 +75,11 @@ public final class FcboardApplication extends Application implements Configurati
             if (process.endsWith(":web_sandbox") || process.endsWith(":media_engine")) {
                 android.webkit.WebView.setDataDirectorySuffix(process.substring(process.lastIndexOf(':') + 1));
             }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 28 && getPackageName().equals(Application.getProcessName())) {
+            // Capture first-launch state before WebView can create its data directory.
+            boardStartup = new NativeBoardStartup(this);
+            prepareBoardWebView();
         }
         // CastPlusSupport only initializes the adapter in Huawei's nearby process.
         CastPlusSupport.initialize(this);

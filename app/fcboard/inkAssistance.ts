@@ -253,31 +253,30 @@ export const observeInkAssistance = (
       return;
     }
     const scene = api.getSceneElements();
-    const targets = insertionWritingTargets(getWritingParts());
-    const targetCache = new Map<string, typeof targets[number] | undefined>();
+    let targets: ReturnType<typeof insertionWritingTargets> | undefined;
+    const targetCache = new Map<
+      string,
+      ReturnType<typeof insertionWritingTargets>[number] | undefined
+    >();
     const targetFor = (element: typeof scene[number]) => {
       if (
-        !targets.length ||
         element.type !== "freedraw" ||
-        !element.points.length
+        !element.points.length ||
+        inkAssistMode(element.customData?.fcInk?.assist) !== "text"
       ) {
         return undefined;
       }
       if (targetCache.has(element.id)) {
         return targetCache.get(element.id);
       }
-      const mode = inkAssistMode(element.customData?.fcInk?.assist);
-      const target =
-        !mode || mode === "text"
-          ? insertionWritingForStroke(
-              targets,
-              boardInk([element])[0] || [],
-              element.strokeWidth,
-            )?.target
-          : undefined;
-      if (!mode && target?.insertion.kind !== "fourline") {
-        return undefined;
-      }
+      targets ??= insertionWritingTargets(getWritingParts());
+      const target = targets.length
+        ? insertionWritingForStroke(
+            targets,
+            boardInk([element])[0] || [],
+            element.strokeWidth,
+          )?.target
+        : undefined;
       targetCache.set(element.id, target);
       return target;
     };
@@ -299,14 +298,12 @@ export const observeInkAssistance = (
         return false;
       }
       const mode = inkAssistMode(element.customData?.fcInk?.assist);
-      if (!mode && !targetFor(element)) {
+      if (!mode) {
         seen.add(element.id);
         settled.delete(element.id);
         return false;
       }
-      const nearby = contacts.filter(
-        (contact) => contact.mode === (mode || "text"),
-      );
+      const nearby = contacts.filter((contact) => contact.mode === mode);
       if (!nearby.length) {
         return true;
       }
@@ -812,26 +809,22 @@ export const observeInkAssistance = (
       api.updateScene({ elements: next });
     }
   });
-  const inkProgress = api.onInkProgress?.((stroke, phase) => {
-    if (
-      unobserveScene &&
-      !insertionParts.size &&
-      !writing.has(stroke.id) &&
-      !inkAssistMode(stroke.customData?.fcInk?.assist)
-    ) {
+  const inkProgress = api.onInkProgress?.((stroke, phase, native) => {
+    const mode = inkAssistMode(stroke.customData?.fcInk?.assist);
+    if (native?.bounds || !mode) {
+      if (!classroomCommands.has("document.draw")) {
+        tables.progress(stroke, phase, native);
+      }
       return;
     }
     if (phase === "start" || phase === "update") {
       writing.set(stroke.id, stroke);
       continueExpression(stroke);
-      const mode = inkAssistMode(stroke.customData?.fcInk?.assist);
-      if (mode) {
-        if (phase === "start") {
-          prepareSelectedPen();
-        }
-        noteLocalInferenceActivity();
-        requests.revise(() => boardInk([stroke]), mode);
+      if (phase === "start") {
+        prepareSelectedPen();
       }
+      noteLocalInferenceActivity();
+      requests.revise(() => boardInk([stroke]), mode);
       previous = "";
       onBusy(requests.busy);
     } else {
@@ -841,18 +834,15 @@ export const observeInkAssistance = (
       }
     }
     if (!classroomCommands.has("document.draw")) {
-      tables.progress(stroke, phase);
+      tables.progress(stroke, phase, native);
     }
   });
   const inkCommit = api.onInkCommit?.((stroke) => {
     if (classroomCommands.has("document.draw")) {
       return;
     }
-    if (
-      unobserveScene &&
-      !insertionParts.size &&
-      !inkAssistMode(stroke.customData?.fcInk?.assist)
-    ) {
+    if (!inkAssistMode(stroke.customData?.fcInk?.assist)) {
+      tables.commit(stroke);
       seen.add(stroke.id);
       return;
     }

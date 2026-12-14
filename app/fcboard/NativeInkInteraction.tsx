@@ -12,6 +12,7 @@ import {
   switchWhiteboardTip,
   thickContactThreshold,
   fixedRecognitionWidth,
+  fourLineFence,
   whiteboardInkStyle,
 } from "@fcboard/fcboard/whiteboardPen";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
@@ -39,7 +40,7 @@ type Contact = {
   owner: string;
   id: string;
   token: string;
-  phase: "start" | "move" | "end" | "cancel";
+  phase: "start" | "move" | "bounds" | "end" | "cancel";
   mode?: "pen" | "select" | "regionErase" | "erase" | "transform";
   transform?: {
     scale: number;
@@ -55,7 +56,8 @@ type Contact = {
   height: number;
   palm?: boolean;
   pointerType: string;
-  realPressure?: boolean;
+  pressureSamples?: boolean;
+  bounded?: boolean;
   nativeSequence?: number;
   cuts?: import("@fcboard/fcboard/eraser/stroke").NativeInkCut[];
 };
@@ -116,6 +118,7 @@ const ink = registerPlugin<{
     palmEnabled: boolean;
     eraserSize: number;
     blocked: number[][];
+    writingFences: number[][];
     selectionBounds?: number[];
     selectionKey?: string;
     selectionMinScale?: number;
@@ -133,6 +136,7 @@ const ink = registerPlugin<{
     id: string;
     elementId?: string;
     complete?: boolean;
+    writingBounds?: boolean;
   }): Promise<void>;
   remove(options: { owner: string }): Promise<void>;
   addListener(
@@ -252,6 +256,7 @@ export const NativeInkInteraction = ({
       { mode: NonNullable<Contact["mode"]>; token: string; surface: string }
     >();
     const eraser = createNativeEraserBackend(api.id);
+    const writingFences = new Map<string, ReturnType<typeof fourLineFence>>();
     const compositionBounds = new Map<string, readonly number[]>();
     const unregisterEraser = api.registerNativeEraserBackend?.(
       eraser.erase,
@@ -259,8 +264,20 @@ export const NativeInkInteraction = ({
         eraser.synchronize(updated, removed);
         for (const id of removed) {
           compositionBounds.delete(id);
+          writingFences.delete(id);
         }
         for (const element of updated) {
+          const insertion = element.customData?.fcInsertion;
+          if (
+            !element.isDeleted &&
+            element.type === "rectangle" &&
+            insertion?.kind === "fourline" &&
+            insertion.textIndex === 0
+          ) {
+            writingFences.set(element.id, fourLineFence(element));
+          } else {
+            writingFences.delete(element.id);
+          }
           if (element.isDeleted) {
             compositionBounds.delete(element.id);
             continue;
@@ -293,6 +310,9 @@ export const NativeInkInteraction = ({
       phase = contact.phase,
       restoreSelection = true,
     ) => {
+      if (phase === "bounds") {
+        return api.nativeInk!({ ...contact, phase });
+      }
       if (contact.mode === "transform") {
         const clear = () =>
           document.documentElement.classList.remove(
@@ -418,7 +438,22 @@ export const NativeInkInteraction = ({
           restoreSelection,
         });
       } else {
-        return api.nativeInk!({ ...contact, phase });
+        return api.nativeInk!({
+          ...contact,
+          phase,
+          trackBounds:
+            phase === "start" && !api.getSceneProjection?.()
+              ? () => {
+                  void ink
+                    .acknowledge({
+                      owner: api.id,
+                      id: contact.id,
+                      writingBounds: true,
+                    })
+                    .catch(() => {});
+                }
+              : undefined,
+        });
       }
     };
     const fail = (error: unknown) => {
@@ -794,6 +829,16 @@ export const NativeInkInteraction = ({
         palmEnabled: state.palmEraser !== false && !!api.nativeEraserGesture,
         eraserSize,
         blocked: blocked.slice(0, 512),
+        writingFences: [...writingFences.values()].map(
+          ([cx, cy, halfWidth, halfHeight, cos, sin]) => [
+            state.offsetLeft + (cx + state.scrollX) * state.zoom.value,
+            state.offsetTop + (cy + state.scrollY) * state.zoom.value,
+            halfWidth * state.zoom.value,
+            halfHeight * state.zoom.value,
+            cos,
+            sin,
+          ],
+        ),
         selectionBounds: movesHtml ? undefined : selectionBounds,
         selectionKey: members?.key ?? "",
         selectionMinScale: contents.reduce(
@@ -858,10 +903,16 @@ export const NativeInkInteraction = ({
         return;
       }
       if (
-        (contact.phase === "end" || contact.phase === "move") &&
+        (contact.phase === "end" ||
+          contact.phase === "move" ||
+          contact.phase === "bounds") &&
         !contacts.has(contact.id)
       ) {
-        void ink.acknowledge({ owner: api.id, id: contact.id }).catch(() => {});
+        if (contact.phase !== "bounds") {
+          void ink
+            .acknowledge({ owner: api.id, id: contact.id })
+            .catch(() => {});
+        }
         return;
       }
       const opened = contacts.get(contact.id);
@@ -918,7 +969,7 @@ export const NativeInkInteraction = ({
             // unbounded history of cuts during a long sweep over empty space.
             scene?.acknowledgeErase(contact.nativeSequence);
           }
-          if (contact.phase !== "start" && contact.phase !== "move") {
+          if (contact.phase === "end") {
             contacts.delete(contact.id);
           }
         }
@@ -929,7 +980,13 @@ export const NativeInkInteraction = ({
         apply(contact, "cancel");
         fail(error);
       }
-      if (contact.mode === "erase" && contact.phase !== "end") {
+      if (contact.phase === "bounds") {
+        if (contacts.has(contact.id)) {
+          void ink
+            .acknowledge({ owner: api.id, id: contact.id, writingBounds: true })
+            .catch(() => {});
+        }
+      } else if (contact.mode === "erase" && contact.phase !== "end") {
         void ink.acknowledge({ owner: api.id, id: contact.id }).catch(() => {});
       } else if (contact.phase === "end") {
         const acknowledge = () => {

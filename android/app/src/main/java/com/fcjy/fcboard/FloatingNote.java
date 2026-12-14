@@ -1,15 +1,26 @@
 package com.fcjy.fcboard;
 
 import android.content.Context;
-import android.graphics.*;
-import android.util.DisplayMetrics;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.PointF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.util.SparseArray;
-import android.view.*;
-import android.widget.*;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.TextView;
 import com.getcapacitor.PluginCall;
 
-/** A user-pinned note owns only its own bitmap, never an image of another app. */
-final class FloatingNote extends LinearLayout {
+/** A background copy at the same screen position and with the same bitmap as the board note. */
+final class FloatingNote extends FrameLayout {
     private final WindowManager manager;
     private final WindowManager.LayoutParams bounds;
     private final Bitmap image;
@@ -18,64 +29,27 @@ final class FloatingNote extends LinearLayout {
     private final SparseArray<PointF> contacts = new SparseArray<>();
     private final ImageView paper;
     private final Canvas canvas;
-    private boolean erase, moving;
-    private float startX, startY;
+    private final boolean erase, palmEnabled;
+    private final float palmThreshold;
+    private boolean changed;
 
-    FloatingNote(Context context, PluginCall call, Bitmap bitmap, Runnable close) {
+    FloatingNote(Context context, PluginCall call, Bitmap bitmap, float scale, int[] origin, Runnable close) {
         super(context);
         image = bitmap;
         canvas = new Canvas(image);
         manager = context.getSystemService(WindowManager.class);
-        DisplayMetrics metrics = context.getResources().getDisplayMetrics();
-        int bar = Math.round(36 * metrics.density);
-        float scale = metrics.widthPixels / Math.max(1f, call.getFloat("viewport", 1f));
-        int width = Math.min(metrics.widthPixels, Math.max(4 * bar, Math.round(call.getFloat("width", 0f) * scale)));
-        int height = Math.min(metrics.heightPixels - bar, Math.max(2 * bar, Math.round(call.getFloat("height", 0f) * scale)));
-        bounds = new WindowManager.LayoutParams(width, height + bar,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        int width = Math.round(call.getFloat("width", 0f) * scale);
+        int height = Math.round(call.getFloat("height", 0f) * scale);
+        if (width < 1 || height < 1 || width > 8192 || height > 8192) {
+            throw new IllegalArgumentException("Invalid note bounds");
+        }
+        bounds = new WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT);
         bounds.gravity = Gravity.TOP | Gravity.LEFT;
-        bounds.x = Math.round(call.getFloat("x", 0f) * scale);
-        bounds.y = Math.round(call.getFloat("y", 0f) * scale) - bar;
-        clamp();
-        setOrientation(VERTICAL);
+        bounds.x = origin[0] + Math.round(call.getFloat("x", 0f) * scale);
+        bounds.y = origin[1] + Math.round(call.getFloat("y", 0f) * scale);
         setBackgroundColor(0xfff8dc42);
-        LinearLayout header = new LinearLayout(context);
-        header.setBackgroundColor(0xffffeb89);
-        TextView grip = button("⠿", call.getString("title", ""));
-        grip.setOnTouchListener((view, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    startX = event.getRawX() - bounds.x;
-                    startY = event.getRawY() - bounds.y;
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                case MotionEvent.ACTION_UP:
-                    bounds.x = Math.round(event.getRawX() - startX);
-                    bounds.y = Math.round(event.getRawY() - startY);
-                    clamp();
-                    if (!moving) {
-                        moving = true;
-                        postOnAnimation(() -> {
-                            moving = false;
-                            if (isAttachedToWindow()) manager.updateViewLayout(this, bounds);
-                        });
-                    }
-                    break;
-            }
-            return true;
-        });
-        header.addView(grip, new LinearLayout.LayoutParams(0, bar, 1));
-        TextView eraser = button("◇", call.getString("eraser", ""));
-        eraser.setOnClickListener(view -> {
-            erase = !erase;
-            eraser.setBackgroundColor(erase ? 0x33000000 : Color.TRANSPARENT);
-        });
-        header.addView(eraser, bar, bar);
-        TextView dismiss = button("×", call.getString("dismiss", ""));
-        dismiss.setOnClickListener(view -> close.run());
-        header.addView(dismiss, bar, bar);
-        addView(header, LayoutParams.MATCH_PARENT, bar);
         pen.setColor(Color.parseColor(call.getString("color", "#000000")));
         pen.setAlpha(Math.round(255 * call.getFloat("alpha", 1f)));
         pen.setStrokeWidth(call.getFloat("pen", 2f) * scale);
@@ -87,27 +61,24 @@ final class FloatingNote extends LinearLayout {
         clear.setStrokeWidth(call.getFloat("rubber", 60f) * scale);
         clear.setStrokeCap(Paint.Cap.ROUND);
         clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        erase = call.getBoolean("erase", false);
+        palmEnabled = call.getBoolean("palmEnabled", true);
+        palmThreshold = call.getFloat("palmThreshold", 36f) * scale;
         paper = new ImageView(context);
         paper.setScaleType(ImageView.ScaleType.FIT_XY);
         paper.setImageBitmap(image);
         paper.setOnTouchListener((view, event) -> drawSamples(event));
-        addView(paper, LayoutParams.MATCH_PARENT, height);
-    }
+        addView(paper, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-    private TextView button(String text, String label) {
-        TextView view = new TextView(getContext());
-        view.setText(text);
-        view.setTextSize(22);
-        view.setGravity(Gravity.CENTER);
-        view.setTextColor(0xff393018);
-        view.setContentDescription(label);
-        return view;
-    }
-
-    private void clamp() {
-        DisplayMetrics screen = getResources().getDisplayMetrics();
-        bounds.x = Math.max(0, Math.min(screen.widthPixels - bounds.width, bounds.x));
-        bounds.y = Math.max(0, Math.min(screen.heightPixels - bounds.height, bounds.y));
+        TextView dismiss = new TextView(context);
+        dismiss.setText("×");
+        dismiss.setTextSize(22);
+        dismiss.setGravity(Gravity.CENTER);
+        dismiss.setTextColor(0xff393018);
+        dismiss.setContentDescription(call.getString("dismiss", ""));
+        dismiss.setOnClickListener(view -> close.run());
+        int target = Math.round(44 * context.getResources().getDisplayMetrics().density);
+        addView(dismiss, new LayoutParams(target, target, Gravity.TOP | Gravity.RIGHT));
     }
 
     private boolean drawSamples(MotionEvent event) {
@@ -118,7 +89,11 @@ final class FloatingNote extends LinearLayout {
         for (int i = 0; i < event.getPointerCount(); i++) {
             int id = event.getPointerId(i);
             PointF last = contacts.get(id);
-            Paint paint = erase || event.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER ? clear : pen;
+            int tool = event.getToolType(i);
+            boolean side = tool == MotionEvent.TOOL_TYPE_STYLUS && (event.getButtonState() & 34) != 0;
+            boolean palm = palmEnabled && tool == MotionEvent.TOOL_TYPE_FINGER &&
+                Math.min(event.getTouchMajor(i), event.getTouchMinor(i)) >= palmThreshold;
+            Paint paint = erase || side || palm || tool == MotionEvent.TOOL_TYPE_ERASER ? clear : pen;
             if (last == null) {
                 last = new PointF(event.getX(i), event.getY(i));
                 contacts.put(id, last);
@@ -132,12 +107,15 @@ final class FloatingNote extends LinearLayout {
             }
         }
         canvas.restore();
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
             contacts.remove(event.getPointerId(event.getActionIndex()));
-        paper.invalidate();
+        }
+        changed = true;
+        paper.postInvalidateOnAnimation();
         return true;
     }
 
+    Bitmap updatedImage() { return changed ? image : null; }
     void show() { manager.addView(this, bounds); }
     void remove() { if (getParent() != null) manager.removeViewImmediate(this); }
 }

@@ -21,9 +21,7 @@ import { BoardThumbnail } from "./BoardThumbnail";
 import { saveBoardFile, openBoardFile } from "./boardFile";
 import { boardCanvasSize } from "./boardExport";
 import { PageNavigation } from "./PageNavigation";
-import { CloudFiles } from "./CloudFiles";
-import { readCloudBzd } from "./cloudTransfers";
-import { loadCloudShare } from "./cloudShare";
+import { CloudDrive } from "./CloudFiles";
 
 import "./BoardSwitcher.scss";
 
@@ -266,31 +264,22 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
       ),
       classroomCommands.register(
         "board.open",
-        "Import every page from a native BZD file, preserving existing boards. args.code is a four-digit cloud retrieval code; args.endpoint is optional. Omit them to use the shared file picker.",
+        "Import every page from a native BZD file, preserving existing boards. Omit the file to use the shared file picker.",
         async (args) => {
           const source =
             args.signal instanceof AbortSignal
               ? args.signal
               : classroomCommands.interactionSource;
           source?.throwIfAborted();
-          let xml: string;
-          if (typeof args.code === "string") {
-            xml = await readCloudBzd(
-              typeof args.endpoint === "string"
-                ? args.endpoint
-                : loadCloudShare().endpoint,
-              args.code,
-              source,
-            );
-          } else if (args.file instanceof File) {
-            xml = await args.file.text();
-          } else {
+          if (!(args.file instanceof File)) {
             return classroomCommands.execute({
               name: "files.pick",
               args: { signal: source },
             });
           }
-          const { pages, activeIndex } = await openBoardFile(xml);
+          const { pages, activeIndex } = await openBoardFile(
+            await args.file.text(),
+          );
           source?.throwIfAborted();
           await leavePresentation(source);
           await controller.importPages(pages, activeIndex, source);
@@ -565,7 +554,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
   return (
     <>
       <PageNavigation />
-      <CloudFiles />
+      <CloudDrive />
       <ToolbarExtras placement="navigation">
         <div className="fc-toolbar-extras fc-board-controls">
           <button

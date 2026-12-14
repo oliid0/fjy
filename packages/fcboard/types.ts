@@ -1102,6 +1102,10 @@ export interface FcboardImperativeAPI {
     callback: (
       element: FcboardFreeDrawElement,
       phase: "start" | "update" | "cancel" | "settled",
+      native?: {
+        trackBounds?: () => void;
+        bounds?: readonly [number, number, number, number];
+      },
     ) => void,
   ) => UnsubscribeCallback;
   onScrollChange: (

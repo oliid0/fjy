@@ -113,7 +113,9 @@ final class NativeInkFrame {
             int index;
             Rect missing;
         }
-        private final Spare[] spare = new Spare[16];
+        // 24 changed cells at p95 on the six-contact trace. Lazy slots cap
+        // retained ARGB pixels at 6 MiB even on full-screen invalidations.
+        private final Spare[] spare = new Spare[24];
         private final Paint copy = new Paint();
         private final Canvas tileCanvas = new Canvas();
         // Worker-only scratch. Never mutate a published frame's patch.
@@ -152,7 +154,9 @@ final class NativeInkFrame {
                         found = slot;
                         break;
                     }
-                    if (found == null) found = slot;
+                    // Prefer stale or already passed cells for a generic copy.
+                    // Keep later exact patch matches available for this frame.
+                    if (found == null || slot.baseline != baseline || slot.missing == null || slot.index < index) found = slot;
                 }
                 if (found != null) {
                     Bitmap tile = found.bitmap;
@@ -399,8 +403,8 @@ final class NativeInkFrame {
                             canvas.drawBitmap(previousTile, repair, repair, copy);
                         }
                         canvas.clipRect(patch.left - left, patch.top - top, patch.right - left, patch.bottom - top);
-                        canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
-                    } else tile.eraseColor(Color.TRANSPARENT);
+                        if (background == null) canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+                    } else if (background == null) tile.eraseColor(Color.TRANSPARENT);
                     canvas.translate(-left, -top);
                     canvas.scale((float)w / logicalWidth, (float)h / logicalHeight);
                     paint.accept(canvas);

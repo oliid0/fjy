@@ -133,12 +133,38 @@ final class NativeScene {
         return values;
     }
 
+    // A newly lifted stroke normally arrives with ready-to-use alpha masks.
+    // Retain compact triples for future replays instead of constructing a
+    // board-sized Path even when the masks will satisfy the entire frame.
+    private static final class Stamps {
+        static final int STRIDE = 64 * 3;
+        final float[] data;
+        final float angle, aspect;
+        final RectF[] groups;
+        Stamps(JSONObject brush) throws JSONException {
+            data = coordinates(brush.getString("stamps"), 3);
+            angle = (float)Math.toDegrees(brush.optDouble("angle", 0));
+            if (!Float.isFinite(angle)) throw new IllegalArgumentException("Invalid brush angle");
+            aspect = brush.optDouble("aspect", .5) == 1 ? 1 : .5f;
+            groups = new RectF[(data.length + STRIDE - 1) / STRIDE];
+            for (int g = 0; g < groups.length; g++) {
+                RectF box = groups[g] = new RectF();
+                int end = Math.min(data.length, (g + 1) * STRIDE);
+                for (int i = g * STRIDE; i < end; i += 3) {
+                    float x = data[i], y = data[i+1], r = data[i+2] / 2;
+                    if (r <= 0) throw new IllegalArgumentException("Invalid brush width");
+                    box.union(x-r, y-r, x+r, y+r);
+                }
+            }
+        }
+    }
     private static final class Node {
         String id,order;
         boolean ink,inline;
         long through;
         RectF bounds, maskExtent;
         Path path,nib,clip;
+        Stamps stamps;
         Matrix transform;
         Paint geometry;
         Shader pigment;
@@ -177,26 +203,22 @@ final class NativeScene {
                 }
                 if (!nibTail) path.lineTo(px,py);
             } else if(brush!=null){
-                // The brush already consists of exact 2:1 ellipse stamps. SVG
-                // semicircles round to impossible radii in PathParser, causing
-                // recursive radius repair and thousands of warnings per second.
-                path=new Path();
-                float[] stamps=coordinates(brush.getString("stamps"), 3);
-                float angle=(float)brush.optDouble("angle",0);if(!Float.isFinite(angle))throw new IllegalArgumentException("Invalid brush angle");
-                float aspect=brush.optDouble("aspect",.5)==1 ? 1 : .5f;
-                Path ellipse=new Path();Matrix position=new Matrix();
-                for(int i=0;i<stamps.length;i+=3){
-                    float x=stamps[i],y=stamps[i+1],width=stamps[i+2];
-                    if(width<=0)throw new IllegalArgumentException("Invalid brush width");
-                    float rx=width/2,ry=rx*aspect;
-                    if(angle==0)path.addOval(x-rx,y-ry,x+rx,y+ry,Path.Direction.CW);
-                    else{ellipse.rewind();ellipse.addOval(-rx,-ry,rx,ry,Path.Direction.CW);position.setRotate((float)Math.toDegrees(angle));position.postTranslate(x,y);path.addPath(ellipse,position);}
-                }
+                stamps = new Stamps(brush);
             }else path=PathParser.createPathFromPathData(value.getString("path"));
-            if(path==null) throw new IllegalArgumentException("Invalid native stroke path");
+            if(path==null && stamps==null) throw new IllegalArgumentException("Invalid native stroke path");
             JSONArray at=value.getJSONArray("transform"); transform=new Matrix();
             transform.setTranslate(-number(at,2),-number(at,3));transform.postRotate((float)Math.toDegrees(number(at,4)));transform.postTranslate(number(at,0),number(at,1));
-            path.transform(transform);
+            RectF rendered = new RectF();
+            if (stamps != null) {
+                RectF box = new RectF();
+                for (RectF group : stamps.groups) {
+                    transform.mapRect(box, group);
+                    rendered.union(box);
+                }
+            } else {
+                path.transform(transform);
+                path.computeBounds(rendered,true);
+            }
             String end=value.optString("nib","");
             if(!end.isEmpty()) { nib=PathParser.createPathFromPathData(end);if(nib==null)throw new IllegalArgumentException("Invalid nib path");nib.transform(transform); }
             JSONArray frame=value.optJSONArray("clip");
@@ -207,7 +229,6 @@ final class NativeScene {
             geometry=new Paint(Paint.ANTI_ALIAS_FLAG);geometry.setColor(Color.WHITE);geometry.setStrokeCap(Paint.Cap.ROUND);geometry.setStrokeJoin(Paint.Join.ROUND);
             float width=(float)value.optDouble("strokeWidth",0);
             geometry.setStyle(width>0?Paint.Style.STROKE:Paint.Style.FILL);geometry.setStrokeWidth(width);
-            RectF rendered=new RectF();path.computeBounds(rendered,true);
             if(width>0)rendered.inset(-width/2,-width/2);
             if(nib!=null){RectF endBounds=new RectF();nib.computeBounds(endBounds,true);rendered.union(endBounds);}
             bounds.union(rendered);
@@ -245,6 +266,9 @@ final class NativeScene {
     private Set<String> selection=new HashSet<>();
     private final Map<Long,Bitmap> selectionPixels=new HashMap<>();
     private final Map<Long,Tile> selectionIdleTiles=new HashMap<>();
+    // Only worker-owned single layers can be restored without replay or an
+    // extra bitmap. The display's idle snapshot can receive unconfirmed cuts.
+    private final Map<Long,Tile> beforeSelection = new HashMap<>();
     private long reconciledThrough,rasterEraseThrough;
     private final Paint rasterClear=new Paint(Paint.ANTI_ALIAS_FLAG);
     static float number(JSONArray input,int index)throws JSONException { float result=(float)input.getDouble(index);if(!Float.isFinite(result))throw new IllegalArgumentException("Invalid native scene number");return result; }
@@ -285,9 +309,35 @@ final class NativeScene {
             buckets.computeIfAbsent(key,k->new TreeMap<>()).put(node.order+"\u0000"+node.id,node);node.cells.add(key);dirty.add(key);
         }
     }
+    private final Path visibleStamps = new Path(), ellipse = new Path();
+    private final Matrix stampPosition = new Matrix();
     private void drawPaths(Node node, Canvas canvas, Paint paint) {
         if (node.clip != null) canvas.clipPath(node.clip);
-        canvas.drawPath(node.path, paint);
+        Stamps stamps = node.stamps;
+        if (stamps == null) canvas.drawPath(node.path, paint);
+        else {
+            int save = canvas.save();
+            canvas.concat(node.transform);
+            visibleStamps.rewind();
+            for (int g = 0; g < stamps.groups.length; g++) {
+                if (canvas.quickReject(stamps.groups[g], Canvas.EdgeType.AA)) continue;
+                int end = Math.min(stamps.data.length, (g + 1) * Stamps.STRIDE);
+                for (int i = g * Stamps.STRIDE; i < end; i += 3) {
+                    float x = stamps.data[i], y = stamps.data[i+1], rx = stamps.data[i+2] / 2, ry = rx * stamps.aspect;
+                    if (stamps.angle == 0) visibleStamps.addOval(x-rx,y-ry,x+rx,y+ry,Path.Direction.CW);
+                    else {
+                        ellipse.rewind();
+                        ellipse.addOval(-rx,-ry,rx,ry,Path.Direction.CW);
+                        stampPosition.setRotate(stamps.angle);
+                        stampPosition.postTranslate(x,y);
+                        visibleStamps.addPath(ellipse,stampPosition);
+                    }
+                }
+            }
+            // One coverage pass keeps overlapping groups at the same opacity.
+            canvas.drawPath(visibleStamps, paint);
+            canvas.restoreToCount(save);
+        }
         if (node.nib != null) {
             nibPaint.set(paint);
             nibPaint.setStyle(Paint.Style.FILL);
@@ -525,9 +575,21 @@ final class NativeScene {
         // Keep it when the only change is lifting a selection for a transform.
         boolean reuseIdle = enteringSelection && !frame.reset && updates.length()==0 &&
             removed.length()==0 && erasedCells.isEmpty() && frame.selectionBounds!=null;
+        boolean deselect = selectionChanged && selection.isEmpty() && !frame.reset &&
+            updates.length() == 0 && removed.length() == 0 && erasedCells.isEmpty();
+        if (frame.reset) beforeSelection.clear();
         for(long key:dirty){
             Tile tile=rasterTiles.get(key);List<Node> appended=additions.get(key);
-            if (reuseIdle && tile != null) selectionIdleTiles.put(key, tile.snapshot(reconciledThrough));
+            Tile prior = beforeSelection.remove(key);
+            if (deselect && prior != null) {
+                rasterTiles.put(key, prior);
+                frame.tiles.put(key, prior.snapshot(reconciledThrough));
+                continue;
+            }
+            if (reuseIdle && tile != null) {
+                selectionIdleTiles.put(key, tile.snapshot(reconciledThrough));
+                if (tile.parts.size() == 1) beforeSelection.put(key, tile);
+            }
             boolean erasedOnly = rasterErasure && tile != null && appended == null && !rebuild.contains(key) && buckets.containsKey(key);
             if (erasedOnly) {
                 Rect patch = erasedCells.get(key);
@@ -541,12 +603,18 @@ final class NativeScene {
                 // HCanvas's retained bitmap behavior: append only new topmost
                 // ink. Older vectors are rasterized again only for real edits,
                 // erasure, reordering or a viewport change.
+                Canvas canvas = null;
+                Part target = null;
                 for(Node node:appended){
                     if(selection.contains(node.id)||node.inline)continue;
                     long through=Math.max(node.through,reconciledThrough);
                     Part part=tile.parts.isEmpty()?null:tile.parts.get(tile.parts.size()-1);
                     if(part==null||part.ink!=node.ink||(part.ink&&Math.max(part.through,reconciledThrough)!=through)){part=new Part(node.ink,through);tile.parts.add(part);}
-                    draw(node,tile,new Canvas(part.writable()));
+                    if (target != part) {
+                        target = part;
+                        canvas = new Canvas(part.writable());
+                    }
+                    draw(node,tile,canvas);
                 }
             }else{
                 tile = rasterTile(key, buckets.get(key), true);
@@ -562,7 +630,7 @@ final class NativeScene {
                 frame.tiles.put(key, tile.snapshot(reconciledThrough));
             }
         }
-        if(frame.selectionBounds==null){selectionPixels.clear();selectionIdleTiles.clear();}
+        if(frame.selectionBounds==null){selectionPixels.clear();selectionIdleTiles.clear();beforeSelection.clear();}
         else for(long cell:dirty){
             selectionPixels.remove(cell);
             if (!reuseIdle) selectionIdleTiles.remove(cell);

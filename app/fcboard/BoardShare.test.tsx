@@ -258,35 +258,6 @@ it("shares selected pages through the cloud on browsers and routes password chan
   }
 });
 
-it("uploads editable BZD only through Cloud files and reveals the code only after a real upload", async () => {
-  cloudConfig();
-  const upload = vi
-    .spyOn(cloudTransfers, "uploadCloudBzd")
-    .mockRejectedValueOnce(new Error("Upload unavailable"))
-    .mockResolvedValueOnce({ code: "aB12", expires: Date.now() + 86400000 });
-  const close = await setup("board.saveFile");
-  try {
-    await act(async () => {
-      await expect(
-        classroomCommands.execute({ name: "board.cloudSave" }),
-      ).rejects.toThrow("Upload unavailable");
-    });
-    expect(
-      screen.queryByLabelText(t("fcboard.cloud_transfer.code")),
-    ).toBeNull();
-    await act(async () => {
-      await classroomCommands.execute({ name: "board.cloudSave" });
-    });
-    const code = await screen.findByRole("textbox", {
-      name: t("fcboard.cloud_transfer.code"),
-    });
-    expect(code).toHaveValue("aB12");
-    expect(code).toHaveAttribute("readonly");
-    expect(upload.mock.calls[1][1]).toContain('<fcboard version="1">');
-  } finally {
-    close();
-  }
-});
 it("shows BZD/image/PDF immediately and saves BZD without a local/cloud chooser", async () => {
   const save = vi.spyOn(boardFiles, "saveBoardFile").mockResolvedValue(true);
   const close = await setup("board.saveFile");

@@ -5,6 +5,7 @@ import {
   FcboardAPIProvider,
   useFcboardAPI,
 } from "@fcboard/fcboard";
+import { TeachingToolVisibility } from "@fcboard/fcboard/toolbarPreferences";
 import { trackEvent } from "@fcboard/fcboard/analytics";
 import {
   CommandPalette,
@@ -26,7 +27,7 @@ import {
   resolvablePromise,
   isDevEnv,
 } from "@fcboard/common";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { loadFromBlob } from "@fcboard/fcboard/data/blob";
 import { t } from "@fcboard/fcboard/i18n";
 
@@ -70,7 +71,12 @@ import { nativeImagePicker } from "./fcboard/boardFile";
 
 import CustomStats from "./CustomStats";
 import { classroomCommands } from "./fcboard/commands";
-import { inkAssistCanStart } from "./fcboard/settings";
+import {
+  inkAssistCanStart,
+  loadAndroidModelDefaults,
+  SETTINGS_CHANGED,
+  teachingToolVisibility,
+} from "./fcboard/settings";
 import { Provider, useAtomValue, appJotaiStore } from "./app-jotai";
 import { STORAGE_KEYS, SYNC_BROWSER_TABS_TIMEOUT } from "./app_constants";
 import { AppFooter } from "./components/AppFooter";
@@ -187,6 +193,34 @@ const openSceneFromUrl = async (url: string, hasElements: () => boolean) => {
 const FcboardWrapper = () => {
   const inkProfile = useDeviceInkProfile();
   const excalidrawAPI = useFcboardAPI();
+  const { languagePen } = useContext(TeachingToolVisibility);
+  useEffect(() => {
+    if (languagePen || !excalidrawAPI) {
+      return;
+    }
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void loadAndroidModelDefaults().then(() => {
+      if (!active || teachingToolVisibility().languagePen) {
+        return;
+      }
+      unsubscribe = excalidrawAPI.onStateChange({
+        predicate: (state) => state.currentItemInkAssist === "language",
+        callback: ({ currentItemInkAssist }) => {
+          if (active && currentItemInkAssist === "language") {
+            excalidrawAPI.updateScene({
+              appState: { currentItemInkAssist: undefined },
+              captureUpdate: CaptureUpdateAction.NEVER,
+            });
+          }
+        },
+      });
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, [excalidrawAPI, languagePen]);
 
   const [errorMessage, setErrorMessage] = useState("");
   const { editorTheme, setAppTheme } = useHandleAppTheme();
@@ -772,6 +806,21 @@ const FcboardWrapper = () => {
 };
 
 const FcboardApp = () => {
+  const [tools, setTools] = useState(teachingToolVisibility);
+  useEffect(() => {
+    const refresh = () => {
+      const next = teachingToolVisibility();
+      setTools((previous) =>
+        next.languagePen === previous.languagePen &&
+        next.voiceCommands === previous.voiceCommands
+          ? previous
+          : next,
+      );
+    };
+    window.addEventListener(SETTINGS_CHANGED, refresh);
+    refresh();
+    return () => window.removeEventListener(SETTINGS_CHANGED, refresh);
+  }, []);
   return (
     <TopErrorBoundary>
       <Provider store={appJotaiStore}>
@@ -779,7 +828,9 @@ const FcboardApp = () => {
           <MediaRendererContext.Provider value={MediaObject}>
             <DocumentRendererContext.Provider value={DocumentObject}>
               <TimerRendererContext.Provider value={TimerObject}>
-                <FcboardWrapper />
+                <TeachingToolVisibility.Provider value={tools}>
+                  <FcboardWrapper />
+                </TeachingToolVisibility.Provider>
               </TimerRendererContext.Provider>
             </DocumentRendererContext.Provider>
           </MediaRendererContext.Provider>

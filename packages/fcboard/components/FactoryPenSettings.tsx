@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import ClickAwayListener from "@mui/material/ClickAwayListener";
 import Popper from "@mui/material/Popper";
 
@@ -8,6 +8,7 @@ import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
 
 import { t, useI18n } from "../i18n";
 
+import { TeachingToolVisibility } from "../toolbarPreferences";
 import { switchWhiteboardPen, switchWhiteboardTip } from "../whiteboardPen";
 
 import { OverflowLabel } from "./OverflowLabel";
@@ -70,7 +71,7 @@ const pens = [
   ["magic", "magic_pen", "penMagicBody", "penMagicNib"],
   ["dashed", "dashed_pen", "penDashedBody", "penNormalNib"],
   ["rainbow", "rainbow_pen", "penRainbowBody", "penNormalNib"],
-  ["function", "function_pen", "penShapeBody", "penNormalNib"],
+  ["function", "function_pen", "penFunctionBody", "penNormalNib"],
   ["calculation", "calculation_pen", "penCalculationBody", "penNormalNib"],
   ["language", "language_pen", "penLanguageBody", "penNormalNib"],
 ] as const;
@@ -218,6 +219,7 @@ export const FactoryPenSettings = ({
   close: () => void;
 }) => {
   useI18n();
+  const { languagePen } = useContext(TeachingToolVisibility);
   const base = state.currentItemPenMode === "brush" ? 15 : 4;
   const dual =
     state.whiteboardDualPen ?? app.props.UIOptions.inkProfile?.dualPen ?? false;
@@ -269,7 +271,7 @@ export const FactoryPenSettings = ({
       >
         {(dual
           ? pens.filter(([mode]) => mode === "hard" || mode === "brush")
-          : pens
+          : pens.filter(([mode]) => mode !== "language" || languagePen)
         ).map(([mode, label, body, nib]) => (
           <button
             key={mode}

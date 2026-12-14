@@ -134,6 +134,28 @@ public class NativeSceneTest {
             finally{output.recycle();}
         });
     }
+    @Test public void pressureStrokeReplaysAcrossTilesAndStampGroupsAfterTranslation() throws Exception {
+        float[] data = new float[160 * 3];
+        for (int i = 0; i < 160; i++) {
+            data[3*i] = i*3;
+            data[3*i+1] = 20;
+            data[3*i+2] = 16;
+        }
+        JSONObject stroke = ink("long","a0","","#ff0000",true,0).put("strokeWidth",0)
+            .put("transform", new JSONArray("[64,40,0,0,0]"))
+            .put("brush",new JSONObject().put("aspect",1).put("stamps",packed(data)));
+        NativeScene.Frame frame = new NativeScene().synchronize(update(new JSONArray().put(stroke),true),
+            1,0,java.util.Collections.emptyList());
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            NativeSceneView view = surface();
+            view.apply(frame);
+            Bitmap output = pixels(view);
+            try {
+                for (int x = 64; x <= 541; x++) assertEquals(128, Color.alpha(output.getPixel(x,60)));
+                assertEquals(0, Color.alpha(output.getPixel(250,20)));
+            } finally { output.recycle(); }
+        });
+    }
     @Test public void opaqueInkIsClippedAndRestoredOnTheFirstFrameAfterReturningToItsPage() throws Exception {
         NativeScene worker = new NativeScene();
         JSONObject stroke = ink("ink", "a0", "M20 60 L580 60", "#ff0000", true, 0)
@@ -192,7 +214,7 @@ public class NativeSceneTest {
         assertEquals("The prior idle composite is reused",1,selected.rasterizedNodes);
         assertFalse(selected.tiles.containsKey(NativeScene.key(1,0)));
         NativeScene.Frame cleared=scene.synchronize(update(new JSONArray(),false),1,0,java.util.Collections.emptyList());
-        assertEquals(1,cleared.tiles.size());assertEquals(1,cleared.rasterizedNodes);assertTrue(cleared.selected.isEmpty());
+        assertEquals(1,cleared.tiles.size());assertEquals(0,cleared.rasterizedNodes);assertTrue(cleared.selected.isEmpty());
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
             NativeSceneView view=surface();view.apply(first);view.apply(selected);Bitmap chosen=pixels(view);
             try{assertEquals(128,Color.alpha(chosen.getPixel(60,60)));assertEquals(255,Color.blue(chosen.getPixel(350,100)));}finally{chosen.recycle();}

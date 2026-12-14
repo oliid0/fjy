@@ -42,3 +42,56 @@ it.each([
     expect(settings.inkAssistCanStart("language")).toBe(true);
   },
 );
+
+it("reveals each constrained-device tool with its own key or explicit local provider", async () => {
+  modelDefaults.mockResolvedValue({ local: false, constrained: true });
+  // Previous releases persisted the default providers with unrelated settings.
+  localStorage.setItem(
+    "fcboard-settings",
+    JSON.stringify({ speech: "local", translationProvider: "local" }),
+  );
+  let settings = await import("./settings");
+  await settings.loadAndroidModelDefaults();
+  expect(settings.teachingToolVisibility()).toEqual({
+    languagePen: false,
+    voiceCommands: false,
+  });
+
+  settings.saveSettings(
+    { ...settings.currentSettings(), apiKey: "model-key" },
+    false,
+  );
+  expect(settings.teachingToolVisibility()).toEqual({
+    languagePen: true,
+    voiceCommands: false,
+  });
+  settings.saveSettings(
+    { ...settings.currentSettings(), apiKey: "", speechKey: "speech-key" },
+    false,
+  );
+  expect(settings.teachingToolVisibility()).toEqual({
+    languagePen: false,
+    voiceCommands: true,
+  });
+
+  settings.saveSettings(
+    { ...settings.currentSettings(), speechKey: "", speech: "local" },
+    false,
+  );
+  expect(settings.teachingToolVisibility()).toEqual({
+    languagePen: false,
+    voiceCommands: true,
+  });
+  settings.saveSettings(
+    { ...settings.currentSettings(), translationProvider: "local" },
+    false,
+  );
+  vi.resetModules();
+  settings = await import("./settings");
+  await settings.loadAndroidModelDefaults();
+  expect(settings.teachingToolVisibility()).toEqual({
+    languagePen: true,
+    voiceCommands: true,
+  });
+  expect(settings.currentSettings().transcription).toBe("cloud");
+});

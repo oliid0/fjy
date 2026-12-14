@@ -26,20 +26,40 @@ const plugin = registerPlugin<{
   }>;
 }>("FcboardNativeEraser");
 
+const encodeBytes = (bytes: Uint8Array) => {
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+  }
+  return btoa(chunks.join(""));
+};
+
+const encodeSweep = (path: readonly { x: number; y: number }[]) => {
+  const bytes = new Uint8Array(path.length * 16);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < path.length; i++) {
+    view.setFloat64(i * 16, path[i].x);
+    view.setFloat64(i * 16 + 8, path[i].y);
+  }
+  return encodeBytes(bytes);
+};
+
 // Match the worker's big-endian float64 result format. Large, interpolated
 // centerlines otherwise parse five decimal JSON numbers per sample on Android.
 const encodeSamples = (
   samples: ReturnType<typeof prepareNativeEraseStroke>["samples"],
   retain: (view: DataView) => void,
+  sources?: readonly number[],
 ) => {
   if (samples.length < 64) {
     return {
-      samples: samples.map((p) => [
+      samples: samples.map((p, i) => [
         p.x,
         p.y,
         p.pressure,
         p.distance,
         p.brushWidth,
+        ...(sources ? [sources[i]] : []),
       ]),
     };
   }
@@ -54,12 +74,16 @@ const encodeSamples = (
     view.setFloat64(offset + 32, p.brushWidth);
     offset += 40;
   }
-  const chunks: string[] = [];
-  for (let i = 0; i < bytes.length; i += 8192) {
-    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  }
   retain(view);
-  return { samplesBinary: btoa(chunks.join("")) };
+  if (sources) {
+    const indices = new DataView(new ArrayBuffer(samples.length * 4));
+    sources.forEach((source, i) => indices.setUint32(i * 4, source));
+    return {
+      samplesBinary: encodeBytes(bytes),
+      sourcesBinary: encodeBytes(new Uint8Array(indices.buffer)),
+    };
+  }
+  return { samplesBinary: encodeBytes(bytes) };
 };
 
 type Cached = {
@@ -80,6 +104,7 @@ type Cached = {
 export const createNativeEraserBackend = (owner: string) => {
   const clip: NativeInkClipBackend = async (element, cuts) => {
     const geometry = prepareNativeEraseStroke(element);
+    let source: DataView | undefined;
     const result = await plugin.clip({
       payload: JSON.stringify({
         stroke: {
@@ -88,21 +113,20 @@ export const createNativeEraserBackend = (owner: string) => {
           brush: geometry.brush,
           brushAngle: geometry.brushAngle,
           brushAspect: geometry.brushAspect,
-          samples: geometry.samples.map((p, i) => [
-            p.x,
-            p.y,
-            p.pressure,
-            p.distance,
-            p.brushWidth,
-            geometry.sources[i],
-          ]),
+          ...encodeSamples(
+            geometry.samples,
+            (view) => {
+              source = view;
+            },
+            geometry.sources,
+          ),
           nibOutline: geometry.nibOutline.map((p) => [p.x, p.y]),
           nibSource: element.points.length - 1,
         },
         cuts,
       }),
     });
-    return restoreEraseFragments(element, decodePieces(result.pieces), {
+    return restoreEraseFragments(element, decodePieces(result.pieces, source), {
       ...geometry,
       nibHit: result.nibHit,
     });
@@ -349,7 +373,7 @@ export const createNativeEraserBackend = (owner: string) => {
       payload: JSON.stringify({
         updates,
         removals,
-        path: path.map((p) => [p.x, p.y]),
+        sweep: encodeSweep(path),
         width,
         height,
       }),

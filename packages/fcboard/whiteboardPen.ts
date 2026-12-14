@@ -148,7 +148,7 @@ export const whiteboardInkStyle = (
     height: number;
     pointerType: string;
     pressure?: number;
-    realPressure?: boolean;
+    pressureSamples?: boolean;
     isPrimary?: boolean;
   },
   device: UIOptions["inkProfile"] | undefined,
@@ -160,9 +160,8 @@ export const whiteboardInkStyle = (
   const pressure =
     !fixedWidth &&
     state.whiteboardPressure === true &&
-    (contact.realPressure ??
-      (contact.isPrimary !== false &&
-        (contact.pointerType === "pen" || contact.pointerType === "touch") &&
+    (contact.pressureSamples ??
+      ((contact.pointerType === "pen" || contact.pointerType === "touch") &&
         contact.pressure !== undefined &&
         contact.pressure > 0 &&
         contact.pressure < 1 &&
@@ -236,4 +235,34 @@ export const switchWhiteboardPen = (
     currentItemPenMode: mode,
     currentItemStrokeWidth: widths[next] || DEFAULT_ELEMENT_PROPS.strokeWidth,
   };
+};
+
+/** Oriented four-line frame in the same coordinate space as the contact. */
+export const fourLineFence = (box: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  angle: number;
+}) =>
+  [
+    box.x + box.width / 2,
+    box.y + box.height / 2,
+    box.width / 2,
+    box.height / 2,
+    Math.cos(box.angle),
+    Math.sin(box.angle),
+  ] as const;
+
+export const insideFourLineFence = (
+  [cx, cy, halfWidth, halfHeight, cos, sin]: ReturnType<typeof fourLineFence>,
+  x: number,
+  y: number,
+) => {
+  const dx = x - cx;
+  const dy = y - cy;
+  return (
+    Math.abs(dx * cos + dy * sin) <= halfWidth + 0.0001 &&
+    Math.abs(dy * cos - dx * sin) <= halfHeight + 0.0001
+  );
 };

@@ -1,19 +1,15 @@
-import { mkdtemp, writeFile, rm, readdir } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { transferableAbortController } from "node:util";
 
 import { defaultLang, setLanguage, t } from "@fcboard/fcboard/i18n";
 
-import { convertToFcboardElements } from "@fcboard/fcboard";
-
 import { createShareServer } from "../../services/board-share/server.mjs";
 
-import { CloudPageShare, uploadCloudBzd, readCloudBzd } from "./cloudTransfers";
-import { serializeBzd, parseBzd } from "./bzd";
+import { CloudPageShare } from "./cloudTransfers";
 
 import type { AddressInfo } from "node:net";
-import type { Board } from "./boards";
 
 const key = "test-service-key-for-cloud-transfers";
 const image = "data:image/png;base64,iVBORw0KGgo=";
@@ -103,53 +99,12 @@ it("serves selected PNGs through a stable QR, enforces password on every image, 
   await share.end();
 });
 
-it("expires static shares after ten minutes while BZD survives service restart and roundtrips actual editable pages by the original four-character code", async () => {
+it("expires static shares after ten minutes", async () => {
   const share = await CloudPageShare.start({ endpoint, key }, [image]);
-  const boards: Board[] = ["第一板", "第二板"].map((name, index) => ({
-    id: `board-${index}`,
-    name,
-    elements: convertToFcboardElements([
-      { type: "text", text: name, x: 10, y: 20 },
-    ]),
-    files: {},
-    view: {
-      scrollX: 0,
-      scrollY: 0,
-      zoom: { value: 1 as never },
-      viewBackgroundColor: index ? "#000000" : "#ffffff",
-      whiteboardBackground: {
-        pattern: index ? 3 : 0,
-        width: 1000,
-        height: 600,
-      },
-    },
-    updated: Date.now(),
-  }));
-  const xml = serializeBzd(boards);
-  const uploaded = await uploadCloudBzd({ endpoint, key }, xml);
-  expect(uploaded.code).toMatch(/^[A-Za-z0-9]{4}$/);
-  expect(uploaded.expires).toBeGreaterThan(Date.now() + 23 * 60 * 60 * 1000);
-  expect(await readCloudBzd(endpoint, uploaded.code)).toBe(xml);
   const now = Date.now();
   vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60 * 1000);
   expect((await fetch(share.url)).status).toBe(410);
   await share.end();
-  await service.close();
-  await start();
-  const pages = (await parseBzd(await readCloudBzd(endpoint, uploaded.code)))
-    .pages;
-  expect(pages).toHaveLength(2);
-  expect(pages.map((page) => page.name)).toEqual(
-    boards.map((page) => page.name),
-  );
-  expect(pages[1].elements[0]).toMatchObject({ type: "text", text: "第二板" });
-  expect(pages[1].view.whiteboardBackground?.pattern).toBe(3);
-  expect(pages[1].view.viewBackgroundColor).toBe("#000000");
-  vi.mocked(Date.now).mockReturnValue(now + 25 * 60 * 60 * 1000);
-  await expect(readCloudBzd(endpoint, uploaded.code)).rejects.toThrow(
-    "expired extraction code",
-  );
-  expect(await readdir(join(directory, "private"))).toEqual([]);
 });
 
 it("rejects bad data, unauthorized create/delete, and aggregate budget overflow without changing an existing share", async () => {
@@ -161,9 +116,6 @@ it("rejects bad data, unauthorized create/delete, and aggregate budget overflow 
   await expect(CloudPageShare.start({ endpoint, key }, [])).rejects.toThrow(
     "1–20",
   );
-  await expect(
-    uploadCloudBzd({ endpoint, key }, "<!DOCTYPE bzd><bzd></bzd>"),
-  ).rejects.toThrow("Invalid BZD");
   const share = await CloudPageShare.start({ endpoint, key }, [image]);
   const id = share.url.split("/").at(-2);
   const unauthorized = await fetch(`${endpoint}shares/${id}`, {
@@ -176,16 +128,7 @@ it("rejects bad data, unauthorized create/delete, and aggregate budget overflow 
       `data:image/png;base64,${"YQ==".repeat(9000)}`,
     ]),
   ).rejects.toThrow();
-  await expect(
-    uploadCloudBzd({ endpoint, key }, `<bzd>${"x".repeat(21000)}</bzd>`),
-  ).rejects.toThrow("budget");
   expect((await fetch(share.url)).status).toBe(200);
-  await expect(readCloudBzd(endpoint, "!!!!")).rejects.toThrow(
-    "four-character",
-  );
-  await expect(readCloudBzd(endpoint, "ZZZZ")).rejects.toThrow(
-    "extraction code",
-  );
   await share.end();
 });
 

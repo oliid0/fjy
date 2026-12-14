@@ -332,13 +332,20 @@ export const prepareNativeEraseStroke = (element: FcboardFreeDrawElement) => {
     y: cy + (element.x + x - cx) * sin + (element.y + y - cy) * cos,
   });
   let distance = element.customData?.fcInk?.dashOffset || 0;
+  const sources: number[] = [];
   const samples = input.map((p, i): Sample => {
+    const source =
+      "sourceIndex" in p && typeof p.sourceIndex === "number"
+        ? p.sourceIndex
+        : i;
+    sources.push(source);
     if (i) {
       distance += Math.hypot(p.x - input[i - 1].x, p.y - input[i - 1].y);
     }
     return {
       ...global([p.x, p.y]),
-      pressure: factorySamples?.[i].pressure ?? element.pressures[i] ?? 0.5,
+      pressure:
+        factorySamples?.[i].pressure ?? element.pressures[source] ?? 0.5,
       distance,
       brushWidth: p.width,
     };
@@ -352,7 +359,7 @@ export const prepareNativeEraseStroke = (element: FcboardFreeDrawElement) => {
     : element.strokeWidth * (element.customData?.fcInk ? 1 : 4.25);
   return {
     samples,
-    sources: input.map((p, i) => ("sourceIndex" in p ? p.sourceIndex ?? i : i)),
+    sources,
     nib,
     nibOutline,
     brush,

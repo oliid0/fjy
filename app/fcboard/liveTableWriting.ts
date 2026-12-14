@@ -24,6 +24,7 @@ import {
 import type { TableWritingTarget } from "./insertionWritingTables";
 
 type Contact = {
+  stroke: FcboardFreeDrawElement;
   target: TableWritingTarget;
   points: number;
   x: number;
@@ -194,13 +195,25 @@ export class LiveTableWriting {
       return;
     }
     const active = new Set(this.contacts.keys());
-    this.publish(
-      growBoardTableWriting(scene, active, { targets: this.targets(), active }),
-    );
+    const drafts = new Map(this.contacts);
+    for (const element of scene) {
+      drafts.delete(element.id);
+    }
+    const input = drafts.size
+      ? [...scene, ...Array.from(drafts.values(), ({ stroke }) => stroke)]
+      : scene;
+    const next = growBoardTableWriting(input, active, {
+      targets: this.targets(),
+      active,
+    });
+    this.publish(drafts.size ? next.filter(({ id }) => !drafts.has(id)) : next);
   }
   progress = (
     element: FcboardFreeDrawElement,
     phase: "start" | "update" | "cancel" | "settled",
+    native?: Parameters<
+      Parameters<FcboardImperativeAPI["onInkProgress"]>[0]
+    >[2],
   ) => {
     if (phase === "settled") {
       if (this.contacts.size) {
@@ -240,7 +253,11 @@ export class LiveTableWriting {
           [point],
           element.strokeWidth,
         );
-        if (hit && !hit.target.angle) {
+        if (
+          hit &&
+          !hit.target.angle &&
+          hit.target.insertion.kind !== "fourline"
+        ) {
           target = { tableId: hit.target.insertion.id, cell: hit.target.index };
         }
       }
@@ -259,6 +276,7 @@ export class LiveTableWriting {
         this.tables.set(target.tableId, table);
       }
       const contact: Contact = {
+        stroke: element,
         target: {
           ...target,
           bounds: {
@@ -275,6 +293,7 @@ export class LiveTableWriting {
       };
       this.read(element, contact);
       this.contacts.set(element.id, contact);
+      native?.trackBounds?.();
       return;
     }
     const contact = this.contacts.get(element.id);
@@ -282,7 +301,9 @@ export class LiveTableWriting {
     if (
       contact &&
       table &&
-      this.read(element, contact) &&
+      (native?.bounds
+        ? this.readBounds(contact, native.bounds)
+        : this.read(element, contact)) &&
       (table.parts[0]?.insertion.kind === "table"
         ? tableWritingNeedsGrowth(table.parts, contact.target)
         : table.parts.some((part) => {
@@ -300,6 +321,22 @@ export class LiveTableWriting {
       this.render();
     }
   };
+  private readBounds(
+    contact: Contact,
+    [left, top, right, bottom]: readonly [number, number, number, number],
+  ) {
+    const bounds = contact.target.bounds;
+    const changed =
+      left < bounds.left ||
+      top < bounds.top ||
+      right > bounds.right ||
+      bottom > bounds.bottom;
+    bounds.left = Math.min(bounds.left, left);
+    bounds.top = Math.min(bounds.top, top);
+    bounds.right = Math.max(bounds.right, right);
+    bounds.bottom = Math.max(bounds.bottom, bottom);
+    return changed;
+  }
   commit = (element: FcboardFreeDrawElement) => {
     if (!this.contacts.size && !this.writingParts().length) {
       return;

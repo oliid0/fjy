@@ -263,6 +263,10 @@ export const xbhToolbarIcons = {
     viewBox: "0 0 32 21",
     body: `${commonPenBody}<path d="M12 5h5m-2.5-1.5V5m1.5 0c-.5 2.1-2 3.6-4 4.5m1-3.2c.7 1.2 1.4 1.9 2.6 2.5m.5 3 2-4.5 2 4.5m-3.2-1.5h2.4" fill="none" stroke="#fcfcfe" stroke-width=".75" stroke-linecap="round" stroke-linejoin="round"/>`,
   },
+  penFunctionBody: {
+    viewBox: "0 0 32 21",
+    body: `${commonPenBody}<path d="M16.5 4q-1.9-1-2.3 1.4l-.8 5q-.3 1.8-1.8 1M12.4 7h3.4m.6-.5 3.6 4m0-4-3.6 4" fill="none" stroke="#fcfcfe" stroke-width="1.3" stroke-linecap="round"/>`,
+  },
   penShapeBody: {
     viewBox: "0 0 32 21",
     body: '<path fill="#c4c4c4" d="M0,0h32v21h-32z" fill-opacity="0" /><path fill="#0091ff" d="M11.5,0L20.5,0C21.32,0 22,0.68 22,1.53L22,16.46C22,17.31 21.32,18 20.5,18L11.5,18C10.67,18 10,17.31 10,16.46L10,1.53C10,0.68 10.67,0 11.5,0Z" fill-rule="evenodd" /><path fill="#010101" d="M11.5,0L20.5,0C21.32,0 22,0.66 22,1.49L22,16.5C22,17.33 21.32,18 20.5,18L11.5,18C10.67,18 10,17.33 10,16.5L10,1.49C10,0.66 10.67,0 11.5,0Z" fill-rule="evenodd" /><path fill="#fcfcfe" d="M10,15.11L22,15.11L22,15.86L10,15.86L10,15.11Z" fill-rule="evenodd" /><path fill="none" d="M16.27,10.97L13.77,10.97C13.36,10.97 13.02,10.64 13.02,10.22L13.02,5.72C13.02,5.31 13.36,4.97 13.77,4.97L18.27,4.97C18.69,4.97 19.02,5.31 19.02,5.72L19.02,8.22" stroke="#fcfcfe" stroke-width="0.75" /><path fill="none" d="M17.9,11.72C16.86,11.72 16.02,10.88 16.02,9.85C16.02,8.81 16.86,7.97 17.9,7.97C18.93,7.97 19.77,8.81 19.77,9.85C19.77,10.88 18.93,11.72 17.9,11.72Z" stroke="#fcfcfe" stroke-width="0.75" />',

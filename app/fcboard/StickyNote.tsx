@@ -52,31 +52,29 @@ export const StickyNote = ({
 }) => {
   const contacts = useRef(new Map<number, Contact>());
   const paper = useRef<HTMLCanvasElement>(null);
-  const [pinned, setPinned] = useState(false);
   const [error, setError] = useState(false);
   const pending = useRef(false);
-  useEffect(
-    () => () => {
-      if (pending.current) {
-        void Classroom.dismissNote({ id }).catch(() => {});
-      }
-    },
-    [id],
+  const deferredEpoch = useRef<number | undefined>(undefined);
+  const handoff = useRef<((epoch: number) => Promise<void>) | undefined>(
+    undefined,
   );
-  const pin = async () => {
+  handoff.current = async (epoch) => {
     const canvas = paper.current;
-    if (!canvas || pending.current || contacts.current.size) {
+    if (!canvas) {
+      return;
+    }
+    if (pending.current) {
+      deferredEpoch.current = epoch;
       return;
     }
     pending.current = true;
+    contacts.current.clear();
     setError(false);
-    setPinned(true);
     try {
-      await Classroom.notePermission();
-      if (paper.current !== canvas) {
+      const box = canvas.getBoundingClientRect();
+      if (!box.width || !box.height) {
         return;
       }
-      const box = canvas.getBoundingClientRect();
       const state = api.getAppState();
       const style = whiteboardInkStyle(
         state,
@@ -90,8 +88,7 @@ export const StickyNote = ({
       }
       const result = await Classroom.floatNote({
         id,
-        title,
-        eraser: t("fcboard.eraser"),
+        epoch,
         dismiss: t("buttons.close"),
         x: box.left,
         y: box.top,
@@ -111,7 +108,14 @@ export const StickyNote = ({
           )?.slice(0, 7) || "#000000",
         dashed: style.strokeStyle === "dashed",
         rubber: state.eraserSize ?? inkProfile?.eraserSize ?? 60,
+        erase: state.activeTool.type === "eraser",
+        palmEnabled: state.palmEraser !== false,
+        palmThreshold:
+          state.palmEraserThreshold ?? inkProfile?.palmThreshold ?? 36,
       });
+      if (!result?.image) {
+        return;
+      }
       const updated = new Image();
       updated.src = result.image;
       await updated.decode();
@@ -130,11 +134,43 @@ export const StickyNote = ({
       }
     } finally {
       pending.current = false;
-      if (paper.current === canvas) {
-        setPinned(false);
+      const next = deferredEpoch.current;
+      deferredEpoch.current = undefined;
+      if (next !== undefined && paper.current === canvas) {
+        void handoff.current?.(next);
       }
     }
   };
+  useEffect(() => {
+    if (Capacitor.getPlatform() !== "android") {
+      return;
+    }
+    let mounted = true;
+    let allowed = false;
+    const listener = Classroom.addListener("noteBackground", ({ epoch }) => {
+      if (mounted && allowed) {
+        void handoff.current?.(epoch);
+      }
+    });
+    void Classroom.notePermission().then(
+      () => {
+        allowed = true;
+      },
+      () => {
+        if (mounted) {
+          setError(true);
+        }
+      },
+    );
+    return () => {
+      mounted = false;
+      deferredEpoch.current = undefined;
+      void listener.then((handle) => handle.remove()).catch(() => {});
+      if (pending.current) {
+        void Classroom.dismissNote({ id }).catch(() => {});
+      }
+    };
+  }, [id]);
   const draw = (
     canvas: HTMLCanvasElement,
     contact: Contact,
@@ -168,6 +204,9 @@ export const StickyNote = ({
     context.stroke();
   };
   const begin = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (pending.current) {
+      return;
+    }
     const state = api.getAppState();
     const palm =
       state.palmEraser !== false &&
@@ -234,12 +273,7 @@ export const StickyNote = ({
     contacts.current.delete(event.pointerId);
   };
   return (
-    <div
-      className="fc-sticky-note"
-      data-pinned={pinned}
-      role="dialog"
-      aria-label={title}
-    >
+    <div className="fc-sticky-note" role="dialog" aria-label={title}>
       <ResourceWindow
         {...frame}
         title={title}
@@ -261,18 +295,6 @@ export const StickyNote = ({
               onLostPointerCapture={finish}
               onContextMenu={(event) => event.preventDefault()}
             />
-            {Capacitor.getPlatform() === "android" && (
-              <button
-                className="fc-note-pin"
-                type="button"
-                disabled={pinned}
-                title={t("fcboard.float_note")}
-                aria-label={t("fcboard.float_note")}
-                onClick={() => void pin()}
-              >
-                ↗
-              </button>
-            )}
             {error && (
               <span className="fc-note-error" role="alert">
                 {t("fcboard.float_note_failed")}

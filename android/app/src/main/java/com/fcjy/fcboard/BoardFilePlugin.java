@@ -63,6 +63,91 @@ public class BoardFilePlugin extends Plugin {
             try(OutputStream out=new FileOutputStream(staged,true)){out.write(bytes);}received+=bytes.length;call.resolve();
         }catch(Exception error){call.reject(error.getMessage(),error);}
     });}
+    private BoardCloudDrive cloud;
+    private final Map<String, BoardCloudDrive.Operation> driveOperations = new ConcurrentHashMap<>();
+
+    @PluginMethod public void drive(PluginCall call) {
+        String requestId = call.getString("requestId", "");
+        BoardCloudDrive.Operation operation = new BoardCloudDrive.Operation();
+        if (requestId.isEmpty() || requestId.length() > 64 ||
+                driveOperations.putIfAbsent(requestId, operation) != null) {
+            call.reject("Invalid drive request");
+            return;
+        }
+        worker.execute(() -> {
+            try {
+                operation.check();
+                if (cloud == null) cloud = new BoardCloudDrive();
+                String action = call.getString("action", "");
+                if ("status".equals(action)) {
+                    call.resolve(cloud.status());
+                    return;
+                }
+                BoardCloudDrive.Provider provider = BoardCloudDrive.Provider.valueOf(call.getString("provider", ""));
+                String folder = call.getString("folder", "");
+                switch (action) {
+                    case "login": call.resolve(cloud.start(provider, operation)); break;
+                    case "poll": call.resolve(cloud.poll(provider, operation)); break;
+                    case "logout": cloud.disconnect(provider); call.resolve(); break;
+                    case "verify":
+                        Uri url = Uri.parse(cloud.verificationUrl(provider));
+                        getActivity().runOnUiThread(() -> {
+                            try {
+                                operation.check();
+                                getActivity().startActivity(new Intent(Intent.ACTION_VIEW, url)
+                                    .addCategory(Intent.CATEGORY_BROWSABLE));
+                                call.resolve();
+                            } catch (Exception error) {
+                                call.reject("DRIVE_BROWSER_UNAVAILABLE");
+                            }
+                        });
+                        break;
+                    case "list":
+                        call.resolve(cloud.list(provider, folder, call.getString("cursor", ""), operation));
+                        break;
+                    case "upload":
+                        require(call);
+                        if (saving || received != expected || kind != FactoryPageExport.Kind.BOARD) {
+                            throw new IOException("DRIVE_INVALID_FILE");
+                        }
+                        cloud.upload(provider, folder, call.getString("name", ""), staged, operation);
+                        operation.check();
+                        call.resolve();
+                        break;
+                    case "download":
+                        File copy = File.createTempFile("board-cloud-", ".tmp", getContext().getCacheDir());
+                        try {
+                            long size = cloud.download(provider, call.getString("fileId", ""), copy, operation);
+                            operation.check();
+                            if (opened != null) opened.delete();
+                            opened = copy;
+                            readId = UUID.randomUUID().toString();
+                            readSize = size;
+                            readModified = opened.lastModified();
+                            copy = null;
+                            call.resolve(new JSObject().put("id", readId).put("size", size));
+                        } finally {
+                            if (copy != null) copy.delete();
+                        }
+                        break;
+                    default: throw new IOException("Invalid drive request");
+                }
+            } catch (Exception error) {
+                String message = error.getMessage();
+                call.reject(message != null && message.matches("DRIVE_[A-Z_]+( -?[0-9]+)?") ?
+                    message : "DRIVE_REQUEST_FAILED");
+            } finally {
+                driveOperations.remove(requestId, operation);
+            }
+        });
+    }
+
+    @PluginMethod public void cancelDrive(PluginCall call) {
+        BoardCloudDrive.Operation operation = driveOperations.get(call.getString("requestId", ""));
+        if (operation != null) operation.cancel();
+        call.resolve();
+    }
+
     static Document readXml(File file) throws Exception {
         if(file.length()>MAX_SIZE) throw new IOException("BZD file is too large");
         byte[] bytes;
@@ -206,5 +291,5 @@ public class BoardFilePlugin extends Plugin {
         }catch(Exception e){call.reject(e.getMessage(),e);}
     });}
     @PluginMethod public void close(PluginCall call){worker.execute(()->{if(!saving && Objects.equals(id,call.getString("id")))clear();if(Objects.equals(readId,call.getString("id"))){if(opened!=null)opened.delete();opened=null;readId=null;}call.resolve();});}
-    @Override protected void handleOnDestroy(){worker.execute(()->{clear();if(opened!=null)opened.delete();});worker.shutdown();}
+    @Override protected void handleOnDestroy(){driveOperations.values().forEach(BoardCloudDrive.Operation::cancel);worker.execute(()->{clear();if(opened!=null)opened.delete();});worker.shutdown();}
 }

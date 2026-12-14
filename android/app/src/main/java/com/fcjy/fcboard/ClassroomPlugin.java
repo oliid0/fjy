@@ -49,11 +49,20 @@ import java.io.ByteArrayOutputStream;
 /** Paired, opt-in LAN uploads. Reading received files stays inside Capacitor's bridge. */
 @CapacitorPlugin(name = "FcboardClassroom", permissions = @Permission(alias = "wakeMic", strings = Manifest.permission.RECORD_AUDIO))
 public class ClassroomPlugin extends Plugin {
+    private static final int MODEL_DEFAULTS_VERSION = 1;
+    private static final long LOCAL_MODEL_MIN_AVAILABLE_BYTES = 7L * 1024 * 1024 * 1024 / 2;
     private final AiRequestClient aiTransport = new AiRequestClient();
     private final java.util.concurrent.ExecutorService systemVoice = java.util.concurrent.Executors.newSingleThreadExecutor(
         task -> new Thread(task, "system-voice-actions"));
 
-    private final java.util.Map<String, FloatingNote> notes = new java.util.HashMap<>();
+    private static final class NoteTransfer {
+        final PluginCall call;
+        FloatingNote note;
+        NoteTransfer(PluginCall call) { this.call = call; }
+    }
+    private final java.util.Map<String, NoteTransfer> notes = new java.util.HashMap<>();
+    private int noteEpoch;
+    private boolean noteBackground;
     @PluginMethod public void notePermission(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (Settings.canDrawOverlays(getContext())) { call.resolve(); return; }
@@ -71,49 +80,76 @@ public class ClassroomPlugin extends Plugin {
     @PluginMethod public void floatNote(PluginCall call) {
         String id = call.getString("id", "");
         getActivity().runOnUiThread(() -> {
-            if (id.isEmpty() || notes.containsKey(id) || !Settings.canDrawOverlays(getContext())) {
-                call.reject("Cannot pin note"); return;
+            if (!noteBackground || noteEpoch != call.getInt("epoch", -1)) {
+                call.resolve();
+                return;
             }
-            notes.put(id, null);
+            if (id.isEmpty() || notes.containsKey(id) || !Settings.canDrawOverlays(getContext())) {
+                call.reject("SYSTEM_ALERT_WINDOW");
+                return;
+            }
+            android.webkit.WebView web = getBridge().getWebView();
+            int[] origin = new int[2];
+            web.getLocationOnScreen(origin);
+            float scale = web.getWidth() / Math.max(1f, call.getFloat("viewport", 1f));
+            NoteTransfer transfer = new NoteTransfer(call);
+            notes.put(id, transfer);
             imageEncoder.execute(() -> {
                 try {
-                    byte[] bytes = Base64.decode(call.getString("image", ""), Base64.DEFAULT);
+                    String encoded = call.getString("image", "");
+                    if (encoded.length() > 12 * 1024 * 1024) throw new IllegalArgumentException("Invalid note");
+                    byte[] bytes = Base64.decode(encoded, Base64.DEFAULT);
                     android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
                     options.inMutable = true;
                     Bitmap bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
                     if (bitmap == null) throw new IllegalArgumentException("Invalid note");
                     getActivity().runOnUiThread(() -> {
-                        if (!notes.containsKey(id)) { call.reject("Note closed"); return; }
+                        if (notes.get(id) != transfer) return;
                         try {
-                            FloatingNote note = new FloatingNote(getContext(), call, bitmap, () -> {
-                                FloatingNote active = notes.remove(id);
-                                if (active == null) return;
-                                active.remove();
-                                imageEncoder.execute(() -> {
-                                    try {
-                                        ByteArrayOutputStream out = new ByteArrayOutputStream();
-                                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
-                                            throw new IllegalStateException("Note export failed");
-                                        call.resolve(new JSObject().put("image", "data:image/png;base64," +
-                                            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)));
-                                    } catch (RuntimeException error) { call.reject(error.toString()); }
-                                });
-                            });
-                            note.show();
-                            notes.put(id, note);
-                        } catch (RuntimeException error) { notes.remove(id); call.reject(error.toString()); }
+                            transfer.note = new FloatingNote(getContext(), call, bitmap, scale, origin, () -> finishNote(id));
+                            transfer.note.show();
+                        } catch (RuntimeException error) {
+                            notes.remove(id);
+                            call.reject("Unable to show note");
+                        }
                     });
                 } catch (RuntimeException error) {
-                    getActivity().runOnUiThread(() -> notes.remove(id));
-                    call.reject(error.toString());
+                    getActivity().runOnUiThread(() -> {
+                        if (notes.remove(id, transfer)) call.reject("Invalid note");
+                    });
                 }
             });
         });
     }
+
+    private void finishNote(String id) {
+        NoteTransfer transfer = notes.remove(id);
+        if (transfer == null) return;
+        if (transfer.note == null) { transfer.call.resolve(); return; }
+        transfer.note.remove();
+        Bitmap changed = transfer.note.updatedImage();
+        if (changed == null) { transfer.call.resolve(); return; }
+        imageEncoder.execute(() -> {
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                if (!changed.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    throw new IllegalStateException("Note export failed");
+                }
+                transfer.call.resolve(new JSObject().put("image", "data:image/png;base64," +
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)));
+            } catch (RuntimeException error) {
+                transfer.call.reject("Note export failed");
+            }
+        });
+    }
+
     @PluginMethod public void dismissNote(PluginCall call) {
         getActivity().runOnUiThread(() -> {
-            FloatingNote note = notes.remove(call.getString("id", ""));
-            if (note != null) note.remove();
+            NoteTransfer transfer = notes.remove(call.getString("id", ""));
+            if (transfer != null) {
+                if (transfer.note != null) transfer.note.remove();
+                transfer.call.resolve();
+            }
             call.resolve();
         });
     }
@@ -223,17 +259,18 @@ public class ClassroomPlugin extends Plugin {
     @PluginMethod public synchronized void modelDefaults(PluginCall call) {
         android.content.SharedPreferences preferences = getContext().getSharedPreferences(
             "model-defaults", android.content.Context.MODE_PRIVATE);
-        // Preserve the initial choice on upgrades. Only older installs need to
-        // backfill the hardware flag once; ordinary launches read both flags.
-        if (!preferences.contains("local") || !preferences.contains("constrained")) {
+        // Sample once per policy version and carry forward an existing local default.
+        if (preferences.getInt("version", 0) != MODEL_DEFAULTS_VERSION) {
             android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
             android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
             if (manager != null) manager.getMemoryInfo(memory);
             boolean constrained = BoardPerformance.tier(memory.totalMem,
                 manager == null || manager.isLowRamDevice(), Runtime.getRuntime().availableProcessors())
                 == BoardPerformance.Tier.LIMITED;
-            boolean local = preferences.getBoolean("local", memory.availMem >= 5L * 1024 * 1024 * 1024);
-            preferences.edit().putBoolean("local", local).putBoolean("constrained", constrained).apply();
+            boolean local = !constrained && (preferences.getBoolean("local", false)
+                || memory.availMem >= LOCAL_MODEL_MIN_AVAILABLE_BYTES);
+            preferences.edit().putBoolean("local", local).putBoolean("constrained", constrained)
+                .putInt("version", MODEL_DEFAULTS_VERSION).apply();
         }
         boolean constrained = preferences.getBoolean("constrained", true);
         call.resolve(new JSObject().put("local", !constrained && preferences.getBoolean("local", false))
@@ -985,13 +1022,21 @@ public class ClassroomPlugin extends Plugin {
     @Override
     protected void handleOnPause() {
         closeSignalResource();
+        noteBackground = true;
+        notifyListeners("noteBackground", new JSObject().put("epoch", ++noteEpoch));
+    }
+
+    @Override
+    protected void handleOnResume() {
+        noteBackground = false;
+        for (String id : new ArrayList<>(notes.keySet())) finishNote(id);
     }
 
     @Override
     protected synchronized void handleOnDestroy() {
         getContext().getApplicationContext().unregisterComponentCallbacks(modelMemory);
         getActivity().runOnUiThread(() -> {
-            for (FloatingNote note : notes.values()) if (note != null) note.remove();
+            for (NoteTransfer transfer : notes.values()) if (transfer.note != null) transfer.note.remove();
             notes.clear();
             if (browsers != null) browsers.close();
             browsers = null;

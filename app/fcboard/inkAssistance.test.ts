@@ -62,7 +62,7 @@ it("grows a table cell around its raw handwriting without invoking recognition",
 });
 
 it.each(["fourline", "mindmap"] as const)(
-  "grows %s on both axes and keeps ownership beyond the previous viewport cap",
+  "applies the fixed four-line boundary or expands a mind-map node for %s",
   async (kind) => {
     const base = sceneAPI();
     await renderInsertion(base, {
@@ -71,9 +71,16 @@ it.each(["fourline", "mindmap"] as const)(
       height: 72,
       ...(kind === "mindmap" && { nodeSize: { width: 160, height: 72 } }),
     });
-    const background = base.getSceneElements();
+    const background = base
+      .getSceneElements()
+      .map((element) =>
+        element.type === "rectangle"
+          ? { ...element, backgroundColor: "#ffe680" }
+          : element,
+      );
     const target = insertionWritingTargets(boardWritingParts(background))[0];
     const { api, draw } = setup();
+    const recognize = vi.spyOn(ocr, "recognizeHandwriting");
     const viewport = contentViewport(api);
     const stroke = (x: number, y: number, dx: number, dy: number) =>
       newFreeDrawElement({
@@ -84,6 +91,7 @@ it.each(["fourline", "mindmap"] as const)(
         strokeWidth: 3,
         simulatePressure: true,
       });
+    vi.useFakeTimers();
     const release = observeInkAssistance(api, vi.fn(), vi.fn());
     try {
       const inside = stroke(
@@ -96,8 +104,30 @@ it.each(["fourline", "mindmap"] as const)(
       const grown = insertionWritingTargets(
         boardWritingParts(api.getSceneElements()),
       ).find((item) => item.key === target.key)!;
+      if (kind === "fourline") {
+        expect(grown.width).toBe(target.width);
+        expect(grown.height).toBe(target.height);
+        expect(grown.fill).toBe("#ffe680");
+        const valid = stroke(target.x + 10, target.y + 10, 18, 8);
+        draw([...api.getSceneElements(), valid]);
+        expect(
+          api.getSceneElements().find(({ id }) => id === valid.id),
+        ).toMatchObject({
+          customData: { fcInsertion: { inkCell: target.index } },
+        });
+        expect(
+          api.getSceneElements().find(({ id }) => id === inside.id)?.customData
+            ?.fcInsertion,
+        ).toBeUndefined();
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1700);
+        });
+        expect(recognize).not.toHaveBeenCalled();
+        return;
+      }
       expect(grown.width).toBeCloseTo(target.width + 5);
       expect(grown.height).toBeCloseTo(target.height + 6);
+      expect(grown.fill).toBe("#ffe680");
       expect(
         api.getSceneElements().find(({ id }) => id === inside.id),
       ).toMatchObject({
@@ -121,6 +151,10 @@ it.each(["fourline", "mindmap"] as const)(
       ).find((item) => item.key === target.key)!;
       expect(expanded.width).toBeGreaterThan(grown.width);
       expect(expanded.height).toBe(grown.height);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1700);
+      });
+      expect(recognize).not.toHaveBeenCalled();
     } finally {
       release();
     }

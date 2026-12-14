@@ -15,6 +15,27 @@ import {
 } from "./insertObjects";
 import { shapeInk } from "./documents";
 
+it("wraps table labels at their column width and grows only the affected row", async () => {
+  const api = sceneAPI();
+  const text = "A long table label that wraps within its column "
+    .repeat(6)
+    .trim();
+  await renderInsertion(
+    api,
+    { ...insertionDefaults("table", { x: 100, y: 100 }), cells: [text] },
+    true,
+    { exact: true },
+  );
+  const table = readInsertions(api)[0];
+  const label = api.getSceneElements().find((item) => item.type === "text");
+  expect(label?.type === "text" && label.originalText).toBe(text);
+  expect(label?.type === "text" && label.text).toContain("\n");
+  expect(table.cells[0]).toBe(text);
+  expect(table.rowHeights?.[0]).toBeGreaterThan(60);
+  expect(table.rowHeights?.slice(1)).toEqual([60, 60]);
+  expect(table.width).toBe(360);
+});
+
 it("uses HAlphabetObject's native colors, responsive line insets, 50px corners and 4px lines", () => {
   const shapes = insertionShapes({
     ...insertionDefaults("fourline", { x: 0, y: 0 }),

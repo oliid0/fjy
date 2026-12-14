@@ -127,10 +127,21 @@ it("sends version deltas once and removes deleted or locked strokes from the nat
       },
     ],
     removals: [],
-    path: [
-      [50, -30],
-      [50, 30],
-    ],
+    sweep: expect.any(String),
+  });
+  const packedSweep = Uint8Array.from(
+    atob(native.erase.mock.calls[0][0].sweep),
+    (byte) => byte.charCodeAt(0),
+  );
+  const sweep = new DataView(packedSweep.buffer);
+  expect([0, 8, 16, 24].map((offset) => sweep.getFloat64(offset))).toEqual([
+    50, -30, 50, 30,
+  ]);
+  expect(sweep.byteLength).toBe(32);
+  expect(native.erase.mock.calls[0][0]).not.toHaveProperty("path");
+  expect(native.erase.mock.calls[0][0]).toMatchObject({
+    width: 10,
+    height: 12,
   });
   await backend.erase([ink], path, 10, 12);
   expect(native.erase.mock.calls[1][0].updates).toEqual([]);
@@ -413,7 +424,7 @@ it("transfers dense strokes as exact binary coordinates, pressure, distance and 
   backend.synchronize([dense], []);
   await backend.erase([dense], path, 10, 12);
   const update = native.erase.mock.lastCall![0].updates[0];
-  const { samples } = strokeGeometry.prepareNativeEraseStroke(dense);
+  const { samples, sources } = strokeGeometry.prepareNativeEraseStroke(dense);
   expect(update.samples).toBeUndefined();
   expect(update.samplesBinary).toBe(
     btoa(
@@ -424,4 +435,24 @@ it("transfers dense strokes as exact binary coordinates, pressure, distance and 
       ).slice(4),
     ),
   );
+  native.clip.mockResolvedValue({ pieces: "", nibHit: true });
+  await backend.clip(dense, [
+    {
+      gesture: "palm",
+      at: 200,
+      path: [
+        [0, 0],
+        [0, 1],
+      ],
+      width: 10,
+      height: 12,
+    },
+  ]);
+  const packed = native.clip.mock.lastCall![0].stroke;
+  expect(packed.samplesBinary).toBe(update.samplesBinary);
+  const indices = new DataView(
+    Uint8Array.from(atob(packed.sourcesBinary), (c) => c.charCodeAt(0)).buffer,
+  );
+  expect(indices.byteLength).toBe(sources.length * 4);
+  expect(sources.map((_, i) => indices.getUint32(4 * i))).toEqual(sources);
 });

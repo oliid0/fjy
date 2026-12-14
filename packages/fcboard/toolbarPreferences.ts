@@ -1,4 +1,9 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
+
+export const TeachingToolVisibility = createContext({
+  languagePen: true,
+  voiceCommands: true,
+});
 
 // x.apk tool_config.xml: only pen, eraser and selection cannot be removed.
 export const toolbarItems = {

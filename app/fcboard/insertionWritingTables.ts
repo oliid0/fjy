@@ -81,6 +81,7 @@ const tableGrowth = (
     position: { x: body.x, y: body.y },
     width: body.width,
     height: body.height,
+    fill: body.fill ?? body.insertion.fill,
     cells: [...body.insertion.cells],
   };
   for (const part of parts) {
@@ -563,6 +564,7 @@ const shrinkLayout = (
   const object: InsertObject = {
     ...previous,
     position: { x: body.x, y: body.y },
+    fill: body.fill ?? previous.fill,
     cells: Array.from(
       { length: previous.rows * previous.columns },
       (_, index) =>

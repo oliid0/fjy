@@ -205,6 +205,13 @@ public class NativeInkPlugin extends Plugin {
                 float scale = getBridge().getWebView().getWidth() / (float)viewport;
                 if (!(scale > 0)) throw new IllegalStateException("Whiteboard viewport is not ready");
                 List<RectF> blocked = readBounds(call.getArray("blocked"));
+                JSONArray fenceData = call.getArray("writingFences");
+                List<NativeInkView.WritingFence> fences = new ArrayList<>();
+                if (fenceData != null) {
+                    for (int i = 0; i < fenceData.length(); i++) {
+                        fences.add(new NativeInkView.WritingFence(fenceData.getJSONArray(i)));
+                    }
+                }
                 boolean overlayPreview = call.getBoolean("overlayPreview", false);
                 view.requirePresentedScene(!overlayPreview);
                 FrameLayout inputLayer = overlayPreview ? overlay() : layer;
@@ -234,6 +241,7 @@ public class NativeInkPlugin extends Plugin {
                         target.setInputSpace(call.getString("inputSpace", ""));
                         target.setSelection(call.getArray("selectionBounds"),call.getString("selectionKey",""),call.getFloat("selectionMinScale",.1f),call.getBoolean("selectionResize",true));
                         target.setMultiStroke(call.getBoolean("multiStroke",true));
+                        target.setWritingFences(fences);
                         target.setRetainedScene(target::displayScene,!"object".equals(call.getString("eraserMode","stroke")));
                         target.configure(token,call.getBoolean("enabled",false),(float)x,(float)y,scale,(float)penWidth,call.getFloat("unit",1f),(float)opacity,
                             call.getString("color","#000000"),call.getBoolean("dashed",false),call.getFloat("palm",36f),blocked,call.getObject("thick"),call.getFloat("thickThreshold",0f),
@@ -305,7 +313,14 @@ public class NativeInkPlugin extends Plugin {
     @PluginMethod public void acknowledge(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             NativeInkView view=surfaces.get(call.getString("owner",""));
-            work().execute(()->{if(view!=null)view.acknowledge(call.getString("id",""),call.getString("elementId",""),call.getBoolean("complete",false));call.resolve();});
+            work().execute(() -> {
+                if (view != null) {
+                    String id = call.getString("id", "");
+                    if (call.getBoolean("writingBounds", false)) view.acknowledgeWritingBounds(id);
+                    else view.acknowledge(id, call.getString("elementId", ""), call.getBoolean("complete", false));
+                }
+                call.resolve();
+            });
         });
     }
     @PluginMethod public void remove(PluginCall call) {

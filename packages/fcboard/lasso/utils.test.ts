@@ -107,6 +107,28 @@ it("expands only bounds candidates and reuses the current gesture's geometry ins
   expect([...segments.keys()]).toEqual([target.id]);
 });
 
+it("skips dense ink expansion inside the loop and inside a concave gap", () => {
+  const stroke = (x: number) =>
+    API.createElement({
+      type: "freedraw",
+      x,
+      y: 60,
+      points: Array.from({ length: 1024 }, (_, i) =>
+        pointFrom<import("@fcboard/math").LocalPoint>(i / 128, i % 4),
+      ),
+    });
+  const left = stroke(10);
+  const gap = stroke(50);
+  const loop = [
+    ...path(0, 0, 100, 100).slice(0, 3),
+    ...path(30, 20, 70, 100).reverse().slice(1),
+    ...path(0, 0, 30, 100).slice(2),
+  ];
+  const segments = new Map();
+  expect(select([left, gap], loop, segments)).toEqual([left.id]);
+  expect(segments.size).toBe(0);
+});
+
 it("does not retain stale hit sets for an empty path or select locked/deleted objects", () => {
   const locked = API.createElement({
     type: "image",

@@ -56,8 +56,12 @@ final class NativeStrokeEraser {
     private static List<Node> samples(JSONObject data) throws JSONException {
         if (!data.has("samplesBinary")) return nodes(data.getJSONArray("samples"), true);
         ByteBuffer bytes = ByteBuffer.wrap(Base64.decode(data.getString("samplesBinary"), Base64.NO_WRAP));
+        ByteBuffer sources = data.has("sourcesBinary")
+            ? ByteBuffer.wrap(Base64.decode(data.getString("sourcesBinary"), Base64.NO_WRAP)) : null;
         int stride = 5 * Double.BYTES;
         if (bytes.remaining() % stride != 0) throw new IllegalArgumentException("Invalid stroke record size");
+        if (sources != null && sources.remaining() != bytes.remaining() / stride * Integer.BYTES)
+            throw new IllegalArgumentException("Invalid ink source count");
         List<Node> points = new ArrayList<>(bytes.remaining() / stride);
         while (bytes.hasRemaining()) {
             Node point = new Node(bytes.getDouble(), bytes.getDouble(), bytes.getDouble(),
@@ -65,6 +69,10 @@ final class NativeStrokeEraser {
             if (!Double.isFinite(point.x + point.y + point.pressure + point.distance + point.width)
                     || point.width < 0) throw new IllegalArgumentException("Invalid native eraser geometry");
             point.sampleIndex = points.size();
+            if (sources != null) {
+                point.source = sources.getInt();
+                if (point.source < 0) throw new IllegalArgumentException("Invalid ink source");
+            }
             points.add(point);
         }
         return points;
@@ -167,14 +175,17 @@ final class NativeStrokeEraser {
     }
     private static final class Sweep {
         final Node from,to;
+        final int through;
+        final double width,height;
         final double left,top,right,bottom;
         final List<Node> area;
         final Map<Double,List<Node>> expanded = new HashMap<>();
-        List<Node> forCap(double cap,double width,double height) {
+        List<Node> forCap(double cap) {
             return cap == 0 ? area : expanded.computeIfAbsent(cap,
                 radius -> area(from,to,width+radius,height+radius));
         }
-        Sweep(Node from,Node to,double width,double height){
+        Sweep(Node from,Node to,double width,double height,int through){
+            this.width=width;this.height=height;this.through=through;
             this.from=from;this.to=to;
             left=Math.min(from.x,to.x)-width/2;right=Math.max(from.x,to.x)+width/2;
             top=Math.min(from.y,to.y)-height/2;bottom=Math.max(from.y,to.y)+height/2;
@@ -183,8 +194,10 @@ final class NativeStrokeEraser {
         boolean overlaps(double l,double t,double r,double b){return right>=l&&left<=r&&bottom>=t&&top<=b;}
     }
     private static boolean covers(List<Node> polygon,double x,double y){
-        Node point=new Node(x,y,0,0,0);
-        for(int i=0;i<polygon.size();i++)if(cross(polygon.get(i),polygon.get((i+1)%polygon.size()),point)<-1e-10)return false;
+        for (int i = 0; i < polygon.size(); i++) {
+            Node a = polygon.get(i), b = polygon.get((i + 1) % polygon.size());
+            if ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) < -1e-10) return false;
+        }
         return true;
     }
     private static List<double[]> merged(List<double[]> intervals){
@@ -201,16 +214,19 @@ final class NativeStrokeEraser {
         }
         return result;
     }
-    private static boolean cut(Stroke stroke,List<Sweep> sweeps,double width,double height,int through) {
+    private static boolean cut(Stroke stroke,List<Sweep> sweeps) {
         List<List<Node>> polygons=new ArrayList<>();
+        int through = 0;
         for(Sweep sweep:sweeps){
+            through = Math.max(through, sweep.through);
             // HCanvas quickContains/quickReject: a fully covered stroke needs
             // neither interpolation nor reconstruction of its dense centerline.
-            if(through==Integer.MAX_VALUE&&covers(sweep.area,stroke.left,stroke.top)&&covers(sweep.area,stroke.right,stroke.top)
+            if(sweep.through==Integer.MAX_VALUE&&sweep.left<=stroke.left&&sweep.top<=stroke.top&&
+                sweep.right>=stroke.right&&sweep.bottom>=stroke.bottom&&covers(sweep.area,stroke.left,stroke.top)&&covers(sweep.area,stroke.right,stroke.top)
                 &&covers(sweep.area,stroke.right,stroke.bottom)&&covers(sweep.area,stroke.left,stroke.bottom)){
                 stroke.pieces=Collections.emptyList();stroke.nib=false;return true;
             }
-            polygons.add(sweep.forCap(stroke.cap,width,height));
+            polygons.add(sweep.forCap(stroke.cap));
         }
         // Reject groups of adjacent sweeps at once. Keep exact polygon
         // intersections for hits, including varying elliptical brush widths.
@@ -227,6 +243,7 @@ final class NativeStrokeEraser {
         }
         boolean touched=false;
         if(stroke.nib&&stroke.nibSource<=through)for(Sweep sweep:sweeps){
+            if (stroke.nibSource > sweep.through) continue;
             boolean hit=contains(stroke.outline,sweep.from)||contains(stroke.outline,sweep.to);
             for(int i=1;!hit&&i<stroke.outline.size();i++)hit=interval(stroke.outline.get(i-1),stroke.outline.get(i),sweep.area,null)!=null;
             if(hit){touched=true;stroke.nib=false;break;}
@@ -235,10 +252,14 @@ final class NativeStrokeEraser {
         for(List<Node> samples:stroke.pieces){
             if(samples.size()==1){
                 Node point=samples.get(0);boolean hit=false;
-                if(point.source<=through)for(List<Node> polygon:polygons)if(interval(point,point,polygon,stroke)!=null){hit=true;break;}
+                for (int j = 0; j < sweeps.size(); j++) {
+                    if (point.source <= sweeps.get(j).through && interval(point,point,polygons.get(j),stroke)!=null) {
+                        hit=true;break;
+                    }
+                }
                 if(hit)touched=true;else output.add(samples);continue;
             }
-            List<Node> current=new ArrayList<>();
+            List<Node> current = null;
             List<double[]> hits=new ArrayList<>();
             for(int i=1;i<samples.size();i++){
                 hits.clear();
@@ -257,7 +278,7 @@ final class NativeStrokeEraser {
                             }
                         }
                         Sweep sweep=sweeps.get(j);
-                        if(!sweep.overlaps(left,top,right,bottom))continue;
+                        if(b.source > sweep.through || !sweep.overlaps(left,top,right,bottom))continue;
                         double[] hit=interval(a,b,polygons.get(j),stroke);
                         if(hit!=null&&hit[1]-hit[0]>1e-10){
                             hits.add(hit);
@@ -265,7 +286,14 @@ final class NativeStrokeEraser {
                         }
                     }
                 }
-                if(hits.isEmpty()){if(current.isEmpty())current.add(a);current.add(b);continue;}
+                if (hits.isEmpty()) {
+                    if (current != null) {
+                        if (current.isEmpty()) current.add(a);
+                        current.add(b);
+                    }
+                    continue;
+                }
+                if (current == null) current = i == 1 ? new ArrayList<>() : new ArrayList<>(samples.subList(0, i));
                 touched=true;double start=0;
                 for(double[] hit:merged(hits)){
                     if(hit[0]>start){if(current.isEmpty())current.add(start==0?a:a.mix(b,start));current.add(a.mix(b,hit[0]));}
@@ -274,13 +302,29 @@ final class NativeStrokeEraser {
                 }
                 if(start<1){current.add(a.mix(b,start));current.add(b);}
             }
-            if(!current.isEmpty())output.add(current);
+            if (current == null) output.add(samples);
+            else if (!current.isEmpty()) output.add(current);
         }
         if(touched)stroke.pieces=output;
         return touched;
     }
-    JSONArray erase(JSONArray path,double width,double height) throws JSONException {
-        Set<String> changed = applySweep(path, width, height, Integer.MAX_VALUE);
+    JSONArray erase(String sweep, double width, double height) throws JSONException {
+        int stride = 2 * Double.BYTES;
+        int maxPoints = 120001;
+        if (sweep.length() > 4 * ((maxPoints * stride + 2) / 3)) {
+            throw new IllegalArgumentException("Invalid eraser path");
+        }
+        ByteBuffer packed = ByteBuffer.wrap(Base64.decode(sweep, Base64.NO_WRAP));
+        if (packed.remaining() % stride != 0 || packed.remaining() / stride > maxPoints) {
+            throw new IllegalArgumentException("Invalid eraser path");
+        }
+        List<Node> points = new ArrayList<>(packed.remaining() / stride);
+        while (packed.hasRemaining()) {
+            double x = packed.getDouble(), y = packed.getDouble();
+            if (!Double.isFinite(x + y)) throw new IllegalArgumentException("Invalid eraser point");
+            points.add(new Node(x, y, 0, 0, 0));
+        }
+        Set<String> changed = applySweep(points, width, height);
         JSONArray output = new JSONArray();
         for (String id : changed) {
             Stroke stroke = strokes.get(id);
@@ -289,16 +333,16 @@ final class NativeStrokeEraser {
         return output;
     }
 
-    private Set<String> applySweep(JSONArray path, double width, double height, int through) throws JSONException {
-        if(!Double.isFinite(width+height)||width<=0||height<=0||path.length()<2) throw new IllegalArgumentException("Invalid native sweep");
-        List<Node> points=nodes(path,false);Set<String> changed=new LinkedHashSet<>();
+    private Set<String> applySweep(List<Node> points, double width, double height) {
+        if(!Double.isFinite(width+height)||width<=0||height<=0||points.size()<2) throw new IllegalArgumentException("Invalid native sweep");
+        Set<String> changed=new LinkedHashSet<>();
         Candidates candidates = new Candidates();
         // Bound temporary candidate references even when JS returns thousands
         // of queued samples over dense ink. Every sample is processed in order.
         for(int start=1;start<points.size();start+=128){
             Map<String,List<Sweep>> affected=new LinkedHashMap<>();
             for(int i=start;i<Math.min(points.size(),start+128);i++){
-                Node from=points.get(i-1),to=points.get(i);Sweep sweep=new Sweep(from,to,width,height);
+                Node from=points.get(i-1),to=points.get(i);Sweep sweep=new Sweep(from,to,width,height,Integer.MAX_VALUE);
                 for(String id:candidates.forSweep(sweep)){
                     Stroke stroke=strokes.get(id);
                     if(stroke!=null&&sweep.overlaps(stroke.left,stroke.top,stroke.right,stroke.bottom))affected.computeIfAbsent(id,unused->new ArrayList<>()).add(sweep);
@@ -306,7 +350,7 @@ final class NativeStrokeEraser {
             }
             for(Map.Entry<String,List<Sweep>> entry:affected.entrySet()){
                 Stroke stroke=strokes.get(entry.getKey());
-                if(cut(stroke,entry.getValue(),width,height,through)) changed.add(stroke.id);
+                if(cut(stroke,entry.getValue())) changed.add(stroke.id);
             }
         }
         for (String id : changed) {
@@ -355,11 +399,28 @@ final class NativeStrokeEraser {
 
     JSONObject clip(JSONObject update,JSONArray cuts) throws JSONException {
         synchronize(new JSONArray().put(update),new JSONArray());
+        // One active contact, so no scene lookup or reindexing between cuts.
+        // Each sweep keeps its own sample cutoff, even on a returning stroke.
+        Stroke stroke = strokes.get(update.getString("id"));
+        List<Sweep> batch = new ArrayList<>();
         for(int i=0;i<cuts.length();i++){
             JSONObject cut=cuts.getJSONObject(i);int at=cut.getInt("at");
             if(at<0)throw new IllegalArgumentException("Invalid ink cut order");
-            applySweep(cut.getJSONArray("path"),cut.getDouble("width"),cut.getDouble("height"),at);
+            double width = cut.getDouble("width"), height = cut.getDouble("height");
+            List<Node> path = nodes(cut.getJSONArray("path"), false);
+            if (!Double.isFinite(width + height) || width <= 0 || height <= 0 || path.size() < 2)
+                throw new IllegalArgumentException("Invalid native sweep");
+            for (int j = 1; j < path.size(); j++) {
+                Sweep sweep = new Sweep(path.get(j - 1), path.get(j), width, height, at);
+                if (!sweep.overlaps(stroke.left, stroke.top, stroke.right, stroke.bottom)) continue;
+                batch.add(sweep);
+                if (batch.size() == 128) {
+                    cut(stroke, batch);
+                    batch.clear();
+                }
+            }
         }
-        return result(strokes.get(update.getString("id")));
+        if (!batch.isEmpty()) cut(stroke, batch);
+        return result(stroke);
     }
 }

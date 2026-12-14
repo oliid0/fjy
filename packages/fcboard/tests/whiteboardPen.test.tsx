@@ -39,7 +39,7 @@ it.each(["shape", "function", "calculation"] as const)(
           width: 2,
           height: 2,
           pressure,
-          realPressure: true,
+          pressureSamples: true,
         },
         profile,
         1,

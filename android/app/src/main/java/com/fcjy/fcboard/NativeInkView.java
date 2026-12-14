@@ -115,7 +115,7 @@ final class NativeInkView extends View {
             this.bounds = bounds;
         }
     }
-    private long liftedSequence;
+    private long liftedSequence, cutSequence;
     private final List<LiftedInkCut> liftedCuts = new ArrayList<>();
     private final List<RectF> blocked = new ArrayList<>();
     private final Paint regionFill = new Paint(Paint.ANTI_ALIAS_FLAG), selectionFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -233,17 +233,37 @@ final class NativeInkView extends View {
             return blocks[index / BLOCK][(index % BLOCK) * 3 + component];
         }
     }
+    static final class WritingFence {
+        private final float cx, cy, halfWidth, halfHeight, cos, sin;
+
+        WritingFence(org.json.JSONArray box) throws org.json.JSONException {
+            cx = (float)box.getDouble(0); cy = (float)box.getDouble(1);
+            halfWidth = (float)box.getDouble(2); halfHeight = (float)box.getDouble(3);
+            cos = (float)box.getDouble(4); sin = (float)box.getDouble(5);
+        }
+
+        boolean contains(float x, float y) {
+            float dx = x - cx, dy = y - cy;
+            return Math.abs(dx * cos + dy * sin) <= halfWidth + .0001f &&
+                Math.abs(dy * cos - dx * sin) <= halfHeight + .0001f;
+        }
+    }
+    private List<WritingFence> writingFences = java.util.Collections.emptyList();
+    synchronized void setWritingFences(List<WritingFence> fences) { writingFences = fences; }
+
     private static final class Contact {
         String id = UUID.randomUUID().toString(), token, pointerType, mode, elementId;
-        long nativeSequence, sentSequence, liftedAt;
+        long nativeSequence, sentSequence, liftedAt, lastCut;
         final StrokePoints points = new StrokePoints();
         NativeInkRaster coverage() { return brush == null ? raster : brush.coverage(); }
         final RectF bounds=new RectF(), tipDamage=new RectF(), batchDamage=new RectF();
         final Path path = new Path();
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         float major, minor, lastX, lastY, rasterX, rasterY, inkUnit;
-        boolean palm, awaitingFrame, strokeErase, realPressure;
+        boolean palm, awaitingFrame, strokeErase, pressureSamples;
+        float sizeReference, lastForce = .5f;
         NativeInputStream stream;
+        WritingFence fence;
         NativeBrush brush;
         java.util.function.Supplier<NativeBrush> brushFactory;
         final List<InkCut> cuts=new ArrayList<>();
@@ -255,6 +275,10 @@ final class NativeInkView extends View {
         final PathMeasure measure = new PathMeasure();
         int sent, broadSamples;
         boolean establishedPen, batching;
+        final RectF writingBounds = new RectF();
+        RectF sentWritingBounds;
+        boolean waitingForWritingBounds;
+        long writingBoundsSentAt;
         RectF selection;
         float anchorX,anchorY,transformScale=1,dx,dy,startX,startY;
         boolean resize;
@@ -370,6 +394,12 @@ final class NativeInkView extends View {
         contact.stream = new NativeInputStream(event);
         contact.strokeErase = strokeErase;
         if (contact.mode.equals("pen")) {
+            float cssX = x + (event.getX(index) - offsetX) / scale;
+            float cssY = y + (event.getY(index) - offsetY) / scale;
+            for (int i = writingFences.size() - 1; i >= 0; i--) {
+                WritingFence limit = writingFences.get(i);
+                if (limit.contains(cssX, cssY)) { contact.fence = limit; break; }
+            }
             contact.elementId = contact.id;
             NativeSceneView scene = retainedScene.get();
             if (scene != null) contact.nativeSequence = scene.sequence();
@@ -418,9 +448,16 @@ final class NativeInkView extends View {
             org.json.JSONObject profile = useThick && thickAppearance != null ? thickAppearance : appearance;
             if (profile != null) {
                 float force = event.getPressure(index);
-                contact.realPressure = splitInk == null && index == 0 && force > 0 && force < 1 &&
-                    (tool == MotionEvent.TOOL_TYPE_STYLUS || contact.pointerType.equals("touch"));
-                boolean pressure = profile.optBoolean("pressureEnabled", false) && contact.realPressure;
+                boolean enabled = splitInk == null && profile.optBoolean("pressureEnabled", false);
+                // Infrared panels can report a constant 1 and a changing contact
+                // diameter. Keep the estimate local to this pointer and stroke.
+                if (enabled && tool == MotionEvent.TOOL_TYPE_FINGER && (force == 1 || force == 0)
+                        && Math.min(event.getTouchMajor(index), event.getTouchMinor(index)) > 0) {
+                    contact.sizeReference = Math.max(1, (thickThreshold > 0 ? thickThreshold : palm / 3) * scale);
+                }
+                boolean pressure = enabled && (contact.sizeReference > 0 ||
+                    (force > 0 && force < 1 && (tool == MotionEvent.TOOL_TYPE_STYLUS || contact.pointerType.equals("touch"))));
+                contact.pressureSamples = pressure;
                 boolean hard = "hard".equals(profile.optString("pen"));
                 boolean nib = hard && profile.optBoolean("nib", false);
                 if ("brush".equals(profile.optString("pen")) || (hard && (nib || pressure))) {
@@ -457,7 +494,7 @@ final class NativeInkView extends View {
         active.put(key(event, index), contact);
         float startX=event.getX(index)-offsetX,startY=event.getY(index)-offsetY;
         if(candidate || contact.mode.equals("pen")){contact.startX=startX;contact.startY=startY;}
-        if(deferred==null)sample(contact,startX,startY,event.getPressure(index),true);
+        if(deferred==null)sample(contact,startX,startY,forceAt(contact,event,index,-1),true);
         else for(int i=0;i<deferred.points.size();i++){
             sample(contact,(deferred.points.get(i,0)-x)*scale,(deferred.points.get(i,1)-y)*scale,deferred.points.get(i,2),i==0);
         }
@@ -538,7 +575,10 @@ final class NativeInkView extends View {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 if (i == index) continue;
                 Contact writer = active.get(key(event, i));
-                if (writer != null && writer.mode.equals("pen")) samplePointer(writer, event, i, offsetX, offsetY);
+                if (writer != null && writer.mode.equals("pen") && samplePointer(writer, event, i, offsetX, offsetY)) {
+                    active.remove(key(event, i));
+                    finish(writer);
+                }
             }
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -592,7 +632,10 @@ final class NativeInkView extends View {
                         emit(contact, "start", false); contact.sent = 1; contact.awaitingFrame = true;
                     }
                 }
-                samplePointer(contact, event, i, offsetX, offsetY);
+                if (samplePointer(contact, event, i, offsetX, offsetY)) {
+                    active.remove(key(event, i));
+                    finish(contact);
+                }
             }
             return ownedDevices.contains(device);
         }
@@ -612,7 +655,19 @@ final class NativeInkView extends View {
         if (action == MotionEvent.ACTION_CANCEL) { boolean handled = ownedDevices.contains(device); cancelStream(device); return handled; }
         return ownedDevices.contains(device);
     }
-    private void samplePointer(Contact contact, MotionEvent event, int i, float offsetX, float offsetY) {
+    private static float forceAt(Contact contact, MotionEvent event, int i, int history) {
+        float force = history < 0 ? event.getPressure(i) : event.getHistoricalPressure(i, history);
+        if (contact.sizeReference == 0) return force;
+        if (force > 0 && force < 1) {
+            contact.sizeReference = 0;
+            return force;
+        }
+        float diameter = history < 0 ? Math.min(event.getTouchMajor(i), event.getTouchMinor(i))
+            : Math.min(event.getHistoricalTouchMajor(i, history), event.getHistoricalTouchMinor(i, history));
+        if (diameter > 0) contact.lastForce = diameter / (diameter + contact.sizeReference);
+        return contact.lastForce;
+    }
+    private boolean samplePointer(Contact contact, MotionEvent event, int i, float offsetX, float offsetY) {
         // MotionEvent history is already ordered per pointer. Join its stable
         // midpoint segments before rasterization, preserving each turn and the
         // original pressure/time ordering. Dashed paths keep per-segment phase.
@@ -622,19 +677,30 @@ final class NativeInkView extends View {
             contact.delta.rewind();
             contact.delta.moveTo(contact.rasterX, contact.rasterY);
         }
-        if (!contact.mode.equals("transform")) {
-            for (int h = 0; h < event.getHistorySize(); h++) {
-                sample(contact, event.getHistoricalX(i,h)-offsetX, event.getHistoricalY(i,h)-offsetY,
-                    event.getHistoricalPressure(i,h), false);
+        boolean crossed = false;
+        int history = event.getHistorySize();
+        boolean batchBrush = history > 0 && contact.brush != null && contact.cuts.isEmpty();
+        if (batchBrush) contact.brush.beginBatch();
+        int start = contact.mode.equals("transform") ? history : 0;
+        for (int h = start; h <= history; h++) {
+            boolean current = h == history;
+            float px = (current ? event.getX(i) : event.getHistoricalX(i, h)) - offsetX;
+            float py = (current ? event.getY(i) : event.getHistoricalY(i, h)) - offsetY;
+            if (contact.fence != null && !contact.fence.contains(x + px / scale, y + py / scale)) {
+                crossed = true;
+                break;
             }
+            sample(contact, px, py, forceAt(contact, event, i, current ? -1 : h), false);
         }
-        sample(contact, event.getX(i)-offsetX, event.getY(i)-offsetY, event.getPressure(i), false);
+        if (batchBrush) contact.brush.endBatch();
         if (contact.batching) {
             contact.batching = false;
             contact.raster.commit(contact.delta, contact.paint, contact.points.size() - 1);
             updateTip(contact);
         }
         renderSamples(contact, event.getEventTime());
+        if (!crossed) publishWritingBounds(contact);
+        return crossed;
     }
     private void updateTip(Contact contact) {
         contact.tip.rewind();
@@ -704,7 +770,14 @@ final class NativeInkView extends View {
             contact.batchDamage.union(damage);
         } else requestRender(damage);
         if(first)contact.bounds.set(damage);else contact.bounds.union(damage);
-        contact.points.add(x + px / scale, y + py / scale, pressure);
+        float cssX = x + px / scale, cssY = y + py / scale;
+        contact.points.add(cssX, cssY, pressure);
+        if (contact.mode.equals("pen")) {
+            RectF extent = contact.writingBounds;
+            if (first) extent.set(cssX, cssY, cssX, cssY);
+            else extent.set(Math.min(extent.left, cssX), Math.min(extent.top, cssY),
+                Math.max(extent.right, cssX), Math.max(extent.bottom, cssY));
+        }
         geometry(contact,px,py,pressure,first,contact.points.size()-1);
     }
     private final RectF lassoBand = new RectF();
@@ -741,7 +814,7 @@ final class NativeInkView extends View {
         // A pen lifted before this sample may still be awaiting its scene frame.
         // Defer its mask work until presentation. If the scene installs it first,
         // the retained scene already has this sweep and no preview copy is needed.
-        if (!pending.isEmpty()) liftedCuts.add(new LiftedInkCut(contact.id,liftedSequence,cut,area));
+        if (!liftedByCell.isEmpty()) liftedCuts.add(new LiftedInkCut(contact.id,liftedSequence,cut,area));
         for(Contact writer:active.values())if(writer.mode.equals("pen")&&RectF.intersects(writer.bounds,area)){
             InkCut inkCut=new InkCut(contact.id,writer.points.size()-1,fromX,fromY,px,py,contact.major*scale,contact.minor*scale,cut);
             writer.cuts.add(inkCut);erasePreview(writer,inkCut);
@@ -812,7 +885,7 @@ final class NativeInkView extends View {
         }
         String id = contact.id, stamp = contact.token, kind = contact.mode, pointerType = contact.pointerType;
         boolean temporary = contact.palm;
-        boolean realPressure = contact.realPressure;
+        boolean pressureSamples = contact.pressureSamples, bounded = contact.fence != null;
         float major = contact.major, minor = contact.minor;
         long sequence=contact.nativeSequence;
         List<InkCut> cuts=complete&&contact.mode.equals("pen")?new ArrayList<>(contact.cuts):java.util.Collections.emptyList();
@@ -835,12 +908,47 @@ final class NativeInkView extends View {
             for(InkCut cut:cuts)erased.put(new JSObject().put("gesture",cut.gesture).put("at",cut.at).put("width",cut.width/ratio).put("height",cut.height/ratio)
                 .put("path",new JSArray(java.util.Arrays.asList(new JSArray(java.util.Arrays.asList(originX+cut.fromX/ratio,originY+cut.fromY/ratio)),new JSArray(java.util.Arrays.asList(originX+cut.toX/ratio,originY+cut.toY/ratio))))));
             JSObject message=new JSObject().put("id",id).put("token",stamp).put("phase",phase).put("points",points)
-                .put("mode",kind).put("palm",temporary).put("width",major).put("height",minor)
-                .put("pointerType",pointerType).put("realPressure",realPressure).put("nativeSequence",sequence).put("transform",transform);
+                .put("bounded", bounded).put("mode",kind).put("palm",temporary).put("width",major).put("height",minor)
+                .put("pointerType",pointerType).put("pressureSamples",pressureSamples).put("nativeSequence",sequence).put("transform",transform);
             if(positions!=null)message.put("pointsBinary",android.util.Base64.encodeToString(positions.array(),android.util.Base64.NO_WRAP));
             if(cuts.size()<16)message.put("cuts",erased);
             else message.put("cutsJson",erased.toString());
             events.contact(message);
+        });
+    }
+
+    synchronized void acknowledgeWritingBounds(String id) {
+        for (Contact contact : active.values()) {
+            if (!contact.mode.equals("pen") || !contact.id.equals(id)) continue;
+            if (contact.sentWritingBounds == null) {
+                float x = contact.points.get(0, 0), y = contact.points.get(0, 1);
+                contact.sentWritingBounds = new RectF(x, y, x, y);
+            }
+            contact.waitingForWritingBounds = false;
+            publishWritingBounds(contact);
+            return;
+        }
+    }
+
+    private void publishWritingBounds(Contact contact) {
+        if (contact.sentWritingBounds == null || contact.waitingForWritingBounds
+                || contact.writingBounds.equals(contact.sentWritingBounds)) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - contact.writingBoundsSentAt < 32) return;
+        contact.writingBoundsSentAt = now;
+        contact.waitingForWritingBounds = true;
+        contact.sentWritingBounds.set(contact.writingBounds);
+        float left = contact.writingBounds.left, top = contact.writingBounds.top;
+        float right = contact.writingBounds.right, bottom = contact.writingBounds.bottom;
+        String id = contact.id, stamp = contact.token, pointer = contact.pointerType;
+        // Only the layout extent crosses the bridge during writing. The path
+        // and its pressure samples stay native until the normal lift event.
+        publisher.execute(() -> {
+            JSArray points = new JSArray();
+            points.put(new JSArray(java.util.Arrays.asList(left, top, 0)));
+            points.put(new JSArray(java.util.Arrays.asList(right, bottom, 0)));
+            events.contact(new JSObject().put("id", id).put("token", stamp).put("phase", "bounds")
+                .put("mode", "pen").put("points", points).put("pointerType", pointer));
         });
     }
     synchronized void acknowledge(String id) {
@@ -972,11 +1080,23 @@ final class NativeInkView extends View {
         if(splitInk!=null)splitInk.draw(canvas);
         // Register cuts for all affected cells once, even when this first
         // clip is nowhere near the eraser.
-        if (!liftedCuts.isEmpty()) for (Contact contact : pending.values()) {
-            if (contact.liftedAt > 0) {
-                for (LiftedInkCut cut : liftedCuts) {
-                    if (contact.liftedAt <= cut.liftedThrough && RectF.intersects(contact.bounds,cut.bounds))
+        for (int i = 0; i < liftedCuts.size(); i++) {
+            LiftedInkCut cut = liftedCuts.get(i);
+            long sequence = ++cutSequence;
+            int size = NativeScene.SIZE;
+            int right = Math.min((getWidth()-1)/size, (int)Math.floor(cut.bounds.right/size));
+            int bottom = Math.min((getHeight()-1)/size, (int)Math.floor(cut.bounds.bottom/size));
+            for (int row = Math.max(0, (int)Math.floor(cut.bounds.top/size)); row <= bottom; row++) {
+                for (int col = Math.max(0, (int)Math.floor(cut.bounds.left/size)); col <= right; col++) {
+                    List<Contact> contacts = liftedByCell.get(NativeScene.key(col, row));
+                    if (contacts == null) continue;
+                    for (int k = 0; k < contacts.size(); k++) {
+                        Contact contact = contacts.get(k);
+                        if (contact.liftedAt > cut.liftedThrough) break;
+                        if (contact.lastCut == sequence || !RectF.intersects(contact.bounds,cut.bounds)) continue;
+                        contact.lastCut = sequence;
                         contact.coverage().eraseFinished(cut.gesture,cut.path,cut.bounds);
+                    }
                 }
             }
         }

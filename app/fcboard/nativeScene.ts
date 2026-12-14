@@ -197,10 +197,8 @@ export const nativeSceneNode = (
         element.strokeColor === "transparent" &&
         element.fillStyle === "solid"))
   ) {
-    const shapes =
-      element.type === "line"
-        ? ShapeCache.generateElementShape(element, null)
-        : [ShapeCache.generateElementShape(element, null)];
+    const drawing = ShapeCache.generateElementShape(element, null);
+    const shapes = Array.isArray(drawing) ? drawing : [drawing];
     const filled = element.backgroundColor !== "transparent";
     const shape = shapes[0];
     const paths = shape?.sets.filter(
@@ -446,6 +444,7 @@ export const createNativeSceneRenderer = (
   let selectionThrough = "";
   const selectionWaiters = new Map<string, () => void>();
   const sources = new Map<string, FcboardElement>();
+  const widgetSources = new Map<string, string>();
   // Configuration, retained pixels and transform start need the same expanded
   // selection. Menu/focus updates do not change frame children or bound text.
   type State = ReturnType<typeof api.getAppState>;
@@ -480,6 +479,7 @@ export const createNativeSceneRenderer = (
   const dirty = new Map<string, number>();
   const removals = new Map<string, number>();
   const bitmaps = new Set<string>();
+  const fixedVectors = new Set<string>();
   const imageStates = new Map<string, { image: unknown; inline: boolean }>();
   const queue = () => {
     if (!scheduled && !busy && alive && !failed) {
@@ -497,18 +497,28 @@ export const createNativeSceneRenderer = (
     }
     for (const id of removed) {
       sources.delete(id);
+      widgetSources.delete(id);
       dirty.delete(id);
       bitmaps.delete(id);
+      fixedVectors.delete(id);
       removals.set(id, through ?? -1);
     }
     for (const element of updated) {
       if (element.isDeleted) {
         sources.delete(element.id);
+        widgetSources.delete(element.id);
         dirty.delete(element.id);
         bitmaps.delete(element.id);
+        fixedVectors.delete(element.id);
         removals.set(element.id, through ?? -1);
       } else {
         sources.set(element.id, element);
+        const widget = element.customData?.fcWidget?.id;
+        if (widget) {
+          widgetSources.set(element.id, widget);
+        } else {
+          widgetSources.delete(element.id);
+        }
         dirty.set(element.id, through ?? -1);
         removals.delete(element.id);
       }
@@ -594,8 +604,11 @@ export const createNativeSceneRenderer = (
         state.frameToHighlight?.id,
       ]);
       if (changedView || pigment !== paint || reset) {
+        const recolor = pigment !== paint || reset;
         for (const id of sources.keys()) {
-          if (!dirty.has(id)) {
+          // Android already indexes decoded scene-space paths at the new
+          // camera. Only a viewport-dependent source needs re-encoding.
+          if ((recolor || !fixedVectors.has(id)) && !dirty.has(id)) {
             dirty.set(id, -1);
           }
         }
@@ -716,9 +729,20 @@ export const createNativeSceneRenderer = (
             } else {
               bitmaps.delete(id);
             }
+            if (
+              !node.bitmap &&
+              !node.clip &&
+              !source?.frameId &&
+              !source?.customData?.fcWidget
+            ) {
+              fixedVectors.add(id);
+            } else {
+              fixedVectors.delete(id);
+            }
           }
         } else {
           deleted.add(id);
+          fixedVectors.delete(id);
         }
       }
       const request = ++revision;
@@ -807,10 +831,8 @@ export const createNativeSceneRenderer = (
     const previousGizmo = latest?.renderConfig.gizmoPreviewId;
     const nextGizmo = config.renderConfig.gizmoPreviewId;
     if (previousGizmo !== nextGizmo) {
-      for (const [id, element] of sources) {
-        const widget = element.customData?.fcWidget?.id;
+      for (const [id, widget] of widgetSources) {
         if (
-          widget &&
           (widget === previousGizmo || widget === nextGizmo) &&
           !dirty.has(id)
         ) {

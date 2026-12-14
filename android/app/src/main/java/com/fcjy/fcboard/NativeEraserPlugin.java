@@ -63,10 +63,8 @@ public final class NativeEraserPlugin extends Plugin {
             android.os.Trace.beginSection("NativeEraser.erase");
             try {
                 JSObject data=payload(call);
-                org.json.JSONArray path=data.getJSONArray("path");
-                if(path.length()>120001)throw new IllegalArgumentException("Invalid eraser path");
                 NativeStrokeEraser scene=applyUpdates(call,data);
-                call.resolve(new JSObject().put("patches",scene.erase(path,data.optDouble("width",0d),data.optDouble("height",0d))));
+                call.resolve(new JSObject().put("patches",scene.erase(data.getString("sweep"),data.optDouble("width",0d),data.optDouble("height",0d))));
             } catch(Exception error) { call.reject(error.getMessage(),error); }
             finally{android.os.Trace.endSection();}
         });

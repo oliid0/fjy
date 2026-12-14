@@ -206,9 +206,12 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         startup("activity.create");
-        // Check the first-launch directory before the provider can create it.
-        nativeStartup = new NativeBoardStartup(this);
-        ((FcboardApplication)getApplication()).prepareBoardWebView();
+        FcboardApplication app = (FcboardApplication)getApplication();
+        nativeStartup = app.boardStartup();
+        if (nativeStartup == null) {
+            nativeStartup = new NativeBoardStartup(this);
+            app.prepareBoardWebView();
+        }
         String action = getIntent().getAction();
         if (savedInstanceState == null && (android.content.Intent.ACTION_MAIN.equals(action)
                 || (action == null && getIntent().getData() == null))) {

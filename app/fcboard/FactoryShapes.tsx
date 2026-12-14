@@ -129,6 +129,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
   >(undefined);
   const previewFrame = useRef<number | undefined>(undefined);
   const identity = () => shapeTarget(api);
+  const liveTarget = useRef("");
   const cancel = () => {
     if (previewFrame.current !== undefined) {
       cancelAnimationFrame(previewFrame.current);
@@ -353,8 +354,13 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         cancel();
       }
     };
+    const refreshTarget = () => {
+      liveTarget.current = identity();
+      refresh();
+    };
     const stop = api.onChange(refresh);
-    const stopDocument = classroomCommands.watch("document", refresh);
+    const stopDocument = classroomCommands.watch("document", refreshTarget);
+    const stopBoards = classroomCommands.watch("boards", refreshTarget);
     const stopInvalidate = classroomCommands.onInvalidate(cancel);
     const outsideMove = (event: PointerEvent) => {
       if (
@@ -381,6 +387,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
       cancel();
       stop();
       stopDocument();
+      stopBoards();
       stopInvalidate();
       window.removeEventListener("pointermove", outsideMove);
       window.removeEventListener("pointerup", outsideUp);
@@ -415,7 +422,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
       return;
     }
     if (
-      current.target !== identity() ||
+      current.target !== liveTarget.current ||
       current.revision !== classroomCommands.revision
     ) {
       cancel();
@@ -448,6 +455,10 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     move(event);
     if (gesture.current !== current) {
+      return;
+    }
+    if (current.target !== identity()) {
+      cancel();
       return;
     }
     gesture.current = undefined;
@@ -540,6 +551,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
             | { pen?: { color: string; penWidth: number; opacity: number } }
             | undefined;
           const start = point(event);
+          liveTarget.current = identity();
           gesture.current = {
             id: crypto.randomUUID(),
             pointer: event.pointerId,
@@ -555,7 +567,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
               opacity: document?.pen?.opacity ?? state.currentItemOpacity,
               fill: filled,
             },
-            target: identity(),
+            target: liveTarget.current,
             revision: classroomCommands.revision,
           };
           window.dispatchEvent(new Event("fcboard:shape-draw"));

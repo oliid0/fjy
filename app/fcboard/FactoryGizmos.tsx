@@ -236,6 +236,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   >(undefined);
   const gesture = useRef<Gesture | undefined>(undefined);
   const liveWidgetIds = useRef(new Set<string>());
+  const liveTarget = useRef("");
   const layer = useRef<SVGSVGElement>(null);
   const previewFrame = useRef<number | undefined>(undefined);
   const cancelPreview = () => {
@@ -425,7 +426,14 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     };
     const stop = api.onChange(() => refresh());
     const invalidate = classroomCommands.onInvalidate(restore);
-    const document = classroomCommands.watch("document", () => refresh(true));
+    const refreshTarget = () => {
+      liveTarget.current = identity();
+    };
+    const stopBoards = classroomCommands.watch("boards", refreshTarget);
+    const stopDocument = classroomCommands.watch("document", () => {
+      refreshTarget();
+      refresh(true);
+    });
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     const resize = () => {
       clearTimeout(resizeTimer);
@@ -470,13 +478,15 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     window.addEventListener("pointermove", outsideMove);
     window.addEventListener("pointerup", outsideUp);
     window.addEventListener("pointercancel", cancel);
+    refreshTarget();
     refresh();
     return () => {
       restore();
       stop();
       stopScene?.();
       invalidate();
-      document();
+      stopDocument();
+      stopBoards();
       window.removeEventListener("resize", resize);
       clearTimeout(resizeTimer);
       window.removeEventListener("blur", blur);
@@ -578,6 +588,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     const document = classroomCommands.read("document") as
       | { ink: InkStroke[] }
       | undefined;
+    liveTarget.current = identity();
     gesture.current = {
       id: event.pointerId,
       action,
@@ -597,7 +608,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
             })()
           : undefined,
       before: document?.ink.filter((stroke) => stroke.widget?.id === widget.id),
-      target: identity(),
+      target: liveTarget.current,
       revision: classroomCommands.revision,
       sweep: 0,
     };
@@ -640,8 +651,8 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       return;
     }
     if (
-      active.target !== identity() ||
       active.revision !== classroomCommands.revision ||
+      active.target !== liveTarget.current ||
       !liveWidgetIds.current.has(active.original.id)
     ) {
       restore();

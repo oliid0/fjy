@@ -86,9 +86,9 @@ export const responsesEndpoint = (value: string) =>
   migrateResponseEndpoint(validateEndpoint(value));
 
 let modelDefault: "local" | "cloud" = "cloud";
-let allowAndroidLocalModels = false;
-export const localSpeechAndTranslationAllowed = () =>
-  Capacitor.getPlatform?.() !== "android" || allowAndroidLocalModels;
+let limited: boolean | undefined;
+export const constrainedAndroid = () =>
+  Capacitor.getPlatform?.() === "android" && limited !== false;
 let requestModelDefaults: Promise<void> | undefined;
 export const loadAndroidModelDefaults = () => {
   if (Capacitor.getPlatform?.() !== "android") {
@@ -97,8 +97,8 @@ export const loadAndroidModelDefaults = () => {
   return (requestModelDefaults ||= Promise.resolve()
     .then(() => Classroom.modelDefaults())
     .then(({ local, constrained }) => {
-      allowAndroidLocalModels = !(constrained ?? !local);
-      modelDefault = local && allowAndroidLocalModels ? "local" : "cloud";
+      limited = constrained ?? !local;
+      modelDefault = local && !limited ? "local" : "cloud";
       window.dispatchEvent(new Event(SETTINGS_CHANGED));
     })
     .catch(() => {
@@ -130,11 +130,19 @@ export const loadSettings = (): Settings => {
       ...preferences,
       transcription:
         saved.transcription ?? saved.speech ?? androidDefaults.transcription,
-      ...(!localSpeechAndTranslationAllowed()
+      ...(constrainedAndroid()
         ? {
-            speech: "cloud",
+            // Older releases saved automatic defaults as if they were user choices.
+            speech:
+              saved.localVoiceOptIn === true && saved.speech === "local"
+                ? "local"
+                : "cloud",
             transcription: "cloud",
-            translationProvider: "cloud",
+            translationProvider:
+              saved.localLanguageOptIn === true &&
+              saved.translationProvider === "local"
+                ? "local"
+                : "cloud",
           }
         : {}),
       realtimeModel:
@@ -195,6 +203,12 @@ export const saveSettings = (settings: Settings, rememberKey: boolean) => {
     "fcboard-settings",
     JSON.stringify({
       ...settings,
+      ...(constrainedAndroid()
+        ? {
+            localVoiceOptIn: settings.speech === "local",
+            localLanguageOptIn: settings.translationProvider === "local",
+          }
+        : {}),
       endpoint: migrateResponseEndpoint(settings.endpoint),
       imageGenerationVersion: 1,
       apiKey: rememberKey ? settings.apiKey : "",
@@ -217,14 +231,23 @@ export const currentSettings = (): Settings => {
   }
 };
 
+const languageConfigured = (settings: Settings) =>
+  settings.translationProvider === "local" || !!settings.apiKey.trim();
+
+export const teachingToolVisibility = () => {
+  const limited = constrainedAndroid();
+  const settings = currentSettings();
+  return {
+    languagePen: !limited || languageConfigured(settings),
+    voiceCommands:
+      !limited || settings.speech === "local" || !!settings.speechKey.trim(),
+  };
+};
+
 export const inkAssistCanStart = (mode: string) => {
   const settings = currentSettings();
   if (mode === "language") {
-    return (
-      !!settings.apiKey.trim() ||
-      (settings.translationProvider === "local" &&
-        localSpeechAndTranslationAllowed())
-    );
+    return languageConfigured(settings);
   }
   return (
     (mode !== "function" && mode !== "calculation") ||

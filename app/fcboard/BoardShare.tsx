@@ -17,17 +17,15 @@ import documentIcon from "./factory-share-icons/document.svg?url";
 import imageIcon from "./factory-share-icons/jpg.svg?url";
 import pdfIcon from "./factory-share-icons/pdf.svg?url";
 
-import { saveBoardFile, savePageFiles, boardFileContent } from "./boardFile";
+import { saveBoardFile, savePageFiles } from "./boardFile";
 import { MailComposer } from "./MailComposer";
 import { ShareQRCode, useShareProtection } from "./ShareQRCode";
 import { boardPageExportOptions, boardCanvasSize } from "./boardExport";
 import { ShareServerChooser } from "./ShareServerChooser";
-import { BzdCodeDialog } from "./BzdCodeDialog";
-import { CloudPageShare, uploadCloudBzd } from "./cloudTransfers";
-import { loadCloudShare } from "./cloudShare";
+import { CloudPageShare } from "./cloudTransfers";
 
-import type { CloudShareConfig } from "./cloudShare";
 import type { Board } from "./boards";
+import type { CloudShareConfig } from "./cloudShare";
 import type { BoardPages, BoardCanvasSize } from "./boardExport";
 
 const saveRasterPages = (
@@ -78,7 +76,6 @@ export const BoardShare = () => {
   const [choosing, setChoosing] = useState(true);
   const pageLimit = savingFile ? 100 : 20;
   const [transfer, setTransfer] = useState<"qr">();
-  const [code, setCode] = useState("");
   const cloud = useRef<CloudPageShare | undefined>(undefined);
   useEffect(() => {
     let active = true;
@@ -143,7 +140,6 @@ export const BoardShare = () => {
       setSavingFile(saveFile);
       setChoosing(!saveFile);
       setTransfer(undefined);
-      setCode("");
       setOpen(true);
       setBusy(true);
       setError("");
@@ -280,41 +276,10 @@ export const BoardShare = () => {
           args.signal instanceof AbortSignal ? args.signal : undefined,
         ),
     );
-    const stopCloud = classroomCommands.register(
-      "board.cloudSave",
-      "Save all editable pages to the configured cloud file service and display its extraction code.",
-      async (args) => {
-        const config = (args.config ?? loadCloudShare()) as CloudShareConfig;
-        if (
-          !config ||
-          typeof config.endpoint !== "string" ||
-          typeof config.key !== "string"
-        ) {
-          throw new Error(t("fcboard.invalid_style_parameters"));
-        }
-        const signal =
-          args.signal instanceof AbortSignal ? args.signal : undefined;
-        signal?.throwIfAborted();
-        const workspace = (await classroomCommands.execute({
-          name: "board.pages",
-        })) as BoardPages;
-        const result = await uploadCloudBzd(
-          config,
-          await boardFileContent(workspace.boards, signal, workspace.active),
-          signal,
-        );
-        signal?.throwIfAborted();
-        setCode(result.code);
-        setOpen(true);
-        setTransfer(undefined);
-        return result;
-      },
-    );
     return () => {
       stopShare();
       stopMail();
       stopSave();
-      stopCloud();
     };
   }, [native]);
   useEffect(
@@ -544,9 +509,6 @@ export const BoardShare = () => {
         message={mailResult.message}
       />
     ) : null;
-  }
-  if (code) {
-    return <BzdCodeDialog code={code} onClose={() => void close()} />;
   }
   if (transfer) {
     return (

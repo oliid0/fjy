@@ -19,6 +19,8 @@ import {
 } from "react";
 
 import {
+  fourLineFence,
+  insideFourLineFence,
   switchWhiteboardPen,
   whiteboardInkStyle,
 } from "@fcboard/fcboard/whiteboardPen";
@@ -173,6 +175,7 @@ import {
   documentWritingParts,
   insertionWritingTargets,
   insertionWritingForStroke,
+  insertionWritingAt,
   insertionWritingText,
   insertionWritingTextIds,
 } from "./insertionWriting";
@@ -543,6 +546,9 @@ export const FilePreview = ({
   const [ink, setInk] = useState<DocumentInk>({});
   const [draft, setDraft] = useState<InkStroke | null>(null);
   const draftRef = useRef<InkStroke | null>(null);
+  const writingFence = useRef<ReturnType<typeof fourLineFence> | undefined>(
+    undefined,
+  );
   const draftFrame = useRef(0);
   const paintDraft = () => {
     if (!draftFrame.current) {
@@ -3425,28 +3431,28 @@ export const FilePreview = ({
     }
     const currentInk = inkRef.current[page] || [];
     requests.prune(currentInk.map((stroke) => stroke.id));
-    const targets = insertionWritingTargets(documentWritingParts(currentInk));
+    let targets: ReturnType<typeof insertionWritingTargets> | undefined;
     const targetFor = (stroke: InkStroke) => {
-      const mode = stroke.fcInk?.assist;
-      if (mode && mode !== "text") {
+      if (stroke.fcInk?.assist !== "text") {
         return undefined;
       }
-      const target = insertionWritingForStroke(
-        targets,
-        stroke.points,
-        stroke.width,
-      )?.target;
-      return mode || target?.insertion.kind === "fourline" ? target : undefined;
+      targets ??= insertionWritingTargets(documentWritingParts(currentInk));
+      return insertionWritingForStroke(targets, stroke.points, stroke.width)
+        ?.target;
     };
     const contact = draftRef.current;
     const pending = currentInk.filter((stroke) => {
+      const mode = stroke.fcInk?.assist;
+      if (!mode || recognized.current.has(stroke.id)) {
+        return false;
+      }
       if (
         contact &&
-        stroke.fcInk?.assist === contact.fcInk?.assist &&
+        mode === contact.fcInk?.assist &&
         extendsInkRequest(
           {
             ink: [stroke.points],
-            mode: stroke.fcInk?.assist || "text",
+            mode,
           },
           [contact.points],
         )
@@ -3458,17 +3464,11 @@ export const FilePreview = ({
         stroke.generated ||
         stroke.language ||
         (stroke.insertion?.kind === "table" &&
-          stroke.insertion.inkCell !== undefined) ||
-        !stroke.fcInk ||
-        recognized.current.has(stroke.id)
+          stroke.insertion.inkCell !== undefined)
       ) {
         return false;
       }
-      if (stroke.fcInk.assist || targetFor(stroke)) {
-        return true;
-      }
-      recognized.current.add(stroke.id);
-      return false;
+      return true;
     });
     const last = pending
       .filter((stroke) => requests.available(stroke.id))
@@ -3940,6 +3940,7 @@ export const FilePreview = ({
     }
     erasing.current = null;
     draftRef.current = null;
+    writingFence.current = undefined;
     setDraft(null);
     setEraserPreview(null);
     if (owner?.target.hasPointerCapture(owner.id)) {
@@ -4164,14 +4165,21 @@ export const FilePreview = ({
       removeAt(samples.slice(from));
       setEraserPreview({ ...erasing.current, position: samples.at(-1)! });
     } else if (draftRef.current) {
+      const fence = writingFence.current;
+      const outside = fence
+        ? samples.findIndex(([x, y]) => !insideFourLineFence(fence, x, y))
+        : -1;
+      const accepted = outside < 0 ? samples : samples.slice(0, outside);
       const stroke = {
         ...draftRef.current,
-        points: [...draftRef.current.points, ...samples],
+        points: [...draftRef.current.points, ...accepted],
         pressures: draftRef.current.simulatePressure
           ? []
           : [
               ...(draftRef.current.pressures || []),
-              ...events.map((sample) => sample.pressure),
+              ...events
+                .slice(0, accepted.length)
+                .map((sample) => sample.pressure),
             ],
       };
       if (stroke.fcInk?.assist) {
@@ -4179,6 +4187,10 @@ export const FilePreview = ({
       }
       draftRef.current = stroke;
       paintDraft();
+      if (outside >= 0) {
+        finishInkGesture(event);
+        return false;
+      }
       const table = tableWriting.current;
       if (table) {
         if (
@@ -4218,6 +4230,203 @@ export const FilePreview = ({
       }
     }
     return true;
+  };
+  const finishInkGesture = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (erasing.current?.path) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const next = eraseDocumentRegion(
+        gestureBefore.current,
+        erasing.current.path,
+        (0.125 * 1000) / (rect.width || 1000),
+      );
+      if (next !== gestureBefore.current) {
+        commitInk(
+          {
+            ...inkRef.current,
+            [page]: next,
+          },
+          false,
+        );
+      }
+    }
+    if (selecting && selectionGesture.current) {
+      const area = visibleDocumentArea(
+        stage.current,
+        size,
+        zoomRef.current,
+        scroll,
+      );
+      const selection = selectionGesture.current;
+      const end = point(event);
+      const bounds = draftRef.current
+        ? circleRegion(draftRef.current.points, area.viewport, area.scale)
+        : selection.bounds && selection.handle
+        ? selection.handle === "move"
+          ? {
+              left: selection.bounds.left + end[0] - selection.origin[0],
+              right: selection.bounds.right + end[0] - selection.origin[0],
+              top: selection.bounds.top + end[1] - selection.origin[1],
+              bottom: selection.bounds.bottom + end[1] - selection.origin[1],
+            }
+          : selection.transformed || selection.bounds
+        : undefined;
+      selectedInkRef.current = selection.handle
+        ? selection.ids
+        : bounds && draftRef.current && hasRegionArea(draftRef.current.points)
+        ? selectDocumentLasso(
+            inkRef.current[page] || [],
+            draftRef.current.points,
+          )
+        : [];
+      const selected = (inkRef.current[page] || []).filter((stroke) =>
+        selectedInkRef.current.includes(stroke.id),
+      );
+      const selectedBounds = selected.map(documentStrokeBounds);
+      const padding = 20 / area.scale;
+      const operation =
+        !selection.handle && bounds && selectedBounds.length
+          ? {
+              left:
+                Math.min(...selectedBounds.map((value) => value.left)) -
+                padding,
+              top:
+                Math.min(...selectedBounds.map((value) => value.top)) - padding,
+              right:
+                Math.max(...selectedBounds.map((value) => value.right)) +
+                padding,
+              bottom:
+                Math.max(...selectedBounds.map((value) => value.bottom)) +
+                padding,
+            }
+          : selection.handle
+          ? bounds
+          : undefined;
+      if (!selection.handle) {
+        const region = selectionPathBounds(draftRef.current?.points);
+        semanticSelection.current =
+          operation && region
+            ? {
+                page,
+                ids: [...selectedInkRef.current],
+                frame: operation,
+                region,
+              }
+            : undefined;
+      }
+      setLasso(operation ? regionPath(operation) : []);
+      if (
+        selectionGesture.current.handle &&
+        gestureBefore.current !== inkRef.current[page]
+      ) {
+        (past.current[page] ||= []).push(gestureBefore.current);
+        future.current[page] = [];
+        refreshHistory((value) => value + 1);
+      }
+      selectionGesture.current = null;
+    } else if (draftRef.current) {
+      let stroke = {
+        ...draftRef.current,
+        fcInk: finishFactoryInk(draftRef.current.fcInk),
+      };
+      let currentInk = inkRef.current[page] || [];
+      if (
+        !stroke.insertion &&
+        (!stroke.fcInk?.assist || stroke.fcInk.assist === "text")
+      ) {
+        const hit = insertionWritingForStroke(
+          insertionWritingTargets(documentWritingParts(currentInk)),
+          stroke.points,
+          stroke.width,
+        );
+        if (hit) {
+          const { target, width, height } = hit;
+          const object =
+            width > target.width || height > target.height
+              ? readDocumentInsertions(
+                  currentInk.filter(
+                    (item) => item.insertion?.id === target.insertion.id,
+                  ),
+                )[0]
+              : undefined;
+          const insertion = object
+            ? growWritingInsertion(object, hit)
+            : target.insertion;
+          stroke = {
+            ...stroke,
+            insertion: {
+              ...insertion,
+              inkCell: target.index,
+              origin: {
+                x: stroke.points[0][0],
+                y: stroke.points[0][1],
+              },
+            },
+          };
+          if (object) {
+            currentInk = [
+              ...currentInk.filter((item) => item.insertion?.id !== object.id),
+              ...insertionSkeletons(insertion).map((shape) =>
+                shapeInk(shape, "insertion"),
+              ),
+              ...carryDocumentInsertionContents(
+                currentInk,
+                insertion,
+                target.index,
+              ),
+            ];
+          }
+        }
+      }
+      const table = tableWriting.current;
+      const ids = new Set([stroke.id]);
+      const next = growDocumentTableWriting(
+        [...(table ? gestureBefore.current : currentInk), stroke],
+        ids,
+        table
+          ? {
+              targets: new Map([[stroke.id, table.target]]),
+              active: ids,
+            }
+          : undefined,
+      );
+      if (table) {
+        (past.current[page] ||= []).push(gestureBefore.current);
+        future.current[page] = [];
+        refreshHistory((value) => value + 1);
+      }
+      tableWriting.current = null;
+      commitInk(
+        {
+          ...inkRef.current,
+          [page]: [...next],
+        },
+        !table,
+      );
+    } else if (
+      erasing.current &&
+      gestureBefore.current !== inkRef.current[page]
+    ) {
+      const current = inkRef.current[page] || [];
+      const reflowed = shrinkDocumentErasure(gestureBefore.current, current);
+      if (reflowed !== current) {
+        commitInk({ ...inkRef.current, [page]: [...reflowed] }, false);
+      }
+      (past.current[page] ||= []).push(gestureBefore.current);
+      future.current[page] = [];
+      refreshHistory((value) => value + 1);
+    }
+    activePointer.current = null;
+    if (selecting) {
+      classroomCommands.changed("document");
+    }
+    erasing.current = null;
+    draftRef.current = null;
+    writingFence.current = undefined;
+    setDraft(null);
+    setEraserPreview(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
   };
   const paths = [...(ink[page] || []), ...(draft ? [draft] : [])];
   const regionBounds =
@@ -4985,6 +5194,20 @@ export const FilePreview = ({
             inkProfile,
             1000 / event.currentTarget.getBoundingClientRect().width,
           );
+          const start = point(event);
+          const parts = !selecting
+            ? documentWritingParts(gestureBefore.current)
+            : [];
+          const grid = insertionWritingAt(
+            insertionWritingTargets(
+              parts.filter((part) => part.insertion.kind === "fourline"),
+            ),
+            start,
+          );
+          writingFence.current = grid ? fourLineFence(grid) : undefined;
+          if (grid && style.customData.fcInk.assist !== "text") {
+            style.customData.fcInk.assist = undefined;
+          }
           if (style.customData.fcInk.pen === "rainbow") {
             style.customData.fcInk.rainbow = { x: 0, width: 1000 };
           }
@@ -4997,7 +5220,7 @@ export const FilePreview = ({
             strokeStyle: selecting ? "dashed" : style.strokeStyle,
             simulatePressure: style.simulatePressure,
             pressures: style.simulatePressure ? [] : [event.pressure],
-            points: [point(event)],
+            points: [start],
           };
           if (stroke.fcInk?.assist) {
             prepareInkAssist(inkAssistMode(stroke.fcInk.assist), "document");
@@ -5005,13 +5228,7 @@ export const FilePreview = ({
           }
           draftRef.current = stroke;
           setDraft(stroke);
-          const start = stroke.points[0];
-          const target =
-            !selecting &&
-            tableWritingContact(
-              documentWritingParts(gestureBefore.current),
-              start,
-            );
+          const target = !grid && tableWritingContact(parts, start);
           tableWriting.current = target
             ? {
                 target: {
@@ -5029,211 +5246,8 @@ export const FilePreview = ({
       }}
       onPointerMove={updateInkGesture}
       onPointerUp={(event) => {
-        if (!updateInkGesture(event)) {
-          return;
-        }
-        if (erasing.current?.path) {
-          const rect = event.currentTarget.getBoundingClientRect();
-          const next = eraseDocumentRegion(
-            gestureBefore.current,
-            erasing.current.path,
-            (0.125 * 1000) / (rect.width || 1000),
-          );
-          if (next !== gestureBefore.current) {
-            commitInk(
-              {
-                ...inkRef.current,
-                [page]: next,
-              },
-              false,
-            );
-          }
-        }
-        if (selecting && selectionGesture.current) {
-          const area = visibleDocumentArea(
-            stage.current,
-            size,
-            zoomRef.current,
-            scroll,
-          );
-          const selection = selectionGesture.current;
-          const end = point(event);
-          const bounds = draftRef.current
-            ? circleRegion(draftRef.current.points, area.viewport, area.scale)
-            : selection.bounds && selection.handle
-            ? selection.handle === "move"
-              ? {
-                  left: selection.bounds.left + end[0] - selection.origin[0],
-                  right: selection.bounds.right + end[0] - selection.origin[0],
-                  top: selection.bounds.top + end[1] - selection.origin[1],
-                  bottom:
-                    selection.bounds.bottom + end[1] - selection.origin[1],
-                }
-              : selection.transformed || selection.bounds
-            : undefined;
-          selectedInkRef.current = selection.handle
-            ? selection.ids
-            : bounds &&
-              draftRef.current &&
-              hasRegionArea(draftRef.current.points)
-            ? selectDocumentLasso(
-                inkRef.current[page] || [],
-                draftRef.current.points,
-              )
-            : [];
-          const selected = (inkRef.current[page] || []).filter((stroke) =>
-            selectedInkRef.current.includes(stroke.id),
-          );
-          const selectedBounds = selected.map(documentStrokeBounds);
-          const padding = 20 / area.scale;
-          const operation =
-            !selection.handle && bounds && selectedBounds.length
-              ? {
-                  left:
-                    Math.min(...selectedBounds.map((value) => value.left)) -
-                    padding,
-                  top:
-                    Math.min(...selectedBounds.map((value) => value.top)) -
-                    padding,
-                  right:
-                    Math.max(...selectedBounds.map((value) => value.right)) +
-                    padding,
-                  bottom:
-                    Math.max(...selectedBounds.map((value) => value.bottom)) +
-                    padding,
-                }
-              : selection.handle
-              ? bounds
-              : undefined;
-          if (!selection.handle) {
-            const region = selectionPathBounds(draftRef.current?.points);
-            semanticSelection.current =
-              operation && region
-                ? {
-                    page,
-                    ids: [...selectedInkRef.current],
-                    frame: operation,
-                    region,
-                  }
-                : undefined;
-          }
-          setLasso(operation ? regionPath(operation) : []);
-          if (
-            selectionGesture.current.handle &&
-            gestureBefore.current !== inkRef.current[page]
-          ) {
-            (past.current[page] ||= []).push(gestureBefore.current);
-            future.current[page] = [];
-            refreshHistory((value) => value + 1);
-          }
-          selectionGesture.current = null;
-        } else if (draftRef.current) {
-          let stroke = {
-            ...draftRef.current,
-            fcInk: finishFactoryInk(draftRef.current.fcInk),
-          };
-          let currentInk = inkRef.current[page] || [];
-          if (
-            !stroke.insertion &&
-            (!stroke.fcInk?.assist || stroke.fcInk.assist === "text")
-          ) {
-            const hit = insertionWritingForStroke(
-              insertionWritingTargets(documentWritingParts(currentInk)),
-              stroke.points,
-              stroke.width,
-            );
-            if (hit) {
-              const { target, width, height } = hit;
-              const object =
-                width > target.width || height > target.height
-                  ? readDocumentInsertions(
-                      currentInk.filter(
-                        (item) => item.insertion?.id === target.insertion.id,
-                      ),
-                    )[0]
-                  : undefined;
-              const insertion = object
-                ? growWritingInsertion(object, hit)
-                : target.insertion;
-              stroke = {
-                ...stroke,
-                insertion: {
-                  ...insertion,
-                  inkCell: target.index,
-                  origin: {
-                    x: stroke.points[0][0],
-                    y: stroke.points[0][1],
-                  },
-                },
-              };
-              if (object) {
-                currentInk = [
-                  ...currentInk.filter(
-                    (item) => item.insertion?.id !== object.id,
-                  ),
-                  ...insertionSkeletons(insertion).map((shape) =>
-                    shapeInk(shape, "insertion"),
-                  ),
-                  ...carryDocumentInsertionContents(
-                    currentInk,
-                    insertion,
-                    target.index,
-                  ),
-                ];
-              }
-            }
-          }
-          const table = tableWriting.current;
-          const ids = new Set([stroke.id]);
-          const next = growDocumentTableWriting(
-            [...(table ? gestureBefore.current : currentInk), stroke],
-            ids,
-            table
-              ? {
-                  targets: new Map([[stroke.id, table.target]]),
-                  active: ids,
-                }
-              : undefined,
-          );
-          if (table) {
-            (past.current[page] ||= []).push(gestureBefore.current);
-            future.current[page] = [];
-            refreshHistory((value) => value + 1);
-          }
-          tableWriting.current = null;
-          commitInk(
-            {
-              ...inkRef.current,
-              [page]: [...next],
-            },
-            !table,
-          );
-        } else if (
-          erasing.current &&
-          gestureBefore.current !== inkRef.current[page]
-        ) {
-          const current = inkRef.current[page] || [];
-          const reflowed = shrinkDocumentErasure(
-            gestureBefore.current,
-            current,
-          );
-          if (reflowed !== current) {
-            commitInk({ ...inkRef.current, [page]: [...reflowed] }, false);
-          }
-          (past.current[page] ||= []).push(gestureBefore.current);
-          future.current[page] = [];
-          refreshHistory((value) => value + 1);
-        }
-        activePointer.current = null;
-        if (selecting) {
-          classroomCommands.changed("document");
-        }
-        erasing.current = null;
-        draftRef.current = null;
-        setDraft(null);
-        setEraserPreview(null);
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
+        if (updateInkGesture(event)) {
+          finishInkGesture(event);
         }
       }}
       onPointerCancel={(event) => {

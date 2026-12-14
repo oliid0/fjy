@@ -1013,6 +1013,36 @@
     }
   }
 }
+.fc-cloud-drive {
+  width: min(520px, calc(100vw - 24px));
+  ul {
+    list-style: none;
+    margin: 12px;
+    padding: 0;
+  }
+  li button {
+    justify-content: flex-start;
+    text-align: start;
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  form {
+    padding: 12px;
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  label {
+    display: grid;
+    gap: 4px;
+    flex: 1;
+  }
+  input {
+    width: 100%;
+    min-height: 44px;
+  }
+}
 .fc-network-address {
   overflow-wrap: anywhere;
   font-size: 12px;

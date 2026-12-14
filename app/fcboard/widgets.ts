@@ -647,7 +647,7 @@ export const renderWidget = (
     !isSolid &&
     !transaction.exact &&
     !classroomCommands.has("document.widget") &&
-    !existing.some((element) => element.customData?.fcWidget?.id === widget.id)
+    !found
   ) {
     const [left, top, right, bottom] = getCommonBounds(
       convertToFcboardElements(widgetShapes(widget)),
@@ -722,13 +722,7 @@ export const renderWidget = (
           appState: {
             selectedElementIds: Object.fromEntries([
               ...Object.entries(api.getAppState().selectedElementIds).filter(
-                ([id, selected]) =>
-                  selected &&
-                  !existing.some(
-                    (element) =>
-                      element.id === id &&
-                      element.customData?.fcWidget?.id === widget.id,
-                  ),
+                ([id, selected]) => selected && !existingById.has(id),
               ),
               ...elements.map((element) => [element.id, true] as const),
             ]),

@@ -1354,8 +1354,30 @@ it("keeps native pen input full size while releasing the blank interaction bitma
   expect(overlay.style.width).toBe("1000px");
   expect(overlay.style.height).toBe("700px");
   act(() => api.setActiveTool({ type: "lasso" }));
+  expect(overlay.width).toBe(1);
+  const target = API.createElement({
+    type: "rectangle",
+    x: 100,
+    y: 100,
+    width: 80,
+    height: 60,
+  });
+  act(() => {
+    api.updateScene({
+      elements: [target],
+      appState: {
+        selectedElementIds: { [target.id]: true },
+        whiteboardSelection: selectedRegion([target], undefined, 1),
+      },
+    });
+  });
   await waitFor(() => expect(overlay.width).toBeGreaterThan(1));
   expect(overlay.height).toBeGreaterThan(1);
-  act(() => api.setActiveTool({ type: "eraser" }));
+  act(() => {
+    api.updateScene({
+      appState: { selectedElementIds: {}, whiteboardSelection: undefined },
+    });
+    api.setActiveTool({ type: "eraser" });
+  });
   await waitFor(() => expect(overlay.width).toBe(1));
 });

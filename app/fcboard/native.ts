@@ -75,6 +75,7 @@ export const Classroom = registerPlugin<{
     id: string;
     epoch: number;
     dismiss: string;
+    resize: string;
     image: string;
     x: number;
     y: number;
@@ -89,7 +90,10 @@ export const Classroom = registerPlugin<{
     erase: boolean;
     palmEnabled: boolean;
     palmThreshold: number;
-  }): Promise<{ image?: string }>;
+  }): Promise<{
+    image?: string;
+    bounds?: { x: number; y: number; width: number; height: number };
+  }>;
   dismissNote(options: { id: string }): Promise<void>;
   addListener(
     event: "noteBackground",

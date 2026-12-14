@@ -108,13 +108,10 @@ public class NativeInputTest {
             for(JSObject event:events){assertEquals("pen",event.optString("mode"));assertNotEquals("cancel",event.optString("phase"));}
         });
     }
-    @Test public void writingFenceEndsAtFirstExitEvenIfTheContactReenters() throws Exception {
-        NativeInkView.WritingFence fence = new NativeInkView.WritingFence(
-            new JSONArray("[55,55,45,45,1,0]"));
+    @Test public void penKeepsEntireStrokeWhenItLeavesAndReentersAnObject() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             List<JSObject> events = new ArrayList<>();
             NativeInkView view = surface(events, "pen");
-            view.setWritingFences(Collections.singletonList(fence));
             motion(view, MotionEvent.ACTION_DOWN, 11, 1, 2, 2, 20, 20);
             motion(view, MotionEvent.ACTION_MOVE, 11, 1, 2, 2, 60, 30);
             motion(view, MotionEvent.ACTION_MOVE, 11, 1, 2, 2, 120, 30);
@@ -123,11 +120,11 @@ public class NativeInputTest {
             assertEquals(2, events.size());
             JSObject ended = events.get(1);
             assertEquals("end", ended.optString("phase"));
-            assertTrue(ended.optBoolean("bounded"));
             JSONArray points = ended.optJSONArray("points");
             assertNotNull(points);
-            assertEquals(2, points.length());
-            assertEquals(60, points.optJSONArray(1).optDouble(0), .001);
+            assertEquals(4, points.length());
+            assertEquals(120, points.optJSONArray(2).optDouble(0), .001);
+            assertEquals(80, points.optJSONArray(3).optDouble(0), .001);
         });
     }
 

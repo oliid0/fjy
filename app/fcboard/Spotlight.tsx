@@ -25,7 +25,9 @@ export const Spotlight = ({ api }: { api: FcboardImperativeAPI }) => {
   const maskId = useId();
   const shapes = { circle: "○", rectangle: "□", triangle: "△", star: "☆" };
   const [shape, setShape] = useState<keyof typeof shapes>("circle");
-  const [popup, setPopup] = useState<"shape" | "settings" | null>(null);
+  const [popup, setPopup] = useState<"shape" | "settings" | "zoom" | null>(
+    null,
+  );
   const [alpha, setAlpha] = useState(0);
   const [picker, setPicker] = useState(false);
   const [backdrop, setBackdrop] = useState("#000000");
@@ -509,25 +511,30 @@ export const Spotlight = ({ api }: { api: FcboardImperativeAPI }) => {
             setPopup(popup === "settings" ? null : "settings");
           }}
         />
-        <label className="fc-spotlight-zoom">
-          <output>{Number(zoom.toFixed(2))}×</output>
-          <input
-            type="range"
-            min={1}
-            max={5}
-            step={0.05}
-            value={zoom}
-            aria-label={t("fcboard.zoom_level")}
-            aria-orientation="vertical"
-            aria-valuetext={`${zoom.toFixed(2)}×`}
-            onChange={(event) => {
-              setZoomError("");
-              setZoom(Number(event.currentTarget.value));
-              setPopup(null);
-              setPicker(false);
-            }}
-          />
-        </label>
+        <button
+          type="button"
+          className="fc-spotlight-zoom-button"
+          aria-label={t("fcboard.zoom_level")}
+          aria-expanded={popup === "zoom"}
+          onClick={() => {
+            setPicker(false);
+            setPopup(popup === "zoom" ? null : "zoom");
+          }}
+        >
+          <svg
+            width="30"
+            height="30"
+            viewBox="0 0 32 32"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.3"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <circle cx="13" cy="13" r="9" />
+            <path d="M20 20l8 8M9 13h8M13 9v8" />
+          </svg>
+        </button>
         {popup && (
           <div
             className="fc-spotlight-popup"
@@ -539,14 +546,15 @@ export const Spotlight = ({ api }: { api: FcboardImperativeAPI }) => {
                 12,
                 Math.min(
                   window.innerWidth - popupWidth - 12,
-                  menu.popupLeft ? menu.x - popupWidth - 12 : menu.x + 108,
+                  menu.popupLeft ? menu.x - popupWidth - 12 : menu.x + 62,
                 ),
               ),
               top: Math.max(
                 12,
                 Math.min(
                   window.innerHeight - 110,
-                  menu.y + (popup === "shape" ? 0 : 48),
+                  menu.y +
+                    (popup === "shape" ? -11 : popup === "zoom" ? 86 : 37),
                 ),
               ),
             }}
@@ -554,10 +562,34 @@ export const Spotlight = ({ api }: { api: FcboardImperativeAPI }) => {
             aria-label={t(
               popup === "shape"
                 ? "fcboard.spotlight_shape"
+                : popup === "zoom"
+                ? "fcboard.zoom_level"
                 : "fcboard.settings",
             )}
           >
-            {popup === "shape" ? (
+            {popup === "zoom" ? (
+              <label className="fc-spotlight-alpha fc-spotlight-zoom">
+                <input
+                  type="range"
+                  min={1}
+                  max={5}
+                  step={0.05}
+                  value={zoom}
+                  aria-label={t("fcboard.zoom_level")}
+                  aria-valuetext={`${zoom.toFixed(2)}×`}
+                  style={{
+                    background: `linear-gradient(to right, #36bfff ${
+                      (zoom - 1) * 25
+                    }%, #ffffff80 ${(zoom - 1) * 25}%)`,
+                  }}
+                  onChange={(event) => {
+                    setZoomError("");
+                    setZoom(Number(event.currentTarget.value));
+                  }}
+                />
+                <output>{Number(zoom.toFixed(2))}×</output>
+              </label>
+            ) : popup === "shape" ? (
               (Object.keys(shapes) as (keyof typeof shapes)[]).map((value) => (
                 <button
                   key={value}

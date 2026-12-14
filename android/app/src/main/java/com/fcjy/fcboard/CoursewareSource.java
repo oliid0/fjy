@@ -38,6 +38,12 @@ final class CoursewareSource {
     }
 
     static JSObject importSource(Context context, Uri document) throws Exception {
+        return store(context, () -> context.getContentResolver().openInputStream(document), null);
+    }
+
+    interface Source { InputStream open() throws Exception; }
+
+    static JSObject store(Context context, Source source, BoardCloudDrive.Operation operation) throws Exception {
         File root = directory(context);
         if (!root.isDirectory() && !root.mkdirs()) {
             throw new IOException("Cannot create document storage");
@@ -47,12 +53,13 @@ final class CoursewareSource {
         File saved = new File(root, key);
         MessageDigest fingerprint = MessageDigest.getInstance("SHA-256");
         try {
-            try (InputStream input = context.getContentResolver().openInputStream(document);
+            try (InputStream input = source.open();
                  FileOutputStream output = new FileOutputStream(pending)) {
                 if (input == null) throw new IOException("Cannot read document");
                 byte[] buffer = new byte[65536];
                 int count;
                 while ((count = input.read(buffer)) != -1) {
+                    if (operation != null) operation.check();
                     output.write(buffer, 0, count);
                     fingerprint.update(buffer, 0, count);
                 }

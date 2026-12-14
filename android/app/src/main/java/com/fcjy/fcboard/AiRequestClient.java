@@ -10,7 +10,9 @@ import java.util.concurrent.TimeUnit;
 
 /** Prepare HTTP bodies off the UI thread and let the existing dispatcher run concurrent calls. */
 final class AiRequestClient {
-    private final AIStreamTransport transport = new AIStreamTransport();
+    // Capacitor constructs the plugin on the launch thread. Initialize
+    // HTTP/TLS on the single setup worker only when an AI request arrives.
+    private volatile AIStreamTransport transport;
     private final Map<String, Job> jobs = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor setup = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
         new ArrayBlockingQueue<>(32), task -> new Thread(task, "board-ai-http-setup"));
@@ -28,7 +30,7 @@ final class AiRequestClient {
 
         synchronized void cancel() {
             cancelled = true;
-            transport.cancel(id);
+            if (transport != null) transport.cancel(id);
         }
 
         synchronized void start(String endpoint, Map<String, String> headers, String body,
@@ -52,6 +54,16 @@ final class AiRequestClient {
                 headers.put("Authorization", authorization);
                 if (!idempotencyKey.isEmpty()) headers.put("Idempotency-Key", idempotencyKey);
                 try {
+                    if (transport == null) {
+                        AIStreamTransport created = new AIStreamTransport();
+                        synchronized (AiRequestClient.this) {
+                            if (closed) {
+                                created.close();
+                                return;
+                            }
+                            transport = created;
+                        }
+                    }
                     job.start(endpoint, headers, body, new AIStreamTransport.Callback() {
                         @Override public void chunk(String text) { callback.chunk(text); }
 
@@ -85,7 +97,7 @@ final class AiRequestClient {
         closed = true;
         jobs.values().forEach(Job::cancel);
         setup.shutdownNow();
-        transport.close();
+        if (transport != null) transport.close();
         jobs.clear();
     }
 }

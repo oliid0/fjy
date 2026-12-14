@@ -14,6 +14,9 @@ import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.WindowManager;
+import android.view.View;
+import android.view.ViewConfiguration;
+import com.getcapacitor.JSObject;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -31,10 +34,15 @@ final class FloatingNote extends FrameLayout {
     private final Canvas canvas;
     private final boolean erase, palmEnabled;
     private final float palmThreshold;
-    private boolean changed;
+    private boolean changed, moved;
+    private final float scale;
+    private final int originX, originY;
 
     FloatingNote(Context context, PluginCall call, Bitmap bitmap, float scale, int[] origin, Runnable close) {
         super(context);
+        this.scale = scale;
+        originX = origin[0];
+        originY = origin[1];
         image = bitmap;
         canvas = new Canvas(image);
         manager = context.getSystemService(WindowManager.class);
@@ -78,7 +86,64 @@ final class FloatingNote extends FrameLayout {
         dismiss.setContentDescription(call.getString("dismiss", ""));
         dismiss.setOnClickListener(view -> close.run());
         int target = Math.round(44 * context.getResources().getDisplayMetrics().density);
+        dismiss.setOnTouchListener(new Handle(false));
         addView(dismiss, new LayoutParams(target, target, Gravity.TOP | Gravity.RIGHT));
+        TextView resize = new TextView(context);
+        resize.setText("◢");
+        resize.setGravity(Gravity.CENTER);
+        resize.setTextSize(16);
+        resize.setTextColor(0x92393018);
+        resize.setContentDescription(call.getString("resize", ""));
+        resize.setOnTouchListener(new Handle(true));
+        addView(resize, new LayoutParams(target, target, Gravity.BOTTOM | Gravity.RIGHT));
+    }
+
+    private final class Handle implements View.OnTouchListener {
+        private final boolean resize;
+        private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+        private int x, y, width, height;
+        private float startX, startY;
+        private boolean dragging;
+        Handle(boolean resize) { this.resize = resize; }
+
+        @Override public boolean onTouch(View view, MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                startX = event.getRawX(); startY = event.getRawY();
+                x = bounds.x; y = bounds.y; width = bounds.width; height = bounds.height;
+                dragging = false;
+                return true;
+            }
+            if (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP) return true;
+            int dx = Math.round(event.getRawX() - startX), dy = Math.round(event.getRawY() - startY);
+            if (!dragging && Math.hypot(dx, dy) <= slop) {
+                if (!resize && action == MotionEvent.ACTION_UP) view.performClick();
+                return true;
+            }
+            dragging = true;
+            int right = getResources().getDisplayMetrics().widthPixels;
+            int bottom = getResources().getDisplayMetrics().heightPixels;
+            if (resize) {
+                bounds.width = Math.min(right - x, Math.max(Math.round(96 * scale), width + dx));
+                bounds.height = Math.min(bottom - y, Math.max(Math.round(80 * scale), height + dy));
+            } else {
+                bounds.x = Math.max(0, Math.min(right - width, x + dx));
+                bounds.y = Math.max(0, Math.min(bottom - height, y + dy));
+            }
+            if (getParent() != null && bounds.width > 0 && bounds.height > 0) {
+                manager.updateViewLayout(FloatingNote.this, bounds);
+                moved = true;
+            }
+            return true;
+        }
+    }
+
+    JSObject result() {
+        JSObject result = new JSObject();
+        if (moved) result.put("bounds", new JSObject()
+            .put("x", (bounds.x - originX) / scale).put("y", (bounds.y - originY) / scale)
+            .put("width", bounds.width / scale).put("height", bounds.height / scale));
+        return result;
     }
 
     private boolean drawSamples(MotionEvent event) {

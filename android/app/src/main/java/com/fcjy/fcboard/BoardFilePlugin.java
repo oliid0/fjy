@@ -63,88 +63,134 @@ public class BoardFilePlugin extends Plugin {
             try(OutputStream out=new FileOutputStream(staged,true)){out.write(bytes);}received+=bytes.length;call.resolve();
         }catch(Exception error){call.reject(error.getMessage(),error);}
     });}
-    private BoardCloudDrive cloud;
-    private final Map<String, BoardCloudDrive.Operation> driveOperations = new ConcurrentHashMap<>();
+    private final Set<String> driveOperations = ConcurrentHashMap.newKeySet();
 
     @PluginMethod public void drive(PluginCall call) {
         String requestId = call.getString("requestId", "");
-        BoardCloudDrive.Operation operation = new BoardCloudDrive.Operation();
-        if (requestId.isEmpty() || requestId.length() > 64 ||
-                driveOperations.putIfAbsent(requestId, operation) != null) {
+        if (requestId.isEmpty() || requestId.length() > 64 || !driveOperations.add(requestId)) {
             call.reject("Invalid drive request");
             return;
         }
-        worker.execute(() -> {
+        boolean download = "saveCopy".equals(call.getString("action"));
+        if (!download && !"pickUpload".equals(call.getString("action"))) {
+            worker.execute(() -> runDrive(call, null));
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
             try {
-                operation.check();
-                if (cloud == null) cloud = new BoardCloudDrive();
-                String action = call.getString("action", "");
-                if ("status".equals(action)) {
-                    call.resolve(cloud.status());
-                    return;
-                }
-                BoardCloudDrive.Provider provider = BoardCloudDrive.Provider.valueOf(call.getString("provider", ""));
-                String folder = call.getString("folder", "");
-                switch (action) {
-                    case "login": call.resolve(cloud.start(provider, operation)); break;
-                    case "poll": call.resolve(cloud.poll(provider, operation)); break;
-                    case "logout": cloud.disconnect(provider); call.resolve(); break;
-                    case "verify":
-                        Uri url = Uri.parse(cloud.verificationUrl(provider));
-                        getActivity().runOnUiThread(() -> {
-                            try {
-                                operation.check();
-                                getActivity().startActivity(new Intent(Intent.ACTION_VIEW, url)
-                                    .addCategory(Intent.CATEGORY_BROWSABLE));
-                                call.resolve();
-                            } catch (Exception error) {
-                                call.reject("DRIVE_BROWSER_UNAVAILABLE");
-                            }
-                        });
-                        break;
-                    case "list":
-                        call.resolve(cloud.list(provider, folder, call.getString("cursor", ""), operation));
-                        break;
-                    case "upload":
-                        require(call);
-                        if (saving || received != expected || kind != FactoryPageExport.Kind.BOARD) {
-                            throw new IOException("DRIVE_INVALID_FILE");
-                        }
-                        cloud.upload(provider, folder, call.getString("name", ""), staged, operation);
-                        operation.check();
-                        call.resolve();
-                        break;
-                    case "download":
-                        File copy = File.createTempFile("board-cloud-", ".tmp", getContext().getCacheDir());
-                        try {
-                            long size = cloud.download(provider, call.getString("fileId", ""), copy, operation);
-                            operation.check();
-                            if (opened != null) opened.delete();
-                            opened = copy;
-                            readId = UUID.randomUUID().toString();
-                            readSize = size;
-                            readModified = opened.lastModified();
-                            copy = null;
-                            call.resolve(new JSObject().put("id", readId).put("size", size));
-                        } finally {
-                            if (copy != null) copy.delete();
-                        }
-                        break;
-                    default: throw new IOException("Invalid drive request");
-                }
-            } catch (Exception error) {
-                String message = error.getMessage();
-                call.reject(message != null && message.matches("DRIVE_[A-Z_]+( -?[0-9]+)?") ?
-                    message : "DRIVE_REQUEST_FAILED");
-            } finally {
-                driveOperations.remove(requestId, operation);
+                if (pickerOwner != null) throw new IOException("File picker busy");
+                pickerOwner = requestId;
+                Intent picker = download
+                    ? new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+                        .putExtra(Intent.EXTRA_TITLE, call.getString("name"))
+                        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    : new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivityForResult(call, picker.addCategory(Intent.CATEGORY_OPENABLE), "drivePicked");
+            } catch (Exception unavailable) {
+                if (requestId.equals(pickerOwner)) pickerOwner = null;
+                driveOperations.remove(requestId);
+                call.reject("DRIVE_INVALID_FILE");
             }
         });
     }
 
+    @ActivityCallback private void drivePicked(PluginCall call, ActivityResult result) {
+        pickerOwner = null;
+        if (call == null) return;
+        Uri uri = result.getResultCode() == Activity.RESULT_OK && result.getData() != null
+            ? result.getData().getData() : null;
+        if (uri == null) {
+            driveOperations.remove(call.getString("requestId", ""));
+            call.resolve(new JSObject().put("cancelled", true));
+        } else worker.execute(() -> runDrive(call, uri));
+    }
+
+    private void runDrive(PluginCall call, Uri picked) {
+        String requestId = call.getString("requestId", "");
+        File copy = null;
+        try {
+            if (!driveOperations.contains(requestId)) throw new IOException("DRIVE_CANCELLED");
+            String action = call.getString("action", "");
+            android.os.Bundle args = new android.os.Bundle();
+            for (String key : new String[]{"provider", "folder", "name", "fileId", "cursor"}) {
+                args.putString(key, call.getString(key, ""));
+            }
+            if ("play".equals(action)) {
+                String key = UUID.randomUUID().toString();
+                String mime = call.getString("mime", "");
+                if (!mime.startsWith("video/") && !mime.startsWith("audio/")) throw new IOException("DRIVE_INVALID_FILE");
+                Uri media = BoardDriveProvider.root(getContext()).buildUpon().appendPath(args.getString("provider"))
+                    .appendPath(args.getString("fileId")).build();
+                JSArray playlist = new JSArray();
+                playlist.put(new JSObject().put("uri", media.toString()).put("name", args.getString("name")).put("mime", mime));
+                MediaPlugin.persistPlaylist(getContext(), key, playlist);
+                call.resolve(new JSObject().put("playbackKey", key));
+                return;
+            }
+            if ("upload".equals(action)) {
+                require(call);
+                if (saving || received != expected || kind != FactoryPageExport.Kind.BOARD)
+                    throw new IOException("DRIVE_INVALID_FILE");
+                args.putString("staged", staged.getAbsolutePath());
+            } else if ("pickUpload".equals(action) || "saveCopy".equals(action)) {
+                if (picked == null) throw new IOException("DRIVE_INVALID_FILE");
+                args.putString("picked", picked.toString());
+            } else if ("download".equals(action)) {
+                copy = File.createTempFile("board-cloud-", ".tmp", getContext().getCacheDir());
+                args.putString("staged", copy.getAbsolutePath());
+            }
+            android.os.Bundle reply = getContext().getContentResolver().call(
+                BoardDriveProvider.root(getContext()), action, requestId, args);
+            if (reply == null) throw new IOException("DRIVE_REQUEST_FAILED");
+            if (reply.containsKey("failure")) throw new IOException(reply.getString("failure"));
+            JSObject data = SpeechMessage.read(reply);
+            if (!driveOperations.contains(requestId)) {
+                if ("document".equals(action)) CoursewareSource.discard(getContext(), data.getString("key"));
+                throw new IOException("DRIVE_CANCELLED");
+            }
+            if ("verify".equals(action)) {
+                Uri url = Uri.parse(data.getString("url"));
+                getActivity().runOnUiThread(() -> {
+                    try {
+                        getActivity().startActivity(new Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE));
+                        call.resolve();
+                    } catch (Exception error) { call.reject("DRIVE_BROWSER_UNAVAILABLE"); }
+                });
+                return;
+            }
+            if (copy != null) {
+                long size = data.getLong("size");
+                if (opened != null) opened.delete();
+                opened = copy;
+                readId = UUID.randomUUID().toString();
+                readSize = size;
+                readModified = opened.lastModified();
+                data.put("id", readId).put("uri", Uri.fromFile(copy).toString());
+                copy = null;
+            }
+            call.resolve(data);
+        } catch (Exception error) {
+            String message = error.getMessage();
+            call.reject(message != null && message.matches("DRIVE_[A-Z_]+( -?[0-9]+)?") ?
+                message : "DRIVE_REQUEST_FAILED");
+        } finally {
+            if (copy != null) copy.delete();
+            driveOperations.remove(requestId);
+        }
+    }
+
+    private void cancelDriveRequest(String id) {
+        if (!driveOperations.remove(id)) return;
+        android.content.Context context = getContext();
+        CompletableFuture.runAsync(() -> {
+            try { context.getContentResolver().call(BoardDriveProvider.root(context), "cancel", id, null); }
+            catch (RuntimeException stopped) { /* Process already closed. */ }
+        });
+    }
+
     @PluginMethod public void cancelDrive(PluginCall call) {
-        BoardCloudDrive.Operation operation = driveOperations.get(call.getString("requestId", ""));
-        if (operation != null) operation.cancel();
+        cancelDriveRequest(call.getString("requestId", ""));
         call.resolve();
     }
 
@@ -291,5 +337,5 @@ public class BoardFilePlugin extends Plugin {
         }catch(Exception e){call.reject(e.getMessage(),e);}
     });}
     @PluginMethod public void close(PluginCall call){worker.execute(()->{if(!saving && Objects.equals(id,call.getString("id")))clear();if(Objects.equals(readId,call.getString("id"))){if(opened!=null)opened.delete();opened=null;readId=null;}call.resolve();});}
-    @Override protected void handleOnDestroy(){driveOperations.values().forEach(BoardCloudDrive.Operation::cancel);worker.execute(()->{clear();if(opened!=null)opened.delete();});worker.shutdown();}
+    @Override protected void handleOnDestroy(){driveOperations.forEach(this::cancelDriveRequest);worker.execute(()->{clear();if(opened!=null)opened.delete();});worker.shutdown();}
 }

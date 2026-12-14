@@ -89,6 +89,8 @@
         <service android:name=".VoiceWakeService" android:exported="false" android:foregroundServiceType="microphone" />
         <service android:name=".RecordingCaptureService" android:exported="false"
             android:process=":media_engine" android:foregroundServiceType="microphone|camera|mediaProjection" />
+        <provider android:name=".BoardDriveProvider" android:authorities="${applicationId}.drive"
+            android:process=":media_engine" android:exported="false" />
         <service android:name=".QuickTransferService" android:process=":media_engine" android:exported="false" />
         <service android:name=".RecordingFrameService" android:process=":media_engine" android:exported="false" />
         <service android:name=".FaceDetectionService" android:process=":media_engine" android:exported="false" />

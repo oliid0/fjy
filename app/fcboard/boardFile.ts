@@ -6,6 +6,7 @@ import { serializeBzd, parseBzd } from "./bzd";
 import { classroomCommands } from "./commands";
 import { exportMediaFiles } from "./mediaPlaylist";
 
+import type { NativeDocumentInput } from "./documentInput";
 import type { Board } from "./boards";
 import type { BzdAssetLoader } from "./bzd";
 import type { WorkbookExtension } from "./officeSheets";
@@ -375,21 +376,47 @@ export const boardDrive = {
       signal,
       (id) => drive<void>("upload", provider, signal, { id, folder, name }),
     ),
+  saveCopy: (provider: DriveProvider, item: DriveItem, signal: AbortSignal) =>
+    drive<{ cancelled?: boolean }>("saveCopy", provider, signal, {
+      fileId: item.id,
+      name: item.name,
+    }),
+  pickUpload: (provider: DriveProvider, folder: string, signal: AbortSignal) =>
+    drive<{ cancelled?: boolean }>("pickUpload", provider, signal, { folder }),
+  document: (provider: DriveProvider, item: DriveItem, signal: AbortSignal) =>
+    drive<NativeDocumentInput>("document", provider, signal, {
+      fileId: item.id,
+      name: item.name,
+    }),
+  play: (
+    provider: DriveProvider,
+    item: DriveItem,
+    mime: string,
+    signal: AbortSignal,
+  ) =>
+    drive<{ playbackKey: string }>("play", provider, signal, {
+      fileId: item.id,
+      name: item.name,
+      mime,
+    }),
   download: async (
     provider: DriveProvider,
     item: DriveItem,
     signal: AbortSignal,
   ) => {
-    const { id, size } = await drive<{ id: string; size: number }>(
+    const { id, uri } = await drive<{ id: string; uri: string }>(
       "download",
       provider,
       signal,
       { fileId: item.id },
     );
     try {
-      return new File(await readFileChunks(id, size, signal), item.name, {
-        type: "application/xml",
-      });
+      const response = await fetch(Capacitor.convertFileSrc(uri), { signal });
+      if (!response.ok) {
+        throw new Error("DRIVE_INVALID_FILE");
+      }
+      const data = await response.blob();
+      return new File([data], item.name, { type: data.type });
     } finally {
       await engine.close({ id }).catch(() => {});
     }

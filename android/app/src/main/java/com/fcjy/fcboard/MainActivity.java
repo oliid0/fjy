@@ -256,6 +256,14 @@ public class MainActivity extends BridgeActivity {
         // Capacitor registers activity results while the Activity is still being created.
         super.onCreate(savedInstanceState);
         startup("bridge.created");
+        // Interactive panels and TVs can omit extra picture processing
+        // while the board is foreground. This preference is window-local.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            android.view.Display display = getDisplay();
+            if (display != null && display.isMinimalPostProcessingSupported()) {
+                getWindow().setPreferMinimalPostProcessing(true);
+            }
+        }
         hideBoardSystemBars();
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         splash.setOnExitAnimationListener(provider -> {

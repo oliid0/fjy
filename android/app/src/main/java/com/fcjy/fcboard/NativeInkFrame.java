@@ -141,19 +141,31 @@ final class NativeInkFrame {
             }
         }
 
-        private Bitmap acquire(int index, int w, int h, Object baseline) {
+        private Bitmap acquire(int index, int w, int h, NativeInkFrame source) {
+            Object baseline = source == null ? null : source.token;
             repair.setEmpty();
             synchronized (spare) {
                 Spare found = null;
                 for (Spare slot : spare) {
                     if (slot == null || slot.bitmap == null ||
                             slot.bitmap.getWidth() != w || slot.bitmap.getHeight() != h) continue;
-                    if (slot.index == index && slot.baseline == baseline && slot.missing != null) {
-                        // This retired tile differs from the current one only by the
-                        // last submitted patch. Skipped frames always take a full copy.
-                        repair.set(slot.missing);
-                        found = slot;
-                        break;
+                    if (slot.index == index && slot.missing != null && source != null) {
+                        if (slot.baseline == baseline) {
+                            repair.set(slot.missing);
+                            found = slot;
+                            break;
+                        }
+                        // The producer can be one frame ahead of EGL. A retired
+                        // bitmap A repaired against B can also serve C if both
+                        // A→B and B→C have exact, partial damage. Never infer
+                        // a delta across a reset, full redraw or skipped swap.
+                        Rect delta = source.uploadPatch(index, slot.baseline);
+                        if (delta != null) {
+                            repair.set(slot.missing);
+                            repair.union(delta);
+                            found = slot;
+                            break;
+                        }
                     }
                     // Prefer stale or already passed cells for a generic copy.
                     // Keep later exact patch matches available for this frame.
@@ -370,11 +382,11 @@ final class NativeInkFrame {
 
         private void renderTiles(BitSet regions, Rect[] patches, int w, int h, int logicalWidth, int logicalHeight,
                 int columns, int stamp, Bitmap[] tiles, int baseColor, Rect damage, long version, long sampleTime) {
-            final Object baseline;
+            final NativeInkFrame source;
             final long deadline;
             synchronized (this) {
                 if (stamp != generation) { scheduled = false; if (!dirty.isEmpty()) schedule(); return; }
-                baseline = previous == null ? null : previous.token;
+                source = previous;
                 deadline = System.nanoTime() + Math.min(6_000_000L, frameIntervalNanos / 3);
             }
             android.os.Trace.beginSection("NativeInk.composeTiles");
@@ -397,7 +409,7 @@ final class NativeInkFrame {
                     // Retain pixels outside this finger's damage, even when another
                     // pointer at the opposite edge invalidates the same frame.
                     Bitmap previousTile = tiles[index];
-                    Bitmap tile = acquire(index, right - left, bottom - top, baseline);
+                    Bitmap tile = acquire(index, right - left, bottom - top, source);
                     Canvas canvas = tileCanvas;
                     canvas.setBitmap(tile);
                     if (partial) {

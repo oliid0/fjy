@@ -436,6 +436,40 @@ public class NativeInkFrameTest {
         } finally { worker.shutdownNow(); }
     }
 
+    @Test public void overlappingPresentationRepairsBothPreviousTips() throws Exception {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+        try {
+            int size = NativeInkFrame.TILE;
+            LinkedBlockingQueue<NativeInkFrame> frames = new LinkedBlockingQueue<>();
+            AtomicInteger color = new AtomicInteger(Color.WHITE);
+            NativeInkFrame.Producer producer = new NativeInkFrame.Producer(worker,
+                canvas -> canvas.drawColor(color.get()), () -> true, frames::add);
+            producer.resize(size, size, size, size);
+            NativeInkFrame a = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(a);
+            color.set(Color.RED);
+            producer.invalidate(new RectF(10, 10, 20, 20));
+            NativeInkFrame b = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(b);
+            color.set(Color.GREEN);
+            producer.invalidate(new RectF(30, 10, 40, 20));
+            NativeInkFrame c = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(c);
+            // EGL only releases A after the worker has already composed C.
+            producer.retire(a, b);
+            color.set(Color.BLUE);
+            producer.invalidate(new RectF(50, 10, 60, 20));
+            NativeInkFrame d = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(d);
+            assertSame(a.tileAt(0), d.tileAt(0));
+            assertEquals(Color.RED, d.tileAt(0).getPixel(15, 15));
+            assertEquals(Color.GREEN, d.tileAt(0).getPixel(35, 15));
+            assertEquals(Color.BLUE, d.tileAt(0).getPixel(55, 15));
+            assertEquals(Color.WHITE, d.tileAt(0).getPixel(75, 15));
+            assertEquals(Color.WHITE, c.tileAt(0).getPixel(55, 15));
+        } finally { worker.shutdownNow(); }
+    }
+
     @Test public void tipDamageIsClippedAndOnlyReleasedTilesAreReused() throws Exception {
         ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
         try {

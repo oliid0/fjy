@@ -253,11 +253,7 @@ export class LiveTableWriting {
           [point],
           element.strokeWidth,
         );
-        if (
-          hit &&
-          !hit.target.angle &&
-          hit.target.insertion.kind !== "fourline"
-        ) {
+        if (hit && !hit.target.angle) {
           target = { tableId: hit.target.insertion.id, cell: hit.target.index };
         }
       }

@@ -62,7 +62,7 @@ it("grows a table cell around its raw handwriting without invoking recognition",
 });
 
 it.each(["fourline", "mindmap"] as const)(
-  "applies the fixed four-line boundary or expands a mind-map node for %s",
+  "keeps crossing strokes attached while expanding the writing area for %s",
   async (kind) => {
     const base = sceneAPI();
     await renderInsertion(base, {
@@ -104,27 +104,6 @@ it.each(["fourline", "mindmap"] as const)(
       const grown = insertionWritingTargets(
         boardWritingParts(api.getSceneElements()),
       ).find((item) => item.key === target.key)!;
-      if (kind === "fourline") {
-        expect(grown.width).toBe(target.width);
-        expect(grown.height).toBe(target.height);
-        expect(grown.fill).toBe("#ffe680");
-        const valid = stroke(target.x + 10, target.y + 10, 18, 8);
-        draw([...api.getSceneElements(), valid]);
-        expect(
-          api.getSceneElements().find(({ id }) => id === valid.id),
-        ).toMatchObject({
-          customData: { fcInsertion: { inkCell: target.index } },
-        });
-        expect(
-          api.getSceneElements().find(({ id }) => id === inside.id)?.customData
-            ?.fcInsertion,
-        ).toBeUndefined();
-        await act(async () => {
-          await vi.advanceTimersByTimeAsync(1700);
-        });
-        expect(recognize).not.toHaveBeenCalled();
-        return;
-      }
       expect(grown.width).toBeCloseTo(target.width + 5);
       expect(grown.height).toBeCloseTo(target.height + 6);
       expect(grown.fill).toBe("#ffe680");

@@ -300,11 +300,7 @@ import type { Mutable, ValueOf } from "@fcboard/common/utility-types";
 
 import { canvasScale } from "../canvasScale";
 
-import {
-  fourLineFence,
-  insideFourLineFence,
-  whiteboardInkStyle,
-} from "../whiteboardPen";
+import { whiteboardInkStyle } from "../whiteboardPen";
 
 import {
   actionAddToLibrary,
@@ -7751,29 +7747,10 @@ class App extends React.Component<AppProps, AppState> {
       this.maybeCleanupAfterMissingPointerUp(event.nativeEvent);
     }
     const pointerDownState = this.initialPointerDownState(event);
-    const origin = pointerDownState.origin;
-    let fence: ReturnType<typeof fourLineFence> | undefined;
-    const elements = this.scene.getNonDeletedElements();
-    for (let i = elements.length - 1; i >= 0; i--) {
-      const item = elements[i];
-      const insertion = item.customData?.fcInsertion;
-      if (
-        item.type === "rectangle" &&
-        insertion?.kind === "fourline" &&
-        insertion.textIndex === 0
-      ) {
-        const limit = fourLineFence(item);
-        if (insideFourLineFence(limit, origin.x, origin.y)) {
-          fence = limit;
-          break;
-        }
-      }
-    }
     let element = this.createInkElement(
       event,
       pointerDownState.origin.x,
       pointerDownState.origin.y,
-      !!fence,
     );
     const target = event.currentTarget || this.interactiveCanvas!;
     const tool = this.state.activeTool;
@@ -7859,18 +7836,7 @@ class App extends React.Component<AppProps, AppState> {
         return;
       }
       next.preventDefault();
-      let incoming = pointerSamples(next);
-      let crossed = false;
-      if (fence) {
-        const outside = incoming.findIndex((sample) => {
-          const at = viewportCoordsToSceneCoords(sample, this.state);
-          return !insideFourLineFence(fence, at.x, at.y);
-        });
-        if (outside >= 0) {
-          incoming = incoming.slice(0, outside);
-          crossed = true;
-        }
-      }
+      const incoming = pointerSamples(next);
       const contact = this.singleTouchStroke;
       if (contact?.pointerId === next.pointerId) {
         for (const sample of incoming) {
@@ -7885,9 +7851,6 @@ class App extends React.Component<AppProps, AppState> {
       }
       samples.push(...incoming);
       append();
-      if (crossed) {
-        finish(false, next);
-      }
     };
     const finish = (cancelled: boolean, lastEvent?: PointerEvent) => {
       if (finished) {
@@ -10378,7 +10341,6 @@ class App extends React.Component<AppProps, AppState> {
     height: number;
     pointerType: string;
     pressureSamples?: boolean;
-    bounded?: boolean;
     trackBounds?: () => void;
     cuts?: readonly import("../eraser/stroke").NativeInkCut[];
   }) => {
@@ -10416,7 +10378,6 @@ class App extends React.Component<AppProps, AppState> {
           { ...input, pressure: first[2] },
           origin.x,
           origin.y,
-          input.bounded,
         ),
         id: input.id,
       };
@@ -10585,7 +10546,6 @@ class App extends React.Component<AppProps, AppState> {
     },
     gridX: number,
     gridY: number,
-    bounded = false,
   ) => {
     const topLayerFrame = this.getTopLayerFrameAtSceneCoords({
       x: gridX,
@@ -10599,9 +10559,6 @@ class App extends React.Component<AppProps, AppState> {
       this.props.UIOptions.inkProfile,
       1 / this.state.zoom.value,
     );
-    if (bounded && style.customData.fcInk.assist !== "text") {
-      style.customData.fcInk.assist = undefined;
-    }
     const simulatePressure = boardInk
       ? style.simulatePressure
       : event.pressure === 0.5;

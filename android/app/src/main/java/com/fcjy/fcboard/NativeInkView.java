@@ -233,24 +233,6 @@ final class NativeInkView extends View {
             return blocks[index / BLOCK][(index % BLOCK) * 3 + component];
         }
     }
-    static final class WritingFence {
-        private final float cx, cy, halfWidth, halfHeight, cos, sin;
-
-        WritingFence(org.json.JSONArray box) throws org.json.JSONException {
-            cx = (float)box.getDouble(0); cy = (float)box.getDouble(1);
-            halfWidth = (float)box.getDouble(2); halfHeight = (float)box.getDouble(3);
-            cos = (float)box.getDouble(4); sin = (float)box.getDouble(5);
-        }
-
-        boolean contains(float x, float y) {
-            float dx = x - cx, dy = y - cy;
-            return Math.abs(dx * cos + dy * sin) <= halfWidth + .0001f &&
-                Math.abs(dy * cos - dx * sin) <= halfHeight + .0001f;
-        }
-    }
-    private List<WritingFence> writingFences = java.util.Collections.emptyList();
-    synchronized void setWritingFences(List<WritingFence> fences) { writingFences = fences; }
-
     private static final class Contact {
         String id = UUID.randomUUID().toString(), token, pointerType, mode, elementId;
         long nativeSequence, sentSequence, liftedAt, lastCut;
@@ -263,7 +245,6 @@ final class NativeInkView extends View {
         boolean palm, awaitingFrame, strokeErase, pressureSamples;
         float sizeReference, lastForce = .5f;
         NativeInputStream stream;
-        WritingFence fence;
         NativeBrush brush;
         java.util.function.Supplier<NativeBrush> brushFactory;
         final List<InkCut> cuts=new ArrayList<>();
@@ -396,12 +377,6 @@ final class NativeInkView extends View {
         contact.stream = new NativeInputStream(event);
         contact.strokeErase = strokeErase;
         if (contact.mode.equals("pen")) {
-            float cssX = x + (event.getX(index) - offsetX) / scale;
-            float cssY = y + (event.getY(index) - offsetY) / scale;
-            for (int i = writingFences.size() - 1; i >= 0; i--) {
-                WritingFence limit = writingFences.get(i);
-                if (limit.contains(cssX, cssY)) { contact.fence = limit; break; }
-            }
             contact.elementId = contact.id;
             NativeSceneView scene = retainedScene.get();
             if (scene != null) contact.nativeSequence = scene.sequence();
@@ -585,10 +560,7 @@ final class NativeInkView extends View {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 if (i == index) continue;
                 Contact writer = active.get(key(event, i));
-                if (writer != null && writer.mode.equals("pen") && samplePointer(writer, event, i, offsetX, offsetY)) {
-                    active.remove(key(event, i));
-                    finish(writer);
-                }
+                if (writer != null && writer.mode.equals("pen")) samplePointer(writer, event, i, offsetX, offsetY);
             }
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -642,10 +614,7 @@ final class NativeInkView extends View {
                         emit(contact, "start", false); contact.sent = 1; contact.awaitingFrame = true;
                     }
                 }
-                if (samplePointer(contact, event, i, offsetX, offsetY)) {
-                    active.remove(key(event, i));
-                    finish(contact);
-                }
+                samplePointer(contact, event, i, offsetX, offsetY);
             }
             return ownedDevices.contains(device);
         }
@@ -677,23 +646,17 @@ final class NativeInkView extends View {
         if (diameter > 0) contact.lastForce = diameter / (diameter + contact.sizeReference);
         return contact.lastForce;
     }
-    private boolean samplePointer(Contact contact, MotionEvent event, int i, float offsetX, float offsetY) {
-        boolean crossed = false;
+    private void samplePointer(Contact contact, MotionEvent event, int i, float offsetX, float offsetY) {
         int history = event.getHistorySize();
         int start = contact.mode.equals("transform") ? history : 0;
         for (int h = start; h <= history; h++) {
             boolean current = h == history;
             float px = (current ? event.getX(i) : event.getHistoricalX(i, h)) - offsetX;
             float py = (current ? event.getY(i) : event.getHistoricalY(i, h)) - offsetY;
-            if (contact.fence != null && !contact.fence.contains(x + px / scale, y + py / scale)) {
-                crossed = true;
-                break;
-            }
             sample(contact, px, py, forceAt(contact, event, i, current ? -1 : h), false);
         }
         renderSamples(contact, event.getEventTime());
-        if (!crossed) publishWritingBounds(contact);
-        return crossed;
+        publishWritingBounds(contact);
     }
     // Unbuffered panels usually deliver one point per MOVE. Join the stable
     // curves across events up to the next actual draw, lift, or eraser barrier.
@@ -897,7 +860,7 @@ final class NativeInkView extends View {
         }
         String id = contact.id, stamp = contact.token, kind = contact.mode, pointerType = contact.pointerType;
         boolean temporary = contact.palm;
-        boolean pressureSamples = contact.pressureSamples, bounded = contact.fence != null;
+        boolean pressureSamples = contact.pressureSamples;
         float major = contact.major, minor = contact.minor;
         long sequence=contact.nativeSequence;
         List<InkCut> cuts=complete&&contact.mode.equals("pen")?new ArrayList<>(contact.cuts):java.util.Collections.emptyList();
@@ -920,7 +883,7 @@ final class NativeInkView extends View {
             for(InkCut cut:cuts)erased.put(new JSObject().put("gesture",cut.gesture).put("at",cut.at).put("width",cut.width/ratio).put("height",cut.height/ratio)
                 .put("path",new JSArray(java.util.Arrays.asList(new JSArray(java.util.Arrays.asList(originX+cut.fromX/ratio,originY+cut.fromY/ratio)),new JSArray(java.util.Arrays.asList(originX+cut.toX/ratio,originY+cut.toY/ratio))))));
             JSObject message=new JSObject().put("id",id).put("token",stamp).put("phase",phase).put("points",points)
-                .put("bounded", bounded).put("mode",kind).put("palm",temporary).put("width",major).put("height",minor)
+                .put("mode",kind).put("palm",temporary).put("width",major).put("height",minor)
                 .put("pointerType",pointerType).put("pressureSamples",pressureSamples).put("nativeSequence",sequence).put("transform",transform);
             if(positions!=null)message.put("pointsBinary",android.util.Base64.encodeToString(positions.array(),android.util.Base64.NO_WRAP));
             if(cuts.size()<16)message.put("cuts",erased);

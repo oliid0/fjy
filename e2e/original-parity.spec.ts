@@ -7,55 +7,37 @@ for (const viewport of [
   { width: 800, height: 1280 },
   { width: 1920, height: 1080 },
 ]) {
-  test(`cloud file retrieval, upload and extraction-code controls fit at ${viewport.width}`, async ({
+  test(`cloud drive choices and system file controls fit at ${viewport.width}`, async ({
     page,
   }) => {
     await page.setViewportSize(viewport);
     await page.goto("/");
-    await selectMenu(page, "云文件");
-    const picker = page.getByRole("dialog", { name: "云文件", exact: true });
-    const retrieve = picker.getByRole("button", {
-      name: "提取文件",
-      exact: true,
-    });
-    const upload = picker.getByRole("button", {
-      name: "保存到云端",
-      exact: true,
-    });
-    const endpoint = picker.locator('input[type="url"]');
-    await expect(retrieve).toBeEnabled();
-    await expect(upload).toBeDisabled();
-    await endpoint.fill("");
-    await expect(retrieve).toBeDisabled();
-    await endpoint.fill("https://board.example.test/");
-    await picker.locator('input[type="password"]').fill("test-service-key");
-    await expect(retrieve).toBeEnabled();
-    await expect(upload).toBeEnabled();
+    await selectMenu(page, "云盘");
+    const picker = page.getByRole("dialog", { name: "云盘", exact: true });
+    for (const name of [
+      "百度网盘",
+      "Google Drive",
+      "OneDrive",
+      "从系统文件打开",
+      "通过系统文件保存",
+    ]) {
+      const button = picker.getByRole("button", { name, exact: true });
+      await expect(button).toBeInViewport();
+      await expect(button).toBeEnabled();
+    }
+    await expect(picker.locator("img")).toHaveCount(3);
+    for (const icon of await picker.locator("img").all()) {
+      await expect
+        .poll(() => icon.evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBeGreaterThan(0);
+    }
     const box = await picker.boundingBox();
-    expect(box!.width).toBeGreaterThan(0);
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
-    for (const control of await picker.locator("button,input").all()) {
-      await expect(control).toBeInViewport();
-    }
-    await retrieve.click();
-    const code = page.getByRole("dialog", {
-      name: "请输入提取码",
-      exact: true,
-    });
-    await expect(
-      code.getByRole("button", { name: "确定", exact: true }),
-    ).toBeDisabled();
-    await code
-      .getByRole("textbox", { name: "提取码", exact: true })
-      .fill("Ab12");
-    await expect(
-      code.getByRole("button", { name: "确定", exact: true }),
-    ).toBeEnabled();
-    for (const control of await code.locator("button,input").all()) {
-      await expect(control).toBeInViewport();
-    }
-    await page.keyboard.press("Escape");
+    await picker.getByRole("button", { name: "Google Drive" }).click();
+    await expect(picker.getByText("Google Drive")).toBeVisible();
+    await picker.getByRole("button", { name: "关闭", exact: true }).click();
+    await expect(picker).toBeHidden();
     await selectMenu(page, "扫码分享");
     await page
       .getByRole("dialog", { name: "分享白板", exact: true })

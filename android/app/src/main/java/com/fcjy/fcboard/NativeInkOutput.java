@@ -30,7 +30,7 @@ final class NativeInkOutput {
     private int width, height, postedColor;
     private static final int EGL_BUFFER_AGE = 0x313D;
     private final int[] age = new int[1];
-    private boolean queryAge, swapDamageSupported;
+    private boolean queryAge, swapDamageSupported, unpackRows;
     private final ArrayDeque<BitSet> history = new ArrayDeque<>();
     private int[] bufferDamage = new int[0];
     private Object uploadedToken;
@@ -66,6 +66,8 @@ final class NativeInkOutput {
         String extensions = " " + EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS) + " ";
         queryAge = extensions.contains(" EGL_EXT_buffer_age ") || extensions.contains(" EGL_KHR_partial_update ");
         swapDamageSupported = extensions.contains(" EGL_KHR_swap_buffers_with_damage ") && PatchLibrary.AVAILABLE;
+        String glExtensions = " " + GLES20.glGetString(GLES20.GL_EXTENSIONS) + " ";
+        unpackRows = glExtensions.contains(" GL_EXT_unpack_subimage ");
         program = new GlProgram(
             "attribute vec2 point; attribute vec2 coord; varying vec2 uv; void main() { uv = coord; gl_Position = vec4(point, 0., 1.); }",
             "precision mediump float; varying vec2 uv; uniform sampler2D image; void main() { gl_FragColor = texture2D(image, uv); }");
@@ -177,7 +179,7 @@ final class NativeInkOutput {
                     android.graphics.Rect patch = frame.uploadPatch(index, uploadedToken);
                     if (patch == null || patch.width() * patch.height() > tileWidth * tileHeight / 2
                             || !PatchLibrary.AVAILABLE || !uploadPatch(tile,
-                                patch.left - left, patch.top - top, patch.width(), patch.height())) {
+                                patch.left - left, patch.top - top, patch.width(), patch.height(), unpackRows)) {
                         GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, tile);
                     }
                 }
@@ -222,7 +224,7 @@ final class NativeInkOutput {
         return EGL14.eglSwapBuffers(display, window);
     }
 
-    private static native boolean uploadPatch(Bitmap tile, int x, int y, int width, int height);
+    private static native boolean uploadPatch(Bitmap tile, int x, int y, int width, int height, boolean unpackRows);
     private static native boolean swapBuffersWithDamage(long display, long surface,
         int[] rectangles, int count);
 

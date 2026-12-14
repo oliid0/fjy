@@ -134,6 +134,8 @@ export const FloatingToolPanel = ({
         maxHeight: full ? viewportHeight : availableHeight,
         flexDirection: "column",
         overflow: "hidden",
+        background: "#fff",
+        color: "#282828",
         borderRadius: full ? 0 : 20,
         zIndex: full ? 1390 : 45,
       }}

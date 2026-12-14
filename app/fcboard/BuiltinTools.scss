@@ -479,6 +479,24 @@
 }
 
 .fc-voting {
+  .fc-builtin-body {
+    min-height: 0;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+    overflow-y: auto;
+    > * {
+      flex-shrink: 0;
+    }
+    h3,
+    p {
+      margin-block: 0;
+      overflow-wrap: anywhere;
+    }
+    svg {
+      touch-action: pan-y;
+    }
+  }
+
   .ShareDialog__active__qrcode {
     flex: none;
     width: min(156px, 100%);

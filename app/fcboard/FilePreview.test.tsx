@@ -895,18 +895,8 @@ it.each(["fourline", "mindmap"] as const)(
       before.y + before.height + 6,
     );
     const after = targets()[0];
-    if (kind === "fourline") {
-      expect(after.width).toBe(before.width);
-      expect(after.height).toBe(before.height);
-      const stroke = currentInk().find((item) => item.fcInk);
-      expect(stroke?.points.at(-1)).toEqual([
-        before.x + before.width - 5,
-        before.y + 26,
-      ]);
-    } else {
-      expect(after.width).toBeGreaterThan(before.width + 12);
-      expect(after.height).toBeGreaterThan(before.height + 4);
-    }
+    expect(after.width).toBeGreaterThan(before.width + 12);
+    expect(after.height).toBeGreaterThan(before.height + 4);
     expect(
       currentInk().find((stroke) => stroke.fcInk)?.insertion?.inkCell,
     ).toBe(before.index);

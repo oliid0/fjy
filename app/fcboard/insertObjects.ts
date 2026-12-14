@@ -1008,6 +1008,14 @@ export const growWritingInsertion = (
   object: InsertObject,
   { target, width, height, left, top, right, bottom }: WritingGrowth,
 ): InsertObject => {
+  if (object.kind === "fourline") {
+    return {
+      ...object,
+      position: { x: target.x - left, y: target.y - top },
+      width,
+      height,
+    };
+  }
   const nodes = mindMapNodes(object);
   const cell = target.index;
   const origin = nodes[cell];

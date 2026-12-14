@@ -24,6 +24,12 @@ it("magnifies the board around the spotlight center and reuses the capture", asy
       args: { x: 200, y: 200, radius: 100 },
     });
   });
+  expect(
+    screen.queryByRole("slider", { name: t("fcboard.zoom_level") }),
+  ).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: t("fcboard.zoom_level") }),
+  );
   const slider = screen.getByRole("slider", { name: t("fcboard.zoom_level") });
   expect(slider).toHaveValue("1");
   expect(exportToCanvas).not.toHaveBeenCalled();
@@ -44,7 +50,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("reserves space for zoom and keeps the menu to the right of the aperture", async () => {
+it("uses one control column and keeps the menu to the right of the aperture", async () => {
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("innerHeight", 844);
   render(<Spotlight api={sceneAPI()} />);
@@ -56,7 +62,7 @@ it("reserves space for zoom and keeps the menu to the right of the aperture", as
   });
   const overlay = screen.getByRole("region", { name: t("fcboard.spotlight") });
   const aperture = overlay.querySelector("mask g rect")!;
-  expect(Number(aperture.getAttribute("width"))).toBeCloseTo(270);
+  expect(Number(aperture.getAttribute("width"))).toBeCloseTo(320);
   expect(Number(aperture.getAttribute("height"))).toBeCloseTo((844 * 3) / 5);
   const controls = overlay.querySelector<HTMLElement>(
     ".fc-spotlight-controls",
@@ -76,7 +82,7 @@ it("reserves space for zoom and keeps the menu to the right of the aperture", as
   expect(parseFloat(controls.style.left)).toBeGreaterThan(
     parseFloat(ring.style.left) + parseFloat(ring.style.width),
   );
-  expect(parseFloat(controls.style.left) + 100).toBeLessThanOrEqual(390);
+  expect(parseFloat(controls.style.left) + 50).toBeLessThanOrEqual(390);
   expect(controls.style.top).not.toBe(fixedY);
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.spotlight_shape") }),

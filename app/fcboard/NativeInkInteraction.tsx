@@ -12,7 +12,6 @@ import {
   switchWhiteboardTip,
   thickContactThreshold,
   fixedRecognitionWidth,
-  fourLineFence,
   whiteboardInkStyle,
 } from "@fcboard/fcboard/whiteboardPen";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
@@ -57,7 +56,6 @@ type Contact = {
   palm?: boolean;
   pointerType: string;
   pressureSamples?: boolean;
-  bounded?: boolean;
   nativeSequence?: number;
   cuts?: import("@fcboard/fcboard/eraser/stroke").NativeInkCut[];
 };
@@ -118,7 +116,6 @@ const ink = registerPlugin<{
     palmEnabled: boolean;
     eraserSize: number;
     blocked: number[][];
-    writingFences: number[][];
     selectionBounds?: number[];
     selectionKey?: string;
     selectionMinScale?: number;
@@ -256,7 +253,6 @@ export const NativeInkInteraction = ({
       { mode: NonNullable<Contact["mode"]>; token: string; surface: string }
     >();
     const eraser = createNativeEraserBackend(api.id);
-    const writingFences = new Map<string, ReturnType<typeof fourLineFence>>();
     const compositionBounds = new Map<string, readonly number[]>();
     const unregisterEraser = api.registerNativeEraserBackend?.(
       eraser.erase,
@@ -264,20 +260,8 @@ export const NativeInkInteraction = ({
         eraser.synchronize(updated, removed);
         for (const id of removed) {
           compositionBounds.delete(id);
-          writingFences.delete(id);
         }
         for (const element of updated) {
-          const insertion = element.customData?.fcInsertion;
-          if (
-            !element.isDeleted &&
-            element.type === "rectangle" &&
-            insertion?.kind === "fourline" &&
-            insertion.textIndex === 0
-          ) {
-            writingFences.set(element.id, fourLineFence(element));
-          } else {
-            writingFences.delete(element.id);
-          }
           if (element.isDeleted) {
             compositionBounds.delete(element.id);
             continue;
@@ -829,16 +813,6 @@ export const NativeInkInteraction = ({
         palmEnabled: state.palmEraser !== false && !!api.nativeEraserGesture,
         eraserSize,
         blocked: blocked.slice(0, 512),
-        writingFences: [...writingFences.values()].map(
-          ([cx, cy, halfWidth, halfHeight, cos, sin]) => [
-            state.offsetLeft + (cx + state.scrollX) * state.zoom.value,
-            state.offsetTop + (cy + state.scrollY) * state.zoom.value,
-            halfWidth * state.zoom.value,
-            halfHeight * state.zoom.value,
-            cos,
-            sin,
-          ],
-        ),
         selectionBounds: movesHtml ? undefined : selectionBounds,
         selectionKey: members?.key ?? "",
         selectionMinScale: contents.reduce(

@@ -1,4 +1,4 @@
-const menuWidth = 100;
+const menuWidth = 50;
 const gap = 12;
 
 export const spotlightMenu = (
@@ -9,12 +9,12 @@ export const spotlightMenu = (
   height: number,
 ) => {
   const left = x + radius + gap;
-  const top = Math.max(4, Math.min(height - 228, y - 87));
+  const top = Math.max(4, Math.min(height - 274, y - 111));
   return {
     x: left,
     y: top,
     resizeX: left + 3,
-    resizeY: Math.min(height - 44, top + 178),
+    resizeY: Math.min(height - 44, top + 226),
     popupLeft: left + menuWidth + 230 > width,
   };
 };

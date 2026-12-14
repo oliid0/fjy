@@ -332,7 +332,7 @@ it("lets the operation frame own the next node-interior drag and corner scale af
   expect(targets()[0].width).toBeGreaterThan(width);
 });
 
-it("ends ordinary four-line ink at the first exit and keeps the original frame", async () => {
+it("expands four-line paper like a node and preserves the full return stroke", async () => {
   const { api, canvas, pointer, targets } = await setup();
   const recognize = vi.spyOn(ocr, "recognizeHandwriting");
   const stop = observeInkAssistance(api, vi.fn(), vi.fn());
@@ -358,14 +358,13 @@ it("ends ordinary four-line ink at the first exit and keeps the original frame",
         .getSceneElements()
         .filter((element) => element.type === "freedraw");
       expect(ink).toHaveLength(1);
-      expect(ink[0].points).toHaveLength(2);
-      expect(ink[0].points[1][0]).toBeCloseTo(10);
+      expect(ink[0].points.some(([dx]) => dx > grid.width)).toBe(true);
+      expect(ink[0].points.at(-1)![0]).toBeCloseTo(60);
       expect(ink[0].customData?.fcInsertion?.id).toBe(grid.insertion.id);
     });
-    expect(targets().find((target) => target.key === grid.key)).toMatchObject({
-      width: grid.width,
-      height: grid.height,
-    });
+    const resized = targets().find((target) => target.key === grid.key)!;
+    expect(resized.width).toBeGreaterThan(grid.width);
+    expect(resized.height).toBe(grid.height);
     expect(
       screen.queryByRole("button", { name: t("fcboard.pronunciation") }),
     ).toBeNull();

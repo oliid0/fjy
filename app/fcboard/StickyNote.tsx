@@ -90,6 +90,7 @@ export const StickyNote = ({
         id,
         epoch,
         dismiss: t("buttons.close"),
+        resize: t("fcboard.size"),
         x: box.left,
         y: box.top,
         width: box.width,
@@ -113,6 +114,9 @@ export const StickyNote = ({
         palmThreshold:
           state.palmEraserThreshold ?? inkProfile?.palmThreshold ?? 36,
       });
+      if (result?.bounds && paper.current === canvas) {
+        frame.onCommit(result.bounds);
+      }
       if (!result?.image) {
         return;
       }

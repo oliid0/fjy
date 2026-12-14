@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.security.MessageDigest;
 import java.util.EnumMap;
@@ -24,7 +25,7 @@ import okhttp3.ResponseBody;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Drive sessions and file transfers run on the board file worker. */
+/** Drive sessions and file transfers run in the private media process. */
 final class BoardCloudDrive {
     enum Provider {
         baidu(BuildConfig.FCBOARD_BAIDU_DRIVE_CLIENT_ID, BuildConfig.FCBOARD_BAIDU_DRIVE_CLIENT_SECRET, "basic,netdisk"),
@@ -52,11 +53,10 @@ final class BoardCloudDrive {
     private static final String GRAPH = "https://graph.microsoft.com/v1.0/me/drive";
     private static final String BAIDU_AUTH = "https://openapi.baidu.com/oauth/2.0";
     private static final String BAIDU_API = "https://pan.baidu.com/rest/2.0/xpan";
-    private static final MediaType XML = MediaType.get("application/xml");
+    private static final MediaType BINARY = MediaType.get("application/octet-stream");
     private static final MediaType JSON = MediaType.get("application/json");
     private static final int BAIDU_BLOCK = 4 * 1024 * 1024;
     private static final int GRAPH_BLOCK = 16 * 320 * 1024;
-    private static final long MAX_FILE = FactoryPageExport.MAX_BYTES;
 
     private final OkHttpClient http = new OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
@@ -91,7 +91,7 @@ final class BoardCloudDrive {
         int interval;
     }
 
-    JSObject status() {
+    synchronized JSObject status() {
         JSObject status = new JSObject();
         for (Provider provider : Provider.values()) {
             Session session = sessions.get(provider);
@@ -103,7 +103,7 @@ final class BoardCloudDrive {
         return status;
     }
 
-    JSObject start(Provider provider, Operation operation) throws Exception {
+    synchronized JSObject start(Provider provider, Operation operation) throws Exception {
         if (!provider.configured()) throw new IOException("DRIVE_NOT_CONFIGURED");
         Request request;
         if (provider == Provider.baidu) {
@@ -139,7 +139,7 @@ final class BoardCloudDrive {
             .put("pollAfter", session.interval);
     }
 
-    String verificationUrl(Provider provider) throws IOException {
+    synchronized String verificationUrl(Provider provider) throws IOException {
         Session session = sessions.get(provider);
         if (session == null || session.deviceExpires <= SystemClock.elapsedRealtime()) {
             throw new IOException("DRIVE_LOGIN_EXPIRED");
@@ -147,11 +147,11 @@ final class BoardCloudDrive {
         return session.verificationUrl;
     }
 
-    void disconnect(Provider provider) {
+    synchronized void disconnect(Provider provider) {
         sessions.remove(provider);
     }
 
-    JSObject poll(Provider provider, Operation operation) throws Exception {
+    synchronized JSObject poll(Provider provider, Operation operation) throws Exception {
         Session session = sessions.get(provider);
         long now = SystemClock.elapsedRealtime();
         if (session == null || session.deviceExpires <= now) throw new IOException("DRIVE_LOGIN_EXPIRED");
@@ -209,7 +209,7 @@ final class BoardCloudDrive {
         session.expires = SystemClock.elapsedRealtime() + lifetime * 1000;
     }
 
-    private String token(Provider provider, Operation operation) throws Exception {
+    synchronized private String token(Provider provider, Operation operation) throws Exception {
         Session session = sessions.get(provider);
         if (session == null) throw new IOException("DRIVE_LOGIN_REQUIRED");
         if (session.expires > SystemClock.elapsedRealtime() + 30000) return session.access;
@@ -282,7 +282,7 @@ final class BoardCloudDrive {
                     name = entry.getString("server_filename");
                     id = entry.getString(directory ? "path" : "fs_id");
             }
-            if (directory || name.toLowerCase(Locale.ROOT).endsWith(".bzd")) {
+            if (directory || !name.isEmpty()) {
                 visible.put(new JSONObject().put("id", id).put("name", name).put("folder", directory));
             }
         }
@@ -290,17 +290,20 @@ final class BoardCloudDrive {
     }
 
     void upload(Provider provider, String folder, String name, File file, Operation operation) throws Exception {
-        if (!safeName(name) || !name.toLowerCase(Locale.ROOT).endsWith(".bzd")) {
+        if (!safeName(name) || file.length() <= 0) {
             throw new IOException("DRIVE_INVALID_NAME");
         }
         String token = token(provider, operation);
+        String type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT));
+        if (type == null) type = name.endsWith(".bzd") ? "application/xml" : "application/octet-stream";
         switch (provider) {
             case google:
-                JSONObject metadata = new JSONObject().put("name", name).put("mimeType", "application/xml");
+                JSONObject metadata = new JSONObject().put("name", name).put("mimeType", type);
                 if (!folder.isEmpty()) metadata.put("parents", new JSONArray().put(itemId(folder)));
                 Request create = request(url("https://www.googleapis.com/upload/drive/v3/files",
                     "uploadType", "resumable"), token)
-                    .header("X-Upload-Content-Type", "application/xml")
+                    .header("X-Upload-Content-Type", type)
                     .header("X-Upload-Content-Length", Long.toString(file.length())).post(body(metadata)).build();
                 HttpUrl upload;
                 try (Response response = operation.send(http, create)) {
@@ -309,7 +312,7 @@ final class BoardCloudDrive {
                     if (!domain(upload.host(), "googleapis.com")) throw new IOException("DRIVE_INVALID_RESPONSE");
                 }
                 try (Response response = operation.send(http, request(upload, token)
-                    .put(RequestBody.create(file, XML)).build())) {
+                    .put(RequestBody.create(file, MediaType.get(type))).build())) {
                     checkHttp(response);
                 }
                 break;
@@ -330,7 +333,7 @@ final class BoardCloudDrive {
                         input.readFully(block, 0, length);
                         Request put = request(target, "")
                             .header("Content-Range", "bytes " + start + "-" + (start + length - 1) + "/" + size)
-                            .put(RequestBody.create(block, XML, 0, length)).build();
+                            .put(RequestBody.create(block, BINARY, 0, length)).build();
                         try (Response response = operation.send(http, put)) {
                             checkHttp(response);
                             boolean finished = start + length == size;
@@ -377,7 +380,7 @@ final class BoardCloudDrive {
                 input.seek(offset);
                 input.readFully(block, 0, count);
                 MultipartBody part = new MultipartBody.Builder().setType(MultipartBody.FORM)
-                    .addFormDataPart("file", "board.bzd", RequestBody.create(block, XML, 0, count)).build();
+                    .addFormDataPart("file", new File(path).getName(), RequestBody.create(block, BINARY, 0, count)).build();
                 JSONObject result = json(operation, post(url("https://d.pcs.baidu.com/rest/2.0/pcs/superfile2",
                     "method", "upload", "access_token", token, "path", path, "uploadid", uploadId,
                     "partseq", Integer.toString(index), "type", "tmpfile"), part, ""));
@@ -390,7 +393,7 @@ final class BoardCloudDrive {
         }
     }
 
-    long download(Provider provider, String id, File file, Operation operation) throws Exception {
+    Response open(Provider provider, String id, long offset, Operation operation) throws Exception {
         String token = token(provider, operation);
         Request initial;
         switch (provider) {
@@ -412,39 +415,63 @@ final class BoardCloudDrive {
         }
         Request download = initial;
         for (int redirects = 0; redirects < 8; redirects++) {
-            try (Response response = operation.send(http, download)) {
-                if (response.isRedirect()) {
-                    HttpUrl target = https(download.url().resolve(response.header("Location", "")));
-                    boolean allowed = provider == Provider.onedrive ? microsoftFileHost(target.host()) :
-                        provider == Provider.google ? domain(target.host(), "googleusercontent.com") ||
-                            domain(target.host(), "googleapis.com") : domain(target.host(), "baidu.com") ||
-                            domain(target.host(), "baidupcs.com");
-                    if (!allowed) throw new IOException("DRIVE_INVALID_RESPONSE");
-                    Request.Builder follow = request(target, "");
-                    if (provider == Provider.baidu) follow.header("User-Agent", "pan.baidu.com");
-                    download = follow.build();
-                    continue;
+            if (offset >= 0) download = download.newBuilder().header("Range", "bytes=" + offset + "-").build();
+            Response response = operation.send(transfers, download);
+            if (!response.isRedirect()) {
+                try {
+                    checkHttp(response);
+                    return response;
+                } catch (Exception error) {
+                    response.close();
+                    throw error;
                 }
-                checkHttp(response);
-                ResponseBody data = response.body();
-                if (data == null || data.contentLength() > MAX_FILE) throw new IOException("DRIVE_INVALID_FILE");
-                long total = 0;
-                try (InputStream input = data.byteStream(); FileOutputStream output = new FileOutputStream(file)) {
-                    byte[] buffer = new byte[65536];
-                    for (int count; (count = input.read(buffer)) != -1;) {
-                        operation.check();
-                        total += count;
-                        if (total > MAX_FILE) throw new IOException("DRIVE_INVALID_FILE");
-                        output.write(buffer, 0, count);
-                    }
-                }
-                if (total == 0 || (data.contentLength() >= 0 && total != data.contentLength())) {
-                    throw new IOException("DRIVE_INVALID_FILE");
-                }
-                return total;
+            }
+            try (Response redirect = response) {
+                HttpUrl target = https(download.url().resolve(redirect.header("Location", "")));
+                boolean allowed = provider == Provider.onedrive ? microsoftFileHost(target.host()) :
+                    provider == Provider.google ? domain(target.host(), "googleusercontent.com") ||
+                        domain(target.host(), "googleapis.com") : domain(target.host(), "baidu.com") ||
+                        domain(target.host(), "baidupcs.com");
+                if (!allowed) throw new IOException("DRIVE_INVALID_RESPONSE");
+                Request.Builder follow = request(target, "");
+                if (provider == Provider.baidu) follow.header("User-Agent", "pan.baidu.com");
+                download = follow.build();
             }
         }
         throw new IOException("DRIVE_INVALID_RESPONSE");
+    }
+
+    private final OkHttpClient transfers = http.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS).build();
+
+    long download(Provider provider, String id, File file, Operation operation, long limit) throws Exception {
+        try (Response response = open(provider, id, -1, operation)) {
+            ResponseBody data = response.body();
+            if (data == null || data.contentLength() > limit) throw new IOException("DRIVE_INVALID_FILE");
+            try (InputStream input = data.byteStream()) {
+                long total = copy(input, file, operation, limit);
+                if (data.contentLength() >= 0 && total != data.contentLength()) throw new IOException("DRIVE_INVALID_FILE");
+                return total;
+            }
+        }
+    }
+
+    static long copy(InputStream input, File file, Operation operation, long limit) throws IOException {
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            return copy(input, output, operation, limit);
+        }
+    }
+
+    static long copy(InputStream input, OutputStream output, Operation operation, long limit) throws IOException {
+        byte[] buffer = new byte[65536];
+        long total = 0;
+        for (int count; (count = input.read(buffer)) != -1;) {
+            operation.check();
+            total += count;
+            if (total > limit) throw new IOException("DRIVE_INVALID_FILE");
+            output.write(buffer, 0, count);
+        }
+        if (total == 0) throw new IOException("DRIVE_INVALID_FILE");
+        return total;
     }
 
     private static HttpUrl.Builder graphFolder(String id) throws IOException {

@@ -128,14 +128,15 @@ public class ClassroomPlugin extends Plugin {
         if (transfer.note == null) { transfer.call.resolve(); return; }
         transfer.note.remove();
         Bitmap changed = transfer.note.updatedImage();
-        if (changed == null) { transfer.call.resolve(); return; }
+        JSObject result = transfer.note.result();
+        if (changed == null) { transfer.call.resolve(result); return; }
         imageEncoder.execute(() -> {
             try {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 if (!changed.compress(Bitmap.CompressFormat.PNG, 100, out)) {
                     throw new IllegalStateException("Note export failed");
                 }
-                transfer.call.resolve(new JSObject().put("image", "data:image/png;base64," +
+                transfer.call.resolve(result.put("image", "data:image/png;base64," +
                     Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)));
             } catch (RuntimeException error) {
                 transfer.call.reject("Note export failed");

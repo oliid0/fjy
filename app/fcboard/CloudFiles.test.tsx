@@ -107,3 +107,85 @@ it("aborts in-flight browsing when the cloud dialog closes", async () => {
     vi.restoreAllMocks();
   }
 });
+
+it.each(["lesson.pdf", "lesson.mp4"])(
+  "uploads to the selected directory and opens %s via native storage",
+  async (name) => {
+    vi.spyOn(boardDrive, "status").mockResolvedValue({
+      google: { available: true, connected: true },
+      baidu: { available: false, connected: false },
+      onedrive: { available: false, connected: false },
+    });
+    const item = { folder: false, id: "asset", name };
+    vi.spyOn(boardDrive, "list")
+      .mockResolvedValueOnce({
+        entries: [{ folder: true, id: "unit", name: "Unit" }],
+      })
+      .mockResolvedValue({ entries: [item] });
+    const saveCopy = vi.spyOn(boardDrive, "saveCopy").mockResolvedValue({});
+    const upload = vi
+      .spyOn(boardDrive, "pickUpload")
+      .mockResolvedValue({ cancelled: true });
+    const source = {
+      name,
+      key: "9".repeat(36),
+      fingerprint: "a".repeat(64),
+      size: 10,
+      mime: "application/pdf",
+    };
+    vi.spyOn(boardDrive, "document").mockResolvedValue(source);
+    vi.spyOn(boardDrive, "play").mockResolvedValue({ playbackKey: "stream" });
+    const download = vi.spyOn(boardDrive, "download");
+    const open = vi.fn().mockResolvedValue({});
+    const stop = classroomCommands.register(
+      "files.openTransfer",
+      "@internal",
+      open,
+    );
+    const view = render(<CloudDrive />);
+    try {
+      await act(() => classroomCommands.execute({ name: "files.cloud" }));
+      fireEvent.click(screen.getByRole("button", { name: "Google Drive" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Unit /" }));
+      const file = await screen.findByRole("button", { name });
+      fireEvent.click(
+        screen.getByRole("button", { name: t("fcboard.drive.upload") }),
+      );
+      await waitFor(() =>
+        expect(upload).toHaveBeenCalledWith(
+          "google",
+          "unit",
+          expect.any(AbortSignal),
+        ),
+      );
+      await waitFor(() => expect(file).not.toBeDisabled());
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: `${t("fcboard.languagePacks.download")} ${name}`,
+        }),
+      );
+      await screen.findByText(t("fcboard.drive.saved"));
+      expect(saveCopy).toHaveBeenCalledWith(
+        "google",
+        item,
+        expect.any(AbortSignal),
+      );
+      expect(open).not.toHaveBeenCalled();
+      fireEvent.click(file);
+      await waitFor(() =>
+        expect(open).toHaveBeenCalledWith(
+          expect.objectContaining(
+            name.endsWith(".pdf")
+              ? { source }
+              : { playbackKey: "stream", video: true, title: name },
+          ),
+        ),
+      );
+      expect(download).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+      stop();
+      vi.restoreAllMocks();
+    }
+  },
+);

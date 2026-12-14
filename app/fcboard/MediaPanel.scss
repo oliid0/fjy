@@ -1,12 +1,12 @@
 .MuiPaper-root.fc-floating-tool {
-  --fc-surface: #fffefa;
+  --fc-surface: #fff;
   --fc-ink: #252822;
   --fc-border: #ebe7dc;
 
   box-sizing: border-box;
-  background: rgba(252, 251, 248, 0.96);
+  background: #fff;
   color: #252822;
-  backdrop-filter: blur(14px);
+  backdrop-filter: none;
   border: 1px solid #fff;
   box-shadow: 0 12px 48px #24251f32;
 

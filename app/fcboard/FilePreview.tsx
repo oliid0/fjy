@@ -19,8 +19,6 @@ import {
 } from "react";
 
 import {
-  fourLineFence,
-  insideFourLineFence,
   switchWhiteboardPen,
   whiteboardInkStyle,
 } from "@fcboard/fcboard/whiteboardPen";
@@ -175,7 +173,6 @@ import {
   documentWritingParts,
   insertionWritingTargets,
   insertionWritingForStroke,
-  insertionWritingAt,
   insertionWritingText,
   insertionWritingTextIds,
 } from "./insertionWriting";
@@ -546,9 +543,6 @@ export const FilePreview = ({
   const [ink, setInk] = useState<DocumentInk>({});
   const [draft, setDraft] = useState<InkStroke | null>(null);
   const draftRef = useRef<InkStroke | null>(null);
-  const writingFence = useRef<ReturnType<typeof fourLineFence> | undefined>(
-    undefined,
-  );
   const draftFrame = useRef(0);
   const paintDraft = () => {
     if (!draftFrame.current) {
@@ -3940,7 +3934,6 @@ export const FilePreview = ({
     }
     erasing.current = null;
     draftRef.current = null;
-    writingFence.current = undefined;
     setDraft(null);
     setEraserPreview(null);
     if (owner?.target.hasPointerCapture(owner.id)) {
@@ -4165,21 +4158,14 @@ export const FilePreview = ({
       removeAt(samples.slice(from));
       setEraserPreview({ ...erasing.current, position: samples.at(-1)! });
     } else if (draftRef.current) {
-      const fence = writingFence.current;
-      const outside = fence
-        ? samples.findIndex(([x, y]) => !insideFourLineFence(fence, x, y))
-        : -1;
-      const accepted = outside < 0 ? samples : samples.slice(0, outside);
       const stroke = {
         ...draftRef.current,
-        points: [...draftRef.current.points, ...accepted],
+        points: [...draftRef.current.points, ...samples],
         pressures: draftRef.current.simulatePressure
           ? []
           : [
               ...(draftRef.current.pressures || []),
-              ...events
-                .slice(0, accepted.length)
-                .map((sample) => sample.pressure),
+              ...events.map((sample) => sample.pressure),
             ],
       };
       if (stroke.fcInk?.assist) {
@@ -4187,10 +4173,6 @@ export const FilePreview = ({
       }
       draftRef.current = stroke;
       paintDraft();
-      if (outside >= 0) {
-        finishInkGesture(event);
-        return false;
-      }
       const table = tableWriting.current;
       if (table) {
         if (
@@ -4421,7 +4403,6 @@ export const FilePreview = ({
     }
     erasing.current = null;
     draftRef.current = null;
-    writingFence.current = undefined;
     setDraft(null);
     setEraserPreview(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -5198,16 +5179,6 @@ export const FilePreview = ({
           const parts = !selecting
             ? documentWritingParts(gestureBefore.current)
             : [];
-          const grid = insertionWritingAt(
-            insertionWritingTargets(
-              parts.filter((part) => part.insertion.kind === "fourline"),
-            ),
-            start,
-          );
-          writingFence.current = grid ? fourLineFence(grid) : undefined;
-          if (grid && style.customData.fcInk.assist !== "text") {
-            style.customData.fcInk.assist = undefined;
-          }
           if (style.customData.fcInk.pen === "rainbow") {
             style.customData.fcInk.rainbow = { x: 0, width: 1000 };
           }
@@ -5228,7 +5199,7 @@ export const FilePreview = ({
           }
           draftRef.current = stroke;
           setDraft(stroke);
-          const target = !grid && tableWritingContact(parts, start);
+          const target = tableWritingContact(parts, start);
           tableWriting.current = target
             ? {
                 target: {

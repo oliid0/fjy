@@ -205,6 +205,18 @@ const LayerUI = ({
   const stylesPanelMode = useStylesPanelMode();
   const isCompactStylesPanel = stylesPanelMode === "compact";
   const unifiedToolbar = UIOptions.unifiedToolbar;
+  const dismissToast = React.useCallback(
+    () => setAppState({ toast: null }),
+    [setAppState],
+  );
+  const toast = appState.toast && (
+    <Toast
+      message={appState.toast.message}
+      onClose={dismissToast}
+      duration={appState.toast.duration}
+      closable={appState.toast.closable}
+    />
+  );
   const [showProperties, setShowProperties] = React.useState(false);
   const propertiesTrigger = React.useRef<HTMLElement | null>(null);
   const [propertiesAnchor, setPropertiesAnchor] =
@@ -946,6 +958,11 @@ const LayerUI = ({
         <>
           {renderUnifiedToolbar()}
           {renderSidebars()}
+          {toast && (
+            <div className="floating-status-stack floating-status-stack--board">
+              {toast}
+            </div>
+          )}
           {appState.stats.open && !appState.viewModeEnabled && (
             <div className="fc-editor-stats">
               <Stats
@@ -998,14 +1015,7 @@ const LayerUI = ({
             />
             {(appState.toast || appState.scrolledOutside) && (
               <div className="floating-status-stack">
-                {appState.toast && (
-                  <Toast
-                    message={appState.toast.message}
-                    onClose={() => setAppState({ toast: null })}
-                    duration={appState.toast.duration}
-                    closable={appState.toast.closable}
-                  />
-                )}
+                {toast}
                 {!appState.toast && appState.scrolledOutside && (
                   <button
                     type="button"

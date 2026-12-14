@@ -2007,7 +2007,7 @@
     "device_disconnected": "设备已断开",
     "invalid_sync_data": "同步数据无效",
     "use_an_https_endpoint_or_a_local_network_http_endpoint": "请使用 HTTPS 接口或局域网 HTTP 接口",
-    "enter_the_key_in_the_api_key_field": "请将密钥填入密钥栏",
+    "enter_the_key_in_the_api_key_field": "请在「AI 与语音」设置中填写 API Key",
     "allow_microphone_and_speech_recognition_access": "请允许麦克风与语音识别权限",
     "system_speech_recognition_is_unavailable_use_a_custom_transcription_service_in_settings": "此浏览器不支持系统语音识别，请在设置中使用自定义转写接口",
     "configure_a_compatible_audio_transcription_endpoint": "请配置兼容音频转写的自定义接口",

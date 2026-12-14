@@ -7,12 +7,11 @@ import {
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import {
-  drawFunctionGraph,
   functionGraphLocation,
   graphNumber,
   plotSize,
   zoomFunctionGraph,
-} from "./functionVisualization";
+} from "./curveCanvas";
 
 import type { Plot } from "./math";
 import type { Ref } from "react";
@@ -45,6 +44,7 @@ export const InlineFunctionGraph = ({
   angle = 0,
   displaySize,
   inputRef,
+  drawFunctionGraph,
   onIdle,
 }: {
   id: string;
@@ -61,6 +61,7 @@ export const InlineFunctionGraph = ({
   angle?: number;
   displaySize?: { width: number; height: number };
   inputRef?: Ref<FunctionGraphInput>;
+  drawFunctionGraph?: typeof import("./functionVisualization").drawFunctionGraph;
   onIdle?: () => void;
 }) => {
   useI18n();
@@ -72,6 +73,7 @@ export const InlineFunctionGraph = ({
     strokeStyle,
     strokeScale,
     onCommit,
+    drawFunctionGraph,
     onError,
     onTranslate,
     interactive,
@@ -86,6 +88,7 @@ export const InlineFunctionGraph = ({
     strokeStyle,
     strokeScale,
     onCommit,
+    drawFunctionGraph,
     onError,
     onTranslate,
     interactive,
@@ -114,7 +117,7 @@ export const InlineFunctionGraph = ({
   );
   const paint = useCallback(() => {
     const target = canvas.current;
-    if (!target) {
+    if (!target || !props.current.drawFunctionGraph) {
       return;
     }
     const rect = target.getBoundingClientRect();
@@ -152,7 +155,7 @@ export const InlineFunctionGraph = ({
         0,
         0,
       );
-      const data = drawFunctionGraph(
+      const data = props.current.drawFunctionGraph(
         context,
         current.current,
         props.current.color,
@@ -273,8 +276,11 @@ export const InlineFunctionGraph = ({
   };
   useLayoutEffect(() => {
     current.current = plot;
+  }, [plot]);
+  useLayoutEffect(() => {
     paint();
   }, [
+    drawFunctionGraph,
     plot,
     color,
     strokeWidth,

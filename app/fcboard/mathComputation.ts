@@ -1,5 +1,7 @@
 import { t } from "@fcboard/fcboard/i18n";
 
+import { saveWorkerCurve } from "./plotModel";
+
 import {
   calculationNotation,
   hasLatexMath,
@@ -14,6 +16,7 @@ let standby:
     }
   | undefined;
 let releaseGeneration = 0;
+let activeWorkers = 0;
 const createMathWorker = () =>
   new Worker(new URL("./math.worker.ts", import.meta.url), { type: "module" });
 
@@ -46,7 +49,11 @@ const parkMathWorker = (worker: Worker, prepared: Set<MathPreparation>) => {
 };
 
 export const prepareMathWorker = (mode: MathPreparation) => {
-  if (typeof Worker === "undefined" || standby?.prepared.has(mode)) {
+  if (
+    typeof Worker === "undefined" ||
+    activeWorkers > 0 ||
+    standby?.prepared.has(mode)
+  ) {
     return;
   }
   try {
@@ -68,7 +75,7 @@ export const calculateAsync = async (
   // keep every intermediate exact in Number and the displayed result decimal.
   const integers =
     input.length <= 32 &&
-    /^\s*(-?\d{1,4})\s*([+*×-])\s*(-?\d{1,4})\s*[=＝]?\s*$/.exec(input);
+    /^\s*(-?\d{1,4})\s*([+*×/÷∕-])\s*(-?\d{1,4})\s*[=＝]?\s*$/.exec(input);
   if (integers) {
     const left = Number(integers[1]);
     const right = Number(integers[3]);
@@ -77,6 +84,14 @@ export const calculateAsync = async (
         return String(left + right);
       case "-":
         return String(left - right);
+      case "/":
+      case "÷":
+      case "∕":
+        if (right && left % right === 0) {
+          return String(left / right);
+        }
+        // Preserve exact fractions and the solver's division-by-zero checks.
+        break;
       default:
         return String(left * right);
     }
@@ -124,6 +139,7 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
     if (idle) {
       standby = undefined;
     }
+    activeWorkers++;
     let finished = false;
     const finish = (
       answer?: MathWorkerResult[K],
@@ -134,6 +150,7 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
         return;
       }
       finished = true;
+      activeWorkers--;
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
       if (reusable && !standby && generation === releaseGeneration) {
@@ -161,7 +178,11 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
     signal?.addEventListener("abort", abort, { once: true });
     worker.onmessage = (
       event: MessageEvent<
-        Partial<MathWorkerResult> & { error?: unknown; started?: boolean }
+        Partial<MathWorkerResult> & {
+          error?: unknown;
+          started?: boolean;
+          geometry?: Parameters<typeof saveWorkerCurve>[2];
+        }
       >,
     ) => {
       if (signal?.aborted) {
@@ -186,6 +207,15 @@ export const requestMathWorker = <K extends keyof MathWorkerResult>(
       if (typeof event.data.error === "string") {
         finish(undefined, new Error(event.data.error), true);
       } else {
+        if (
+          valid &&
+          result === "plot" &&
+          signal &&
+          payload.plot &&
+          payload.geometry
+        ) {
+          saveWorkerCurve(signal, payload.plot, payload.geometry);
+        }
         finish(valid ? value : undefined, undefined, valid);
       }
     };

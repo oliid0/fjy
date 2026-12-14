@@ -17,12 +17,12 @@ import { objectSelection, selectedPlot } from "./board";
 import { drawPlot } from "./boardPlot";
 import { defaultPlot } from "./math";
 import { localFunctionResult } from "./mathPlotNotation";
-import { FunctionGraphInteraction } from "./FunctionGraphInteraction";
+import { BoardFunctionGraphs } from "./BoardFunctionGraphs";
 import * as ocr from "./ocr";
 import { functionSelection, mergeFunctions } from "./functionMerge";
 import { latestFunctionInk } from "./functionInk";
 import { functionGeometry } from "./functionGeometry";
-import * as visualization from "./functionVisualization";
+import * as visualization from "./curveCanvas";
 import { SelectionActions } from "./SelectionActions";
 import { registerCanvasCommands } from "./canvasCommands";
 import { classroomCommands } from "./commands";
@@ -47,7 +47,7 @@ const setup = async (expression = "x") => {
     });
   });
   const { render } = await import("./test/render");
-  render(<FunctionGraphInteraction api={api} />);
+  render(<BoardFunctionGraphs api={api} />);
   await waitFor(() =>
     expect(document.querySelector(".fc-inline-function canvas")).not.toBeNull(),
   );
@@ -78,6 +78,16 @@ const setup = async (expression = "x") => {
   });
   return { api, graph, canvas };
 };
+it("does not scan existing strokes to find a graph while writing with no selection", () => {
+  const getSceneElements = vi.fn(() => []);
+  const api = {
+    getSceneElements,
+    getAppState: () => ({ selectedElementIds: {} }),
+  } as unknown as Parameters<typeof selectedPlot>[0];
+  expect(selectedPlot(api)).toBeNull();
+  expect(getSceneElements).not.toHaveBeenCalled();
+});
+
 it("inserts one saved transparent PNG object and renders a direct TSX canvas with no iframe or window chrome", async () => {
   const { api, graph, canvas } = await setup();
   expect(graph().type).toBe("image");
@@ -800,7 +810,7 @@ it("undoes a graph color and its saved pixels together as one edit", async () =>
 it("uses the ordinary border menu and preserves its actual curve style through range zoom and one-step undo", async () => {
   const { api, graph, canvas } = await setup();
   const before = graph();
-  const regenerate = vi.spyOn(visualization, "functionGraphImage");
+  const regenerate = vi.spyOn(visualization, "curveImage");
   const stop = registerCanvasCommands(api);
   const { render } = await import("./test/render");
   render(<SelectionActions api={api} />);
@@ -813,6 +823,7 @@ it("uses the ordinary border menu and preserves its actual curve style through r
     );
     await waitFor(() => expect(graph().strokeStyle).toBe("dashed"));
     expect(regenerate).toHaveBeenLastCalledWith(
+      functionGeometry(graph().customData!.fcPlot.plot),
       graph().customData!.fcPlot.plot,
       graph().strokeColor,
       {
@@ -850,6 +861,7 @@ it("uses the ordinary border menu and preserves its actual curve style through r
       expect(graph().customData!.fcPlot.plot.view).toBeDefined(),
     );
     expect(regenerate).toHaveBeenLastCalledWith(
+      functionGeometry(graph().customData!.fcPlot.plot),
       graph().customData!.fcPlot.plot,
       graph().strokeColor,
       {

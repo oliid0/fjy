@@ -1,13 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import type { FcboardElement } from "@fcboard/element/types";
 
-const FunctionGraphInteraction = lazy(() =>
-  import("./FunctionGraphInteraction").then(({ FunctionGraphInteraction }) => ({
-    default: FunctionGraphInteraction,
-  })),
-);
+type OverlayComponent =
+  typeof import("./FunctionGraphInteraction").FunctionGraphInteraction;
 
 const isGraph = (element: FcboardElement) =>
   element.type === "image" &&
@@ -16,38 +13,67 @@ const isGraph = (element: FcboardElement) =>
   element.customData.fcPlot.layer !== "board";
 
 export const BoardFunctionGraphs = ({ api }: { api: FcboardImperativeAPI }) => {
-  const [hasGraphs, setHasGraphs] = useState(() =>
-    api.getSceneElements().some(isGraph),
-  );
+  const [Overlay, setOverlay] = useState<OverlayComponent | null>(null);
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
-    const ids = new Set(
-      api
-        .getSceneElements()
-        .filter(isGraph)
-        .map(({ id }) => id),
-    );
-    setHasGraphs(ids.size > 0);
-    return api.onSceneMutation?.((updated, removed) => {
-      const before = ids.size > 0;
+    // onSceneMutation provides the initial snapshot, then only versioned
+    // edits. Never walk all the ordinary strokes on every onChange.
+    const ids = new Set<string>();
+    let active = true;
+    let requested = false;
+    const sync = (
+      updated: readonly FcboardElement[],
+      removed: readonly string[],
+    ) => {
+      let changed = false;
       for (const id of removed) {
-        ids.delete(id);
+        if (ids.delete(id)) {
+          changed = true;
+        }
       }
       for (const element of updated) {
         if (isGraph(element)) {
           ids.add(element.id);
-        } else {
-          ids.delete(element.id);
+          changed = true;
+        } else if (ids.delete(element.id)) {
+          changed = true;
         }
       }
-      const hasAny = ids.size > 0;
-      if (before !== hasAny) {
-        setHasGraphs(hasAny);
+      if (!changed) {
+        return;
       }
-    });
+      // Commit only an invalidation. Undo can replace the scene again before
+      // React paints, so the overlay must read the current elements itself.
+      if (ids.size) {
+        setRevision((value) => value + 1);
+      } else {
+        setRevision(0);
+      }
+      // Don't suspend the first graph after its PNG is already available.
+      if (ids.size && !requested) {
+        requested = true;
+        void import("./FunctionGraphInteraction")
+          .then(({ FunctionGraphInteraction }) => {
+            if (active) {
+              setOverlay(() => FunctionGraphInteraction);
+            }
+          })
+          .catch((error) => {
+            requested = false;
+            console.error("[graph-overlay]", error);
+          });
+      }
+    };
+    const stop = api.onSceneMutation?.(sync);
+    if (!stop) {
+      sync(api.getSceneElements(), []);
+    }
+    return () => {
+      active = false;
+      stop?.();
+    };
   }, [api]);
-  return hasGraphs ? (
-    <Suspense fallback={null}>
-      <FunctionGraphInteraction api={api} />
-    </Suspense>
+  return Overlay && revision ? (
+    <Overlay api={api} tracked={!!api.onSceneMutation} />
   ) : null;
 };

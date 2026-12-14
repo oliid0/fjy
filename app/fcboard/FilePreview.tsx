@@ -53,7 +53,11 @@ import { isToolWindow, openToolWindow } from "./toolWindows";
 
 import { validatedPlot } from "./mathPlotNotation";
 import { FunctionGraphObject } from "./FunctionGraphObject";
-import { functionGraphImage, plotSize } from "./functionVisualization";
+import {
+  drawFunctionGraph,
+  functionGraphImage,
+  plotSize,
+} from "./functionVisualization";
 
 import { TransientMessage } from "./TransientMessage";
 
@@ -5289,6 +5293,7 @@ export const FilePreview = ({
             }}
           >
             <FunctionGraphObject
+              drawFunctionGraph={drawFunctionGraph}
               id={stroke.id}
               selected={
                 selecting &&

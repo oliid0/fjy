@@ -972,6 +972,55 @@ describe("explicit handwriting actions", () => {
       expect(backend.native).toHaveBeenCalledTimes(retry ? 3 : 2);
     },
   );
+  it("keeps the radical and final equals in handwritten √4= when ML Kit only reads the digit", async () => {
+    const ink: import("./digitalInk").InkInput = [
+      [
+        [5, 28],
+        [10, 32],
+        [14, 42],
+        [22, 10],
+        [55, 10],
+      ],
+      [
+        [37, 18],
+        [28, 32],
+        [48, 32],
+      ],
+      [
+        [42, 19],
+        [42, 42],
+      ],
+      [
+        [63, 24],
+        [87, 24],
+      ],
+      [
+        [63, 33],
+        [87, 33],
+      ],
+    ];
+    backend.nativeAvailable = true;
+    backend.native.mockResolvedValue(["4"]);
+    saveSettings({ ...defaults, mathRecognition: "local", apiKey: "" }, false);
+    const result = await recognizeHandwriting(
+      "image",
+      new AbortController().signal,
+      vi.fn(),
+      "math",
+      undefined,
+      ink,
+      "en-US",
+      false,
+      undefined,
+      "calculation",
+    );
+    expect(result).toBe(String.raw`\sqrt{4}=`);
+    expect(backend.native.mock.calls.map(([strokes]) => strokes)).toEqual([
+      ink.slice(0, 3),
+      ink.slice(1, 3),
+    ]);
+    expect(backend.cloud).not.toHaveBeenCalled();
+  });
   it("recovers a standalone square root locally when the whole model drops its roof and hook", async () => {
     const ink: import("./digitalInk").InkInput = [
       [

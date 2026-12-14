@@ -177,3 +177,33 @@ it("renders separate reciprocal branches through Vega and produces a PNG preview
     view.finalize();
   }
 });
+
+it("updates labels when reusing a graph export and frees idle pixels", () => {
+  vi.useFakeTimers();
+  const targets: HTMLCanvasElement[] = [];
+  const exportPng = vi
+    .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+    .mockImplementation(function (this: HTMLCanvasElement) {
+      targets.push(this);
+      return "data:image/png;base64,AA==";
+    });
+  try {
+    functionGraphImage(validatedPlot({ expression: "x" }));
+    const first = targets[0];
+    const labels = vi.spyOn(first.getContext("2d")!, "fillText");
+    labels.mockClear();
+    vi.advanceTimersByTime(6000);
+    functionGraphImage(validatedPlot({ expression: "x+1" }));
+    expect(targets[1]).toBe(first);
+    const text = labels.mock.calls.map(([label]) => label);
+    expect(text).toContain("y = x+1");
+    expect(text).not.toContain("y = x");
+    vi.advanceTimersByTime(6000);
+    expect(first.width).toBe(plotSize.width * 2);
+    vi.advanceTimersByTime(4000);
+    expect(first.width).toBe(0);
+  } finally {
+    exportPng.mockRestore();
+    vi.useRealTimers();
+  }
+});

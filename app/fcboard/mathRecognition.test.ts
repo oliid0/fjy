@@ -8,6 +8,10 @@ import {
   validatedPlot,
 } from "./mathPlotNotation";
 import { vegaFunctionSpec } from "./vegaFunctionGraph";
+import { repairMathInk } from "./mathNotation";
+import { standardInkPlot } from "./plotModel";
+import { standardGeometry } from "./standardCurve";
+import { functionGeometry } from "./functionGeometry";
 import { saveSettings, defaults } from "./settings";
 import * as ai from "./ai";
 
@@ -262,5 +266,60 @@ it.each([
     for (const { x, y } of interior) {
       expect(y).toBeCloseTo(expected(x), 8);
     }
+  },
+);
+
+it.each([
+  ["y=x", true],
+  ["y=x^2", true],
+  ["y=1/x+x^2", false],
+  ["y=sinx", true],
+  ["y=lnx", true],
+  ["y=sin(x^2)/(1+x^2)", false],
+  ["y=abs(x)", false],
+] as const)("preserves function pen geometry for %s", async (input, simple) => {
+  const result = await recognizeMath(
+    repairMathInk(input, "function"),
+    "function",
+    new AbortController().signal,
+  );
+  if (result.kind !== "function") {
+    throw new Error("Missing function");
+  }
+  const args = {
+    ...result.plot,
+    quiet: true,
+    sourceIds: ["handwriting"],
+    sourceSignature: "input",
+  };
+  const quick = standardInkPlot(args);
+  const full = functionGeometry(validatedPlot(args));
+  expect(!!quick).toBe(simple);
+  expect(full.curves[0].lines.length).toBeGreaterThan(0);
+  if (quick) {
+    expect(standardGeometry(quick)).toEqual(full);
+  }
+  if (input === "y=1/x+x^2") {
+    expect(full.curves[0].lines.length).toBeGreaterThan(1);
+    for (const branch of full.curves[0].lines) {
+      expect(branch.every(([x]) => x < 0) || branch.every(([x]) => x > 0)).toBe(
+        true,
+      );
+    }
+  }
+});
+
+it.each([
+  { view: null },
+  { range: 0 },
+  { x: 2 },
+  { relation: ">=" },
+  { surface: true },
+  { compare: ["x^2"] },
+  { vegaMarks: [] },
+])(
+  "preserves full validation for a customized standard expression %j",
+  (extra) => {
+    expect(standardInkPlot({ expression: "x", ...extra })).toBeUndefined();
   },
 );

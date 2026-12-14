@@ -444,6 +444,11 @@ const operatorInk = (ink: InkInput, bounds: StrokeBox[]) => {
   return signs;
 };
 
+// A pair of crossing diagonals alone on the right of "=" is ready for
+// recognition. This is only a timing hint; the recognizer still reads both sides.
+export const hasSingleWrittenX = (right: InkInput) =>
+  right.length === 2 && operatorInk(right, boxes(right))[0]?.symbol === "*";
+
 const hookedOne = (stroke: InkInput[number], box: StrokeBox) => {
   if (!vertical(box) || stroke.length < 3) {
     return false;

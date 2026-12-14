@@ -12,6 +12,17 @@ final class BoardPerformance {
     static final long INK_RECOVERY_MS = 1500;
     private static final long GIB = 1024L * 1024 * 1024;
     private static volatile long inputBusyUntil;
+    private static volatile long touchQuietAt;
+
+    // Native writing may never reach the WebView. Only speculative work
+    // should wait for a quiet interval, never an actual recognition request.
+    static void reportTouch(long eventTime, boolean finished) {
+        long now = SystemClock.uptimeMillis();
+        touchQuietAt = now + (finished ? 450 : INK_RECOVERY_MS);
+        if (now - eventTime >= 50) inputBusyUntil = now + INK_RECOVERY_MS;
+    }
+
+    static boolean recentTouch() { return SystemClock.uptimeMillis() < touchQuietAt; }
 
     enum Tier {
         LIMITED(1),

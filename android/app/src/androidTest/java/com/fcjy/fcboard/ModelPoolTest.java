@@ -15,6 +15,22 @@ public class ModelPoolTest {
         final AtomicInteger closes = new AtomicInteger();
         @Override public void close() { closes.incrementAndGet(); closed.countDown(); }
     }
+    @Test public void warmHintOnlyCoversSuccessfulIdleClientsUntilEviction() throws Exception {
+        ModelPool<Resource> pool = new ModelPool<>(1, ModelPool.KEEP_UNTIL_PRESSURE);
+        try {
+            ModelPool.Lease<Resource> first = pool.acquire("en-US", Resource::new);
+            assertFalse(pool.hasIdleClient("en-US"));
+            first.release(false);
+            assertFalse(pool.hasIdleClient("en-US"));
+            pool.acquire("en-US", Resource::new).release(true);
+            assertTrue(pool.hasIdleClient("en-US"));
+            pool.acquire("zh", Resource::new).release(true);
+            assertFalse(pool.hasIdleClient("en-US"));
+            assertTrue(pool.hasIdleClient("zh"));
+            pool.trim();
+            assertFalse(pool.hasIdleClient("zh"));
+        } finally { pool.close(); }
+    }
     @Test public void reusesDuringABurstThenClosesAfterIdleWithoutAnotherRequest() throws Exception {
         ModelPool<Resource> pool = new ModelPool<>(2, 1000);
         Resource model = new Resource();

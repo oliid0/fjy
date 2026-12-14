@@ -5,6 +5,8 @@ import {
 } from "./mathComputation";
 import { recognizeMath } from "./mathRecognition";
 import { calculateLocal } from "./mathCalculation";
+import { defaultPlot, standardInkPlot } from "./plotModel";
+import { standardGeometry } from "./standardCurve";
 
 afterEach(() => {
   releaseMathWorker();
@@ -48,7 +50,20 @@ it.each([
   },
 );
 
-it.each(["2+2=", "2*2=", "12×3=", "0-9=", "-2+-3", "9999*9999", "2-2="])(
+it.each([
+  "2+2=",
+  "2*2=",
+  "12×3=",
+  "0-9=",
+  "-2+-3",
+  "9999*9999",
+  "2-2=",
+  "12÷3=",
+  "14/2",
+  "15∕3",
+  "23\n+12",
+  "11\n×2",
+])(
   "returns the exact symbolic result for short integer arithmetic %s while the worker is cold",
   async (input) => {
     const { create } = worker();
@@ -279,6 +294,22 @@ it("keeps the engine warm when an OCR candidate is rejected before plotting y=co
   });
 });
 
+it("does not create a standby worker while an expression is being solved", async () => {
+  const { instance, create } = worker();
+  const result = calculateAsync("2+2-(1+20)=");
+  prepareMathWorker("function");
+  prepareMathWorker("calculation");
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(instance.postMessage).toHaveBeenCalledTimes(1);
+  instance.onmessage?.({ data: { answer: "-17" } } as MessageEvent);
+  await expect(result).resolves.toBe("-17");
+  prepareMathWorker("function");
+  expect(instance.postMessage).toHaveBeenLastCalledWith({
+    prepare: "function",
+  });
+  expect(create).toHaveBeenCalledTimes(1);
+});
+
 it("reuses the prepared math worker across pen changes", async () => {
   const { instance, create } = worker();
   prepareMathWorker("function");
@@ -330,4 +361,41 @@ it("finishes active calculations during memory pressure before releasing them", 
   instance.onmessage?.({ data: { answer: "2" } } as MessageEvent);
   await expect(result).resolves.toBe("2");
   expect(instance.terminate).toHaveBeenCalledTimes(1);
+});
+
+it("only reuses sampled branches within their own validated request", async () => {
+  const { instance } = worker();
+  const signal = new AbortController().signal;
+  const plot = { ...defaultPlot, expression: "1/x+x^2" };
+  const result = recognizeMath("y=1/x+x^2", "function", signal);
+  const geometry = {
+    curves: [
+      {
+        expression: plot.expression,
+        lines: [
+          [
+            [1, 2],
+            [2, 4.5],
+          ],
+        ],
+      },
+    ],
+    intersections: [],
+  };
+  instance.onmessage?.({ data: { plot, geometry } } as MessageEvent);
+  await expect(result).resolves.toEqual({ kind: "function", plot });
+  expect(standardGeometry(standardInkPlot({ ...plot, signal })!)).toBe(
+    geometry,
+  );
+  expect(standardInkPlot({ ...plot, signal, range: 5 })).toBeUndefined();
+  expect(
+    standardInkPlot({ ...plot, expression: "tan(x)", signal }),
+  ).toBeUndefined();
+  expect(
+    standardInkPlot({
+      ...plot,
+      signal: new AbortController().signal,
+      geometry,
+    }),
+  ).toBeUndefined();
 });

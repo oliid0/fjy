@@ -170,3 +170,20 @@ it.each([
     }),
   ).toThrow(/Android imports web inference/);
 });
+
+it.each(["plotInsertion", "FunctionGraphInteraction"])(
+  "keeps the symbolic engine out of %s",
+  (name) => {
+    expect(() =>
+      assertClientRuntimeBoundary({
+        "app.js": chunk("app"),
+        [`${name}.js`]: chunk(name, ["engine.js"]),
+        "engine.js": chunk(
+          "engine",
+          [],
+          ["/node_modules/@cortex-js/compute-engine/index.js"],
+        ),
+      }),
+    ).toThrow(/engine.js/);
+  },
+);

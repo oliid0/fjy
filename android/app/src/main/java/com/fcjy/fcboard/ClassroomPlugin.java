@@ -54,13 +54,35 @@ public class ClassroomPlugin extends Plugin {
         task -> new Thread(task, "system-voice-actions"));
 
     private void wakeStatus(PluginCall call) {
-        call.resolve(new JSObject().put("enabled", VoiceWakeService.active != null && VoiceWakeService.permitted(getContext())));
+        call.resolve(new JSObject().put("enabled", VoiceWakeService.active != null &&
+            VoiceWakeService.requested(getContext()) && VoiceWakeService.canListen(getContext())));
     }
-    @PluginMethod public void voiceWakeStatus(PluginCall call) { getActivity().runOnUiThread(() -> wakeStatus(call)); }
+    @PluginMethod public void voiceWakeStatus(PluginCall call) {
+        // Only a visible board may restore an opted-in microphone service.
+        // Never prompt for missing permissions during startup.
+        if (!VoiceWakeService.requested(getContext())) {
+            call.resolve(new JSObject().put("enabled", false));
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (!VoiceWakeService.canListen(getContext())) {
+                disableWake();
+            } else if (VoiceWakeService.requested(getContext()) && MainActivity.isForeground()
+                    && VoiceWakeService.active == null && VoiceWakeService.startup == null) {
+                startWake(call);
+                return;
+            }
+            wakeStatus(call);
+        });
+    }
+    private void disableWake() {
+        VoiceWakeService.request(getContext(), false);
+        getContext().stopService(new Intent(getContext(), VoiceWakeService.class));
+    }
     @PluginMethod public void setVoiceWake(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             if (!call.getBoolean("enabled", false)) {
-                getContext().stopService(new Intent(getContext(), VoiceWakeService.class));
+                disableWake();
                 call.resolve(new JSObject().put("enabled", false));
                 return;
             }
@@ -95,14 +117,22 @@ public class ClassroomPlugin extends Plugin {
         else requestPermissionForAlias("wakeMic", call, "startWake");
     }
     @PermissionCallback private void startWake(PluginCall call) {
-        if (getPermissionState("wakeMic") != PermissionState.GRANTED) { wakeStatus(call); return; }
+        if (!VoiceWakeService.canListen(getContext()) || VoiceWakeService.startup != null) {
+            wakeStatus(call);
+            return;
+        }
         try {
+            VoiceWakeService.request(getContext(), true);
             VoiceWakeService.startup = error -> {
                 if (error != null) call.reject(error);
                 else wakeStatus(call);
             };
             getContext().startForegroundService(new Intent(getContext(), VoiceWakeService.class));
-        } catch (RuntimeException error) { VoiceWakeService.startup = null; call.reject(error.toString()); }
+        } catch (RuntimeException error) {
+            VoiceWakeService.startup = null;
+            VoiceWakeService.request(getContext(), false);
+            call.reject(error.toString());
+        }
     }
     @PluginMethod public void voiceCaptureOwner(PluginCall call) {
         getActivity().runOnUiThread(() -> VoiceWakeService.captureOwner(call.getBoolean("claimed", false),
@@ -128,22 +158,36 @@ public class ClassroomPlugin extends Plugin {
     @PluginMethod public synchronized void modelDefaults(PluginCall call) {
         android.content.SharedPreferences preferences = getContext().getSharedPreferences(
             "model-defaults", android.content.Context.MODE_PRIVATE);
-        if (!preferences.contains("local")) {
+        // Preserve the initial choice on upgrades. Only older installs need to
+        // backfill the hardware flag once; ordinary launches read both flags.
+        if (!preferences.contains("local") || !preferences.contains("constrained")) {
             android.app.ActivityManager manager = getContext().getSystemService(android.app.ActivityManager.class);
             android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
             if (manager != null) manager.getMemoryInfo(memory);
-            boolean local = memory.availMem >= 5L * 1024 * 1024 * 1024;
-            preferences.edit().putBoolean("local", local).apply();
+            boolean constrained = BoardPerformance.tier(memory.totalMem,
+                manager == null || manager.isLowRamDevice(), Runtime.getRuntime().availableProcessors())
+                == BoardPerformance.Tier.LIMITED;
+            boolean local = preferences.getBoolean("local", memory.availMem >= 5L * 1024 * 1024 * 1024);
+            preferences.edit().putBoolean("local", local).putBoolean("constrained", constrained).apply();
         }
-        boolean constrained = FcboardApplication.constrainedDevice(getContext());
+        boolean constrained = preferences.getBoolean("constrained", true);
         call.resolve(new JSObject().put("local", !constrained && preferences.getBoolean("local", false))
             .put("constrained", constrained));
     }
 
     @Override public void load() {
         getContext().getApplicationContext().registerComponentCallbacks(modelMemory);
-        VoiceWakeService.stopped = () -> notifyListeners("voiceWakeStopped", new JSObject());
+        VoiceWakeService.host = this;
         deliverVoiceCommand(getActivity().getIntent());
+    }
+    void voiceWakeStopped() {
+        notifyListeners("voiceWakeStopped", new JSObject());
+    }
+    boolean deliverForegroundWake(boolean toggle) {
+        if (!MainActivity.isForeground() || !(getActivity() instanceof MainActivity board)
+                || !board.isBoardUsable() || board.isFinishing() || board.isDestroyed()) return false;
+        notifyListeners("assistantCommand", new JSObject().put("text", "").put("toggle", toggle), true);
+        return true;
     }
     @Override protected void handleOnNewIntent(android.content.Intent intent) { deliverVoiceCommand(intent); }
     private void deliverVoiceCommand(android.content.Intent intent) {
@@ -885,8 +929,10 @@ public class ClassroomPlugin extends Plugin {
             if (browsers != null) browsers.close();
             browsers = null;
         });
-        VoiceWakeService.stopped = null;
-        VoiceWakeService.hostCapturing = false;
+        if (VoiceWakeService.host == this) {
+            VoiceWakeService.host = null;
+            VoiceWakeService.hostCapturing = false;
+        }
         aiTransport.close();
         closeSignalResource();
         stopBoardShare();

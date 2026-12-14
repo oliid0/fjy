@@ -5,11 +5,11 @@ on:
     branches: [main, codex/offline-arm-interactive-math, fyusy]
   workflow_dispatch:
     inputs:
-      edition:
-        description: Android APK edition
+      signing_key:
+        description: Signing certificate for release builds
         type: choice
-        options: [normal, system]
-        default: normal
+        options: [app, platform]
+        default: app
       build_type:
         description: Release APKs are signed and non-debuggable
         type: choice
@@ -56,7 +56,6 @@ jobs:
 
   android:
     env:
-      FCBOARD_EDITION: ${{ inputs.edition || 'normal' }}
       FCBOARD_BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
       GRADLE_RO_DEP_CACHE: ${{ github.workspace }}/android/gradle/dependencies
     runs-on: ubuntu-24.04
@@ -148,10 +147,10 @@ jobs:
         id: android-package
         working-directory: android
         env:
-          FCBOARD_RELEASE_KEYSTORE: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_BASE64', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
-          FCBOARD_SIGNING_STORE_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_PASSWORD', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
-          FCBOARD_SIGNING_KEY_ALIAS: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_ALIAS', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
-          FCBOARD_SIGNING_KEY_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_PASSWORD', inputs.edition == 'system' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_RELEASE_KEYSTORE: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_BASE64', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_SIGNING_STORE_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_PASSWORD', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_SIGNING_KEY_ALIAS: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_ALIAS', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_SIGNING_KEY_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_PASSWORD', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
         run: |
           set -euo pipefail
           chmod +x gradlew
@@ -161,7 +160,7 @@ jobs:
           if [ "$FCBOARD_BUILD_TYPE" = release ]; then
             if [ -z "$FCBOARD_RELEASE_KEYSTORE" ] || [ -z "$FCBOARD_SIGNING_STORE_PASSWORD" ] ||
                [ -z "$FCBOARD_SIGNING_KEY_ALIAS" ] || [ -z "$FCBOARD_SIGNING_KEY_PASSWORD" ]; then
-              echo "::error::Set the signing secrets for the selected Android edition before packaging Release."
+              echo "::error::Set the signing secrets for the selected release certificate before packaging Release."
               exit 1
             fi
             signing_temp=$(mktemp "$RUNNER_TEMP/fcboard-signing.XXXXXX")
@@ -170,7 +169,7 @@ jobs:
           fi
           unset FCBOARD_RELEASE_KEYSTORE
           for delay in 30 90 0; do
-            if ./gradlew ":app:assemble${FCBOARD_EDITION^}${FCBOARD_BUILD_TYPE^}" --no-daemon 2>&1 | tee "$log"; then
+            if ./gradlew ":app:assemble${FCBOARD_BUILD_TYPE^}" --no-daemon 2>&1 | tee "$log"; then
               exit 0
             fi
             if [ "$delay" -eq 0 ] || ! grep -Eq 'maven-central\.storage-download\.googleapis\.com.*429' "$log"; then
@@ -186,7 +185,7 @@ jobs:
           expected=true
           if [ "$FCBOARD_BUILD_TYPE" = release ]; then expected=false; fi
           shopt -s nullglob
-          output_dir="android/app/build/outputs/apk/$FCBOARD_EDITION/$FCBOARD_BUILD_TYPE"
+          output_dir="android/app/build/outputs/apk/$FCBOARD_BUILD_TYPE"
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
             apks=("$output_dir/"*-"$abi-$FCBOARD_BUILD_TYPE.apk")
             if [ "${#apks[@]}" -ne 1 ]; then
@@ -205,32 +204,32 @@ jobs:
         timeout-minutes: 3
         if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-arm64-v8a
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-arm64-v8a-${{ env.FCBOARD_BUILD_TYPE }}.apk
+          name: Fcboard-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-arm64-v8a
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_BUILD_TYPE }}/*-arm64-v8a-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Upload Android APK (armeabi-v7a)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
         if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-armeabi-v7a
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-armeabi-v7a-${{ env.FCBOARD_BUILD_TYPE }}.apk
+          name: Fcboard-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-armeabi-v7a
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_BUILD_TYPE }}/*-armeabi-v7a-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Upload Android APK (x86)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
         if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-x86
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-x86-${{ env.FCBOARD_BUILD_TYPE }}.apk
+          name: Fcboard-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-x86
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_BUILD_TYPE }}/*-x86-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Upload Android APK (x86_64)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3
         if: ${{ !cancelled() && steps.apk-verification.outcome == 'success' }}
         with:
-          name: Fcboard-${{ env.FCBOARD_EDITION }}-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-x86_64
-          path: android/app/build/outputs/apk/${{ env.FCBOARD_EDITION }}/${{ env.FCBOARD_BUILD_TYPE }}/*-x86_64-${{ env.FCBOARD_BUILD_TYPE }}.apk
+          name: Fcboard-${{ env.FCBOARD_BUILD_TYPE }}-Android-APK-x86_64
+          path: android/app/build/outputs/apk/${{ env.FCBOARD_BUILD_TYPE }}/*-x86_64-${{ env.FCBOARD_BUILD_TYPE }}.apk
           if-no-files-found: error
       - name: Prepare verified browser OCR and translation assets
         run: |
@@ -251,7 +250,7 @@ jobs:
       - name: Verify Android unit tests and lint
         if: ${{ !cancelled() && steps.android-package.outcome == 'success' && env.FCBOARD_BUILD_TYPE == 'debug' }}
         working-directory: android
-        run: ./gradlew ":app:test${FCBOARD_EDITION^}DebugUnitTest" ":app:lint${FCBOARD_EDITION^}Debug" :projection:lintDebug --no-daemon
+        run: ./gradlew ":app:testDebugUnitTest" ":app:lintDebug" :projection:lintDebug --no-daemon
       - name: Enable emulator acceleration
         if: ${{ !cancelled() && steps.android-package.outcome == 'success' && env.FCBOARD_BUILD_TYPE == 'debug' }}
         run: |

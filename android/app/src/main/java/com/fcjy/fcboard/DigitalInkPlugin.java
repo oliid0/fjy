@@ -167,6 +167,8 @@ public final class DigitalInkPlugin extends Plugin {
         ipc.execute(()->{
             BoardPerformance.Monitor budget=performance();
             call.resolve(new JSObject().put("fast",budget.tier==BoardPerformance.Tier.FAST)
+                .put("limited",budget.tier==BoardPerformance.Tier.LIMITED)
+                .put("recentTouch",BoardPerformance.recentTouch())
                 .put("busy",inputBehind()||budget.resourcesLimited()));
         });
     }

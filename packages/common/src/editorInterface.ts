@@ -48,7 +48,9 @@ export const isSafari =
 export const isIOS =
   /iPad|iPhone/i.test(navigator.platform) ||
   // iPadOS 13+
-  (navigator.userAgent.includes("Mac") && "ontouchend" in document);
+  (typeof document !== "undefined" &&
+    navigator.userAgent.includes("Mac") &&
+    "ontouchend" in document);
 // keeping function so it can be mocked in test
 export const isBrave = () =>
   (navigator as any).brave?.isBrave?.name === "isBrave";

@@ -109,3 +109,70 @@ export const standardFunction = (expression: string) => {
   }
   return explicitPolynomial(expression);
 };
+
+export type GraphCurve = { expression: string; lines: number[][][] };
+export type GraphIntersection = {
+  x: number;
+  y: number;
+  label: string;
+  functions: number[];
+};
+export type Geometry = {
+  curves: GraphCurve[];
+  intersections: GraphIntersection[];
+};
+
+// A calculation belongs to a single recognition request. Neither JSON commands
+// nor a restored file can supply sampled points or override the validated plot.
+const samplesByRequest = new WeakMap<
+  AbortSignal,
+  { expression: string; geometry: Geometry }
+>();
+export const sampledPlots = new WeakMap<Plot, Geometry>();
+export const saveWorkerCurve = (
+  signal: AbortSignal,
+  plot: Plot,
+  geometry: Geometry,
+) => {
+  samplesByRequest.set(signal, { expression: plot.expression, geometry });
+};
+
+// These are the only non-plot fields of a pen command. Custom parameters,
+// marks and multiple curves must pass the full schema validation.
+const penFields = new Set([
+  "expression",
+  "sourceIds",
+  "sourceSignature",
+  "quiet",
+  "signal",
+]);
+export const standardInkPlot = (
+  args: Record<string, unknown>,
+): Plot | undefined => {
+  const sample =
+    args.signal instanceof AbortSignal
+      ? samplesByRequest.get(args.signal)
+      : undefined;
+  const prepared =
+    sample?.expression === args.expression ? sample?.geometry : undefined;
+  if (
+    typeof args.expression !== "string" ||
+    (!prepared && !standardFunction(args.expression))
+  ) {
+    return;
+  }
+  for (const key of Object.keys(args)) {
+    if (
+      !penFields.has(key) &&
+      (!Object.hasOwn(defaultPlot, key) ||
+        args[key] !== defaultPlot[key as keyof Plot])
+    ) {
+      return;
+    }
+  }
+  const plot = { ...defaultPlot, expression: args.expression };
+  if (prepared) {
+    sampledPlots.set(plot, prepared);
+  }
+  return plot;
+};

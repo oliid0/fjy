@@ -8,8 +8,12 @@ import {
 } from "./math";
 import { mathNotation, unwrapMathColumn } from "./mathNotation";
 import { normalizeFunctionLatex } from "./latexCalculation";
+import { standardFunction } from "./plotModel";
+import { functionGeometry } from "./functionGeometry";
 
 import type { Plot } from "./math";
+
+export { functionGeometry };
 
 export const prepareFunctionPlot = () => {
   compileExpression("x");
@@ -36,7 +40,12 @@ export const validatedPlot = (value: Record<string, unknown>): Plot => {
   if (surface ? /\bz\b/.test(expression) : /\b[yz]\b/.test(expression)) {
     throw new Error("Unsupported independent variable");
   }
-  compileExpression(expression);
+  // The renderer already has exact evaluators for these complete 2D
+  // expressions. Do not initialize the symbolic parser to compile them again.
+  const analytic = !surface && !relation && standardFunction(expression);
+  if (!analytic) {
+    compileExpression(expression);
+  }
   const plot: Plot = {
     ...defaultPlot,
     expression,
@@ -168,7 +177,12 @@ export const validatedPlot = (value: Record<string, unknown>): Plot => {
       },
     ];
   }
-  samplePlot(plot);
+  if (!surface && !relation && !plot.compare) {
+    // Validate the domain once and keep the sampled branches for Vega.
+    functionGeometry(plot);
+  } else {
+    samplePlot(plot);
+  }
   return plot;
 };
 
@@ -244,6 +258,6 @@ export const localFunctionResult = (
   });
   return {
     kind: "function",
-    plot: { ...plot, ...(equation ? { equation: input } : {}) },
+    plot: equation ? { ...plot, equation: input } : plot,
   };
 };

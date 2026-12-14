@@ -56,6 +56,15 @@ final class ModelPool<T extends AutoCloseable> implements AutoCloseable {
         if (observing == null && !closed) { observing = context; observing.registerComponentCallbacks(memory); }
     }
 
+    // Only successfully released clients are reusable. This is a hint for
+    // speculative preparation; actual jobs always acquire an exclusive lease.
+    synchronized boolean hasIdleClient(String key) {
+        for (Slot<T> slot : slots) {
+            if (!slot.busy && !slot.discard && slot.key.equals(key)) return true;
+        }
+        return false;
+    }
+
     Lease<T> acquire(String key, Factory<T> factory) throws Exception {
         Slot<T> slot = null, evicted = null;
         synchronized (this) {

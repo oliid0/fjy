@@ -23,11 +23,6 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    flavorDimensions += "edition"
-    productFlavors {
-        normal { dimension "edition" }
-        system { dimension "edition" }
-    }
     androidResources {
         // Keep startup UI and direct speech-model reads fast. OPUS weights are
         // already gzip-compressed and extracted by the translation process.

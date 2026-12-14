@@ -1,11 +1,14 @@
 import * as i18n from "@fcboard/fcboard/i18n";
 
 import * as ai from "./ai";
+import * as startup from "./boardStartup";
+import * as digitalInk from "./digitalInk";
 import {
   calculationAnswerText,
   recognizeInkContent,
   inkRecognitionDelay,
   prepareInkAssist,
+  scheduleMathPreparation,
 } from "./inkRecognition";
 import { defaults, saveSettings } from "./settings";
 import { languageStudy } from "./test/language";
@@ -469,5 +472,139 @@ it("preloads the selected language pair once and releases it on leaving the lang
     expect(release).toHaveBeenCalledTimes(1);
   } finally {
     prepareInkAssist(undefined, "board");
+  }
+});
+
+it.each([true, false])(
+  "prioritizes native English math ink on limited boards (%s)",
+  async (limited) => {
+    saveSettings({ ...defaults, mathRecognition: "local" }, false);
+    vi.spyOn(startup, "boardServicesMayPrepare").mockReturnValue(true);
+    vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(true);
+    vi.spyOn(digitalInk, "handwritingBudget").mockResolvedValue({
+      busy: false,
+      fast: false,
+      limited,
+    });
+    const native = vi
+      .spyOn(digitalInk, "prepareDigitalInk")
+      .mockResolvedValue(undefined);
+    const worker = vi
+      .spyOn(computation, "prepareMathWorker")
+      .mockImplementation(() => {});
+    try {
+      prepareInkAssist("calculation", "board");
+      await Promise.resolve();
+      expect(native).toHaveBeenCalledWith("en-US");
+      expect(worker).toHaveBeenCalledTimes(limited ? 0 : 1);
+      await Promise.resolve();
+      expect(worker).toHaveBeenCalledTimes(1);
+    } finally {
+      prepareInkAssist(undefined, "board");
+    }
+  },
+);
+
+it("starts English ink and both math modes only after native input is quiet", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestIdleCallback", undefined);
+  saveSettings({ ...defaults, mathRecognition: "local" }, false);
+  vi.spyOn(startup, "boardServicesMayPrepare").mockReturnValue(true);
+  vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(true);
+  const check = vi
+    .spyOn(digitalInk, "handwritingBudget")
+    .mockResolvedValueOnce({ fast: false, busy: false, recentTouch: true })
+    .mockResolvedValueOnce({ fast: false, busy: true })
+    .mockResolvedValue({ fast: false, busy: false, limited: true });
+  const native = vi
+    .spyOn(digitalInk, "prepareDigitalInk")
+    .mockResolvedValue(undefined);
+  const worker = vi
+    .spyOn(computation, "prepareMathWorker")
+    .mockImplementation(() => {});
+  const stop = scheduleMathPreparation();
+  try {
+    expect(check).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(native).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(native).toHaveBeenCalledWith("en-US");
+    expect(worker).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(160);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(worker.mock.calls).toEqual([["function"], ["calculation"]]);
+    expect(native).toHaveBeenCalledTimes(1);
+  } finally {
+    stop?.();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("prepares math on fast devices without waiting for the model catalog", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestIdleCallback", undefined);
+  saveSettings({ ...defaults, mathRecognition: "local" }, false);
+  vi.spyOn(startup, "boardServicesMayPrepare").mockReturnValue(true);
+  vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(true);
+  vi.spyOn(digitalInk, "handwritingBudget").mockResolvedValue({
+    fast: true,
+    busy: false,
+  });
+  let complete!: () => void;
+  vi.spyOn(digitalInk, "prepareDigitalInk").mockReturnValue(
+    new Promise<void>((resolve) => {
+      complete = resolve;
+    }),
+  );
+  const worker = vi
+    .spyOn(computation, "prepareMathWorker")
+    .mockImplementation(() => {});
+  const stop = scheduleMathPreparation();
+  try {
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.dynamicImportSettled();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(worker.mock.calls).toEqual([["function"], ["calculation"]]);
+  } finally {
+    stop?.();
+    complete();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not restart the math worker after memory pressure during native warmup", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("requestIdleCallback", undefined);
+  saveSettings({ ...defaults, mathRecognition: "local" }, false);
+  vi.spyOn(startup, "boardServicesMayPrepare").mockReturnValue(true);
+  vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(true);
+  vi.spyOn(digitalInk, "handwritingBudget").mockResolvedValue({
+    fast: false,
+    busy: false,
+  });
+  let complete!: () => void;
+  const native = vi.spyOn(digitalInk, "prepareDigitalInk").mockReturnValue(
+    new Promise<void>((resolve) => {
+      complete = resolve;
+    }),
+  );
+  const worker = vi
+    .spyOn(computation, "prepareMathWorker")
+    .mockImplementation(() => {});
+  const stop = scheduleMathPreparation();
+  try {
+    await vi.advanceTimersByTimeAsync(500);
+    expect(native).toHaveBeenCalledTimes(1);
+    stop?.();
+    complete();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(worker).not.toHaveBeenCalled();
+  } finally {
+    stop?.();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });

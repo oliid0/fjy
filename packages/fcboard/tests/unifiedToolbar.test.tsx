@@ -11,6 +11,27 @@ describe("unified bottom toolbar", () => {
     localStorage.removeItem(TOOLBAR_STORAGE);
     vi.restoreAllMocks();
   });
+  it("shows the missing key message above the open pen menu without changing pens", async () => {
+    const message = t("fcboard.enter_the_key_in_the_api_key_field");
+    await render(
+      <Fcboard
+        UIOptions={{
+          unifiedToolbar: true,
+          onInkAssistSelect: () => {
+            window.h.app.api.setToast({ message });
+            return false;
+          },
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: t("fcboard.pen") }));
+    const pen = screen.getByRole("button", { name: t("fcboard.language_pen") });
+    const previous = window.h.state.currentItemInkAssist;
+    fireEvent.click(pen);
+    expect(screen.getByText(message)).toBeVisible();
+    expect(pen).toBeVisible();
+    expect(window.h.state.currentItemInkAssist).toBe(previous);
+  });
   it("keeps the current pen and palette open when the host rejects a smart pen", async () => {
     const check = vi.fn((mode) => mode !== "function");
     await render(

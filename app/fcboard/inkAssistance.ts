@@ -59,6 +59,7 @@ import {
   inkRecognitionDelay,
   prepareInkAssist,
   recognizeInkContent,
+  recordMathPhase,
   retainLanguageInk,
 } from "./inkRecognition";
 
@@ -376,6 +377,10 @@ export const observeInkAssistance = (
       mode === "language" ? retainLanguageInk() : undefined,
     );
 
+    const scheduled =
+      mode === "function" || mode === "calculation"
+        ? performance.now()
+        : undefined;
     requests.schedule(
       request,
       () => {
@@ -454,6 +459,9 @@ export const observeInkAssistance = (
           }
           const [leftEdge, , rightEdge] = getCommonBounds(source);
           const strokes = sourceInk;
+          if (scheduled !== undefined) {
+            recordMathPhase("pause", scheduled);
+          }
           const result = await recognizeInkContent(
             mode,
             async () =>
@@ -510,6 +518,7 @@ export const observeInkAssistance = (
             return;
           }
           if (result.kind === "function" || result.kind === "calculation") {
+            const inserting = performance.now();
             if (result.kind === "function") {
               const graph = (await classroomCommands.execute({
                 name: "math.plot",
@@ -558,6 +567,7 @@ export const observeInkAssistance = (
               }
             }
             source.forEach((element) => seen.add(element.id));
+            recordMathPhase("insert", inserting);
             const replaced = new Set<string>();
             for (const [key, prior] of provisionalResults) {
               if (

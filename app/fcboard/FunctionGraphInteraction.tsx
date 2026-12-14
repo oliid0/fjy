@@ -14,18 +14,26 @@ import type { GlobalPoint } from "@fcboard/math";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { objectSelection } from "./board";
-import { updateFunctionGraph } from "./boardPlot";
+import { updateCurvePlot } from "./plotInsertion";
+import { standardFunction } from "./plotModel";
+import { standardGeometry } from "./standardCurve";
 import { FunctionGraphObject } from "./FunctionGraphObject";
-import { plotSize } from "./functionVisualization";
+import { plotSize, drawCurve } from "./curveCanvas";
 import { classroomCommands } from "./commands";
 import { TransientMessage } from "./TransientMessage";
 
 import "./FunctionGraphInteraction.scss";
 
+const drawStandard: typeof import("./functionVisualization").drawFunctionGraph =
+  (context, plot, color, size, stroke) =>
+    drawCurve(standardGeometry(plot), context, plot, color, size, stroke);
+
 export const FunctionGraphInteraction = ({
   api,
+  tracked = false,
 }: {
   api: FcboardImperativeAPI;
+  tracked?: boolean;
 }) => {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
@@ -65,16 +73,18 @@ export const FunctionGraphInteraction = ({
         state.isResizing,
         state.isRotating,
         !!classroomCommands.read("document"),
-        api
-          .getSceneElements()
-          .filter(
-            (element) => element.customData?.fcPlot?.renderer === "canvas",
-          )
-          .map((element) => [
-            element.id,
-            element.version,
-            element.versionNonce,
-          ]),
+        tracked
+          ? undefined
+          : api
+              .getSceneElements()
+              .filter(
+                (element) => element.customData?.fcPlot?.renderer === "canvas",
+              )
+              .map((element) => [
+                element.id,
+                element.version,
+                element.versionNonce,
+              ]),
       ]);
       if (next !== signature) {
         signature = next;
@@ -87,7 +97,7 @@ export const FunctionGraphInteraction = ({
     ];
     sync();
     return () => stops.forEach((stop) => stop());
-  }, [api]);
+  }, [api, tracked]);
   const state = api.getAppState();
   const selecting = ["selection", "lasso"].includes(state.activeTool.type);
   const selected = Object.entries(state.selectedElementIds).filter(
@@ -117,6 +127,12 @@ export const FunctionGraphInteraction = ({
     <>
       <div className="fc-inline-function-layer" data-revision={revision}>
         {plots.map((element) => {
+          const plot = element.customData!.fcPlot.plot;
+          const standard =
+            !plot.compare &&
+            !plot.surface &&
+            !plot.relation &&
+            !!standardFunction(plot.expression);
           const chosen =
             selecting &&
             !!state.selectedElementIds[element.id] &&
@@ -148,6 +164,7 @@ export const FunctionGraphInteraction = ({
               }}
             >
               <FunctionGraphObject
+                drawFunctionGraph={standard ? drawStandard : undefined}
                 id={element.id}
                 selected={chosen}
                 preview={
@@ -164,7 +181,7 @@ export const FunctionGraphInteraction = ({
                         })
                     : undefined
                 }
-                plot={element.customData!.fcPlot.plot}
+                plot={plot}
                 color={element.strokeColor}
                 strokeWidth={element.strokeWidth}
                 strokeScale={element.width / plotSize.width}
@@ -271,9 +288,29 @@ export const FunctionGraphInteraction = ({
                     : undefined
                 }
                 onReady={refresh}
-                onCommit={(plot) =>
-                  updateFunctionGraph(api, plot, { ids: [element.id] })
-                }
+                onCommit={(next) => {
+                  const ids = [element.id];
+                  if (standard) {
+                    updateCurvePlot(api, next, { ids });
+                    return;
+                  }
+                  // A quick pinch can finish before the live renderer loads.
+                  // Never overwrite a graph edited or removed in the meantime.
+                  const { version, versionNonce } = element;
+                  void import("./functionVisualization")
+                    .then(({ functionGraphImage }) => {
+                      const latest = api
+                        .getSceneElements()
+                        .find((item) => item.id === element.id);
+                      if (
+                        latest?.version === version &&
+                        latest.versionNonce === versionNonce
+                      ) {
+                        updateCurvePlot(api, next, { ids }, functionGraphImage);
+                      }
+                    })
+                    .catch((error) => setError(String(error)));
+                }}
               />
             </div>
           );

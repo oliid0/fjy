@@ -41,6 +41,30 @@ public final class FcboardApplication extends Application implements Configurati
         com.google.mlkit.common.MlKit.initialize(app);
         computeMlKitReady = true;
     }
+    // Load the provider while Android constructs the activity and registers its
+    // plugins. Keep WebView UI work on the normal activity initialization path.
+    private boolean webPreparationStarted;
+    @androidx.annotation.OptIn(markerClass = androidx.webkit.WebViewCompat.ExperimentalAsyncStartUp.class)
+    void prepareBoardWebView() {
+        if (webPreparationStarted) return;
+        webPreparationStarted = true;
+        java.util.concurrent.Executor loader = task -> new Thread(() -> {
+            try {
+                task.run();
+            } catch (RuntimeException | LinkageError unavailable) {
+                android.util.Log.w("FcboardStartup", "WebView provider preload unavailable", unavailable);
+            }
+        }, "board-web-provider").start();
+        try {
+            androidx.webkit.WebViewStartUpConfig config = new androidx.webkit.WebViewStartUpConfig.Builder(loader)
+                .setShouldRunUiThreadStartUpTasks(false).build();
+            androidx.webkit.WebViewCompat.startUpWebView(this, config,
+                result -> android.util.Log.i("FcboardStartup", "web.provider-prepared"));
+        } catch (RuntimeException | LinkageError unavailable) {
+            android.util.Log.w("FcboardStartup", "WebView provider preload unsupported", unavailable);
+        }
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         if (android.os.Build.VERSION.SDK_INT >= 28) {

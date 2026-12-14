@@ -1,3 +1,6 @@
+import { standardFunction } from "./plotModel";
+import { exactIntegerResult } from "./exactArithmetic";
+
 import type { MathWorkerInput } from "./mathComputation";
 
 const computation = () => import("./mathCalculation");
@@ -21,10 +24,30 @@ self.onmessage = async (
         prepareComputeEngine();
       }
     } else if ("functionLatex" in input) {
-      const { functionInkPlot } = await plotting();
+      const { functionInkPlot, functionGeometry } = await plotting();
       self.postMessage({ started: true });
-      self.postMessage({ plot: functionInkPlot(input.functionLatex) });
+      const plot = functionInkPlot(input.functionLatex);
+      // Validation has already sampled the curve. Send those same branches
+      // to the board instead of compiling the formula again on its UI thread.
+      if (
+        !plot.surface &&
+        !plot.relation &&
+        !plot.compare &&
+        !plot.equation &&
+        !standardFunction(plot.expression)
+      ) {
+        self.postMessage({ plot, geometry: functionGeometry(plot) });
+      } else {
+        self.postMessage({ plot });
+      }
     } else {
+      const expression = "latex" in input ? input.latex : input.expression;
+      const exact = exactIntegerResult(expression);
+      if (exact !== undefined) {
+        self.postMessage({ started: true });
+        self.postMessage({ answer: exact });
+        return;
+      }
       const [{ calculateLocal }, { prepareComputeEngine }] = await Promise.all([
         computation(),
         import("./latexCalculation"),
@@ -32,10 +55,7 @@ self.onmessage = async (
       prepareComputeEngine();
       self.postMessage({ started: true });
       self.postMessage({
-        answer: calculateLocal(
-          "latex" in input ? input.latex : input.expression,
-          true,
-        ),
+        answer: calculateLocal(expression, true),
       });
     }
   } catch (failure) {

@@ -516,6 +516,9 @@ it("separates the handwritten y=x² at an equals sign drawn in three strokes", (
     ...right,
   ];
   expect(functionInkSides(ink)).toEqual([left, right]);
+  // Use the same recorded strokes before and after adding the exponent.
+  expect(inkRecognitionDelay("function", ink.slice(0, -1))).toBe(120);
+  expect(inkRecognitionDelay("function", ink.slice(0, -2))).toBe(280);
   expect(inkRecognitionDelay("function", ink)).toBe(280);
   expect(inkRecognitionDelay("function", left)).toBe(
     inkRecognitionDelay("function"),

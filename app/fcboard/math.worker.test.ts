@@ -1,3 +1,6 @@
+import { repairMathInk, hasLatexMath, mathNotation } from "./mathNotation";
+import { exactIntegerResult } from "./exactArithmetic";
+
 const channel = {
   onmessage: undefined as ((event: MessageEvent) => Promise<void>) | undefined,
   postMessage: vi.fn(),
@@ -67,3 +70,63 @@ it("returns a renderable identity function through the real worker handler", asy
     plot: expect.objectContaining({ expression: "x", surface: false }),
   });
 });
+
+it.each([
+  ["2+2=", "4"],
+  ["2+2-(1+20)=", "-17"],
+  ["2^2=", "4"],
+  ["√4=", "2"],
+  ["4÷2=", "2"],
+  ["2.1+2.9=", "5"],
+  ["1/2+1/2=", "1"],
+  ["sin30度=", "1/2"],
+])(
+  "keeps the result after ink normalization and worker evaluation for %s",
+  async (input, answer) => {
+    const text = repairMathInk(input, "calculation");
+    const data = hasLatexMath(text)
+      ? { latex: text.replace(/=\s*$/, "") }
+      : { expression: mathNotation(text) };
+    await channel.onmessage!({ data } as MessageEvent);
+    expect(channel.postMessage).toHaveBeenCalledWith({ answer });
+  },
+);
+
+it.each([
+  ["2+2-(1+20)=", "-17"],
+  ["2.1+2.9=", "5"],
+  ["1/2+1/2=", "1"],
+  ["(7-9)*6/3=", "-4"],
+  ["2+3*4-8/2", "10"],
+  ["2^2", "4"],
+  [String.raw`\sqrt{4}`, "2"],
+  ["0/5", "0"],
+])(
+  "resolves %s without loading the symbolic worker modules",
+  (input, expected) => {
+    expect(exactIntegerResult(input)).toBe(expected);
+  },
+);
+
+it.each([
+  "2^1000",
+  "0^0",
+  "2**3",
+  "1/0",
+  "1/3",
+  "4.3-4",
+  "1 2",
+  "12.3.4",
+  "2+2)",
+  "sqrt(2)",
+  "1+2=4",
+  "3=4=",
+  "99999999^8",
+  "sin30°",
+  "1+2\n3",
+])(
+  "leaves ambiguous or non-integral input %s to the general engine",
+  (input) => {
+    expect(exactIntegerResult(input)).toBeUndefined();
+  },
+);

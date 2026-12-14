@@ -60,6 +60,7 @@ import { SkizzePen } from "./SkizzePen";
 import { BoardShare } from "./BoardShare";
 import { InsertMenu } from "./InsertMenu";
 import { TeachingResources } from "./TeachingResources";
+import { scheduleMathPreparation } from "./inkRecognition";
 import { observeInkAssistance } from "./inkAssistance";
 import { MagicCandidates } from "./MagicCandidates";
 import { MindMapControls } from "./MindMapControls";
@@ -85,7 +86,7 @@ import { registerBoardAgents, voiceBoardCommand } from "./boardAgents";
 import { registerUICommands } from "./uiControls";
 import { registerAppScreenCommands } from "./appScreen";
 import { BoardFunctionGraphs } from "./BoardFunctionGraphs";
-import { defaultPlot } from "./plotModel";
+import { defaultPlot, standardInkPlot } from "./plotModel";
 import { mathNotation } from "./mathNotation";
 import { calculateAsync } from "./mathComputation";
 import { columnCalculation } from "./columnCalculation";
@@ -325,6 +326,13 @@ export const Classroom = ({
     () => Capacitor.getPlatform() !== "android" || !api.nativeInk,
   );
   const onBoardPresented = useCallback(() => setBoardPresented(true), []);
+  const stopPreparing = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (boardPresented && Capacitor.getPlatform() === "android") {
+      stopPreparing.current = scheduleMathPreparation();
+      return () => stopPreparing.current?.();
+    }
+  }, [boardPresented]);
   useEffect(() => {
     document.title = t("fcboard.appTitle");
     document
@@ -343,7 +351,10 @@ export const Classroom = ({
   recordingPanelVisible.current = panel === "record";
   useEffect(() => {
     const memory = Capacitor.isNativePlatform()
-      ? NativeClassroom.addListener("modelMemoryPressure", releaseMathWorker)
+      ? NativeClassroom.addListener("modelMemoryPressure", () => {
+          stopPreparing.current?.();
+          releaseMathWorker();
+        })
       : undefined;
     const visibilityChanged = () => {
       if (document.hidden) {
@@ -354,6 +365,7 @@ export const Classroom = ({
     };
     document.addEventListener("visibilitychange", visibilityChanged);
     const trimOnPageHide = () => {
+      stopPreparing.current?.();
       trimLocalInference();
       releaseMathWorker();
     };
@@ -1592,14 +1604,16 @@ export const Classroom = ({
       quiet = false,
       sourceIds: string[] = [],
       isCurrent: () => boolean = () => true,
+      prepared?: typeof import("./boardPlot").drawPlot,
     ) => {
       const revision = classroomCommands.revision;
-      const { drawPlot, updateFunctionGraph } = await import("./boardPlot");
+      const general = prepared ? undefined : await import("./boardPlot");
+      const drawPlot = prepared ?? general!.drawPlot;
       if (revision !== classroomCommands.revision || !isCurrent()) {
         return;
       }
-      if (replace) {
-        const updated = updateFunctionGraph(api, next);
+      if (replace && general) {
+        const updated = general.updateFunctionGraph(api, next);
         if (updated) {
           plotRef.current = updated;
           setPlot(next);
@@ -3742,12 +3756,22 @@ export const Classroom = ({
             return { cancelled: true };
           }
           const revision = classroomCommands.revision;
-          // Fetch the renderer alongside the parser so a cold pen result does
-          // not queue two consecutive WebView module loads.
-          const [{ validatedPlot }] = await Promise.all([
-            import("./mathPlotNotation"),
-            import("./boardPlot"),
-          ]);
+          let next = standardInkPlot(args);
+          let draw: typeof import("./boardPlot").drawPlot;
+          if (next) {
+            draw = (await import("./plotInsertion")).drawCurvePlot;
+          } else {
+            const [parser, renderer] = await Promise.all([
+              import("./mathPlotNotation"),
+              import("./boardPlot"),
+            ]);
+            signal?.throwIfAborted();
+            if (revision !== classroomCommands.revision || !sourceCurrent()) {
+              return { cancelled: true };
+            }
+            next = parser.validatedPlot(args);
+            draw = renderer.drawPlot;
+          }
           const current = () => {
             signal?.throwIfAborted();
             return revision === classroomCommands.revision && sourceCurrent();
@@ -3755,7 +3779,6 @@ export const Classroom = ({
           if (!current()) {
             return { cancelled: true };
           }
-          const next = validatedPlot(args);
           const inserted = await createPlot(
             next,
             false,
@@ -3765,6 +3788,7 @@ export const Classroom = ({
             args.quiet === true,
             ids,
             current,
+            draw,
           );
           if (!inserted && !current()) {
             return { cancelled: true };

@@ -165,7 +165,9 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         if (!startupReleased) return true;
-        BoardPerformance.reportInputDelay(android.os.SystemClock.uptimeMillis()-event.getEventTime());
+        int action = event.getActionMasked();
+        BoardPerformance.reportTouch(event.getEventTime(),
+            action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL);
         NativeInkPlugin input = inkInput;
         if (input != null && input.blocksPointer(event)) return true;
         visualControl.physicalTouch(getWindow(), event);
@@ -204,7 +206,9 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         startup("activity.create");
+        // Check the first-launch directory before the provider can create it.
         nativeStartup = new NativeBoardStartup(this);
+        ((FcboardApplication)getApplication()).prepareBoardWebView();
         if (savedInstanceState == null && android.content.Intent.ACTION_MAIN.equals(getIntent().getAction())) {
             openingProfile = nativeStartup.openingProfile();
         }

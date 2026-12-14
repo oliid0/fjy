@@ -29,11 +29,14 @@ import org.json.*;
 
 public final class VoiceWakeService extends Service {
     private static final int RATE = 16000;
-    private static final int PRE_ROLL_FRAMES = 12;
-    private static final int HANDOFF_FRAMES = 32;
+    // Mono PCM16. Keep 1.2 s of pre-roll and 3.2 s for the host handoff.
+    private static final int FRAME_MS = 50;
+    private static final int FRAME_BYTES = RATE * 2 * FRAME_MS / 1000;
+    private static final int PRE_ROLL_FRAMES = 1200 / FRAME_MS;
+    private static final int HANDOFF_FRAMES = 3200 / FRAME_MS;
 
-    static VoiceWakeService active;
-    static Runnable stopped;
+    static volatile VoiceWakeService active;
+    static volatile ClassroomPlugin host;
     static volatile boolean hostCapturing;
     static volatile String state = "hidden";
     static java.util.function.Consumer<String> startup;
@@ -56,6 +59,21 @@ public final class VoiceWakeService extends Service {
     private Integer dragX, dragY;
     private final Runnable refresh = this::refresh;
 
+    static boolean requested(Context context) {
+        return context.getSharedPreferences("voice-wake", MODE_PRIVATE).getBoolean("enabled", false);
+    }
+    static void request(Context context, boolean enabled) {
+        context.getSharedPreferences("voice-wake", MODE_PRIVATE).edit().putBoolean("enabled", enabled).apply();
+    }
+    static boolean canListen(Context context) {
+        return context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED && permitted(context);
+    }
+    private void permissionLost() {
+        if (closed || canListen(this)) return;
+        request(this, false);
+        stopSelf();
+    }
     static boolean permitted(Context context) {
         return Settings.canDrawOverlays(context) && accessibilityEnabled(context);
     }
@@ -85,7 +103,15 @@ public final class VoiceWakeService extends Service {
     }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         try {
-            if (!permitted(this)) throw new IllegalStateException("需要无障碍和悬浮窗权限");
+            if (!requested(this)) {
+                if (startup != null) startup.accept(null);
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            if (!canListen(this)) {
+                request(this, false);
+                throw new IllegalStateException("需要麦克风、无障碍和悬浮窗权限");
+            }
             NotificationManager notifications = getSystemService(NotificationManager.class);
             String channel = "fcboard-voice-wake";
             notifications.createNotificationChannel(new NotificationChannel(channel, "语音唤醒", NotificationManager.IMPORTANCE_LOW));
@@ -99,6 +125,7 @@ public final class VoiceWakeService extends Service {
             if (startup != null) startup.accept(null);
             return START_STICKY;
         } catch (RuntimeException error) {
+            request(this, false);
             if (startup != null) startup.accept(error.toString());
             stopSelf(); return START_NOT_STICKY;
         } finally { startup = null; }
@@ -281,8 +308,8 @@ public final class VoiceWakeService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 if (now - service.lastRecordingFrame > 900) service.detector.reset();
                 service.lastRecordingFrame = now;
-                for (int offset = 0; offset < pcm.length; offset += RATE / 5) {
-                    byte[] frame = Arrays.copyOfRange(pcm, offset, Math.min(pcm.length, offset + RATE / 5));
+                for (int offset = 0; offset < pcm.length; offset += FRAME_BYTES) {
+                    byte[] frame = Arrays.copyOfRange(pcm, offset, Math.min(pcm.length, offset + FRAME_BYTES));
                     if (!service.detector.accept(frame, now)) continue;
                     service.detector.reset();
                     matched = true;
@@ -305,7 +332,7 @@ public final class VoiceWakeService extends Service {
         AudioRecord mic = null;
         try {
             if (closed) return;
-            if (!permitted(this)) { main.post(this::stopSelf); return; }
+            if (!canListen(this)) { main.post(this::permissionLost); return; }
             if (detector == null) detector = new WakeDetector();
             if (hostCapturing || SystemClock.elapsedRealtime() < handoffUntil || otherRecorder(-1)) return;
             detector.reset();
@@ -318,14 +345,14 @@ public final class VoiceWakeService extends Service {
             mic = new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(RATE / 2, minimum));
             mic.startRecording();
-            byte[] buffer = new byte[RATE / 5];
+            byte[] buffer = new byte[FRAME_BYTES];
             long checkPermissionAt = 0, checkAudioAt = 0, claimDeadline = 0;
             int audioSession = mic.getAudioSessionId();
             while (!hostCapturing && !closed) {
                 long now = SystemClock.elapsedRealtime();
                 if (claimDeadline != 0 && now >= claimDeadline) break;
                 if (now >= checkPermissionAt) {
-                    if (!permitted(this)) { main.post(this::stopSelf); break; }
+                    if (!canListen(this)) { main.post(this::permissionLost); break; }
                     checkPermissionAt = now + 1000;
                 }
                 if (now >= checkAudioAt) {
@@ -359,7 +386,10 @@ public final class VoiceWakeService extends Service {
         if (closed) return;
         handoffUntil = SystemClock.elapsedRealtime() + 5000;
         try {
+            ClassroomPlugin board = host;
+            boolean delivered = board != null && board.deliverForegroundWake(toggle);
             if (!toggle) update("listening");
+            if (delivered) return;
             File file = new File(getCacheDir(), "voice-command-" + UUID.randomUUID());
             try {
                 Files.write(file.toPath(), new JSONObject().put("text", "").put("toggle", toggle).toString().getBytes(StandardCharsets.UTF_8));
@@ -371,7 +401,11 @@ public final class VoiceWakeService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
     @Override public void onDestroy() {
         closed = true;
-        if (active == this) { active = null; if (stopped != null) stopped.run(); }
+        if (active == this) {
+            active = null;
+            ClassroomPlugin board = host;
+            if (board != null) board.voiceWakeStopped();
+        }
         main.removeCallbacks(refresh);
         worker.execute(() -> {
             try {

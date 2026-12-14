@@ -68,4 +68,15 @@ export const assertClientRuntimeBoundary = (bundle: ClientBundle) => {
     }
   };
   visit(entry, []);
+  // Inserting an elementary graph and mounting its interaction layer must
+  // not pull the full symbolic runtime into the pen's first visible frame.
+  for (const chunk of Object.values(bundle)) {
+    if (
+      chunk.type === "chunk" &&
+      (chunk.name === "plotInsertion" ||
+        chunk.name === "FunctionGraphInteraction")
+    ) {
+      visit(chunk, []);
+    }
+  }
 };

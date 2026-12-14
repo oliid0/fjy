@@ -1,18 +1,14 @@
 import { compileExpression, functionView, sampleFunctionCurve } from "./math";
 
-import type { Plot } from "./math";
+import { sampledPlots as geometry } from "./plotModel";
 
-type Point = { x: number; y: number };
-export type GraphCurve = { expression: string; lines: number[][][] };
-export type GraphIntersection = Point & { label: string; functions: number[] };
-const geometry = new WeakMap<
-  Plot,
-  { curves: GraphCurve[]; intersections: GraphIntersection[] }
->();
+import type { Plot, Geometry, GraphIntersection } from "./plotModel";
+
+export type { GraphIntersection, GraphCurve } from "./plotModel";
 
 /** Reuse the existing interval-checked sampler; disconnected pole branches
  * remain disconnected during drawing, hit testing and intersection bracketing. */
-export const functionGeometry = (plot: Plot) => {
+export const functionGeometry = (plot: Plot): Geometry => {
   const cached = geometry.get(plot);
   if (cached) {
     return cached;

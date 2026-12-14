@@ -730,12 +730,15 @@ export const selectedPlot = (
   ids?: readonly string[],
 ) => {
   const document = classroomCommands.read("document") as
-    | { ink: InkStroke[]; selection: string[] }
+    | { ink: InkStroke[]; selection?: string[] }
     | undefined;
   if (document) {
+    const selectedIds = ids ?? document.selection;
+    if (!selectedIds?.length) {
+      return null;
+    }
     const stroke = document.ink.find(
-      (stroke) =>
-        (ids || document.selection).includes(stroke.id) && stroke.plot,
+      (stroke) => selectedIds.includes(stroke.id) && stroke.plot,
     );
     if (!stroke?.plot) {
       return null;
@@ -771,12 +774,16 @@ export const selectedPlot = (
       },
     };
   }
+  // Classroom checks selection on every change, including ordinary ink.
+  // With no selection there is no reason to traverse a large page.
+  const selection = ids ? undefined : api.getAppState().selectedElementIds;
+  if (!ids?.length && (!selection || !Object.keys(selection).length)) {
+    return null;
+  }
   const elements = api.getSceneElements();
   const selected = elements.find(
     (el) =>
-      (ids
-        ? ids.includes(el.id)
-        : api.getAppState().selectedElementIds[el.id]) && el.customData?.fcPlot,
+      (ids ? ids.includes(el.id) : selection?.[el.id]) && el.customData?.fcPlot,
   );
   const metadata = selected?.customData?.fcPlot;
   if (

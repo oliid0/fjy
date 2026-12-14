@@ -264,6 +264,10 @@ class DigitalInkEngine implements AutoCloseable {
                 succeed(request, new JSObject().put("prepared", false));
                 return;
             }
+            if (clients.hasIdleClient(request.language)) {
+                succeed(request, new JSObject().put("prepared", true));
+                return;
+            }
             waitForModel(request, null, null);
             return;
         }

@@ -1,15 +1,11 @@
 import { t } from "@fcboard/fcboard/i18n";
 import { create, parseDependencies } from "mathjs";
 
+import { sampleStandardCurve } from "./standardCurve";
 import { sampleCurve } from "./curveSampling";
 
 import { mathNotation } from "./mathNotation";
-import {
-  plotExpression,
-  functionView,
-  project3D,
-  standardFunction,
-} from "./plotModel";
+import { plotExpression, functionView, project3D } from "./plotModel";
 import { mathNodeLatex } from "./mathCalculation";
 import { compilePlotLatex } from "./latexCalculation";
 import { allowedFunctions } from "./mathFunctions";
@@ -103,19 +99,9 @@ export const sampleFunctionCurve = (
   view: CurveView,
   scope: Record<string, number> = {},
 ) => {
-  const analytic = standardFunction(expression);
-  if (analytic) {
-    const shift = scope.z || 0;
-    return sampleCurve(
-      (x) => analytic.value(x) + shift,
-      (left, right) => {
-        const interval = analytic.range(left, right);
-        return interval
-          ? [interval[0] + shift, interval[1] + shift]
-          : undefined;
-      },
-      view,
-    );
+  const standard = sampleStandardCurve(expression, view, scope.z || 0);
+  if (standard) {
+    return standard;
   }
   const { compiled, node: domain } = functionDefinition(expression);
   const fixedRanges = Object.fromEntries(

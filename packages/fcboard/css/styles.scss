@@ -511,6 +511,12 @@ body.fcboard-cursor-resize * {
     gap: 0.5rem;
     pointer-events: none;
 
+    &--board {
+      top: max(16px, env(safe-area-inset-top));
+      bottom: auto;
+      z-index: var(--zIndex-toast);
+    }
+
     .scroll-back-to-content {
       position: static;
       left: auto;

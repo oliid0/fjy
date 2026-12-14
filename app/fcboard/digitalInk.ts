@@ -17,6 +17,12 @@ export type InkRegion = {
   right: number;
   bottom: number;
 };
+type InkBudget = {
+  fast: boolean;
+  busy: boolean;
+  limited?: boolean;
+  recentTouch?: boolean;
+};
 export const digitalInkEngine = registerPlugin<{
   recognize(options: {
     payload: string;
@@ -25,7 +31,7 @@ export const digitalInkEngine = registerPlugin<{
   }): Promise<{ candidates: string[]; engine: string }>;
   cancel(options: { id: string }): Promise<void>;
   prepare(options: { language: string }): Promise<{ prepared: boolean }>;
-  status(): Promise<{ fast: boolean; busy: boolean }>;
+  status(): Promise<InkBudget>;
   listPacks(): Promise<HandwritingPacks>;
   downloadPack(options: { tag: string }): Promise<HandwritingPacks>;
   deletePack(options: { tag: string }): Promise<HandwritingPacks>;
@@ -36,14 +42,17 @@ export const digitalInkEngine = registerPlugin<{
 }>("FcboardDigitalInk");
 
 const preparedLanguages = new Map<string, number>();
-const preparingLanguages = new Set<string>();
-const defaultBudget = { fast: false, busy: false };
+const preparingLanguages = new Map<string, Promise<void>>();
+const defaultBudget: InkBudget = {
+  fast: false,
+  busy: false,
+};
 let budget = defaultBudget;
 let checkedAt = -Infinity;
 let budgetRequest: Promise<typeof defaultBudget> | undefined;
 
-export const handwritingBudget = () => {
-  if (!hasDigitalInk() || performance.now() - checkedAt < 750) {
+export const handwritingBudget = (fresh = false) => {
+  if (!hasDigitalInk() || (!fresh && performance.now() - checkedAt < 750)) {
     return Promise.resolve(budget);
   }
   if (!budgetRequest) {
@@ -64,13 +73,15 @@ export const fastHandwriting = () => budget.fast && !budget.busy;
 export const prepareDigitalInk = (language: string) => {
   if (
     !hasDigitalInk() ||
-    preparingLanguages.has(language) ||
     (preparedLanguages.get(language) ?? -Infinity) > Date.now() - 7500
   ) {
     return;
   }
-  preparingLanguages.add(language);
-  void handwritingBudget()
+  const pending = preparingLanguages.get(language);
+  if (pending) {
+    return pending;
+  }
+  const task = handwritingBudget()
     .then(async ({ busy }) => {
       if (!busy && (await digitalInkEngine.prepare({ language })).prepared) {
         preparedLanguages.set(language, Date.now());
@@ -78,6 +89,8 @@ export const prepareDigitalInk = (language: string) => {
     })
     .catch(() => {})
     .finally(() => preparingLanguages.delete(language));
+  preparingLanguages.set(language, task);
+  return task;
 };
 
 export const recognizeNativeInk = (

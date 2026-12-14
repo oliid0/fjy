@@ -92,6 +92,36 @@ public class NativeInputTest {
             for(JSObject event:events){assertEquals("pen",event.optString("mode"));assertNotEquals("cancel",event.optString("phase"));}
         });
     }
+    @Test public void turnsReachTheRealContactAndSurviveLiftWithoutInventedSamples() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            for (boolean pressure : new boolean[]{false, true}) {
+                List<JSObject> events = new ArrayList<>();
+                NativeInkView view = surface(events, "pen");
+                JSObject style = new JSObject();
+                style.put("pen","hard");
+                style.put("pressureEnabled",pressure);
+                view.configure("pen",true,0,0,1,4,1,1,"#ff0000",false,36,
+                    Collections.emptyList(),null,0,"pen",false,60,style);
+                motion(view,MotionEvent.ACTION_DOWN,11,1,2,10,20);
+                motion(view,MotionEvent.ACTION_MOVE,11,1,2,120,20);
+                motion(view,MotionEvent.ACTION_MOVE,11,1,2,120,130);
+                motion(view,MotionEvent.ACTION_MOVE,11,1,2,120,60);
+                Bitmap pixels = Bitmap.createBitmap(200,200,Bitmap.Config.ARGB_8888);
+                try {
+                    for (int phase = 0; phase < 2; phase++) {
+                        if (phase == 1) motion(view,MotionEvent.ACTION_UP,11,1,2,120,60);
+                        pixels.eraseColor(Color.TRANSPARENT);
+                        view.paintCanvas(new Canvas(pixels));
+                        assertTrue(Color.alpha(pixels.getPixel(120,20)) > 0);
+                        assertTrue(Color.alpha(pixels.getPixel(120,130)) > 0);
+                        assertEquals(0,pixels.getPixel(106,34));
+                    }
+                    assertEquals(4,events.get(1).optJSONArray("points").length());
+                } finally { pixels.recycle(); }
+            }
+        });
+    }
+
     @Test public void establishedFingerKeepsItsInkAndDiagonalReachesTheLiveTip() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             List<JSObject> events=new ArrayList<>();

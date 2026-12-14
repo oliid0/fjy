@@ -22,6 +22,21 @@ import java.util.function.Consumer;
  * while only tiles under the live tip are recomposited. ALPHA_8 preserves a
  * single application of pen opacity/shader even where brush stamps overlap. */
 final class NativeInkRaster {
+    // Vectors run from the previous midpoint to the real contact and on to
+    // the next midpoint. Match factoryInk.ts for both preview and replay.
+    static boolean sharpTurn(float ax, float ay, float bx, float by, float unit) {
+        float minimum = 4 * unit * unit;
+        return ax * bx + ay * by <= 0 && ax * ax + ay * ay >= minimum && bx * bx + by * by >= minimum;
+    }
+
+    static void segment(Path path, float fromX, float fromY, float x, float y,
+            float endX, float endY, float unit) {
+        if (sharpTurn(x - fromX, y - fromY, endX - x, endY - y, unit)) {
+            path.lineTo(x, y);
+            path.lineTo(endX, endY);
+        } else path.quadTo(x, y, endX, endY);
+    }
+
     private static final class Cut {
         final Path path;final int through;
         Cut(Path path,int through){this.path=new Path(path);this.through=through;}

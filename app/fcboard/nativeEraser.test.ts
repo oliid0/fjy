@@ -329,11 +329,20 @@ it("yields first-erase preparation to input and keeps a version replaced during 
     await pending;
     expect(observed).toBeGreaterThan(0);
     expect(observed).toBeLessThan(inks.length);
-    expect(native.erase.mock.calls[0][0].updates).toHaveLength(47);
+    const batches = [
+      ...native.synchronize.mock.calls.map(([request]) => request.updates),
+      native.erase.mock.calls[0][0].updates,
+    ];
+    expect(batches.every((batch) => batch.length <= 16)).toBe(true);
+    // Idle preparation can already have indexed the replacement after lift.
+    const submitted = batches.flat().filter((item) => item.id !== moved.id);
+    expect(submitted.map((item) => item.id)).toEqual(
+      inks.slice(1).map((item) => item.id),
+    );
     expect(
-      native.erase.mock.calls[0][0].updates.some(
-        (item: { id: string }) => item.id === moved.id,
-      ),
+      batches
+        .flat()
+        .some((item) => item.id === moved.id && item.samples[0][0] === 0),
     ).toBe(false);
     const next = backend.erase([], path, 10, 12);
     await vi.runAllTimersAsync();
@@ -355,6 +364,19 @@ it("yields first-erase preparation to input and keeps a version replaced during 
     clock.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it("retries a failed index batch before submitting the sweep", async () => {
+  const backend = createNativeEraserBackend("retry");
+  backend.synchronize(Array.from({ length: 17 }, stroke), []);
+  native.synchronize.mockRejectedValueOnce(new Error("busy"));
+  await expect(backend.erase([], path, 10, 12)).rejects.toThrow("busy");
+  expect(native.erase).not.toHaveBeenCalled();
+  await backend.erase([], path, 10, 12);
+  expect(native.synchronize.mock.calls[1][0].updates).toEqual(
+    native.synchronize.mock.calls[0][0].updates,
+  );
+  expect(native.erase.mock.calls[0][0].updates).toHaveLength(1);
 });
 
 it("drops a reset page before a yielded dense first-erase can submit its old geometry", async () => {

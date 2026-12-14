@@ -42,6 +42,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         producer = worker == null ? null : new NativeInkFrame.Producer(
             worker, this::paintCanvas, this::frameReady, this::uniformColor, this::publish,
             () -> !awaitingPresentation, this::sceneVersion);
+        if (producer != null) producer.followDisplay(this);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         getHolder().addCallback(this);
     }
@@ -73,10 +74,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
         if (producer == null || width <= 0 || height <= 0) return;
-        android.view.Display screen = getDisplay();
-        if (screen != null && screen.getRefreshRate() > 0) {
-            producer.setRefreshRate(screen.getRefreshRate());
-        }
         getHolder().setFixedSize(
             NativeInkFrame.bufferWidth(width, height, NativeInkFrame.SURFACE_PIXELS),
             NativeInkFrame.bufferHeight(width, height, NativeInkFrame.SURFACE_PIXELS));

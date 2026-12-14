@@ -6,6 +6,9 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
+import android.view.View;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.concurrent.ScheduledExecutorService;
@@ -30,6 +33,15 @@ final class NativeInkFrame {
     final Object token = new Object();
     private final Object baseline;
     private final Rect[] patches;
+
+    boolean isIncremental(Object uploadedToken) {
+        // A clear, page replacement or skipped baseline must be presented atomically.
+        if (uploadedToken == null || uploadedToken != baseline || patches == null) return false;
+        if (damage.left != 0 || damage.top != 0 || damage.right != width || damage.bottom != height) return true;
+        // Distant fingers can span the entire display while changing only two corners.
+        for (Rect patch : patches) if (patch != null) return true;
+        return false;
+    }
 
     Rect uploadPatch(int index, Object uploadedToken) {
         return uploadedToken != null && uploadedToken == baseline && patches != null ? patches[index] : null;
@@ -101,26 +113,59 @@ final class NativeInkFrame {
         private NativeInkFrame previous;
         // Only the Surface consumer retires frames. Web overlays can retain a
         // bitmap in a display list and therefore never feed this pool.
-        private final java.util.ArrayDeque<Bitmap> spare = new java.util.ArrayDeque<>();
+        private static final class Spare {
+            Bitmap bitmap;
+            Object baseline;
+            int index;
+            Rect missing;
+        }
+        private final Spare[] spare = new Spare[16];
         private final Paint copy = new Paint();
         private final Canvas tileCanvas = new Canvas();
+        // Worker-only scratch. Never mutate a published frame's patch.
+        private final Rect repair = new Rect();
 
         void retire(NativeInkFrame old, NativeInkFrame shown) {
             if (old == null || old.width != shown.width || old.height != shown.height) return;
             synchronized (spare) {
-                for (int i = 0; i < old.tiles.length && spare.size() < 16; i++) {
+                int next = 0;
+                for (int i = 0; i < old.tiles.length; i++) {
                     Bitmap tile = old.tiles[i];
-                    if (tile != null && tile != shown.tiles[i] && tile.getWidth() == TILE
-                            && tile.getHeight() == TILE) spare.addLast(tile);
+                    if (tile == null || tile == shown.tiles[i]) continue;
+                    while (next < spare.length && spare[next] != null && spare[next].bitmap != null) next++;
+                    if (next == spare.length) break;
+                    if (spare[next] == null) spare[next] = new Spare();
+                    Spare slot = spare[next++];
+                    slot.bitmap = tile;
+                    slot.index = i;
+                    slot.baseline = shown.token;
+                    slot.missing = shown.uploadPatch(i, old.token);
                 }
             }
         }
 
-        private Bitmap acquire(int w, int h) {
-            if (w == TILE && h == TILE) {
-                synchronized (spare) {
-                    Bitmap tile = spare.pollLast();
-                    if (tile != null) return tile;
+        private Bitmap acquire(int index, int w, int h, Object baseline) {
+            repair.setEmpty();
+            synchronized (spare) {
+                Spare found = null;
+                for (Spare slot : spare) {
+                    if (slot == null || slot.bitmap == null ||
+                            slot.bitmap.getWidth() != w || slot.bitmap.getHeight() != h) continue;
+                    if (slot.index == index && slot.baseline == baseline && slot.missing != null) {
+                        // This retired tile differs from the current one only by the
+                        // last submitted patch. Skipped frames always take a full copy.
+                        repair.set(slot.missing);
+                        found = slot;
+                        break;
+                    }
+                    if (found == null) found = slot;
+                }
+                if (found != null) {
+                    Bitmap tile = found.bitmap;
+                    found.bitmap = null;
+                    found.baseline = null;
+                    found.missing = null;
+                    return tile;
                 }
             }
             return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -149,8 +194,44 @@ final class NativeInkFrame {
             copy.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
         }
 
-        synchronized void setRefreshRate(float refreshRate) {
-            frameIntervalNanos = Math.round(1_000_000_000d / refreshRate);
+        // Adaptive displays can change cadence without resizing the Surface.
+        // Track them on the UI thread, never query a display on MOVE.
+        void followDisplay(View view) {
+            class Refresh implements View.OnAttachStateChangeListener, DisplayManager.DisplayListener {
+                final DisplayManager manager = view.getContext().getSystemService(DisplayManager.class);
+                private void update(Display display) {
+                    if (display == null) return;
+                    float rate = display.getRefreshRate();
+                    if (Float.isFinite(rate) && rate > 0) {
+                        synchronized (Producer.this) {
+                            frameIntervalNanos = Math.round(1_000_000_000d / rate);
+                        }
+                    }
+                }
+                @Override public void onViewAttachedToWindow(View v) {
+                    if (manager != null) {
+                        if (android.os.Build.VERSION.SDK_INT >= 36) {
+                            manager.registerDisplayListener(v.getContext().getMainExecutor(),
+                                DisplayManager.EVENT_TYPE_DISPLAY_REFRESH_RATE, this);
+                        } else manager.registerDisplayListener(this, v.getHandler());
+                    }
+                    update(v.getDisplay());
+                }
+                @Override public void onViewDetachedFromWindow(View v) {
+                    if (manager != null) manager.unregisterDisplayListener(this);
+                }
+                @Override public void onDisplayChanged(int id) {
+                    Display display = view.getDisplay();
+                    if (display != null && display.getDisplayId() == id) update(display);
+                }
+                @Override public void onDisplayAdded(int id) {}
+                @Override public void onDisplayRemoved(int id) {}
+            }
+            view.addOnAttachStateChangeListener(new Refresh());
+        }
+
+        static long captureInterval(long period, boolean frontTip, long compose) {
+            return frontTip && compose < period / 3 ? period / 2 : period;
         }
         synchronized void presentationStarted() { schedule(); }
 
@@ -221,14 +302,31 @@ final class NativeInkFrame {
             schedule();
         }
 
+        // Count affected pixels, not fingers. A tip crossing a tile boundary
+        // may touch four tiles but still change only a few dozen pixels.
+        private boolean smallPatch() {
+            int remaining = TILE * TILE;
+            int columns = (width + TILE - 1) / TILE;
+            for (int index = dirty.nextSetBit(0); index >= 0; index = dirty.nextSetBit(index + 1)) {
+                Rect patch = clips[index];
+                if (patch == null) return false;
+                int left = index % columns * TILE;
+                int top = index / columns * TILE;
+                remaining -= (Math.min(left + TILE, patch.right) - Math.max(left, patch.left))
+                    * (Math.min(top + TILE, patch.bottom) - Math.max(top, patch.top));
+                if (remaining < 0) return false;
+            }
+            return true;
+        }
+
         private void schedule() {
             if (!scheduled && !dirty.isEmpty() && presentationAvailable.getAsBoolean() && !worker.isShutdown()) {
                 scheduled = true;
                 // A front-buffer flush does not queue a window buffer. Allow a second
                 // tip update per refresh only while the worker has spare capacity.
-                boolean tip = frontBuffered && lastSampleTime != 0 && dirty.cardinality() <= 4
-                    && composeNanos < frameIntervalNanos / 3;
-                long interval = tip ? Math.max(8_333_333L, frameIntervalNanos / 2) : frameIntervalNanos;
+                boolean tip = frontBuffered && lastSampleTime != 0
+                    && (dirty.cardinality() <= 4 || smallPatch());
+                long interval = captureInterval(frameIntervalNanos, tip, composeNanos);
                 long delay = lastCaptureNanos == 0 ? 0 :
                     Math.max(0, interval - (System.nanoTime() - lastCaptureNanos));
                 try { worker.schedule(this::render, delay, TimeUnit.NANOSECONDS); }
@@ -281,10 +379,13 @@ final class NativeInkFrame {
 
         private void renderTiles(BitSet regions, Rect[] patches, int w, int h, int logicalWidth, int logicalHeight,
                 int columns, int stamp, Bitmap[] tiles, int baseColor, Rect damage, long version, long sampleTime) {
+            final Object baseline;
+            final long deadline;
             synchronized (this) {
                 if (stamp != generation) { scheduled = false; if (!dirty.isEmpty()) schedule(); return; }
+                baseline = previous == null ? null : previous.token;
+                deadline = System.nanoTime() + Math.min(6_000_000L, frameIntervalNanos / 3);
             }
-            long deadline = android.os.SystemClock.uptimeMillis() + 6;
             android.os.Trace.beginSection("NativeInk.composeTiles");
             try {
                 for (int index = regions.nextSetBit(0); index >= 0; index = regions.nextSetBit(index + 1)) {
@@ -299,12 +400,16 @@ final class NativeInkFrame {
                     // Retain pixels outside this finger's damage, even when another
                     // pointer at the opposite edge invalidates the same frame.
                     Bitmap previousTile = tiles[index];
-                    Bitmap tile = acquire(right - left, bottom - top);
+                    Bitmap tile = acquire(index, right - left, bottom - top, baseline);
                     Canvas canvas = tileCanvas;
                     canvas.setBitmap(tile);
                     if (partial) {
                         if (previousTile == null) tile.eraseColor(baseColor);
-                        else canvas.drawBitmap(previousTile, 0, 0, copy);
+                        else if (repair.isEmpty()) canvas.drawBitmap(previousTile, 0, 0, copy);
+                        else if (!patch.contains(repair)) {
+                            repair.offset(-left, -top);
+                            canvas.drawBitmap(previousTile, repair, repair, copy);
+                        }
                         canvas.clipRect(patch.left - left, patch.top - top, patch.right - left, patch.bottom - top);
                         canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
                     } else tile.eraseColor(Color.TRANSPARENT);
@@ -314,7 +419,7 @@ final class NativeInkFrame {
                     canvas.setBitmap(null);
                     tiles[index] = tile;
                     regions.clear(index);
-                    if (!regions.isEmpty() && android.os.SystemClock.uptimeMillis() >= deadline) {
+                    if (!regions.isEmpty() && System.nanoTime() >= deadline) {
                         // Input already queued on this worker can run between tile slices.
                         try {
                             worker.execute(() -> renderTiles(regions, patches, w, h, logicalWidth, logicalHeight,

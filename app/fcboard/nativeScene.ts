@@ -23,7 +23,11 @@ import {
   traceFactoryBrush,
   factoryBrushAspect,
 } from "@fcboard/element/factoryBrush";
-import { isFactoryStroke, factoryInkDashes } from "@fcboard/element/factoryInk";
+import {
+  isFactoryStroke,
+  factoryInkDashes,
+  factoryInkUnit,
+} from "@fcboard/element/factoryInk";
 import { factoryNibPath } from "@fcboard/element/factoryNib";
 import { nativeInkGradient } from "@fcboard/element/nativeInkColor";
 import {
@@ -58,6 +62,7 @@ type NativeNode = {
   bitmap?: string;
   path?: string;
   strokePoints?: readonly (readonly number[])[];
+  inkUnit?: number;
   centerline?: boolean;
   brush?: { stamps: number[]; angle: number; aspect?: number };
   nib?: string;
@@ -188,6 +193,7 @@ export const nativeSceneNode = (
         : factory && element.customData?.fcInk?.subpixel
         ? {
             strokePoints: element.points,
+            inkUnit: factoryInkUnit(element),
             centerline: element.customData.fcInk.centerline === true,
           }
         : { path: getFreeDrawSvgPath(element) }),
@@ -362,6 +368,33 @@ export const createNativeSceneRenderer = (
   let selectionThrough = "";
   const selectionWaiters = new Map<string, () => void>();
   const sources = new Map<string, FcboardElement>();
+  // Configuration, retained pixels and transform start need the same expanded
+  // selection. Menu/focus updates do not change frame children or bound text.
+  type State = ReturnType<typeof api.getAppState>;
+  let membership:
+    | {
+        selected: State["selectedElementIds"];
+        elements: FcboardElement[];
+        ids: string[];
+        key: string;
+      }
+    | undefined;
+  const selectionFor = (state: State) => {
+    if (!membership || membership.selected !== state.selectedElementIds) {
+      const elements = getSelectedElements(sources, state, {
+        includeBoundTextElement: true,
+        includeElementsInFrames: true,
+      });
+      const ids = elements.map((element) => element.id);
+      membership = {
+        selected: state.selectedElementIds,
+        elements,
+        ids,
+        key: [...ids].sort().join("\u0000"),
+      };
+    }
+    return membership;
+  };
   const finished = new WeakMap<
     FcboardElement,
     { version: number; nonce: number; birth: number }
@@ -381,6 +414,7 @@ export const createNativeSceneRenderer = (
   };
   const stopMutations = api.onSceneMutation((updated, removed, through) => {
     if (updated.length || removed.length) {
+      membership = undefined;
       awaitingRender = true;
     }
     for (const id of removed) {
@@ -457,12 +491,8 @@ export const createNativeSceneRenderer = (
       )
         ? selectionState.whiteboardSelection
         : undefined;
-      const selectionIds = selected
-        ? getSelectedElements(sources, selectionState, {
-            includeBoundTextElement: true,
-            includeElementsInFrames: true,
-          }).map((element) => element.id)
-        : [];
+      const members = selected ? selectionFor(selectionState) : undefined;
+      const selectionIds = members?.ids ?? [];
       const selectionBounds =
         selected && selectionIds.length
           ? [
@@ -556,7 +586,7 @@ export const createNativeSceneRenderer = (
         config.renderConfig.onGizmoRestored?.();
         return;
       }
-      const nodes: NativeNode[] = [];
+      const nodes: string[] = [];
       const deleted = new Set(removals.keys());
       const erasureRemovals = [...removals].filter(
         ([, through]) => through > 0,
@@ -566,6 +596,10 @@ export const createNativeSceneRenderer = (
       );
       const selectedGesture = selectionThrough;
       const erased = eraseThrough;
+      let acknowledged = erasureRemovals.reduce(
+        (maximum, [, through]) => Math.max(maximum, through),
+        erased,
+      );
       dirty.clear();
       removals.clear();
       selectionThrough = "";
@@ -594,7 +628,10 @@ export const createNativeSceneRenderer = (
           ) {
             node.inkBirth = local.birth;
           }
-          nodes.push(node);
+          // Include array/brush serialization in the slice budget. Drop the
+          // expanded node once encoded, especially on a dense page reset.
+          nodes.push(JSON.stringify(node));
+          acknowledged = Math.max(acknowledged, node.through);
           if (sources.get(id) === source) {
             if (node.bitmap) {
               bitmaps.add(id);
@@ -607,13 +644,18 @@ export const createNativeSceneRenderer = (
         }
       }
       const request = ++revision;
-      const acknowledged = erasureRemovals.reduce(
-        (maximum, [, through]) => Math.max(maximum, through),
-        nodes.reduce(
-          (maximum, node) => Math.max(maximum, node.through),
-          erased,
-        ),
-      );
+      const payload = [`"nodes":[${nodes.join(",")}]`];
+      if (backgroundChanged && rasterBackground) {
+        payload.push(`"background":${JSON.stringify(background(config))}`);
+      } else if (backgroundChanged && source && boardBackground) {
+        const pattern = {
+          source: source.startsWith("data:")
+            ? source
+            : new URL(source, window.location.href).pathname.slice(1),
+          opacity: backgroundOpacity(boardBackground),
+        };
+        payload.push(`"backgroundPattern":${JSON.stringify(pattern)}`);
+      }
       await native.synchronize({
         owner: api.id,
         epoch: stamp,
@@ -630,28 +672,10 @@ export const createNativeSceneRenderer = (
         scrollY: state.scrollY,
         eraseThrough: acknowledged,
         selectionIds,
-        selectionKey: [...selectionIds].sort().join("\u0000"),
+        selectionKey: members?.key ?? "",
         selectionBounds,
         selectionThrough: selectedGesture,
-        payload: JSON.stringify({
-          nodes,
-          ...(backgroundChanged && rasterBackground
-            ? { background: background(config) }
-            : {}),
-          ...(backgroundChanged &&
-          !rasterBackground &&
-          source &&
-          boardBackground
-            ? {
-                backgroundPattern: {
-                  source: source.startsWith("data:")
-                    ? source
-                    : new URL(source, window.location.href).pathname.slice(1),
-                  opacity: backgroundOpacity(boardBackground),
-                },
-              }
-            : {}),
-        }),
+        payload: `{${payload.join(",")}}`,
         ...(backgroundChanged && !rasterBackground
           ? {
               backgroundColor: nativeColor(
@@ -745,6 +769,8 @@ export const createNativeSceneRenderer = (
   };
   document.fonts?.addEventListener?.("loadingdone", fonts);
   return {
+    selectionFor,
+    currentElements: () => [...sources.values()],
     finishedInk(id: string, birth: number) {
       const element = sources.get(id);
       if (element) {

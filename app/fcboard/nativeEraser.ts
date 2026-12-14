@@ -138,6 +138,38 @@ export const createNativeEraserBackend = (owner: string) => {
   let indexing: Promise<void> | undefined;
   let sweeps = 0;
   let submittedEpoch: number | undefined;
+  const batchSize = 16;
+  const confirmIndex = (entries: Map<string, Cached>, removals: string[]) => {
+    for (const id of removals) {
+      indexed.delete(id);
+      removed.delete(id);
+    }
+    for (const [id, entry] of entries) {
+      indexed.set(id, entry);
+      // Android owns the samples now. Only fragment metadata needs to stay
+      // in the WebView. A rejected edit can regenerate its own payload.
+      entry.payload = undefined;
+      if (dirty.get(id) === entry) {
+        dirty.delete(id);
+      }
+    }
+  };
+  const indexBatch = async (
+    entries: Map<string, Cached>,
+    removals: string[],
+  ) => {
+    const stamp = epoch;
+    await plugin.synchronize({
+      owner,
+      payload: JSON.stringify({
+        updates: [...entries.values()].map((entry) => entry.payload),
+        removals,
+      }),
+    });
+    if (epoch === stamp) {
+      confirmIndex(entries, removals);
+    }
+  };
   const schedulePreparation = () => {
     if (
       preparationTimer !== undefined ||
@@ -168,7 +200,7 @@ export const createNativeEraserBackend = (owner: string) => {
         }
         // Keep recognition, result placement and ordinary editor work responsive
         // while a loaded dense page prepares its existing stroke geometry.
-        if (entries.size >= 16 || performance.now() - began >= 4) {
+        if (entries.size >= batchSize || performance.now() - began >= 4) {
           break;
         }
       }
@@ -177,28 +209,7 @@ export const createNativeEraserBackend = (owner: string) => {
         schedulePreparation();
         return;
       }
-      indexing = plugin
-        .synchronize({
-          owner,
-          payload: JSON.stringify({
-            updates: [...entries.values()].map((entry) => entry.payload),
-            removals,
-          }),
-        })
-        .then(() => {
-          if (epoch === stamp) {
-            for (const id of removals) {
-              indexed.delete(id);
-              removed.delete(id);
-            }
-            for (const [id, entry] of entries) {
-              indexed.set(id, entry);
-              if (dirty.get(id) === entry) {
-                dirty.delete(id);
-              }
-            }
-          }
-        })
+      indexing = indexBatch(entries, removals)
         .catch(() => {
           // The next sweep retries the authoritative deltas.
         })
@@ -266,6 +277,7 @@ export const createNativeEraserBackend = (owner: string) => {
   const cut: NativeEraserBackend = async (_elements, path, width, height) => {
     const stamp = epoch;
     const entries = [...dirty.entries()];
+    const batch = new Map<string, Cached>();
     let began = performance.now();
     for (let i = 0; i < entries.length; i++) {
       const [id, entry] = entries[i];
@@ -274,6 +286,23 @@ export const createNativeEraserBackend = (owner: string) => {
       }
       preparation.delete(id);
       prepare(entry);
+      batch.set(id, entry);
+      // Bound the JSON encoding and native parse too. A single board-sized
+      // stringify after the time-sliced preparation would still block taps.
+      if (batch.size === batchSize && i + 1 < entries.length) {
+        for (const [key, version] of batch) {
+          if (cache.get(key) !== version) {
+            batch.delete(key);
+          }
+        }
+        if (batch.size) {
+          await indexBatch(batch, []);
+          if (epoch !== stamp) {
+            return [];
+          }
+        }
+        batch.clear();
+      }
       // A dense page may reach the first eraser before idle preparation. Do not
       // turn that first gesture into one synchronous board-sized JS task.
       if (i + 1 < entries.length && performance.now() - began >= 4) {
@@ -285,19 +314,14 @@ export const createNativeEraserBackend = (owner: string) => {
       }
     }
     const updates: unknown[] = [];
-    for (const [id, entry] of entries) {
+    for (const [id, entry] of batch) {
       if (cache.get(id) !== entry) {
+        batch.delete(id);
         continue;
       }
       updates.push(entry.payload);
-      indexed.set(id, entry);
-      if (dirty.get(id) === entry) {
-        dirty.delete(id);
-      }
     }
     const removals = [...removed];
-    removals.forEach((id) => indexed.delete(id));
-    removed.clear();
     const pending = plugin.erase({
       owner,
       payload: JSON.stringify({
@@ -315,6 +339,7 @@ export const createNativeEraserBackend = (owner: string) => {
     if (epoch !== stamp) {
       return [];
     }
+    confirmIndex(batch, removals);
     const patches: NativeEraseUpdate[] = [];
     began = performance.now();
     for (let i = 0; i < result.patches.length; i++) {

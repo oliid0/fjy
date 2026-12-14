@@ -209,6 +209,31 @@ public class NativeSceneTest {
         assertEquals(Color.TRANSPARENT, published.pixels().getPixel(1, 1));
     }
 
+    @Test public void inkWrittenDuringEraseCollapsesOnlyAfterItsCutoffIsAcknowledged() throws Exception {
+        NativeScene scene = new NativeScene();
+        scene.synchronize(update(new JSONArray().put(ink("old","a0","M20 60 L200 60","#ff0000",true,0)),true),
+            1,0,java.util.Collections.emptyList());
+        JSONObject fresh = ink("fresh","a1","M20 90 L200 90","#0000ff",true,-1).put("inkBirth",1);
+        NativeScene.Frame pending = scene.synchronize(update(new JSONArray().put(fresh),false),
+            1,1,java.util.Collections.emptyList());
+        long cell = NativeScene.key(0,0);
+        assertEquals(2, pending.tiles.get(cell).parts.size());
+        Path path = NativeSceneView.sweep(80,60,80,90,30,30);
+        RectF bounds = new RectF();
+        path.computeBounds(bounds,true);
+        NativeScene.Frame confirmed = scene.synchronize(update(new JSONArray(),false).put("eraseThrough",1),
+            1,1,java.util.Collections.singletonList(new NativeScene.Cut("wipe",1,path,bounds)));
+        NativeScene.Tile tile = confirmed.tiles.get(cell);
+        Rect patch = confirmed.eraseDamage.get(cell);
+        assertNotNull(patch);
+        assertTrue(patch.contains(80,60));
+        assertFalse(patch.contains(200,60));
+        assertEquals(1, tile.parts.size());
+        assertEquals(0, tile.pixels().getPixel(80,60));
+        assertEquals(128, Color.alpha(tile.pixels().getPixel(80,90)));
+        assertEquals(128, Color.alpha(pending.tiles.get(cell).pixels().getPixel(80,60)));
+    }
+
     @Test public void appendingInkDoesNotRasterizeHistoryOrMutateAnInstalledFrame()throws Exception{
         NativeScene scene=new NativeScene();
         NativeScene.Frame first=scene.synchronize(update(new JSONArray().put(ink("old","a0","M20 60 L580 60","#ff0000",true,0)),true),1,0,java.util.Collections.emptyList());
@@ -404,6 +429,17 @@ public class NativeSceneTest {
             } catch (Exception error) { throw new AssertionError(error); }
         });
     }
+    @Test public void retainedSubpixelPathKeepsExactTurnsAndReturnStrokes() throws Exception {
+        JSONObject stroke = ink("turn","a0","","#ff0000",true,-1).put("strokeWidth",4)
+            .put("inkUnit",1).put("strokePoints",new JSONArray("[[10,20],[120,20],[120,130],[120,60]]"));
+        NativeScene.Frame frame = new NativeScene().synchronize(update(new JSONArray().put(stroke),true),
+            1,0,java.util.Collections.emptyList());
+        Bitmap tile = frame.tiles.get(NativeScene.key(0,0)).pixels();
+        assertTrue(Color.alpha(tile.getPixel(120,20)) > 0);
+        assertTrue(Color.alpha(tile.getPixel(120,130)) > 0);
+        assertEquals(0, tile.getPixel(106,34));
+    }
+
     @Test public void selectionPixelsMoveNativelyBeforeAnyJavascriptAndCancelRestoresThem()throws Exception{
         NativeScene scene=new NativeScene();
         JSONObject selected=ink("selected","a0","M30 60 L130 60","#ff0000",true,-1).put("bounds",new JSONArray("[20,40,140,80]"));
@@ -412,6 +448,15 @@ public class NativeSceneTest {
             NativeSceneView view=surface();view.apply(frame);assertTrue(view.canTransform("selected"));assertFalse(view.canTransform("another"));
             view.transformSelection("move",1,200,0,20,40);
             Bitmap moved=pixels(view);try{assertEquals(0,Color.alpha(moved.getPixel(60,60)));assertEquals(128,Color.alpha(moved.getPixel(260,60)));}finally{moved.recycle();}
+            view.transformSelection("move",2,220,0,20,40);
+            Bitmap clipped=Bitmap.createBitmap(600,200,Bitmap.Config.ARGB_8888);
+            try {
+                Canvas target=new Canvas(clipped);
+                target.clipRect(300,70,340,90);
+                view.paintCanvas(target);
+                assertEquals(128,Color.alpha(clipped.getPixel(320,80)));
+                assertEquals(0,clipped.getPixel(295,80));
+            } finally { clipped.recycle(); }
             view.cancelSelection("move");Bitmap restored=pixels(view);try{assertEquals(128,Color.alpha(restored.getPixel(60,60)));assertEquals(0,Color.alpha(restored.getPixel(260,60)));}finally{restored.recycle();}
         });
     }

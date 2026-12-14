@@ -1,6 +1,7 @@
 package com.fcjy.fcboard;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Picture;
 import android.graphics.Color;
@@ -36,6 +37,7 @@ final class NativeInkView extends View {
     private volatile NativeInkFrame overlayFrame;
     private final Paint overlaySampling = new Paint(Paint.FILTER_BITMAP_FLAG);
     private Picture eraserPicture;
+    private Bitmap eraserIcon;
     private boolean eraserArtFailed;
     private final RectF eraserRect = new RectF();
     private final Map<NativeInputStream, Contact> active = new HashMap<>();
@@ -179,7 +181,7 @@ final class NativeInkView extends View {
         final RectF bounds=new RectF(), tipDamage=new RectF(), batchDamage=new RectF();
         final Path path = new Path();
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float major, minor, lastX, lastY, rasterX, rasterY;
+        float major, minor, lastX, lastY, rasterX, rasterY, inkUnit;
         boolean palm, awaitingFrame, strokeErase, realPressure;
         NativeInputStream stream;
         NativeBrush brush;
@@ -207,6 +209,7 @@ final class NativeInkView extends View {
         overlayProducer=worker==null?null:new NativeInkFrame.Producer(worker,this::paintCanvas,()->true,this::overlayBaseColor,frame->{
             if(overlayPreview){overlayFrame=frame;postInvalidateOnAnimation();}
         });
+        if (overlayProducer != null) overlayProducer.followDisplay(this);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         selectionFill.setColor(Color.argb(128,3,136,236)); regionFill.setColor(Color.argb(48, 255, 0, 0)); setFocusable(false);
     }
@@ -323,6 +326,7 @@ final class NativeInkView extends View {
         float contactSize = Math.min(contact.major, contact.minor);
         boolean useThick = !erase && thickThreshold > 0 && contactSize >= thickThreshold;
         float penWidth = useThick ? thickWidth : width, penUnit = useThick ? thickUnit : unit;
+        contact.inkUnit = penUnit * scale;
         contact.paint.setColor(useThick ? thickColor : color);
         contact.paint.setAlpha(Math.round((useThick ? thickOpacity : opacity) * Color.alpha(useThick ? thickColor : color)));
         contact.paint.setStrokeWidth(penWidth * scale); contact.paint.setStyle(Paint.Style.STROKE);
@@ -596,11 +600,20 @@ final class NativeInkView extends View {
         float padY=contact.mode.equals("erase")?Math.max(pad,contact.minor*scale/2+2):pad;
         RectF damage=contact.tipDamage;
         damage.set(px-padX,py-padY,px+padX,py+padY);
-        // The final quadratic/taper can change the preceding two intervals.
-        // Damage follows the tip, never the whole growing stroke/board.
-        for(int i=Math.max(0,contact.points.size()-3);i<contact.points.size();i++){
-            float atX=(contact.points.get(i,0)-x)*scale,atY=(contact.points.get(i,1)-y)*scale;
-            damage.union(atX-padX,atY-padY,atX+padX,atY+padY);
+        if (!first) {
+            damage.union(contact.lastX-padX, contact.lastY-padY, contact.lastX+padX, contact.lastY+padY);
+            if (contact.raster != null) {
+                // The previous midpoint starts both the provisional tip being
+                // replaced and the permanent segment. Earlier ink is unchanged.
+                damage.union(contact.rasterX-padX, contact.rasterY-padY,
+                    contact.rasterX+padX, contact.rasterY+padY);
+            } else if (contact.brush != null) {
+                // The variable-width tail can still taper across two intervals.
+                for(int i=Math.max(0,contact.points.size()-3);i<contact.points.size()-1;i++){
+                    float atX=(contact.points.get(i,0)-x)*scale,atY=(contact.points.get(i,1)-y)*scale;
+                    damage.union(atX-padX,atY-padY,atX+padX,atY+padY);
+                }
+            }
         }
         if ((contact.mode.equals("select") || contact.mode.equals("regionErase")) && contact.points.size() >= 2) {
             // Closing the filled lasso changes the triangle between both tips and the first contact.
@@ -638,7 +651,8 @@ final class NativeInkView extends View {
             if (first) contact.delta.addCircle(px, py, contact.paint.getStrokeWidth() / 2, Path.Direction.CW);
             else {
                 contact.delta.moveTo(contact.rasterX, contact.rasterY);
-                contact.delta.quadTo(contact.lastX, contact.lastY, (contact.lastX + px) / 2, (contact.lastY + py) / 2);
+                NativeInkRaster.segment(contact.delta, contact.rasterX, contact.rasterY,
+                    contact.lastX, contact.lastY, (contact.lastX + px) / 2, (contact.lastY + py) / 2, contact.inkUnit);
             }
             Paint geometry = contact.paint;
             Paint.Style previousStyle = geometry.getStyle();
@@ -858,8 +872,23 @@ final class NativeInkView extends View {
                     android.util.Log.w("NativeInk", "Could not load eraser vector", error);
                 }
             }
-            if (eraserPicture != null) canvas.drawPicture(eraserPicture, eraserRect);
-            else canvas.drawRoundRect(eraserRect, 6, 6, contact.paint);
+            if (eraserPicture == null) {
+                canvas.drawRoundRect(eraserRect, 6, 6, contact.paint);
+                return;
+            }
+            // Several damaged tiles can intersect the same cursor. Rasterize the
+            // SVG once per cursor size, not once for each tile and motion sample.
+            int width = Math.max(1, Math.round(halfWidth * 2));
+            int height = Math.max(1, Math.round(halfHeight * 2));
+            if (width > 512 || height > 512) {
+                canvas.drawPicture(eraserPicture, eraserRect);
+                return;
+            }
+            if (eraserIcon == null || eraserIcon.getWidth() != width || eraserIcon.getHeight() != height) {
+                eraserIcon = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                new Canvas(eraserIcon).drawPicture(eraserPicture, new RectF(0, 0, width, height));
+            }
+            canvas.drawBitmap(eraserIcon, null, eraserRect, overlaySampling);
             return;
         }
         if ((contact.mode.equals("regionErase") || contact.mode.equals("select")) && contact.points.size() >= 3) {

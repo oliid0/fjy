@@ -1,4 +1,4 @@
-import { factoryInkDashes, factoryInkUnit } from "./factoryInk";
+import { factoryInkDashes, factoryInkUnit, sharpInkTurn } from "./factoryInk";
 
 import type { FcboardFreeDrawElement } from "./types";
 
@@ -44,6 +44,7 @@ const sampleTraces = new WeakMap<
   FcboardFreeDrawElement,
   {
     unit: number;
+    subpixel: boolean;
     nodes: BrushSample[];
     stable: BrushSample[];
     ends: number[];
@@ -198,7 +199,11 @@ export const factoryBrushSamples = (
   });
   const unit = factoryInkUnit(element);
   const previous = sampleTraces.get(element);
-  const cached = previous?.unit === unit ? previous : undefined;
+  const subpixel = element.customData?.fcInk?.subpixel === true;
+  const cached =
+    previous?.unit === unit && previous.subpixel === subpixel
+      ? previous
+      : undefined;
   let shared = 0;
   while (
     cached &&
@@ -233,6 +238,12 @@ export const factoryBrushSamples = (
   for (let i = from; i < nodes.length; i++) {
     const previousNode = nodes[i - 1];
     const destination = mid(previousNode, nodes[i]);
+    if (sharpInkTurn(element, i, unit)) {
+      stable.push(previousNode, { ...destination, sourceIndex: i });
+      source = destination;
+      ends.push(stable.length);
+      continue;
+    }
     const control = i === 1 ? mid(previousNode, destination) : previousNode;
     // Bound the deviation from the quadratic to a quarter unit per chord.
     const bend = Math.hypot(
@@ -258,7 +269,7 @@ export const factoryBrushSamples = (
   }
   // The temporary latest-contact segment never enters the accumulated prefix.
   const samples = [...stable, nodes.at(-1)!];
-  sampleTraces.set(element, { unit, nodes, stable, ends, samples });
+  sampleTraces.set(element, { unit, subpixel, nodes, stable, ends, samples });
   return samples;
 };
 

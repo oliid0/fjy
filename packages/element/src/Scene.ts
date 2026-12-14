@@ -24,6 +24,7 @@ import { mutateElement, type ElementUpdate } from "@fcboard/element";
 
 import type {
   FcboardElement,
+  FcboardFreeDrawElement,
   NonDeletedFcboardElement,
   NonDeleted,
   FcboardFrameLikeElement,
@@ -266,6 +267,42 @@ export class Scene {
       this.replaceAllElements(newElements);
     }
     return didChange;
+  }
+
+  /** Native contacts are new topmost marks, including any cut fragments.
+   * Only the old tail is needed to assign their fractional indices. */
+  appendInk(strokes: readonly FcboardFreeDrawElement[]) {
+    if (!strokes.length) {
+      return;
+    }
+    const ids = new Set<string>();
+    for (const stroke of strokes) {
+      if (ids.has(stroke.id) || this.elementsMap.has(stroke.id)) {
+        throw new Error("Duplicate ink contact");
+      }
+      ids.add(stroke.id);
+    }
+    const tail = this.elements.slice(-1);
+    const added = syncInvalidIndices([...tail, ...strokes]).slice(tail.length);
+    this.elements = this.elements.concat(added);
+    // Keep earlier render snapshots intact and publish just the new versions.
+    const visible = added.filter((stroke) => !stroke.isDeleted);
+    if (visible.length) {
+      this.nonDeletedElements = this.nonDeletedElements.concat(visible);
+      this.nonDeletedElementsMap = new Map(
+        this.nonDeletedElementsMap,
+      ) as NonDeletedSceneElementsMap;
+      for (const stroke of visible) {
+        this.nonDeletedElementsMap.set(stroke.id, stroke);
+      }
+    }
+    for (const stroke of added) {
+      this.elementsMap.set(stroke.id, stroke);
+      if (this.mutationCallbacks.size) {
+        this.trackMutation(stroke);
+      }
+    }
+    this.triggerUpdate({ updated: added, removed: [] });
   }
 
   replaceAllElements(

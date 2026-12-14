@@ -25,12 +25,45 @@ import {
   traceFactoryInk,
 } from "../src/factoryInk";
 import { factoryPath2D } from "../src/factoryPath";
-import { factoryBrushPath } from "../src/factoryBrush";
+import { factoryBrushPath, factoryBrushSamples } from "../src/factoryBrush";
 import { rainbowInkCoordinates, rainbowInkStops } from "../src/rainbowInk";
 import { getElementAbsoluteCoords } from "../src/bounds";
 import { eraseStroke } from "../../fcboard/eraser/stroke";
 
 describe("whiteboard vector ink", () => {
+  it("shares sharp vertices across ink paths, brush samples and erasure without rounding small bends", () => {
+    const stroke = {
+      ...API.createElement({
+        type: "freedraw",
+        points: [
+          pointFrom<LocalPoint>(0, 0),
+          pointFrom<LocalPoint>(40, 0),
+          pointFrom<LocalPoint>(40, 40),
+          pointFrom<LocalPoint>(40, 10),
+          pointFrom<LocalPoint>(41, 10),
+        ],
+      }),
+      customData: {
+        fcInk: { version: 2, pen: "hard", unit: 1, subpixel: true },
+      },
+    };
+    expect(factoryInkPath(stroke)).toBe(
+      "M0,0 Q0,0 20,0 L40,0 L40,20 L40,40 L40,25 Q40,10 40.5,10 L41,10",
+    );
+    const brush = {
+      ...stroke,
+      customData: { fcInk: { ...stroke.customData.fcInk, version: 3 } },
+    };
+    for (const samples of [
+      factoryInkSamples(stroke),
+      factoryBrushSamples(brush),
+    ]) {
+      expect(samples).toContainEqual(expect.objectContaining({ x: 40, y: 0 }));
+      expect(samples).toContainEqual(expect.objectContaining({ x: 40, y: 40 }));
+      expect(samples.at(-1)).toMatchObject({ x: 41, y: 10 });
+    }
+  });
+
   it("retains signed subpixel samples across live vectors, erasure geometry and SVG while preserving older ink", async () => {
     const element = {
       ...API.createElement({

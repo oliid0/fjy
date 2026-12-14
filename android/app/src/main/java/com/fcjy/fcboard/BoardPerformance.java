@@ -29,6 +29,10 @@ final class BoardPerformance {
         return totalRam >= 6 * GIB && cores >= 4 ? Tier.FAST : Tier.STANDARD;
     }
 
+    static boolean lowMemory(long total, long available, boolean systemLow) {
+        return systemLow || (total > 0 && available <= Math.max(GIB, total / 5));
+    }
+
     static void reportInputDelay(long delayMillis) {
         if (delayMillis >= 50) inputBusyUntil = SystemClock.uptimeMillis() + INK_RECOVERY_MS;
     }
@@ -56,7 +60,7 @@ final class BoardPerformance {
             long now = SystemClock.uptimeMillis();
             if (sampledAt == 0 || now - sampledAt >= 750) {
                 if (activity != null) activity.getMemoryInfo(memory);
-                limited = memory.lowMemory || memory.totalMem > 0 && memory.availMem <= memory.totalMem / 5 ||
+                limited = lowMemory(memory.totalMem, memory.availMem, memory.lowMemory) ||
                     (Build.VERSION.SDK_INT >= 29 && power != null &&
                         power.getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_SEVERE);
                 sampledAt = now;

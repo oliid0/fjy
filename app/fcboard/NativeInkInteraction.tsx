@@ -4,7 +4,6 @@ import { Capacitor, registerPlugin } from "@capacitor/core";
 import {
   CaptureUpdateAction,
   getCommonBounds,
-  getSelectedElements,
   isIframeLikeElement,
 } from "@fcboard/element";
 import { colorToHex, MIN_FONT_SIZE } from "@fcboard/common";
@@ -17,8 +16,6 @@ import {
 } from "@fcboard/fcboard/whiteboardPen";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
 import { rainbowInkStops } from "@fcboard/element/rainbowInk";
-
-import type { FcboardElement } from "@fcboard/element/types";
 
 import type {
   AppState,
@@ -255,22 +252,18 @@ export const NativeInkInteraction = ({
     >();
     const eraser = createNativeEraserBackend(api.id);
     const compositionBounds = new Map<string, readonly number[]>();
-    const selectionElements = new Map<string, FcboardElement>();
     const unregisterEraser = api.registerNativeEraserBackend?.(
       eraser.erase,
       (updated, removed) => {
         eraser.synchronize(updated, removed);
         for (const id of removed) {
           compositionBounds.delete(id);
-          selectionElements.delete(id);
         }
         for (const element of updated) {
           if (element.isDeleted) {
             compositionBounds.delete(element.id);
-            selectionElements.delete(element.id);
             continue;
           }
-          selectionElements.set(element.id, element);
           if (element.customData?.fcInsertion) {
             compositionBounds.set(element.id, getCommonBounds([element]));
           } else {
@@ -306,15 +299,11 @@ export const NativeInkInteraction = ({
           );
         if (phase === "start") {
           const state = api.getAppState();
-          if (state.whiteboardSelection) {
-            const selected = getSelectedElements(
-              api.getSceneElements(),
-              state,
-              { includeBoundTextElement: true, includeElementsInFrames: true },
-            );
+          if (state.whiteboardSelection && scene) {
+            const selected = scene.selectionFor(state);
             selections.set(contact.id, {
-              ids: selected.map((element) => element.id),
-              versions: selected.map((element) => element.version),
+              ids: selected.ids,
+              versions: selected.elements.map((element) => element.version),
               region: state.whiteboardSelection,
             });
             document.documentElement.classList.add(
@@ -332,14 +321,15 @@ export const NativeInkInteraction = ({
         const transform = contact.transform;
         const state = api.getAppState();
         const elements = api.getSceneElements();
-        const current = new Map(
-          elements.map((element) => [element.id, element]),
-        );
+        const current = api.getSceneElementsMapIncludingDeleted();
         if (
-          original.ids.some(
-            (id, index) =>
-              current.get(id)?.version !== original.versions[index],
-          )
+          original.ids.some((id, index) => {
+            const element = current.get(id);
+            return (
+              element?.isDeleted ||
+              element?.version !== original.versions[index]
+            );
+          })
         ) {
           clear();
           return scene?.acknowledgeSelection(contact.id);
@@ -629,17 +619,12 @@ export const NativeInkInteraction = ({
         uiBounds = [];
         gizmosDirty = true;
         uiBlocksInk = false;
-        for (const node of document.querySelectorAll<Element>(boardControls)) {
+        const toolbarGroups =
+          ".fc-unified-toolbar :is(.fc-toolbar-leading,.fc-drawing-tools,.fc-toolbar-trailing)";
+        for (const node of document.querySelectorAll<Element>(
+          `${toolbarGroups},${boardControls}`,
+        )) {
           if (node.matches(".fc-factory-gizmos [data-gizmo]")) {
-            continue;
-          }
-          const visibility = getComputedStyle(node);
-          if (
-            visibility.display === "none" ||
-            visibility.visibility !== "visible" ||
-            visibility.pointerEvents === "none" ||
-            node.closest(".MuiModal-hidden,[hidden]")
-          ) {
             continue;
           }
           const box = node.getBoundingClientRect();
@@ -653,15 +638,12 @@ export const NativeInkInteraction = ({
           ) {
             continue;
           }
-          // MUI Modal also powers Menu and Popover, whose viewport layer
-          // handles outside clicks. Popper has no such layer.
-          if (node.matches('[aria-modal="true"],.MuiModal-root')) {
-            uiBlocksInk = true;
-          }
-          // A panel's rectangle already covers its controls, including large
-          // scrollable lists. Keep portalled or overflowing controls separately.
+          // Skip style resolution for controls already inside a visible group.
+          // Measure overflow and portals separately, including modal backdrops.
+          const modal = node.matches('[aria-modal="true"],.MuiModal-root');
           if (
-            !uiBounds.some(
+            !modal &&
+            uiBounds.some(
               ([left, top, right, bottom]) =>
                 left <= box.left &&
                 top <= box.top &&
@@ -669,8 +651,19 @@ export const NativeInkInteraction = ({
                 bottom >= box.bottom,
             )
           ) {
-            uiBounds.push([box.left, box.top, box.right, box.bottom]);
+            continue;
           }
+          const visibility = getComputedStyle(node);
+          if (
+            visibility.display === "none" ||
+            visibility.visibility !== "visible" ||
+            visibility.pointerEvents === "none" ||
+            node.closest(".MuiModal-hidden,[hidden]")
+          ) {
+            continue;
+          }
+          uiBlocksInk ||= modal;
+          uiBounds.push([box.left, box.top, box.right, box.bottom]);
         }
       }
       if (enabled && gizmosDirty) {
@@ -713,13 +706,9 @@ export const NativeInkInteraction = ({
         }
       }
       const selected = state.whiteboardSelection?.bounds;
-      const contents =
-        mode === "select" && selected
-          ? getSelectedElements(selectionElements, state, {
-              includeBoundTextElement: true,
-              includeElementsInFrames: true,
-            })
-          : [];
+      const members =
+        mode === "select" && selected ? scene.selectionFor(state) : undefined;
+      const contents = members?.elements ?? [];
       const selectionBounds =
         mode === "select" && selected
           ? [
@@ -788,10 +777,7 @@ export const NativeInkInteraction = ({
         eraserSize,
         blocked: blocked.slice(0, 512),
         selectionBounds: movesHtml ? undefined : selectionBounds,
-        selectionKey: contents
-          .map((element) => element.id)
-          .sort()
-          .join("\u0000"),
+        selectionKey: members?.key ?? "",
         selectionMinScale: contents.reduce(
           (minimum, element) =>
             Math.max(
@@ -1354,7 +1340,7 @@ export const NativeInkInteraction = ({
         }
         contacts.clear();
         void eraser.reset().catch(fail);
-        eraser.synchronize([...selectionElements.values()], []);
+        eraser.synchronize(scene?.currentElements() ?? [], []);
         scene?.reset();
         void ink.remove({ owner: api.id }).catch(() => {});
         schedule();

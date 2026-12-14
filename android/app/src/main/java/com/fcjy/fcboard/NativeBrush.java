@@ -45,7 +45,7 @@ final class NativeBrush {
         body.rewind(); revision++;
         // Commit the preceding quadratic once, keeping the last one provisional
         // so pointer-up can taper its width to zero without replaying the prefix.
-        if (nodes > 1) { Node end = mid(previous, current); curve(null, source, previous, current, nodes == 2); source = end; }
+        if (nodes > 1) source = curve(null, source, previous, current, nodes == 2);
         if (hard) {
             float target = simulatePressure ? base : base * (.12f + 1.76f * Math.max(0, Math.min(1, pressure)));
             lastWidth = nodes == 0 ? target : lastWidth + (target - lastWidth) * .45f;
@@ -96,6 +96,12 @@ final class NativeBrush {
     }
     private Node curve(Path target, Node from, Node before, Node last, boolean first) {
         Node end = mid(before,last), control = first ? mid(before,end) : before, cursor = from;
+        if (!first && NativeInkRaster.sharpTurn(before.x - from.x, before.y - from.y,
+                end.x - before.x, end.y - before.y, unit)) {
+            line(target, from, before);
+            line(target, before, end);
+            return end;
+        }
         // Maximum quadratic-to-chord error for n equal intervals is bend / (4*n*n).
         double bend = Math.hypot(from.x - 2*control.x + end.x, from.y - 2*control.y + end.y);
         int steps = Math.max(1, Math.min(4096, (int)Math.ceil(Math.sqrt(bend / unit))));

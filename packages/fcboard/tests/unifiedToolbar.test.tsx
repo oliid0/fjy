@@ -162,6 +162,26 @@ describe("unified bottom toolbar", () => {
     ).toBeVisible();
   });
 
+  it("accepts rapid independent command taps while ignoring duplicate clicks from one press", async () => {
+    const command = vi.fn();
+    await render(
+      <Fcboard UIOptions={{ unifiedToolbar: true }}>
+        <ToolbarExtras>
+          <button onClick={command}>Repeat command</button>
+        </ToolbarExtras>
+      </Fcboard>,
+    );
+    vi.spyOn(Date, "now").mockReturnValue(1000);
+    const button = screen.getByRole("button", { name: "Repeat command" });
+    for (const pointerId of [1, 2]) {
+      fireEvent.pointerDown(button, { pointerId, pointerType: "touch" });
+      fireEvent.pointerUp(button, { pointerId, pointerType: "touch" });
+      fireEvent.click(button);
+      fireEvent.click(button);
+    }
+    expect(command).toHaveBeenCalledTimes(2);
+  });
+
   it("matches first/repeated/rapid clicks and activates a held pen only on release", async () => {
     await render(<Fcboard UIOptions={{ unifiedToolbar: true }} />);
     let time = 1000;

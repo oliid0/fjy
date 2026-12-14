@@ -699,6 +699,14 @@ const LayerUI = ({
         role="toolbar"
         aria-label={t("fcboard.whiteboard_toolbar")}
         onContextMenu={(event) => event.preventDefault()}
+        onPointerDownCapture={() => {
+          // An independent press can repeat a command immediately. Only
+          // duplicate click delivery from the same press needs the guard.
+          lastToolbarAction.current = undefined;
+        }}
+        onKeyDownCapture={() => {
+          lastToolbarAction.current = undefined;
+        }}
         onClickCapture={(event) => {
           const target = (event.target as Element).closest<HTMLElement>(
             "button",
@@ -728,7 +736,10 @@ const LayerUI = ({
           if (!target.hasAttribute("data-toolbar-pen")) {
             setShowProperties(false);
           }
-          if (!target.classList.contains("main-menu-trigger")) {
+          if (
+            appState.openMenu &&
+            !target.classList.contains("main-menu-trigger")
+          ) {
             setAppState({ openMenu: null });
           }
           window.dispatchEvent(

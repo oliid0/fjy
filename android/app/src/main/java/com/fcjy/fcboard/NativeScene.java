@@ -75,6 +75,14 @@ final class NativeScene {
             return composite;
         }
         Tile snapshot(long through) {
+            // A writer can land before an older erase is acknowledged. Once
+            // both layers have the same erase cutoff, retain only their pixels.
+            // The worker's composite is private (snapshots receive a copy).
+            if (parts.size() > 1 && composite != null && allInkThrough(through)) {
+                parts.clear();
+                parts.add(new Part(true, through, composite));
+                composite = null;
+            }
             Tile copy = new Tile(x,y);
             for (Part part : parts) {
                 Part layer = new Part(part.ink, Math.max(part.through, through), part.share());
@@ -85,6 +93,10 @@ final class NativeScene {
             // detach on their first write. Only a multilayer composite is copied.
             if (parts.size() > 1) copy.composite = pixels().copy(Bitmap.Config.ARGB_8888,true);
             return copy;
+        }
+        private boolean allInkThrough(long through) {
+            for (Part part : parts) if (!part.ink || part.through > through) return false;
+            return true;
         }
         void compose() { compose(null); }
         void compose(Rect damage) {
@@ -97,6 +109,7 @@ final class NativeScene {
     }
     static final class Frame {
         final Map<Long,Tile> tiles=new HashMap<>();
+        final Map<Long,Rect> eraseDamage=new HashMap<>();
         final Set<String> upserts=new HashSet<>(),removed=new HashSet<>();
         final Map<Long,Bitmap> selected=new HashMap<>();
         final Map<Long,Tile> selectedIdle=new HashMap<>();
@@ -138,13 +151,20 @@ final class NativeScene {
                 float px=number(first,0), py=number(first,1);
                 path.moveTo(px,py);
                 boolean centerline=value.optBoolean("centerline");
+                float unit = (float)value.optDouble("inkUnit", 1);
+                float fromX = px, fromY = py;
                 boolean nibTail=!centerline && !value.optString("nib","").isEmpty();
                 int end=points.length()-(nibTail?1:0);
                 for (int i=1;i<end;i++) {
                     JSONArray next=points.getJSONArray(i);
                     float x=number(next,0), y=number(next,1);
                     if (centerline) path.lineTo(x,y);
-                    else path.quadTo(px,py,(px+x)/2,(py+y)/2);
+                    else {
+                        float endX = (px+x)/2, endY = (py+y)/2;
+                        NativeInkRaster.segment(path, fromX, fromY, px, py, endX, endY, unit);
+                        fromX = endX;
+                        fromY = endY;
+                    }
                     px=x;py=y;
                 }
                 if (!nibTail) path.lineTo(px,py);
@@ -473,7 +493,12 @@ final class NativeScene {
             Tile tile=rasterTiles.get(key);List<Node> appended=additions.get(key);
             boolean erasedOnly = rasterErasure && tile != null && appended == null && !rebuild.contains(key) && buckets.containsKey(key);
             if (erasedOnly) {
-                tile.compose(erasedCells.get(key));
+                Rect patch = erasedCells.get(key);
+                tile.compose(patch);
+                if (patch != null) {
+                    patch.offset(tile.x, tile.y);
+                    frame.eraseDamage.put(key, patch);
+                }
             }
             else if(tile!=null&&!frame.reset&&!rebuild.contains(key)&&appended!=null){
                 // HCanvas's retained bitmap behavior: append only new topmost
@@ -573,9 +598,11 @@ final class NativeSceneView extends NativeCanvasView {
     }
     private void repaintSelection() {
         selectionMatrix.mapRect(newSelection, selectionCoverage);
-        oldSelection.union(newSelection);
-        oldSelection.inset(-7, -7); // selection outline and 5px corner handles
+        // A large jump leaves the intervening tiles unchanged.
+        oldSelection.inset(-7, -7);
+        newSelection.inset(-7, -7);
         requestRender(oldSelection);
+        requestRender(newSelection);
     }
 
     private volatile NativeInkView input;
@@ -707,7 +734,11 @@ final class NativeSceneView extends NativeCanvasView {
                     requestRender(selectionDamage);
                 }
             }
-            for(NativeScene.Tile tile:frame.tiles.values())requestTileRender(tile);
+            for (Map.Entry<Long, NativeScene.Tile> entry : frame.tiles.entrySet()) {
+                Rect patch = frame.eraseDamage.get(entry.getKey());
+                if (patch == null) requestTileRender(entry.getValue());
+                else requestRender(new RectF(patch));
+            }
         }
     }
     private void retireCuts(java.util.function.Predicate<NativeScene.Cut> predicate) {
@@ -858,22 +889,33 @@ final class NativeSceneView extends NativeCanvasView {
                 canvas.drawBitmap(shown.pixels(), null, tileDestination, image);
             }
         }
-        int saved=canvas.save();canvas.concat(selectionMatrix);
-        if(!selectionGesture.isEmpty())for(Map.Entry<Long,Bitmap> entry:selected.entrySet()){
-            long cell = entry.getKey();
-            int x = (int)(cell >> 32) * NativeScene.SIZE, y = (int)cell * NativeScene.SIZE;
-            if (!canvas.quickReject(x, y, x + NativeScene.SIZE, y + NativeScene.SIZE, Canvas.EdgeType.AA)) {
-                tileDestination.set(x, y, x + NativeScene.SIZE, y + NativeScene.SIZE);
-                canvas.drawBitmap(entry.getValue(), null, tileDestination, image);
+        if (selectionGesture.isEmpty() || selectionBounds == null) return;
+        int saved = canvas.save();
+        canvas.concat(selectionMatrix);
+        // The clip is now in the selection's original coordinates. Look up
+        // only source cells contributing to this output tile.
+        if (canvas.getClipBounds(visibleTiles)) {
+            int right = Math.min(visibleTiles.right, (int)Math.ceil(selectionCoverage.right));
+            int bottom = Math.min(visibleTiles.bottom, (int)Math.ceil(selectionCoverage.bottom));
+            for (int row = Math.max(0, visibleTiles.top) / size; row * size < bottom; row++) {
+                for (int col = Math.max(0, visibleTiles.left) / size; col * size < right; col++) {
+                    Bitmap pixels = selected.get(NativeScene.key(col, row));
+                    if (pixels == null) continue;
+                    tileDestination.set(col * size, row * size, (col + 1) * size, (row + 1) * size);
+                    canvas.drawBitmap(pixels, null, tileDestination, image);
+                }
             }
         }
         canvas.restoreToCount(saved);
-        if(!selectionGesture.isEmpty()&&selectionBounds!=null){
-            RectF box=new RectF(selectionBounds);selectionMatrix.mapRect(box);
-            selectionPaint.setStyle(Paint.Style.STROKE);selectionPaint.setColor(Color.rgb(22,182,241));selectionPaint.setStrokeWidth(2);
-            canvas.drawRect(box,selectionPaint);
-            selectionPaint.setStyle(Paint.Style.FILL);
-            for(float px:new float[]{box.left,box.right})for(float py:new float[]{box.top,box.bottom})canvas.drawCircle(px,py,5,selectionPaint);
-        }
+        selectionMatrix.mapRect(newSelection, selectionBounds);
+        selectionPaint.setStyle(Paint.Style.STROKE);
+        selectionPaint.setColor(Color.rgb(22,182,241));
+        selectionPaint.setStrokeWidth(2);
+        canvas.drawRect(newSelection, selectionPaint);
+        selectionPaint.setStyle(Paint.Style.FILL);
+        canvas.drawCircle(newSelection.left, newSelection.top, 5, selectionPaint);
+        canvas.drawCircle(newSelection.left, newSelection.bottom, 5, selectionPaint);
+        canvas.drawCircle(newSelection.right, newSelection.top, 5, selectionPaint);
+        canvas.drawCircle(newSelection.right, newSelection.bottom, 5, selectionPaint);
     }
 }

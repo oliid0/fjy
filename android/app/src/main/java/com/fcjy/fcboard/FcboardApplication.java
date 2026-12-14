@@ -31,7 +31,7 @@ public final class FcboardApplication extends Application implements Configurati
         if (manager == null) return false;
         android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
         manager.getMemoryInfo(memory);
-        return memory.lowMemory || memory.totalMem > 0 && memory.availMem <= memory.totalMem / 5;
+        return BoardPerformance.lowMemory(memory.totalMem, memory.availMem, memory.lowMemory);
     }
     private static boolean computeMlKitReady;
     static synchronized void initializeComputeMlKit(android.content.Context context) {

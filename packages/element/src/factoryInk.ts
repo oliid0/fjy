@@ -45,6 +45,30 @@ const roundInk = (coordinate: number, unit: number) => {
   return (integer + (fraction <= 0.3 ? 0 : fraction < 0.7 ? 0.5 : 1)) * unit;
 };
 
+// A midpoint quadratic cuts back from a sharp reversal. Keep the real
+// vertex on turns of at least 90 degrees, ignoring sub-nib jitter. Match
+// NativeInkRaster.sharpTurn (each leg there spans half a sample interval).
+export const sharpInkTurn = (
+  element: FcboardFreeDrawElement,
+  i: number,
+  unit: number,
+) => {
+  if (i < 2 || !element.customData?.fcInk?.subpixel) {
+    return false;
+  }
+  const points = element.points;
+  const ax = points[i - 1][0] - points[i - 2][0];
+  const ay = points[i - 1][1] - points[i - 2][1];
+  const bx = points[i][0] - points[i - 1][0];
+  const by = points[i][1] - points[i - 1][1];
+  const minimum = 16 * unit * unit;
+  return (
+    ax * bx + ay * by <= 0 &&
+    ax * ax + ay * ay >= minimum &&
+    bx * bx + by * by >= minimum
+  );
+};
+
 /** HObject.round and HCurveObject.continueStroke: half-pixel quadratic midpoints. */
 export const traceFactoryInk = (
   element: FcboardFreeDrawElement,
@@ -81,6 +105,11 @@ export const traceFactoryInk = (
   for (let i = Math.max(1, from); i < points.length - (nib ? 1 : 0); i++) {
     const a = points[i - 1];
     const b = points[i];
+    if (sharpInkTurn(element, i, unit)) {
+      target.lineTo(a[0], a[1]);
+      target.lineTo((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+      continue;
+    }
     target.quadraticCurveTo(
       round(a[0]),
       round(a[1]),
@@ -140,6 +169,11 @@ export const factoryInkSamples = (element: FcboardFreeDrawElement) => {
       (control.pressure + nodes[i].pressure) / 2,
       i,
     );
+    if (sharpInkTurn(element, i, unit)) {
+      samples.push(control, end);
+      source = end;
+      continue;
+    }
     // Quadratic-to-chord error <= |P0 - 2P1 + P2| / (4 * steps²).
     // Keep it below 1/64 of a calibrated physical pixel, with bounded import work.
     const steps = Math.max(

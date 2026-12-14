@@ -168,9 +168,7 @@ final class NativeInkOutput {
         }
         // Only incremental ink is eligible. Page replacement and clears must
         // remain atomic. Switching modes requires one complete back-buffer draw.
-        boolean incremental = changed.cardinality() < textures.length
-            && (frame.damage.left != 0 || frame.damage.top != 0
-                || frame.damage.right != width || frame.damage.bottom != height);
+        boolean incremental = changed.cardinality() < textures.length && frame.isIncremental(uploadedToken);
         if (front && !incremental) {
             endFront();
             if (program == null) { present(frame, false); return; }
@@ -262,12 +260,14 @@ final class NativeInkOutput {
                 }
                 continue;
             }
+            // Front-buffer pixels outside the last patch are already current.
+            // An aged back buffer or skipped baseline still needs the entire tile.
+            android.graphics.Rect patch = frame.uploadPatch(index, uploadedToken);
             if (textures[index] == 0) {
                 textures[index] = GlUtil.createTexture(tile);
             } else {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[index]);
                 if (tile != uploaded[index]) {
-                    android.graphics.Rect patch = frame.uploadPatch(index, uploadedToken);
                     if (patch == null || patch.width() * patch.height() > tileWidth * tileHeight / 2
                             || !DamageSwapLibrary.AVAILABLE || !uploadPatch(tile,
                                 patch.left - left, patch.top - top, patch.width(), patch.height())) {
@@ -277,7 +277,13 @@ final class NativeInkOutput {
             }
             uploaded[index] = tile;
             GLES20.glViewport(left, bottom, tileWidth, tileHeight);
+            boolean clip = front && !full && patch != null;
+            if (clip) {
+                GLES20.glEnable(GLES20.GL_SCISSOR_TEST);
+                GLES20.glScissor(patch.left, height - patch.bottom, patch.width(), patch.height());
+            }
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+            if (clip) GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
         }
         GlUtil.checkGlError();
         uploadedToken = frame.token;

@@ -10461,18 +10461,12 @@ class App extends React.Component<AppProps, AppState> {
         eraser.changed = true;
       }
       const previous = this.store.snapshot;
-      this.scene.replaceAllElements([
-        ...this.scene.getElementsIncludingDeleted(),
-        ...survivors,
-      ]);
+      this.scene.appendInk(survivors);
       const visible = survivors.filter((stroke) => !stroke.isDeleted);
       visible.forEach((stroke) => this.onInkCommitEmitter.trigger(stroke));
-      const completed = new Map(
-        this.scene.getElementsIncludingDeleted().map((item) => [item.id, item]),
-      ) as SceneElementsMap;
       const next = previous.maybeClone(
         CaptureUpdateAction.IMMEDIATELY,
-        completed,
+        this.scene.getElementsMapIncludingDeleted(),
         undefined,
       );
       this.store.scheduleMicroAction({
@@ -10484,7 +10478,6 @@ class App extends React.Component<AppProps, AppState> {
         visible[0] || draft,
         visible.length ? "settled" : "cancel",
       );
-      // replaceAllElements already notified the renderers and mutation observers.
       return visible[0]?.id;
     };
     if (input.cuts?.length) {

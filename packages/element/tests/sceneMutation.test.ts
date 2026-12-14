@@ -32,6 +32,33 @@ it("publishes version deltas for commits, in-place edits, deletion and restorati
   scene.destroy();
 });
 
+it("appends native fragments after the last index without republishing existing ink", () => {
+  const old = API.createElement({ type: "freedraw" });
+  const scene = new Scene(syncInvalidIndices([old]));
+  const before = scene.getNonDeletedElements();
+  const beforeMap = scene.getNonDeletedElementsMap();
+  const listener = vi.fn();
+  scene.onMutation(listener);
+  listener.mockClear();
+  const added = API.createElement({ type: "freedraw" });
+  const hidden = newElementWith(API.createElement({ type: "freedraw" }), {
+    isDeleted: true,
+  });
+  scene.appendInk([added, hidden]);
+  expect(before).toEqual([old]);
+  expect(beforeMap.size).toBe(1);
+  expect(scene.getNonDeletedElements()).toEqual([old, added]);
+  expect(scene.getNonDeletedElementsMap().get(added.id)).toBe(added);
+  expect(scene.getElementsMapIncludingDeleted().get(hidden.id)).toBe(hidden);
+  const indices = scene.getElementsIncludingDeleted().map((item) => item.index);
+  expect(indices).toEqual([...indices].sort());
+  expect(new Set(indices).size).toBe(3);
+  expect(listener).toHaveBeenCalledWith([added, hidden], []);
+  scene.triggerUpdate();
+  expect(listener).toHaveBeenCalledTimes(1);
+  scene.destroy();
+});
+
 it("audits legacy direct mutations and initializes late subscribers with current objects", () => {
   const scene = new Scene(
     syncInvalidIndices([API.createElement({ type: "freedraw" })]),

@@ -224,6 +224,9 @@ it("updates selection membership without retransmitting unchanged scene geometry
         chosen.id,
       ]),
     );
+    const members = controller.selectionFor(api.getAppState());
+    expect(members.ids).toEqual([chosen.id]);
+    expect(controller.selectionFor(api.getAppState())).toBe(members);
     expect(
       native.synchronize.mock.calls.every(
         ([request]) => request.nodes.length === 0,
@@ -241,6 +244,7 @@ it("updates selection membership without retransmitting unchanged scene geometry
       ),
     );
     expect(native.synchronize.mock.calls.at(-1)?.[0].nodes).toEqual([]);
+    expect(controller.selectionFor(api.getAppState()).ids).toEqual([]);
   } finally {
     act(() => controller.dispose());
   }

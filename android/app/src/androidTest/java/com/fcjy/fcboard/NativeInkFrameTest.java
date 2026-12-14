@@ -24,6 +24,15 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void frontTipTracksPanelCadenceOnlyWithHeadroom() {
+        for (int hz : new int[]{60, 90, 120, 144, 165, 240}) {
+            long period = Math.round(1_000_000_000d / hz);
+            assertEquals(period / 2, NativeInkFrame.Producer.captureInterval(period, true, period / 4));
+            assertEquals(period, NativeInkFrame.Producer.captureInterval(period, true, period / 3));
+            assertEquals(period, NativeInkFrame.Producer.captureInterval(period, false, 0));
+        }
+    }
+
     @Test public void khrDamageCoversOnlyRepairedTilesAndClipsSurfaceEdges() {
         int edge = NativeInkFrame.TILE;
         java.util.BitSet repaired = new java.util.BitSet();
@@ -180,6 +189,35 @@ public class NativeInkFrameTest {
         }
     }
 
+    @Test public void oppositeCornersStayIncrementalButPageReplacementDoesNot() throws Exception {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+        try {
+            int size = 3 * NativeInkFrame.TILE;
+            LinkedBlockingQueue<NativeInkFrame> frames = new LinkedBlockingQueue<>();
+            NativeInkFrame.Producer producer = new NativeInkFrame.Producer(worker,
+                canvas -> canvas.drawColor(Color.WHITE), () -> true, frames::add);
+            producer.resize(size, size, size, size);
+            NativeInkFrame initial = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(initial);
+            worker.execute(() -> {
+                producer.invalidateInk(new RectF(0, 0, 4, 4), 1);
+                producer.invalidateInk(new RectF(size - 4, size - 4, size, size), 2);
+            });
+            NativeInkFrame tips = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(tips);
+            assertEquals(new Rect(0, 0, size, size), tips.damage);
+            assertTrue(tips.isIncremental(initial.token));
+            assertFalse(tips.isIncremental(new Object()));
+            assertSame(initial.tileAt(4), tips.tileAt(4));
+            producer.invalidate(null);
+            NativeInkFrame page = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(page);
+            assertFalse(page.isIncremental(tips.token));
+        } finally {
+            worker.shutdownNow();
+        }
+    }
+
     @Test public void disjointPointerDamageReusesUntouchedTilesAndKeepsPreviousFrame() throws Exception {
         ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
         try{
@@ -244,6 +282,48 @@ public class NativeInkFrameTest {
                 assertEquals(Color.RED,output.getPixel(2*edge+5,5));
             }finally{output.recycle();}
         }finally{worker.shutdownNow();}
+    }
+
+    @Test public void repeatedTipsRepairLocalCoordinatesAndSkippedFramesCopyAllChanges() throws Exception {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+        try {
+            int edge = NativeInkFrame.TILE;
+            int width = edge + 90;
+            LinkedBlockingQueue<NativeInkFrame> frames = new LinkedBlockingQueue<>();
+            AtomicInteger color = new AtomicInteger(Color.RED);
+            NativeInkFrame.Producer producer = new NativeInkFrame.Producer(worker,
+                canvas -> canvas.drawColor(color.get()), () -> true, frames::add);
+            producer.resize(width, edge, width, edge);
+            NativeInkFrame a = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(a);
+            color.set(Color.BLUE);
+            producer.invalidateInk(new RectF(edge+5, 10, edge+15, 20), 1);
+            NativeInkFrame b = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(b);
+            producer.retire(a, b);
+            color.set(Color.GREEN);
+            producer.invalidateInk(new RectF(edge+30, 10, edge+40, 20), 2);
+            NativeInkFrame c = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(c);
+            assertSame(a.tileAt(1), c.tileAt(1));
+            assertEquals(Color.BLUE, c.tileAt(1).getPixel(10, 15));
+            assertEquals(Color.GREEN, c.tileAt(1).getPixel(35, 15));
+            // Consumer skipped c. A repair based only on d would lose the green tip.
+            color.set(Color.YELLOW);
+            producer.invalidateInk(new RectF(edge+50, 10, edge+60, 20), 3);
+            NativeInkFrame d = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(d);
+            producer.retire(b, d);
+            color.set(Color.WHITE);
+            producer.invalidateInk(new RectF(edge+70, 10, edge+80, 20), 4);
+            NativeInkFrame e = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(e);
+            assertSame(b.tileAt(1), e.tileAt(1));
+            assertEquals(Color.GREEN, e.tileAt(1).getPixel(35, 15));
+            assertEquals(Color.YELLOW, e.tileAt(1).getPixel(55, 15));
+            assertEquals(Color.WHITE, e.tileAt(1).getPixel(75, 15));
+            assertEquals(Color.RED, d.tileAt(1).getPixel(75, 15));
+        } finally { worker.shutdownNow(); }
     }
 
     @Test public void tipDamageIsClippedAndOnlyReleasedTilesAreReused() throws Exception {

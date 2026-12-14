@@ -128,7 +128,7 @@ final class NativeScene {
         String id,order;
         boolean ink,inline;
         long through;
-        RectF bounds;
+        RectF bounds, maskExtent;
         Path path,nib,clip;
         Matrix transform;
         Paint geometry;
@@ -206,6 +206,7 @@ final class NativeScene {
             JSONArray dash=value.optJSONArray("dashes");
             if(dash!=null) { float[] values=new float[dash.length()];for(int i=0;i<values.length;i++)values[i]=number(dash,i);geometry.setPathEffect(new DashPathEffect(values,(float)value.optDouble("dashOffset",0))); }
             JSONObject gradient=value.optJSONObject("gradient");
+            if (alpha != 255 || gradient != null) maskExtent = rendered;
             if(gradient==null) solidColor=color;
             else {
                 JSONArray coordinates=gradient.getJSONArray("coordinates"),colors=gradient.getJSONArray("colors"),positions=gradient.getJSONArray("positions");
@@ -226,7 +227,9 @@ final class NativeScene {
     private final Paint inkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint nibPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint maskColor = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Rect maskBounds = new Rect(0, 0, SIZE, SIZE);
+    private final RectF maskExtent = new RectF();
+    private final Rect maskBounds = new Rect();
+    private final Rect fullMask = new Rect(0, 0, SIZE, SIZE);
     private final Paint imagePaint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private int width,height;
     private float zoom=1,scrollX,scrollY;
@@ -308,9 +311,22 @@ final class NativeScene {
         if (node.inputMasks != null) {
             coverage = node.inputMasks.get(key(tile.x / SIZE, tile.y / SIZE));
             if (coverage == null) return;
+            maskBounds.set(fullMask);
         } else {
-            mask.eraseColor(Color.TRANSPARENT);
+            // A short translucent stroke used to clear and blend 256x256
+            // pixels on every replay. The transformed path includes the round
+            // stroke radius and nib. Keep a fringe for antialiasing.
+            tileTransform.mapRect(maskExtent, node.maskExtent);
+            maskExtent.inset(-2, -2);
+            maskExtent.roundOut(maskBounds);
+            if (!maskBounds.intersect(0, 0, SIZE, SIZE)) return;
+            // Keep the same horizontal sampling origin for gradients and
+            // align solid spans so blending retains its full-tile rounding.
+            maskBounds.left = node.pigment == null ? maskBounds.left & ~15 : 0;
+            maskBounds.right = node.pigment == null ? (maskBounds.right + 15) & ~15 : SIZE;
             int saved = maskCanvas.save();
+            maskCanvas.clipRect(maskBounds);
+            maskCanvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
             maskCanvas.concat(tileTransform);
             drawPaths(node, maskCanvas, node.geometry);
             maskCanvas.restoreToCount(saved);
@@ -318,7 +334,14 @@ final class NativeScene {
         if (node.pigment == null) {
             maskColor.setColor(node.solidColor);
             maskColor.setAlpha(node.alpha);
-            target.drawBitmap(coverage, null, maskBounds, maskColor);
+            if (node.inputMasks != null || maskBounds.equals(fullMask)) {
+                target.drawBitmap(coverage, null, fullMask, maskColor);
+                return;
+            }
+            int save = target.save();
+            target.clipRect(maskBounds);
+            target.drawBitmap(coverage, null, fullMask, maskColor);
+            target.restoreToCount(save);
             return;
         }
         gradientTransform.set(node.transform);
@@ -328,7 +351,7 @@ final class NativeScene {
         maskColor.setAlpha(node.alpha);
         maskColor.setShader(new ComposeShader(node.pigment, new BitmapShader(coverage,
             Shader.TileMode.CLAMP, Shader.TileMode.CLAMP), PorterDuff.Mode.DST_IN));
-        target.drawRect(0, 0, SIZE, SIZE, maskColor);
+        target.drawRect(maskBounds, maskColor);
         maskColor.setShader(null);
     }
     private Map<Long, Rect> eraseRaster(List<Cut> samples,long through){
@@ -859,9 +882,31 @@ final class NativeSceneView extends NativeCanvasView {
         tile.compose();
         requestTileRender(tile);
     }
-    @Override protected Integer uniformColor() {
+    private final NativeInkView.Cursors cursors = new NativeInkView.Cursors();
+    @Override public int baseColor() { return backgroundColor; }
+    @Override public boolean isBlank(int column, int row) {
+        if (background != null || !selectionGesture.isEmpty()) return false;
+        long cell = NativeScene.key(column, row);
+        if (tiles.containsKey(cell) || selectedIdle.containsKey(cell) || pendingCuts.containsKey(cell)) return false;
         NativeInkView preview = input;
-        return background == null && tiles.isEmpty() && selected.isEmpty() &&
+        int x = column * NativeScene.SIZE, y = row * NativeScene.SIZE;
+        return !cursors.intersects(x, y, NativeScene.SIZE)
+            && (preview == null || !preview.hasPreviewIn(x, y, NativeScene.SIZE));
+    }
+    @Override protected Integer beginFrame() {
+        NativeInkView preview = input;
+        if (preview == null) cursors.clear();
+        else preview.captureCursors(cursors);
+        return uniformColor();
+    }
+    @Override protected void paintFrame(Canvas canvas) {
+        paintScene(canvas);
+        NativeInkView preview = input;
+        if (preview != null) preview.paintCanvas(canvas, cursors);
+    }
+    Integer uniformColor() {
+        NativeInkView preview = input;
+        return background == null && tiles.isEmpty() && selected.isEmpty() && selectedIdle.isEmpty() &&
             (preview == null || preview.hasNoPreview()) ? backgroundColor : null;
     }
     @Override protected void paintCanvas(Canvas canvas){

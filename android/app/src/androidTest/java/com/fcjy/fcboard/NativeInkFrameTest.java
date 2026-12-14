@@ -24,6 +24,47 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void sparsePageOnlyPaintsOccupiedTilesAndClearsRemovedContent() throws Exception {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+        try {
+            int edge = NativeInkFrame.TILE;
+            LinkedBlockingQueue<NativeInkFrame> frames = new LinkedBlockingQueue<>();
+            AtomicInteger painted = new AtomicInteger();
+            AtomicInteger occupied = new AtomicInteger(0);
+            NativeInkFrame.Producer producer = new NativeInkFrame.Producer(worker, canvas -> {
+                painted.incrementAndGet();
+                canvas.drawColor(Color.BLUE);
+            }, () -> true, () -> null, frames::add, () -> true, () -> 0, new NativeInkFrame.TileBackground() {
+                @Override public int baseColor() { return Color.WHITE; }
+                @Override public boolean isBlank(int column, int row) { return column != occupied.get() || row != 0; }
+            });
+            producer.resize(3840, 2160, 3840, 2160);
+            NativeInkFrame page = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(page);
+            assertEquals(Color.WHITE, page.baseColor);
+            assertEquals(1, painted.get());
+            assertEquals(Color.BLUE, page.tileAt(0).getPixel(2, 2));
+            assertNull(page.tileAt(1));
+
+            occupied.set(1);
+            producer.invalidate(new RectF(0, 0, 2 * edge, edge), true);
+            NativeInkFrame moved = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(moved);
+            assertNull(moved.tileAt(0));
+            assertEquals(Color.BLUE, moved.tileAt(1).getPixel(2, 2));
+            assertEquals(2, painted.get());
+            assertEquals(Color.BLUE, page.tileAt(0).getPixel(2, 2));
+
+            // A scaled output cell can sample several source cells.
+            producer.resize(4 * edge, 2 * edge, 2 * edge, edge);
+            NativeInkFrame scaled = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(scaled);
+            assertNotNull(scaled.tileAt(0));
+            assertNotNull(scaled.tileAt(1));
+            assertEquals(4, painted.get());
+        } finally { worker.shutdownNow(); }
+    }
+
     @Test public void alternatingTinyEditsPreserveDistantInkAndBlankBackgroundAcrossSwaps() throws Exception {
         int edge = NativeInkFrame.TILE;
         int width = 3 * edge;

@@ -429,6 +429,22 @@ public class NativeSceneTest {
             } catch (Exception error) { throw new AssertionError(error); }
         });
     }
+    @Test public void smallTranslucentMasksDoNotRepaintEarlierStrokes() throws Exception {
+        JSONArray nodes = new JSONArray()
+            .put(ink("red", "a0", "M10 40 L120 40", "#ff0000", true, -1))
+            .put(ink("blue", "a1", "M170 40 L280 40", "#0000ff", true, -1))
+            .put(ink("green", "a2", "M10 140 L120 140", "#00ff00", true, -1));
+        NativeScene.Frame frame = new NativeScene().synchronize(update(nodes, true),
+            1, 0, java.util.Collections.emptyList());
+        Bitmap first = frame.tiles.get(NativeScene.key(0, 0)).pixels();
+        Bitmap second = frame.tiles.get(NativeScene.key(1, 0)).pixels();
+        assertEquals(0x80ff0000, first.getPixel(50, 40));
+        assertEquals(0x800000ff, first.getPixel(255, 40));
+        assertEquals(0x800000ff, second.getPixel(0, 40));
+        assertEquals(0x8000ff00, first.getPixel(50, 140));
+        assertEquals(0, first.getPixel(50, 100));
+    }
+
     @Test public void retainedSubpixelPathKeepsExactTurnsAndReturnStrokes() throws Exception {
         JSONObject stroke = ink("turn","a0","","#ff0000",true,-1).put("strokeWidth",4)
             .put("inkUnit",1).put("strokePoints",new JSONArray("[[10,20],[120,20],[120,130],[120,60]]"));
@@ -626,6 +642,46 @@ public class NativeSceneTest {
                 assertTrue("A normal deletion requires canonical reconstruction",changed.rasterizedNodes>0);
                 view.apply(changed);Bitmap output=pixels(view);assertEquals(0,Color.alpha(output.getPixel(400,140)));assertEquals(128,Color.alpha(output.getPixel(400,60)));output.recycle();
             } catch(Exception error){throw new AssertionError(error);}
+        });
+    }
+
+    @Test public void eraserCrossingATileSeamUsesOnePositionPerFrame() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            NativeSceneView view = surface();
+            NativeInkView input = new NativeInkView(view.getContext(), event -> {});
+            new FrameLayout(view.getContext()).addView(input);
+            input.layout(0, 0, 600, 200);
+            input.configure("erase", true, 0, 0, 1, 4, 1, 1, "#000000", false, 36,
+                java.util.Collections.emptyList(), null, 0, "erase", true, 60, null);
+            input.setRetainedScene(() -> view, true);
+            input.setDisplay(view);
+            view.setInput(input);
+            MotionEvent down = MotionEvent.obtain(100, 100, MotionEvent.ACTION_DOWN, 256, 60, 0);
+            MotionEvent move = MotionEvent.obtain(100, 110, MotionEvent.ACTION_MOVE, 430, 60, 0);
+            try {
+                assertTrue(input.onTouchEvent(down));
+                Bitmap expected = pixels(view);
+                Bitmap split = Bitmap.createBitmap(600, 200, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(split);
+                assertNull(view.beginFrame());
+                canvas.save();
+                canvas.clipRect(0, 0, 256, 200);
+                view.paintFrame(canvas);
+                canvas.restore();
+                assertTrue(input.onTouchEvent(move));
+                canvas.save();
+                canvas.clipRect(256, 0, 600, 200);
+                view.paintFrame(canvas);
+                canvas.restore();
+                assertTrue(expected.sameAs(split));
+                assertNull(view.beginFrame());
+                view.paintFrame(canvas);
+                assertFalse(expected.sameAs(split));
+                assertTrue(pixels(view).sameAs(split));
+            } finally {
+                down.recycle();
+                move.recycle();
+            }
         });
     }
 

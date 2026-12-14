@@ -80,6 +80,12 @@ final class NativeInkFrame {
         }
     }
 
+    // Only valid when output tiles and scene cells are pixel-aligned.
+    interface TileBackground {
+        int baseColor();
+        boolean isBlank(int column, int row);
+    }
+
     static final class Producer {
         private final ScheduledExecutorService worker;
         private final Consumer<Canvas> paint;
@@ -88,6 +94,7 @@ final class NativeInkFrame {
         private final Supplier<Integer> uniformColor;
         private final BooleanSupplier presentationAvailable;
         private final LongSupplier sceneVersion;
+        private final TileBackground background;
         private int viewWidth, viewHeight, width, height, generation;
         private boolean scheduled;
         private long frameIntervalNanos = Math.round(1_000_000_000d / 60);
@@ -171,6 +178,12 @@ final class NativeInkFrame {
         Producer(ScheduledExecutorService worker, Consumer<Canvas> paint, BooleanSupplier ready,
                 Supplier<Integer> uniformColor, Consumer<NativeInkFrame> publish, BooleanSupplier presentationAvailable,
                 LongSupplier sceneVersion) {
+            this(worker, paint, ready, uniformColor, publish, presentationAvailable, sceneVersion, null);
+        }
+
+        Producer(ScheduledExecutorService worker, Consumer<Canvas> paint, BooleanSupplier ready,
+                Supplier<Integer> uniformColor, Consumer<NativeInkFrame> publish, BooleanSupplier presentationAvailable,
+                LongSupplier sceneVersion, TileBackground background) {
             this.worker = worker;
             this.paint = paint;
             this.ready = ready;
@@ -178,6 +191,7 @@ final class NativeInkFrame {
             this.publish = publish;
             this.presentationAvailable = presentationAvailable;
             this.sceneVersion = sceneVersion;
+            this.background = background;
             copy.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC));
         }
 
@@ -300,6 +314,7 @@ final class NativeInkFrame {
             final BitSet regions;
             final Rect[] patches;
             final int w, h, logicalWidth, logicalHeight, columns, stamp, baseColor;
+            final boolean fresh;
             final Bitmap[] tiles;
             final Rect frameDamage;
             final long version, sampleTime;
@@ -321,7 +336,8 @@ final class NativeInkFrame {
                 logicalWidth = viewWidth;
                 logicalHeight = viewHeight;
                 columns = (w + TILE - 1) / TILE;
-                tiles = previous == null
+                fresh = previous == null;
+                tiles = fresh
                     ? new Bitmap[columns * ((h + TILE - 1) / TILE)]
                     : previous.tiles.clone();
                 baseColor = previous == null ? Color.TRANSPARENT : previous.baseColor;
@@ -334,8 +350,12 @@ final class NativeInkFrame {
                 Arrays.fill(tiles, null);
                 publishFrame(w, h, stamp, tiles, color, frameDamage, version, sampleTime, null);
             } else {
+                // A page replacement starts with a full invalidation. Empty
+                // cells can share the clear color instead of allocating a
+                // bitmap and uploading a solid texture for every cell.
+                int clear = fresh && background != null ? background.baseColor() : baseColor;
                 renderTiles(regions, patches, w, h, logicalWidth, logicalHeight, columns, stamp,
-                    tiles, baseColor, frameDamage, version, sampleTime);
+                    tiles, clear, frameDamage, version, sampleTime);
             }
         }
 
@@ -359,6 +379,12 @@ final class NativeInkFrame {
                     boolean partial = patch != null && patch.intersect(left, top, right, bottom)
                         && patch.width() * patch.height() < (right - left) * (bottom - top);
                     if (!partial) patches[index] = null;
+                    if (!partial && background != null && w == logicalWidth && h == logicalHeight
+                            && baseColor == background.baseColor() && background.isBlank(index % columns, index / columns)) {
+                        tiles[index] = null;
+                        regions.clear(index);
+                        continue;
+                    }
                     // Retain pixels outside this finger's damage, even when another
                     // pointer at the opposite edge invalidates the same frame.
                     Bitmap previousTile = tiles[index];

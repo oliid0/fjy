@@ -19,7 +19,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 /** Compose changed ink tiles on the state worker and present the latest snapshot
  * on a separate surface looper. Surface fences never own ink or scene state. */
-abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Callback {
+abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Callback, NativeInkFrame.TileBackground {
     private final Object lifecycle = new Object();
     private final NativeInkFrame.Producer producer;
     private volatile boolean awaitingPresentation;
@@ -37,16 +37,19 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         setWillNotDraw(true);
         setFocusable(false);
         producer = worker == null ? null : new NativeInkFrame.Producer(
-            worker, this::paintCanvas, this::frameReady, this::uniformColor, this::publish,
-            () -> !awaitingPresentation, this::sceneVersion);
+            worker, this::paintFrame, this::frameReady, this::beginFrame, this::publish,
+            () -> !awaitingPresentation, this::sceneVersion, this);
         if (producer != null) producer.followDisplay(this);
         getHolder().setFormat(PixelFormat.TRANSLUCENT);
         getHolder().addCallback(this);
     }
 
     protected abstract void paintCanvas(Canvas canvas);
+    @Override public int baseColor() { return android.graphics.Color.TRANSPARENT; }
+    @Override public boolean isBlank(int column, int row) { return false; }
     protected boolean frameReady() { return true; }
-    protected Integer uniformColor() { return null; }
+    protected Integer beginFrame() { return null; }
+    protected void paintFrame(Canvas canvas) { paintCanvas(canvas); }
     protected long sceneVersion() { return 0; }
     protected void onFramePosted(long version) { }
     final boolean hasPresentedFrame() { return framePresented; }

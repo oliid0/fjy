@@ -39,7 +39,31 @@ final class NativeInkView extends View {
     private Picture eraserPicture;
     private Bitmap eraserIcon;
     private boolean eraserArtFailed;
-    private final RectF eraserRect = new RectF();
+    // A producer can yield to new input between tiles. Keep the cursor in one
+    // place for that whole frame, even if MOVE or UP arrives across a seam.
+    static final class Cursors {
+        private static final class Cursor {
+            final RectF area = new RectF();
+            Paint fallback;
+        }
+        private final List<Cursor> slots = new ArrayList<>();
+        private int count;
+        void clear() { count = 0; }
+        void add(float x, float y, float halfWidth, float halfHeight, Paint fallback) {
+            if (count == slots.size()) slots.add(new Cursor());
+            Cursor cursor = slots.get(count++);
+            cursor.area.set(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
+            cursor.fallback = fallback;
+        }
+        boolean intersects(int x, int y, int size) {
+            for (int i = 0; i < count; i++) {
+                if (slots.get(i).area.intersects(x, y, x + size, y + size)) return true;
+            }
+            return false;
+        }
+    }
+    private final Cursors overlayCursors = new Cursors();
+    private final Cursors directCursors = new Cursors();
     private final Map<NativeInputStream, Contact> active = new HashMap<>();
     private final Set<NativeInputStream> ownedDevices = new HashSet<>();
     private final Map<String, Contact> pending = new java.util.LinkedHashMap<>();
@@ -206,7 +230,7 @@ final class NativeInkView extends View {
     }
     NativeInkView(Context context, Events events, Executor publisher, java.util.concurrent.ScheduledExecutorService worker) {
         super(context); setWillNotDraw(true); this.events = events; this.publisher = publisher; this.worker=worker;
-        overlayProducer=worker==null?null:new NativeInkFrame.Producer(worker,this::paintCanvas,()->true,this::overlayBaseColor,frame->{
+        overlayProducer=worker==null?null:new NativeInkFrame.Producer(worker,canvas -> paintCanvas(canvas, overlayCursors),()->true,this::beginOverlayFrame,frame->{
             if(overlayPreview){overlayFrame=frame;postInvalidateOnAnimation();}
         });
         if (overlayProducer != null) overlayProducer.followDisplay(this);
@@ -853,11 +877,31 @@ final class NativeInkView extends View {
     synchronized boolean hasNoPreview() {
         return active.isEmpty() && pending.isEmpty() && splitInk == null;
     }
-    private synchronized Integer overlayBaseColor() {
+    synchronized boolean hasPreviewIn(int left, int top, int size) {
+        // Keep cut processing and lifted contacts on the normal paint path.
+        if (splitInk != null || !pending.isEmpty() || !liftedCuts.isEmpty()) return true;
+        for (Contact contact : active.values()) {
+            if (contact.bounds.intersects(left, top, left + size, top + size)) return true;
+        }
+        return false;
+    }
+    synchronized void captureCursors(Cursors cursors) {
+        cursors.clear();
+        for (Contact contact : active.values()) {
+            if (contact.mode.equals("erase")) cursors.add(contact.lastX, contact.lastY,
+                contact.major * scale / 2, contact.minor * scale / 2, contact.paint);
+        }
+    }
+    private synchronized Integer beginOverlayFrame() {
+        captureCursors(overlayCursors);
         return active.isEmpty() && pending.isEmpty() && liftedCuts.isEmpty()
             && (splitInk == null || splitInk.isEmpty()) ? Color.TRANSPARENT : null;
     }
     protected synchronized void paintCanvas(Canvas canvas) {
+        captureCursors(directCursors);
+        paintCanvas(canvas, directCursors);
+    }
+    synchronized void paintCanvas(Canvas canvas, Cursors cursors) {
         int scope=canvas.save();
         if (overlayPreview) for(RectF box:blocked)canvas.clipOutRect((box.left-x)*scale,(box.top-y)*scale,(box.right-x)*scale,(box.bottom-y)*scale);
         if(splitInk!=null)splitInk.draw(canvas);
@@ -872,46 +916,47 @@ final class NativeInkView extends View {
         }
         liftedCuts.clear();
         for (Contact contact : active.values()) {
-            if (!canvas.quickReject(contact.bounds, Canvas.EdgeType.AA)) draw(canvas, contact);
+            if (!contact.mode.equals("erase") && !canvas.quickReject(contact.bounds, Canvas.EdgeType.AA)) draw(canvas, contact);
             if (contact.mode.equals("erase") && contact.nativeSequence == 0 && !contact.awaitingFrame && contact.points.size() > contact.sent) {
                 contact.awaitingFrame = true; emit(contact, "move", false);
             }
         }
+        for (int i = 0; i < cursors.count; i++) {
+            Cursors.Cursor cursor = cursors.slots.get(i);
+            if (!canvas.quickReject(cursor.area, Canvas.EdgeType.AA)) drawEraser(canvas, cursor.area, cursor.fallback);
+        }
         canvas.restoreToCount(scope);
     }
-    private void draw(Canvas canvas, Contact contact) {
-        if (contact.mode.equals("palm")||contact.mode.equals("transform")) return;
-        if (contact.mode.equals("erase")) {
-            float halfWidth = contact.major * scale / 2, halfHeight = contact.minor * scale / 2;
-            eraserRect.set(contact.lastX - halfWidth, contact.lastY - halfHeight, contact.lastX + halfWidth, contact.lastY + halfHeight);
-            if (eraserPicture == null && !eraserArtFailed) {
-                try {
-                    eraserPicture = com.caverock.androidsvg.SVG.getFromResource(
-                        getContext(), R.raw.factory_eraser).renderToPicture(150, 180);
-                } catch (com.caverock.androidsvg.SVGParseException error) {
-                    eraserArtFailed = true;
-                    android.util.Log.w("NativeInk", "Could not load eraser vector", error);
-                }
+    private void drawEraser(Canvas canvas, RectF eraserRect, Paint fallback) {
+        if (eraserPicture == null && !eraserArtFailed) {
+            try {
+                eraserPicture = com.caverock.androidsvg.SVG.getFromResource(
+                    getContext(), R.raw.factory_eraser).renderToPicture(150, 180);
+            } catch (com.caverock.androidsvg.SVGParseException error) {
+                eraserArtFailed = true;
+                android.util.Log.w("NativeInk", "Could not load eraser vector", error);
             }
-            if (eraserPicture == null) {
-                canvas.drawRoundRect(eraserRect, 6, 6, contact.paint);
-                return;
-            }
-            // Several damaged tiles can intersect the same cursor. Rasterize the
-            // SVG once per cursor size, not once for each tile and motion sample.
-            int width = Math.max(1, Math.round(halfWidth * 2));
-            int height = Math.max(1, Math.round(halfHeight * 2));
-            if (width > 512 || height > 512) {
-                canvas.drawPicture(eraserPicture, eraserRect);
-                return;
-            }
-            if (eraserIcon == null || eraserIcon.getWidth() != width || eraserIcon.getHeight() != height) {
-                eraserIcon = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                new Canvas(eraserIcon).drawPicture(eraserPicture, new RectF(0, 0, width, height));
-            }
-            canvas.drawBitmap(eraserIcon, null, eraserRect, overlaySampling);
+        }
+        if (eraserPicture == null) {
+            canvas.drawRoundRect(eraserRect, 6, 6, fallback);
             return;
         }
+        // Several damaged tiles can intersect the same cursor. Rasterize the
+        // SVG once per cursor size, not once for each tile and motion sample.
+        int width = Math.max(1, Math.round(eraserRect.width()));
+        int height = Math.max(1, Math.round(eraserRect.height()));
+        if (width > 512 || height > 512) {
+            canvas.drawPicture(eraserPicture, eraserRect);
+            return;
+        }
+        if (eraserIcon == null || eraserIcon.getWidth() != width || eraserIcon.getHeight() != height) {
+            eraserIcon = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            new Canvas(eraserIcon).drawPicture(eraserPicture, new RectF(0, 0, width, height));
+        }
+        canvas.drawBitmap(eraserIcon, null, eraserRect, overlaySampling);
+    }
+    private void draw(Canvas canvas, Contact contact) {
+        if (contact.mode.equals("palm") || contact.mode.equals("transform") || contact.mode.equals("erase")) return;
         if ((contact.mode.equals("regionErase") || contact.mode.equals("select")) && contact.points.size() >= 3) {
             canvas.drawPath(contact.path, contact.mode.equals("select") ? selectionFill : regionFill);
         }

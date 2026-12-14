@@ -45,6 +45,15 @@ final class NativeInkOutput {
 
     NativeInkOutput(Surface target) { this.target = target; }
 
+    static boolean supportsSharedInk(String hardware, String extensions) {
+        // T7 (taishan, Mali-G52 r32p1) advertises both extensions but loses
+        // untouched pixels while drawing and rejects queueBuffer in SHARED state.
+        // Keep this Surface in back-buffer mode for its entire lifetime.
+        return !"taishan".equalsIgnoreCase(hardware)
+            && extensions.contains(" EGL_KHR_mutable_render_buffer ")
+            && extensions.contains(" EGL_ANDROID_front_buffer_auto_refresh ");
+    }
+
     void prepare() {
         if (program != null) return;
         try {
@@ -62,8 +71,7 @@ final class NativeInkOutput {
         int[] count = new int[1];
         String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
         String extensionList = extensions == null ? "" : " " + extensions + " ";
-        frontSupported = !disableFront && extensionList.contains(" EGL_KHR_mutable_render_buffer ")
-            && extensionList.contains(" EGL_ANDROID_front_buffer_auto_refresh ");
+        frontSupported = !disableFront && supportsSharedInk(android.os.Build.HARDWARE, extensionList);
         if (frontSupported) {
             int[] base = GlUtil.EGL_CONFIG_ATTRIBUTES_RGBA_8888;
             int[] attributes = java.util.Arrays.copyOf(base, base.length + 2);

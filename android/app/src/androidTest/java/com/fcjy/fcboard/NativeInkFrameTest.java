@@ -24,6 +24,15 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void taishanNeverEntersSharedModeEvenWhenBothExtensionsAreAdvertised() {
+        String mutable = " EGL_KHR_mutable_render_buffer ";
+        String both = mutable + "EGL_ANDROID_front_buffer_auto_refresh ";
+        assertFalse(NativeInkOutput.supportsSharedInk("taishan", both));
+        assertTrue(NativeInkOutput.supportsSharedInk("other", both));
+        assertFalse(NativeInkOutput.supportsSharedInk("other", mutable));
+        assertFalse(NativeInkOutput.supportsSharedInk("other", both.trim() + "_other "));
+    }
+
     @Test public void frontTipTracksPanelCadenceOnlyWithHeadroom() {
         for (int hz : new int[]{60, 90, 120, 144, 165, 240}) {
             long period = Math.round(1_000_000_000d / hz);
@@ -142,6 +151,29 @@ public class NativeInkFrameTest {
             assertNotNull(stroke);
             assertEquals(1, paintedTiles.get());
             assertEquals(new Rect(9, 9, 16, 16), stroke.damage);
+            try (ImageReader reader = ImageReader.newInstance(edge * 2, edge, PixelFormat.RGBA_8888, 2)) {
+                NativeInkOutput surface = new NativeInkOutput(reader.getSurface());
+                try {
+                    surface.present(first);
+                    try (Image image = nextImage(reader)) {
+                        assertPixel(image, edge + 12, 12, Color.WHITE);
+                    }
+                    for (int i = 0; i < 3; i++) {
+                        surface.present(stroke);
+                        try (Image image = nextImage(reader)) {
+                            assertPixel(image, 12, 12, Color.BLACK);
+                            assertPixel(image, edge + 12, 12, Color.WHITE);
+                        }
+                        surface.present(first);
+                        try (Image image = nextImage(reader)) {
+                            assertPixel(image, 12, 12, Color.WHITE);
+                            assertPixel(image, edge + 12, 12, Color.WHITE);
+                        }
+                    }
+                } finally {
+                    surface.release();
+                }
+            }
             Bitmap output = Bitmap.createBitmap(edge * 2, edge, Bitmap.Config.ARGB_8888);
             try {
                 Rect area = new Rect(0, 0, output.getWidth(), output.getHeight());

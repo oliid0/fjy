@@ -64,6 +64,9 @@ public class MainActivity extends BridgeActivity {
     private void releaseStartup() {
         if (startupReleased || isFinishing() || isDestroyed()) return;
         startupReleased = true;
+        // An opening page can already accept and display real strokes while
+        // the WebView loads. Restore launches reach here only after web commit.
+        removeLaunchSplash();
         startup("board.input-enabled");
         boardInput().recheckTouchMapping();
     }
@@ -74,7 +77,6 @@ public class MainActivity extends BridgeActivity {
         boardWeb.removeCallbacks(startupVisualTimeout);
         boardWeb.removeCallbacks(startupFrameTimeout);
         releaseStartup();
-        removeLaunchSplash();
         startup("board.usable");
         reportFullyDrawn();
         for (Runnable complete : startupCallbacks) complete.run();
@@ -172,8 +174,6 @@ public class MainActivity extends BridgeActivity {
         if (input != null && input.blocksPointer(event)) return true;
         visualControl.physicalTouch(getWindow(), event);
         if (input != null && input.dispatchInput(event, this::windowTouch)) {
-            // Early ink is already available beneath the launch cover.
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) removeLaunchSplash();
             // Interactive panels report pens as fingers. Start delivery now,
             // keeping any history supplied by the digitizer on the same stream.
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN &&
@@ -254,7 +254,7 @@ public class MainActivity extends BridgeActivity {
         hideBoardSystemBars();
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         splash.setOnExitAnimationListener(provider -> {
-            if (webPresented || getBridge() == null) provider.remove();
+            if (startupReleased || getBridge() == null) provider.remove();
             else {
                 launchSplash = provider;
                 startup("splash.attached");

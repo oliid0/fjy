@@ -110,13 +110,27 @@ final class NativeStrokeEraser {
             long cell=key(col,row); stroke.cells.add(cell); grid.computeIfAbsent(cell,unused->new HashSet<>()).add(stroke.id);
         }
     }
-    private Set<String> candidates(Node a,Node b,double width,double height) {
-        int l=(int)Math.floor((Math.min(a.x,b.x)-width/2)/CELL), t=(int)Math.floor((Math.min(a.y,b.y)-height/2)/CELL);
-        int r=(int)Math.floor((Math.max(a.x,b.x)+width/2)/CELL), d=(int)Math.floor((Math.max(a.y,b.y)+height/2)/CELL);
-        if((long)(r-l+1)*(d-t+1)>4096) return new HashSet<>(strokes.keySet());
-        Set<String> result=new HashSet<>(large);
-        for(int row=t;row<=d;row++) for(int col=l;col<=r;col++) { Set<String> bucket=grid.get(key(col,row)); if(bucket!=null) result.addAll(bucket); }
-        return result;
+    // The index remains fixed throughout applySweep. Consecutive contact
+    // samples usually cover the same cells, even on a curved eraser path.
+    private final class Candidates {
+        private final Set<String> ids = new HashSet<>();
+        private int left, top, right = -1, bottom;
+
+        Set<String> forSweep(Sweep sweep) {
+            int l=(int)Math.floor(sweep.left/CELL), t=(int)Math.floor(sweep.top/CELL);
+            int r=(int)Math.floor(sweep.right/CELL), d=(int)Math.floor(sweep.bottom/CELL);
+            if (l == left && t == top && r == right && d == bottom) return ids;
+            if ((long)r - l >= 4096 || (long)d - t >= 4096 ||
+                    ((long)r - l + 1) * ((long)d - t + 1) > 4096) return strokes.keySet();
+            left=l; top=t; right=r; bottom=d;
+            ids.clear();
+            ids.addAll(large);
+            for (long row=t; row<=d; row++) for (long col=l; col<=r; col++) {
+                Set<String> bucket=grid.get(key((int)col,(int)row));
+                if (bucket != null) ids.addAll(bucket);
+            }
+            return ids;
+        }
     }
     private static double cross(Node a,Node b,Node c) { return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x); }
     private static Node corner(double x,double y) { return new Node(x,y,0,0,0); }
@@ -173,6 +187,7 @@ final class NativeStrokeEraser {
         return true;
     }
     private static List<double[]> merged(List<double[]> intervals){
+        if (intervals.size() == 1) return intervals;
         // Same interval union as eraser/region.ts: cut each original segment
         // once, rather than repeatedly copying its survivors for every MOVE.
         intervals.sort(Comparator.comparingDouble(hit->hit[0]));
@@ -276,13 +291,14 @@ final class NativeStrokeEraser {
     private Set<String> applySweep(JSONArray path, double width, double height, int through) throws JSONException {
         if(!Double.isFinite(width+height)||width<=0||height<=0||path.length()<2) throw new IllegalArgumentException("Invalid native sweep");
         List<Node> points=nodes(path,false);Set<String> changed=new LinkedHashSet<>();
+        Candidates candidates = new Candidates();
         // Bound temporary candidate references even when JS returns thousands
         // of queued samples over dense ink. Every sample is processed in order.
         for(int start=1;start<points.size();start+=128){
             Map<String,List<Sweep>> affected=new LinkedHashMap<>();
             for(int i=start;i<Math.min(points.size(),start+128);i++){
                 Node from=points.get(i-1),to=points.get(i);Sweep sweep=new Sweep(from,to,width,height);
-                for(String id:candidates(from,to,width,height)){
+                for(String id:candidates.forSweep(sweep)){
                     Stroke stroke=strokes.get(id);
                     if(stroke!=null&&sweep.overlaps(stroke.left,stroke.top,stroke.right,stroke.bottom))affected.computeIfAbsent(id,unused->new ArrayList<>()).add(sweep);
                 }

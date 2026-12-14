@@ -20,6 +20,21 @@ import static org.junit.Assert.*;
 /** Real Android Views/MotionEvent/Canvas; no WebView or mocked renderer. */
 @RunWith(AndroidJUnit4.class)
 public class NativeInputTest {
+    @Test public void diagonalLassoCoversTheSweptFillButSkipsOppositeCorners() {
+        List<android.graphics.RectF> dirty = new ArrayList<>();
+        NativeInkView.invalidateLasso(3500, 200, 300, 1900, 330, 1870, 4,
+            new android.graphics.RectF(), area -> dirty.add(new android.graphics.RectF(area)));
+        for (int step = 0; step <= 100; step++) {
+            float t = step / 100f;
+            for (int offset = 0; offset <= 30; offset++) {
+                float x = 3500 + t * (300 + offset - 3500);
+                float y = 200 + t * (1900 - offset - 200);
+                assertTrue(dirty.stream().anyMatch(area -> area.contains(x, y)));
+            }
+        }
+        assertFalse(dirty.stream().anyMatch(area -> area.contains(300, 200) || area.contains(3500, 1900)));
+    }
+
     @Test public void sideboardLockChangesNativeStatusWithoutInterceptingTouch() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
             android.content.Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();

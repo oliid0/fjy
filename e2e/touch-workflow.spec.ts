@@ -92,45 +92,61 @@ test("displayed handwriting can be dragged and lasso-selected at its visible ben
   await expect.poll(async () => (await strokes()).length).toBe(0);
 });
 
-test("a small eraser cuts the displayed bend rather than the raw handwriting samples", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await page.getByRole("button", { name: "笔", exact: true }).click();
-  await page.mouse.move(100, 200);
-  await page.mouse.down();
-  await page.mouse.move(200, 400);
-  await page.mouse.move(300, 200);
-  await page.mouse.up();
-  const pixel = (x: number, y: number) =>
-    page.evaluate(
-      ({ x, y }) => {
-        const canvas =
-          document.querySelector<HTMLCanvasElement>("canvas.static")!;
-        const scale = canvas.width / canvas.getBoundingClientRect().width;
-        return Array.from(
-          canvas.getContext("2d")!.getImageData(x * scale, y * scale, 1, 1)
-            .data,
-        );
-      },
-      { x, y },
-    );
-  await expect.poll(async () => (await pixel(200, 350))[0]).toBeLessThan(100);
-  const left = await pixel(150, 300);
-  const eraser = page.getByRole("button", { name: "板擦", exact: true });
-  await eraser.click();
-  await page.getByRole("button", { name: "橡皮大小预设", exact: true }).click();
-  await page
-    .getByRole("slider", { name: "橡皮大小预设", exact: true })
-    .fill("0.24");
-  await page.keyboard.press("Escape");
-  await expect(eraser).toHaveClass(/ToolIcon--selected/);
-  await page.mouse.click(200, 350);
-  await expect.poll(() => pixel(200, 350)).toEqual([255, 255, 255, 255]);
-  expect(await pixel(150, 300)).toEqual(left);
-  await page.getByTestId("button-undo").click();
-  await expect.poll(async () => (await pixel(200, 350))[0]).toBeLessThan(100);
-});
+// With the same pen, a shallow bend follows the midpoint quadratic and
+// a sharp reversal passes through the actual contact. Exercise both at 1x.
+for (const { bend, start, turn, visible, untouched } of [
+  { bend: "smooth", start: 290, turn: 370, visible: 350, untouched: 370 },
+  { bend: "sharp", start: 200, turn: 400, visible: 399, untouched: 350 },
+]) {
+  test(`a small eraser cuts the visible ${bend} bend and undo restores it`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "笔", exact: true }).click();
+    await page.mouse.move(100, start);
+    await page.mouse.down();
+    await page.mouse.move(200, turn);
+    await page.mouse.move(300, start);
+    await page.mouse.up();
+    const pixel = (x: number, y: number) =>
+      page.evaluate(
+        ({ x, y }) => {
+          const canvas =
+            document.querySelector<HTMLCanvasElement>("canvas.static")!;
+          const scale = canvas.width / canvas.getBoundingClientRect().width;
+          return Array.from(
+            canvas.getContext("2d")!.getImageData(x * scale, y * scale, 1, 1)
+              .data,
+          );
+        },
+        { x, y },
+      );
+    await expect
+      .poll(async () => (await pixel(200, visible))[0])
+      .toBeLessThan(100);
+    expect(await pixel(200, untouched)).toEqual([255, 255, 255, 255]);
+    const arm = (start + turn) / 2;
+    const left = await pixel(150, arm);
+    expect(left[0]).toBeLessThan(100);
+    const eraser = page.getByRole("button", { name: "板擦", exact: true });
+    await eraser.click();
+    await page
+      .getByRole("button", { name: "橡皮大小预设", exact: true })
+      .click();
+    await page
+      .getByRole("slider", { name: "橡皮大小预设", exact: true })
+      .fill("0.24");
+    await page.keyboard.press("Escape");
+    await expect(eraser).toHaveClass(/ToolIcon--selected/);
+    await page.mouse.click(200, visible);
+    await expect.poll(() => pixel(200, visible)).toEqual([255, 255, 255, 255]);
+    expect(await pixel(150, arm)).toEqual(left);
+    await page.getByTestId("button-undo").click();
+    await expect
+      .poll(async () => (await pixel(200, visible))[0])
+      .toBeLessThan(100);
+  });
+}
 
 test("rainbow ink preserves its actual colors across erasure, undo and zoom", async ({
   page,

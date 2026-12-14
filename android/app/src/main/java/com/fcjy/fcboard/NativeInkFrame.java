@@ -34,15 +34,6 @@ final class NativeInkFrame {
     private final Object baseline;
     private final Rect[] patches;
 
-    boolean isIncremental(Object uploadedToken) {
-        // A clear, page replacement or skipped baseline must be presented atomically.
-        if (uploadedToken == null || uploadedToken != baseline || patches == null) return false;
-        if (damage.left != 0 || damage.top != 0 || damage.right != width || damage.bottom != height) return true;
-        // Distant fingers can span the entire display while changing only two corners.
-        for (Rect patch : patches) if (patch != null) return true;
-        return false;
-    }
-
     Rect uploadPatch(int index, Object uploadedToken) {
         return uploadedToken != null && uploadedToken == baseline && patches != null ? patches[index] : null;
     }
@@ -99,10 +90,6 @@ final class NativeInkFrame {
         private final LongSupplier sceneVersion;
         private int viewWidth, viewHeight, width, height, generation;
         private boolean scheduled;
-        private volatile boolean frontBuffered;
-        private long composeNanos;
-
-        void setFrontBuffered(boolean active) { frontBuffered = active; }
         private long frameIntervalNanos = Math.round(1_000_000_000d / 60);
         private long lastCaptureNanos;
         private long lastSampleTime;
@@ -230,9 +217,6 @@ final class NativeInkFrame {
             view.addOnAttachStateChangeListener(new Refresh());
         }
 
-        static long captureInterval(long period, boolean frontTip, long compose) {
-            return frontTip && compose < period / 3 ? period / 2 : period;
-        }
         synchronized void presentationStarted() { schedule(); }
 
         synchronized void restart() {
@@ -302,33 +286,11 @@ final class NativeInkFrame {
             schedule();
         }
 
-        // Count affected pixels, not fingers. A tip crossing a tile boundary
-        // may touch four tiles but still change only a few dozen pixels.
-        private boolean smallPatch() {
-            int remaining = TILE * TILE;
-            int columns = (width + TILE - 1) / TILE;
-            for (int index = dirty.nextSetBit(0); index >= 0; index = dirty.nextSetBit(index + 1)) {
-                Rect patch = clips[index];
-                if (patch == null) return false;
-                int left = index % columns * TILE;
-                int top = index / columns * TILE;
-                remaining -= (Math.min(left + TILE, patch.right) - Math.max(left, patch.left))
-                    * (Math.min(top + TILE, patch.bottom) - Math.max(top, patch.top));
-                if (remaining < 0) return false;
-            }
-            return true;
-        }
-
         private void schedule() {
             if (!scheduled && !dirty.isEmpty() && presentationAvailable.getAsBoolean() && !worker.isShutdown()) {
                 scheduled = true;
-                // A front-buffer flush does not queue a window buffer. Allow a second
-                // tip update per refresh only while the worker has spare capacity.
-                boolean tip = frontBuffered && lastSampleTime != 0
-                    && (dirty.cardinality() <= 4 || smallPatch());
-                long interval = captureInterval(frameIntervalNanos, tip, composeNanos);
                 long delay = lastCaptureNanos == 0 ? 0 :
-                    Math.max(0, interval - (System.nanoTime() - lastCaptureNanos));
+                    Math.max(0, frameIntervalNanos - (System.nanoTime() - lastCaptureNanos));
                 try { worker.schedule(this::render, delay, TimeUnit.NANOSECONDS); }
                 catch (java.util.concurrent.RejectedExecutionException closing) { scheduled = false; }
             }
@@ -440,7 +402,6 @@ final class NativeInkFrame {
                 if (stamp == generation) {
                     previous = new NativeInkFrame(w, h, tiles, baseColor, damage, ready.getAsBoolean(), version, sampleTime,
                         previous == null ? null : previous.token, patches);
-                    composeNanos = System.nanoTime() - lastCaptureNanos;
                     publish.accept(previous);
                 }
                 scheduled = false;

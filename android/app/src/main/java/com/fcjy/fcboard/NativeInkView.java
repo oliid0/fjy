@@ -615,18 +615,39 @@ final class NativeInkView extends View {
                 }
             }
         }
-        if ((contact.mode.equals("select") || contact.mode.equals("regionErase")) && contact.points.size() >= 2) {
-            // Closing the filled lasso changes the triangle between both tips and the first contact.
-            float ox = (contact.points.get(0,0) - x) * scale, oy = (contact.points.get(0,1) - y) * scale;
-            damage.union(ox - 2, oy - 2, ox + 2, oy + 2);
-        }
         NativeSceneView surface = display;
-        if (!overlayPreview && surface != null && (contact.mode.equals("pen") || contact.mode.equals("erase"))) {
+        if ((contact.mode.equals("select") || contact.mode.equals("regionErase")) && contact.points.size() >= 2) {
+            float ox = (contact.points.get(0,0) - x) * scale, oy = (contact.points.get(0,1) - y) * scale;
+            invalidateLasso(ox, oy, contact.lastX, contact.lastY, px, py, pad, lassoBand, this::requestRender);
+        } else if (!overlayPreview && surface != null && (contact.mode.equals("pen") || contact.mode.equals("erase"))) {
             contact.batchDamage.union(damage);
         } else requestRender(damage);
         if(first)contact.bounds.set(damage);else contact.bounds.union(damage);
         contact.points.add(x + px / scale, y + py / scale, pressure);
         geometry(contact,px,py,pressure,first,contact.points.size()-1);
+    }
+    private final RectF lassoBand = new RectF();
+
+    // Appending a point changes only the triangle swept by the closing edge
+    // and the new outline. Bound strips along that edge so a diagonal lasso
+    // does not repaint the entire rectangle between the finger and its start.
+    static void invalidateLasso(float ox, float oy, float ax, float ay, float bx, float by,
+            float pad, RectF band, java.util.function.Consumer<RectF> invalidate) {
+        float span = Math.max(Math.max(Math.abs(ax - ox), Math.abs(ay - oy)),
+            Math.max(Math.abs(bx - ox), Math.abs(by - oy)));
+        int count = Math.max(1, Math.min(32, (int)Math.ceil(span / NativeInkFrame.TILE)));
+        float left = ox, right = ox, top = oy, bottom = oy;
+        for (int i = 1; i <= count; i++) {
+            float t = (float)i / count;
+            float nextLeft = ox + (Math.min(ax, bx) - ox) * t;
+            float nextRight = ox + (Math.max(ax, bx) - ox) * t;
+            float nextTop = oy + (Math.min(ay, by) - oy) * t;
+            float nextBottom = oy + (Math.max(ay, by) - oy) * t;
+            band.set(Math.min(left, nextLeft) - pad, Math.min(top, nextTop) - pad,
+                Math.max(right, nextRight) + pad, Math.max(bottom, nextBottom) + pad);
+            invalidate.accept(band);
+            left = nextLeft; right = nextRight; top = nextTop; bottom = nextBottom;
+        }
     }
     private void eraseSample(Contact contact, NativeSceneView scene, float fromX, float fromY, float px, float py) {
         Path cut=NativeSceneView.sweep(fromX,fromY,px,py,contact.major*scale,contact.minor*scale);

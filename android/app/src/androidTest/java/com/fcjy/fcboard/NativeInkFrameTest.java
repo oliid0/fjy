@@ -24,37 +24,28 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
-    @Test public void taishanNeverEntersSharedModeEvenWhenBothExtensionsAreAdvertised() {
-        String mutable = " EGL_KHR_mutable_render_buffer ";
-        String both = mutable + "EGL_ANDROID_front_buffer_auto_refresh ";
-        assertFalse(NativeInkOutput.supportsSharedInk("taishan", both));
-        assertTrue(NativeInkOutput.supportsSharedInk("other", both));
-        assertFalse(NativeInkOutput.supportsSharedInk("other", mutable));
-        assertFalse(NativeInkOutput.supportsSharedInk("other", both.trim() + "_other "));
-    }
-
-    @Test public void frontTipTracksPanelCadenceOnlyWithHeadroom() {
-        for (int hz : new int[]{60, 90, 120, 144, 165, 240}) {
-            long period = Math.round(1_000_000_000d / hz);
-            assertEquals(period / 2, NativeInkFrame.Producer.captureInterval(period, true, period / 4));
-            assertEquals(period, NativeInkFrame.Producer.captureInterval(period, true, period / 3));
-            assertEquals(period, NativeInkFrame.Producer.captureInterval(period, false, 0));
-        }
-    }
-
-    @Test public void khrDamageCoversOnlyRepairedTilesAndClipsSurfaceEdges() {
+    @Test public void alternatingTinyEditsPreserveDistantInkAndBlankBackgroundAcrossSwaps() throws Exception {
         int edge = NativeInkFrame.TILE;
-        java.util.BitSet repaired = new java.util.BitSet();
-        repaired.set(0, 2);
-        repaired.set(4);
-        repaired.set(5);
-        int[] rectangles = new int[24];
-        assertEquals(2, NativeInkOutput.damageRectangles(repaired, 3, 2 * edge + 20, edge + 12, rectangles));
-        assertArrayEquals(new int[]{0, 12, 2 * edge, edge, edge, 0, edge + 20, 12},
-            java.util.Arrays.copyOf(rectangles, 8));
-        repaired.clear();
-        assertEquals(1, NativeInkOutput.damageRectangles(repaired, 3, 2 * edge + 20, edge + 12, rectangles));
-        assertArrayEquals(new int[]{0, 0, 0, 0}, java.util.Arrays.copyOf(rectangles, 4));
+        int width = 3 * edge;
+        Bitmap left = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+        Bitmap right = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+        left.eraseColor(Color.RED);
+        right.eraseColor(Color.BLUE);
+        try (ImageReader reader = ImageReader.newInstance(width, edge, PixelFormat.RGBA_8888, 3)) {
+            NativeInkOutput output = new NativeInkOutput(reader.getSurface());
+            try {
+                for (int i = 0; i < 12; i++) {
+                    boolean ink = (i & 1) == 0;
+                    output.present(new NativeInkFrame(width, edge, new Bitmap[]{left, null, ink ? right : null},
+                        Color.WHITE, new Rect(2 * edge, 0, width, edge), true));
+                    try (Image image = nextImage(reader)) {
+                        assertPixel(image, 8, 8, Color.RED);
+                        assertPixel(image, edge + 8, 8, Color.WHITE);
+                        assertPixel(image, 2 * edge + 8, 8, ink ? Color.BLUE : Color.WHITE);
+                    }
+                }
+            } finally { output.release(); }
+        } finally { left.recycle(); right.recycle(); }
     }
 
     @Test public void nativeOutputKeepsUpdatedTilesAlignedAndClearsRetiredTiles() throws Exception {
@@ -238,13 +229,14 @@ public class NativeInkFrameTest {
             NativeInkFrame tips = frames.poll(3, TimeUnit.SECONDS);
             assertNotNull(tips);
             assertEquals(new Rect(0, 0, size, size), tips.damage);
-            assertTrue(tips.isIncremental(initial.token));
-            assertFalse(tips.isIncremental(new Object()));
+            assertNotNull(tips.uploadPatch(0, initial.token));
+            assertNotNull(tips.uploadPatch(8, initial.token));
+            assertNull(tips.uploadPatch(0, new Object()));
             assertSame(initial.tileAt(4), tips.tileAt(4));
             producer.invalidate(null);
             NativeInkFrame page = frames.poll(3, TimeUnit.SECONDS);
             assertNotNull(page);
-            assertFalse(page.isIncremental(tips.token));
+            assertNull(page.uploadPatch(0, tips.token));
         } finally {
             worker.shutdownNow();
         }

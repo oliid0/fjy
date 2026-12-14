@@ -74,6 +74,17 @@ public class NativeStrokeEraserTest {
         kernel.synchronize(new JSONArray(),new JSONArray().put("near"));
         assertEquals(0,kernel.erase(new JSONArray("[[30,0],[30,0]]"),10,12).length());
     }
+    @Test public void repeatedCellsStillCheckEachSweepAndFollowTheNextCell() throws Exception {
+        NativeStrokeEraser kernel = new NativeStrokeEraser();
+        kernel.synchronize(new JSONArray().put(stroke("first",80,false)).put(stroke("second",350,false))
+            .put(stroke("miss",170,false)),new JSONArray());
+        JSONArray cuts = kernel.erase(new JSONArray("[[50,30],[50,40],[50,85],[140,85],[140,350],[50,350]]"),10,12);
+        assertEquals(2,cuts.length());
+        assertEquals("first",cuts.getJSONObject(0).getString("id"));
+        assertEquals("second",cuts.getJSONObject(1).getString("id"));
+        assertEquals("miss",kernel.erase(new JSONArray("[[60,160],[60,180]]"),10,12).getJSONObject(0).getString("id"));
+    }
+
     @Test public void oneBatchedSweepMatchesSeparateCutsForCrossingInkAndBrushes() throws Exception {
         for(boolean brush:new boolean[]{false,true}){
             JSONObject ink=stroke("ink",0,brush).put("brushAngle",.7).put("samples",new JSONArray("[[0,0,0.2,10,10],[200,0,0.5,210,20],[0,0,0.8,410,10]]"));

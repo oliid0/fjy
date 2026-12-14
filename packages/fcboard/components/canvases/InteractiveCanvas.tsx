@@ -90,9 +90,14 @@ const InteractiveCanvas = (props: InteractiveCanvasProps) => {
   const emptyOverlay =
     props.nativeScene &&
     (state.activeTool.type === "freedraw" ||
-      state.activeTool.type === "eraser") &&
+      state.activeTool.type === "eraser" ||
+      state.activeTool.type === "selection" ||
+      state.activeTool.type === "lasso") &&
     !props.renderScrollbars &&
     !props.selectedElements.length &&
+    !state.whiteboardSelection &&
+    !state.multiElement &&
+    !state.newElement &&
     !state.collaborators.size &&
     !state.selectionElement &&
     !state.selectedLinearElement &&
@@ -272,6 +277,7 @@ const getRelevantAppStateProps = (
   height: appState.height,
   viewModeEnabled: appState.viewModeEnabled,
   activeTool: appState.activeTool,
+  whiteboardSelection: appState.whiteboardSelection,
   openDialog: appState.openDialog,
   editingGroupId: appState.editingGroupId,
   selectedElementIds: appState.selectedElementIds,

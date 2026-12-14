@@ -20,7 +20,6 @@ import java.util.concurrent.ScheduledExecutorService;
 /** Compose changed ink tiles on the state worker and present the latest snapshot
  * on a separate surface looper. Surface fences never own ink or scene state. */
 abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Callback {
-    private static final long INK_IDLE_MS = 1000;
     private final Object lifecycle = new Object();
     private final NativeInkFrame.Producer producer;
     private volatile boolean awaitingPresentation;
@@ -29,8 +28,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
     private Handler display;
     private NativeInkOutput output;
     private NativeInkFrame latest, presented;
-    private volatile long lastInkActivity;
-    private Runnable finishInk;
     private int bufferWidth, bufferHeight;
     private boolean scheduled, firstPost = true;
     private long generation;
@@ -62,7 +59,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         if (producer != null) producer.invalidate(bounds);
     }
     final void requestInkRender(RectF area, long sampleTime) {
-        lastInkActivity = SystemClock.uptimeMillis();
         if (producer != null) producer.invalidateInk(area, sampleTime);
     }
 
@@ -114,16 +110,12 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         boolean posted = false;
         android.os.Trace.beginSection("NativeInk.present");
         try {
-            long activity = lastInkActivity;
-            boolean live = activity != 0 && SystemClock.uptimeMillis() - activity < INK_IDLE_MS;
-            target.present(frame, live);
-            producer.setFrontBuffered(target.isFrontBuffered());
+            target.present(frame);
             posted = true;
             if (frame.sampleTime != 0 && android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("Fcboard ink submit age ms", SystemClock.uptimeMillis() - frame.sampleTime);
             }
         } catch (GlUtil.GlException | IllegalArgumentException | IllegalStateException unavailable) {
-            producer.setFrontBuffered(false);
             target.reset();
             android.util.Log.w("NativeInk", "Surface presentation unavailable", unavailable);
         } finally {
@@ -134,8 +126,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             if (stamp != generation) return;
             scheduled = false;
             if (posted) {
-                display.removeCallbacks(finishInk);
-                if (target.isFrontBuffered()) display.postDelayed(finishInk, INK_IDLE_MS);
                 producer.retire(presented, frame);
                 presented = frame;
             }
@@ -155,33 +145,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         if (first) MainActivity.startup("surface.posted");
     }
 
-    @OptIn(markerClass = UnstableApi.class)
-    private void settleOutput(NativeInkOutput target) {
-        NativeInkFrame frame;
-        synchronized (lifecycle) {
-            if (target != output || presented == null || scheduled) return;
-            long remaining = INK_IDLE_MS - (SystemClock.uptimeMillis() - lastInkActivity);
-            if (remaining > 0) {
-                display.postDelayed(finishInk, remaining);
-                return;
-            }
-            frame = presented;
-        }
-        try {
-            producer.setFrontBuffered(false);
-            target.settle(frame);
-        } catch (GlUtil.GlException | IllegalArgumentException | IllegalStateException unavailable) {
-            target.reset();
-            android.util.Log.w("NativeInk", "Settling ink output failed", unavailable);
-            synchronized (lifecycle) {
-                if (target == output && latest != null) {
-                    awaitingPresentation = true;
-                    schedule();
-                }
-            }
-        }
-    }
-
     @Override public void surfaceCreated(SurfaceHolder holder) {
         if (producer == null) return;
         // Use a separate Java Surface reference so acquire/post cannot hold the
@@ -198,8 +161,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             displayThread.start();
             display = new Handler(displayThread.getLooper());
             output = new NativeInkOutput(target);
-            NativeInkOutput attached = output;
-            finishInk = () -> settleOutput(attached);
             generation++;
         }
     }
@@ -215,7 +176,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             awaitingPresentation = false;
             framePresented = false;
             if (display != null) {
-                display.removeCallbacks(finishInk);
                 display.post(output::prepare);
             }
         }
@@ -235,8 +195,6 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
             display = null;
             displayThread = null;
             output = null;
-            finishInk = null;
-            lastInkActivity = 0;
             latest = presented = null;
             scheduled = false;
             awaitingPresentation = false;

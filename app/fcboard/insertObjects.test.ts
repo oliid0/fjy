@@ -27,7 +27,12 @@ it("wraps table labels at their column width and grows only the affected row", a
     { exact: true },
   );
   const table = readInsertions(api)[0];
-  const label = api.getSceneElements().find((item) => item.type === "text");
+  const label = api
+    .getSceneElements()
+    .find(
+      (item) =>
+        item.type === "text" && item.customData?.fcInsertion?.id === table.id,
+    );
   expect(label?.type === "text" && label.originalText).toBe(text);
   expect(label?.type === "text" && label.text).toContain("\n");
   expect(table.cells[0]).toBe(text);

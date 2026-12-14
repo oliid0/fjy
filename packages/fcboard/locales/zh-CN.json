@@ -2624,6 +2624,7 @@
       "google": "Google Drive",
       "onedrive": "OneDrive",
       "system_files": "从系统文件打开",
+      "system_save": "通过系统文件保存",
       "loading": "处理中…",
       "saved": "白板文件已保存",
       "retry": "重试",

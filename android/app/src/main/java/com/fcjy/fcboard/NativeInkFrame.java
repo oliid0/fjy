@@ -84,6 +84,7 @@ final class NativeInkFrame {
     interface TileBackground {
         int baseColor();
         boolean isBlank(int column, int row);
+        default boolean inputWaiting() { return false; }
     }
 
     static final class Producer {
@@ -307,7 +308,11 @@ final class NativeInkFrame {
         private void schedule() {
             if (!scheduled && !dirty.isEmpty() && presentationAvailable.getAsBoolean() && !worker.isShutdown()) {
                 scheduled = true;
-                long delay = lastCaptureNanos == 0 ? 0 :
+                // NativeCanvasView already gates production to a single
+                // successor while EGL presents. A second frame timer here
+                // delays DOWN and quick turns even when the output is idle.
+                // Web overlays have no presentation signal and still pace to vblank.
+                long delay = background != null || lastCaptureNanos == 0 ? 0 :
                     Math.max(0, frameIntervalNanos - (System.nanoTime() - lastCaptureNanos));
                 try { worker.schedule(this::render, delay, TimeUnit.NANOSECONDS); }
                 catch (java.util.concurrent.RejectedExecutionException closing) { scheduled = false; }
@@ -411,7 +416,8 @@ final class NativeInkFrame {
                     canvas.setBitmap(null);
                     tiles[index] = tile;
                     regions.clear(index);
-                    if (!regions.isEmpty() && System.nanoTime() >= deadline) {
+                    if (!regions.isEmpty() && ((background != null && background.inputWaiting())
+                            || System.nanoTime() >= deadline)) {
                         // Input already queued on this worker can run between tile slices.
                         try {
                             worker.execute(() -> renderTiles(regions, patches, w, h, logicalWidth, logicalHeight,

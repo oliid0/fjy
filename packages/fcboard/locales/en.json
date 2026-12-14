@@ -2628,6 +2628,7 @@
       "google": "Google Drive",
       "onedrive": "OneDrive",
       "system_files": "Open from system files",
+      "system_save": "Save via system files",
       "loading": "Working…",
       "saved": "Board file saved",
       "retry": "Try again",

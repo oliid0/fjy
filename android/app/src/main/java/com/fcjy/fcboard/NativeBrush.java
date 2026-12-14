@@ -41,17 +41,17 @@ final class NativeBrush {
         return Math.max(unit, base * (1 + .4f * variation) * pressure) / 2;
     }
     private static Node mid(Node a, Node b) { return new Node((a.x+b.x)/2, (a.y+b.y)/2, (a.width+b.width)/2); }
-    private boolean batching;
-    void beginBatch() {
-        batching = true;
+    private int pending, erasedThrough = -1;
+    private float travel;
+    private void flush() {
+        if (pending == 0) return;
+        raster.commit(body, geometry, Math.max(0, nodes - 2));
         body.rewind();
-    }
-    void endBatch() {
-        batching = false;
-        if (!body.isEmpty()) raster.commit(body, geometry, nodes == 1 ? 0 : nodes - 2);
+        pending = 0;
+        travel = 0;
     }
     void add(float x, float y, float pressure) {
-        if (!batching) body.rewind();
+        if (current != null) travel += Math.abs(x-current.x) + Math.abs(y-current.y);
         revision++;
         // Commit the preceding quadratic once, keeping the last one provisional
         // so pointer-up can taper its width to zero without replaying the prefix.
@@ -75,16 +75,24 @@ final class NativeBrush {
         }
         previous = current; current = new Node(x, y, Math.max(hard ? unit / 4 : unit, Math.max(base*.08f, lastWidth))); nodes++;
         if (nodes == 1) { source = current; stamp(null, current); }
-        if (!batching) raster.commit(body, geometry, nodes==1?0:nodes-2);
+        pending++;
+        // The first curve finalized after an erasure can still belong to
+        // the pre-erase tip. Clip it independently from the later samples.
+        if (nodes - 2 <= erasedThrough || pending >= 32 || travel >= NativeScene.SIZE) flush();
     }
     java.util.Map<Long,android.graphics.Bitmap> finish() {
+        flush();
         finished = true;
         revision++;
         updateTail();
         return raster.finish(tail, geometry, nodes-1);
     }
     NativeInkRaster coverage() { return raster; }
-    void erase(Path path,int through){raster.erase(path,through);}
+    void erase(Path path,int through){
+        flush();
+        erasedThrough = through;
+        raster.erase(path,through);
+    }
     private void stamp(Path target, Node node) {
         stamp(target, node.x, node.y, node.width);
     }
@@ -135,6 +143,7 @@ final class NativeBrush {
     }
     void draw(Canvas canvas, Paint paint) {
         if (nodes == 0 || paint.getAlpha() == 0) return;
+        flush();
         updateTail();
         raster.draw(canvas, paint, tail, revision, nodes-1);
     }

@@ -268,6 +268,36 @@ public class NativeInkFrameTest {
         }
     }
 
+    @Test public void queuedInputRunsBetweenTilesWithoutDroppingTheRemainingDamage() throws Exception {
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+        try {
+            int edge = NativeInkFrame.TILE;
+            LinkedBlockingQueue<NativeInkFrame> frames = new LinkedBlockingQueue<>();
+            AtomicInteger painted = new AtomicInteger(), atInput = new AtomicInteger();
+            AtomicBoolean queued = new AtomicBoolean();
+            NativeInkFrame.Producer producer = new NativeInkFrame.Producer(worker, canvas -> {
+                canvas.drawColor(Color.BLUE);
+                if (painted.incrementAndGet() == 1) {
+                    queued.set(true);
+                    worker.execute(() -> {
+                        atInput.set(painted.get());
+                        queued.set(false);
+                    });
+                }
+            }, () -> true, () -> null, frames::add, () -> true, () -> 0, new NativeInkFrame.TileBackground() {
+                @Override public int baseColor() { return Color.WHITE; }
+                @Override public boolean isBlank(int column, int row) { return false; }
+                @Override public boolean inputWaiting() { return queued.get(); }
+            });
+            producer.resize(3*edge, edge, 3*edge, edge);
+            NativeInkFrame result = frames.poll(3, TimeUnit.SECONDS);
+            assertNotNull(result);
+            assertEquals(1, atInput.get());
+            assertEquals(3, painted.get());
+            for (int i = 0; i < 3; i++) assertEquals(Color.BLUE, result.tileAt(i).getPixel(1,1));
+        } finally { worker.shutdownNow(); }
+    }
+
     @Test public void oppositeCornersStayIncrementalButPageReplacementDoesNot() throws Exception {
         ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
         try {

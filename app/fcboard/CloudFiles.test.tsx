@@ -53,6 +53,38 @@ it("browses cloud folders and imports an actual downloaded File through the boar
   }
 });
 
+it("allows system drive export without OAuth and respects picker cancellation", async () => {
+  const unavailable = { available: false, connected: false };
+  vi.spyOn(boardDrive, "status").mockResolvedValue({
+    google: unavailable,
+    baidu: unavailable,
+    onedrive: unavailable,
+  });
+  const save = vi
+    .fn()
+    .mockResolvedValueOnce({ saved: false })
+    .mockResolvedValueOnce({ saved: true });
+  const stop = classroomCommands.register("board.export", "@internal", save);
+  const view = render(<CloudDrive />);
+  try {
+    await act(() => classroomCommands.execute({ name: "files.cloud" }));
+    const button = screen.getByRole("button", {
+      name: t("fcboard.drive.system_save"),
+    });
+    await waitFor(() => expect(button).not.toBeDisabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(button).not.toBeDisabled());
+    expect(screen.queryByText(t("fcboard.drive.saved"))).toBeNull();
+    fireEvent.click(button);
+    await screen.findByText(t("fcboard.drive.saved"));
+  } finally {
+    view.unmount();
+    stop();
+    vi.restoreAllMocks();
+  }
+});
+
 it("aborts in-flight browsing when the cloud dialog closes", async () => {
   vi.spyOn(boardDrive, "status").mockResolvedValue({
     google: { available: true, connected: true },

@@ -210,10 +210,10 @@ final class NativeScene {
             transform.setTranslate(-number(at,2),-number(at,3));transform.postRotate((float)Math.toDegrees(number(at,4)));transform.postTranslate(number(at,0),number(at,1));
             RectF rendered = new RectF();
             if (stamps != null) {
-                RectF box = new RectF();
+                RectF transformedGroup = new RectF();
                 for (RectF group : stamps.groups) {
-                    transform.mapRect(box, group);
-                    rendered.union(box);
+                    transform.mapRect(transformedGroup, group);
+                    rendered.union(transformedGroup);
                 }
             } else {
                 path.transform(transform);
@@ -968,6 +968,10 @@ final class NativeSceneView extends NativeCanvasView {
     }
     private final NativeInkView.Cursors cursors = new NativeInkView.Cursors();
     @Override public int baseColor() { return backgroundColor; }
+    @Override public boolean inputWaiting() {
+        NativeInkView preview = input;
+        return preview != null && preview.inputWaiting();
+    }
     @Override public boolean isBlank(int column, int row) {
         if (background != null || !selectionGesture.isEmpty()) return false;
         long cell = NativeScene.key(column, row);

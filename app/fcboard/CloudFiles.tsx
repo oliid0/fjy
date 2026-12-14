@@ -214,6 +214,22 @@ export const CloudDrive = () => {
         <button type="button" onClick={closeAndOpenFiles}>
           {t("fcboard.drive.system_files")}
         </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            run(async (signal) => {
+              const result = (await executeBoardCommand(
+                { name: "board.export" },
+                signal,
+              )) as { saved: boolean };
+              signal.throwIfAborted();
+              setSaved(result.saved);
+            })
+          }
+        >
+          {t("fcboard.drive.system_save")}
+        </button>
       </div>
       {error && <p role="alert">{error}</p>}
       {busy && !challenge && <p role="status">{t("fcboard.drive.loading")}</p>}

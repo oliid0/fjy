@@ -15,15 +15,15 @@
   "eu-ES": 59,
   "fa-IR": 59,
   "fi-FI": 59,
-  "fr-FR": 60,
+  "fr-FR": 59,
   "gl-ES": 59,
   "he-IL": 59,
   "hi-IN": 59,
   "hu-HU": 59,
   "id-ID": 59,
   "it-IT": 59,
-  "ja-JP": 62,
-  "kaa": 13,
+  "ja-JP": 61,
+  "kaa": 12,
   "kab-KAB": 20,
   "kk-KZ": 59,
   "km-KH": 59,
@@ -55,5 +55,5 @@
   "vi-VN": 59,
   "zh-CN": 100,
   "zh-HK": 78,
-  "zh-TW": 85
+  "zh-TW": 84
 }

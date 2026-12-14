@@ -70,6 +70,25 @@ export type SignalSourceState = {
   }[];
 };
 export const Classroom = registerPlugin<{
+  notePermission(): Promise<void>;
+  floatNote(options: {
+    id: string;
+    title: string;
+    eraser: string;
+    dismiss: string;
+    image: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    viewport: number;
+    pen: number;
+    color: string;
+    alpha: number;
+    dashed: boolean;
+    rubber: number;
+  }): Promise<{ image: string }>;
+  dismissNote(options: { id: string }): Promise<void>;
   getAppVersion(): Promise<{ name: string; code: number }>;
   readDocumentClipboard(): Promise<{
     text?: string;

@@ -53,6 +53,71 @@ public class ClassroomPlugin extends Plugin {
     private final java.util.concurrent.ExecutorService systemVoice = java.util.concurrent.Executors.newSingleThreadExecutor(
         task -> new Thread(task, "system-voice-actions"));
 
+    private final java.util.Map<String, FloatingNote> notes = new java.util.HashMap<>();
+    @PluginMethod public void notePermission(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (Settings.canDrawOverlays(getContext())) { call.resolve(); return; }
+            try {
+                startActivityForResult(call, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName())), "afterNotePermission");
+            } catch (RuntimeException error) { call.reject(error.toString()); }
+        });
+    }
+    @ActivityCallback private void afterNotePermission(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (Settings.canDrawOverlays(getContext())) call.resolve();
+        else call.reject("SYSTEM_ALERT_WINDOW");
+    }
+    @PluginMethod public void floatNote(PluginCall call) {
+        String id = call.getString("id", "");
+        getActivity().runOnUiThread(() -> {
+            if (id.isEmpty() || notes.containsKey(id) || !Settings.canDrawOverlays(getContext())) {
+                call.reject("Cannot pin note"); return;
+            }
+            notes.put(id, null);
+            imageEncoder.execute(() -> {
+                try {
+                    byte[] bytes = Base64.decode(call.getString("image", ""), Base64.DEFAULT);
+                    android.graphics.BitmapFactory.Options options = new android.graphics.BitmapFactory.Options();
+                    options.inMutable = true;
+                    Bitmap bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+                    if (bitmap == null) throw new IllegalArgumentException("Invalid note");
+                    getActivity().runOnUiThread(() -> {
+                        if (!notes.containsKey(id)) { call.reject("Note closed"); return; }
+                        try {
+                            FloatingNote note = new FloatingNote(getContext(), call, bitmap, () -> {
+                                FloatingNote active = notes.remove(id);
+                                if (active == null) return;
+                                active.remove();
+                                imageEncoder.execute(() -> {
+                                    try {
+                                        ByteArrayOutputStream out = new ByteArrayOutputStream();
+                                        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+                                            throw new IllegalStateException("Note export failed");
+                                        call.resolve(new JSObject().put("image", "data:image/png;base64," +
+                                            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)));
+                                    } catch (RuntimeException error) { call.reject(error.toString()); }
+                                });
+                            });
+                            note.show();
+                            notes.put(id, note);
+                        } catch (RuntimeException error) { notes.remove(id); call.reject(error.toString()); }
+                    });
+                } catch (RuntimeException error) {
+                    getActivity().runOnUiThread(() -> notes.remove(id));
+                    call.reject(error.toString());
+                }
+            });
+        });
+    }
+    @PluginMethod public void dismissNote(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            FloatingNote note = notes.remove(call.getString("id", ""));
+            if (note != null) note.remove();
+            call.resolve();
+        });
+    }
+
     private void wakeStatus(PluginCall call) {
         call.resolve(new JSObject().put("enabled", VoiceWakeService.active != null &&
             VoiceWakeService.requested(getContext()) && VoiceWakeService.canListen(getContext())));
@@ -926,6 +991,8 @@ public class ClassroomPlugin extends Plugin {
     protected synchronized void handleOnDestroy() {
         getContext().getApplicationContext().unregisterComponentCallbacks(modelMemory);
         getActivity().runOnUiThread(() -> {
+            for (FloatingNote note : notes.values()) if (note != null) note.remove();
+            notes.clear();
             if (browsers != null) browsers.close();
             browsers = null;
         });

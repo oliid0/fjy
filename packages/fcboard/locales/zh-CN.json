@@ -2566,6 +2566,8 @@
     "interactive_function_plot": "交互函数图表",
     "interactive_function_plot_help": "拖动平移，滚轮或双指缩放，移动读取坐标。修改表达式可在本地更新已保存的矢量图。",
     "area_background": "场地",
+    "float_note": "便签悬浮在其他应用上方",
+    "float_note_failed": "无法悬浮便签，请检查悬浮窗权限",
     "sticky_notes": "便签",
     "periodic_table": "元素表",
     "subject_tools": "学科工具",

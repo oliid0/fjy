@@ -140,6 +140,23 @@ export const MindMapControls = ({
   }, [api, surface]);
   useEffect(() => {
     let disposed = false;
+    const writing = new Map<
+      string,
+      ReturnType<typeof api.getSceneElements>[number]
+    >();
+    const stopScene = api.onSceneMutation?.((updates, removed) => {
+      for (const id of removed) {
+        writing.delete(id);
+      }
+      for (const element of updates) {
+        const kind = element.customData?.fcInsertion?.kind;
+        if (!element.isDeleted && (kind === "fourline" || kind === "mindmap")) {
+          writing.set(element.id, element);
+        } else {
+          writing.delete(element.id);
+        }
+      }
+    });
     const refresh = () => {
       const choice = selected.current;
       const current = surface();
@@ -151,7 +168,7 @@ export const MindMapControls = ({
       }
       const state = api.getAppState();
       const doc = current.document;
-      const scene = api.getSceneElements();
+      const scene = stopScene ? [...writing.values()] : api.getSceneElements();
       const gridParts = doc
         ? documentWritingParts(
             (doc.ink || []).filter(
@@ -188,17 +205,7 @@ export const MindMapControls = ({
               y: grid.y,
               width: grid.width,
               height: grid.height,
-              hasInk: doc
-                ? doc.ink.some(
-                    (stroke) =>
-                      stroke.insertion?.id === id &&
-                      stroke.insertion.inkCell === grid.index,
-                  )
-                : scene.some(
-                    (item) =>
-                      item.type === "freedraw" &&
-                      item.customData?.fcInsertion?.id === id,
-                  ),
+              hasInk: grid.hasInk,
               left: doc
                 ? doc.viewport.left + x * zoom
                 : (x + state.scrollX) * zoom + (state.offsetLeft || 0),
@@ -234,11 +241,9 @@ export const MindMapControls = ({
             ),
           )
         : boardWritingParts(
-            api
-              .getSceneElements()
-              .filter(
-                (element) => element.customData?.fcInsertion?.id === choice.id,
-              ),
+            scene.filter(
+              (element) => element.customData?.fcInsertion?.id === choice.id,
+            ),
           );
       const target =
         choice?.surface === current.key && !state.toolbarHidden
@@ -482,6 +487,7 @@ export const MindMapControls = ({
       reading.current?.abort();
       narrator.stop();
       void cancelDrag().catch(() => {});
+      stopScene?.();
       stop();
       stopDocument();
       stopBoards();

@@ -31,15 +31,11 @@ import { classroomCommands } from "./commands";
 import { selectionSignature } from "./selection";
 import { inkLineHeight } from "./handwriting";
 import { boardInk } from "./digitalInk";
-import { contentViewport, insertText } from "./board";
+import { insertText } from "./board";
 import { languageInkSignature } from "./languageStudy";
 import { LiveTableWriting } from "./liveTableWriting";
 import { shrinkBoardErasure } from "./insertionWritingTables";
-import {
-  growWritingInsertionHeight,
-  readSceneInsertions,
-  renderInsertion,
-} from "./insertObjects";
+import { renderInsertion } from "./insertObjects";
 import {
   latestShapeInk,
   recognizeAngleMark,
@@ -259,7 +255,6 @@ export const observeInkAssistance = (
     const scene = api.getSceneElements();
     const targets = insertionWritingTargets(getWritingParts());
     const targetCache = new Map<string, typeof targets[number] | undefined>();
-    let viewport: ReturnType<typeof contentViewport> | undefined;
     const targetFor = (element: typeof scene[number]) => {
       if (
         !targets.length ||
@@ -277,7 +272,6 @@ export const observeInkAssistance = (
           ? insertionWritingForStroke(
               targets,
               boardInk([element])[0] || [],
-              (viewport ??= contentViewport(api)),
               element.strokeWidth,
             )?.target
           : undefined;
@@ -866,67 +860,6 @@ export const observeInkAssistance = (
     settled.add(stroke.id);
     queueMicrotask(() => refresh(true));
     tables.commit(stroke);
-    if (
-      !stroke.customData?.fcInsertion &&
-      !stroke.customData?.fcGenerated &&
-      (!stroke.customData?.fcInk?.assist ||
-        stroke.customData.fcInk.assist === "text")
-    ) {
-      const scene = api.getSceneElements();
-      const hit = insertionWritingForStroke(
-        insertionWritingTargets(getWritingParts()),
-        boardInk([stroke])[0] || [],
-        contentViewport(api),
-        stroke.strokeWidth,
-      );
-      if (hit) {
-        const { target, height } = hit;
-        const elements = scene.map((element) =>
-          element.id === stroke.id
-            ? newElementWith(element, {
-                groupIds: [
-                  ...new Set([...stroke.groupIds, target.insertion.id]),
-                ],
-                customData: {
-                  ...stroke.customData,
-                  fcInsertion: {
-                    ...target.insertion,
-                    inkCell: target.index,
-                    origin: { x: stroke.x, y: stroke.y },
-                  },
-                },
-              })
-            : element,
-        );
-        const object =
-          height > target.height
-            ? readSceneInsertions(
-                scene.filter(
-                  (element) =>
-                    element.customData?.fcInsertion?.id === target.insertion.id,
-                ),
-              )[0]
-            : undefined;
-        if (object) {
-          void renderInsertion(
-            api,
-            growWritingInsertionHeight(object, target.index, height),
-            false,
-            {
-              select: false,
-              exact: true,
-              preview: true,
-              sourceScene: elements,
-            },
-          ).catch(onError);
-        } else {
-          api.updateScene({
-            elements,
-            captureUpdate: CaptureUpdateAction.EVENTUALLY,
-          });
-        }
-      }
-    }
     if (
       api.getSceneElements().find((item) => item.id === stroke.id)?.customData
         ?.fcInsertion?.kind === "table"

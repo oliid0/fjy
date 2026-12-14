@@ -5,9 +5,18 @@ import type { FcboardElement } from "@fcboard/element/types";
 
 import { boardInk } from "./digitalInk";
 import { shapeInk } from "./documents";
-import { boardWritingParts, documentWritingParts } from "./insertionWriting";
+import {
+  boardWritingParts,
+  documentWritingParts,
+  insertionWritingForStroke,
+  insertionWritingTargets,
+} from "./insertionWriting";
 import {
   insertionShapes,
+  growWritingInsertion,
+  insertionSkeletons,
+  mindMapNodes,
+  readSceneInsertions,
   insertionShapeId,
   tableTrackSizes,
   trackOffsets,
@@ -224,6 +233,61 @@ const tableShapes = (object: InsertObject) =>
     };
   });
 
+const nodeGrowth = (
+  scene: readonly FcboardElement[],
+  parts: readonly Part[],
+  points: readonly (readonly number[])[],
+  strokeWidth: number,
+  target?: TableWritingContact,
+) => {
+  const candidates = insertionWritingTargets(parts);
+  const pinned =
+    target &&
+    candidates.find(
+      (item) =>
+        item.insertion.id === target.tableId && item.index === target.cell,
+    );
+  if (target && !pinned) {
+    return;
+  }
+  const hit = pinned
+    ? insertionWritingForStroke(
+        [pinned],
+        [[pinned.x, pinned.y], ...points],
+        strokeWidth,
+      )
+    : insertionWritingForStroke(candidates, points, strokeWidth);
+  if (!hit) {
+    return;
+  }
+  const cell = hit.target.index;
+  const resized =
+    hit.width !== hit.target.width || hit.height !== hit.target.height;
+  const previous = resized
+    ? readSceneInsertions(
+        scene.filter(
+          (item) =>
+            item.customData?.fcInsertion?.id === hit.target.insertion.id,
+        ),
+      )[0]
+    : hit.target.insertion;
+  if (!previous) {
+    return;
+  }
+  const object = resized ? growWritingInsertion(previous, hit) : previous;
+  const before =
+    resized && previous.kind === "mindmap" ? mindMapNodes(previous) : [];
+  const after = before.length ? mindMapNodes(object) : [];
+  const shift = (index: number) =>
+    index !== cell && before[index] && after[index]
+      ? {
+          x: after[index].x - before[index].x,
+          y: after[index].y - before[index].y,
+        }
+      : { x: 0, y: 0 };
+  return { object, cell, resized, shift };
+};
+
 export const growBoardTableWriting = (
   input: readonly FcboardElement[],
   eligible?: ReadonlySet<string>,
@@ -241,38 +305,57 @@ export const growBoardTableWriting = (
       continue;
     }
     const target = live?.targets.get(source.id);
-    const growth = tableGrowth(
-      boardWritingParts(scene),
-      target
-        ? [
-            [target.bounds.left, target.bounds.top],
-            [target.bounds.right, target.bounds.bottom],
-          ]
-        : boardInk([source])[0] || [],
-      target,
-    );
+    const parts = boardWritingParts(scene);
+    const points = target
+      ? [
+          [target.bounds.left, target.bounds.top],
+          [target.bounds.right, target.bounds.bottom],
+        ]
+      : boardInk([source])[0] || [];
+    const assist = source.customData?.fcInk?.assist;
+    const growth =
+      tableGrowth(parts, points, target) ||
+      ((!assist || assist === "text") &&
+        nodeGrowth(scene, parts, points, source.strokeWidth, target));
     if (!growth) {
       continue;
     }
     const id = growth.object.id;
-    const previous = new Map(scene.map((element) => [element.id, element]));
-    const shapes = growth.resized
-      ? convertToFcboardElements(tableShapes(growth.object), {
-          regenerateIds: false,
-        }).map((element) => {
-          const old = previous.get(element.id);
-          return old
-            ? { ...element, index: old.index, version: old.version + 1 }
-            : element;
-        })
-      : [];
+    if (!growth.resized) {
+      scene = scene.map((element) =>
+        element.id === source.id
+          ? newElementWith(element, {
+              groupIds: [...new Set([...element.groupIds, id])],
+              customData: {
+                ...element.customData,
+                fcInsertion: {
+                  ...growth.object,
+                  inkCell: growth.cell,
+                  origin: { x: element.x, y: element.y },
+                },
+              },
+            })
+          : element,
+      );
+      continue;
+    }
+    const previous = new Map(
+      scene
+        .filter((element) => element.customData?.fcInsertion?.id === id)
+        .map((element) => [element.id, element]),
+    );
+    const shapes = convertToFcboardElements(insertionSkeletons(growth.object), {
+      regenerateIds: false,
+    }).map((element) => {
+      const old = previous.get(element.id);
+      return old
+        ? { ...element, index: old.index, version: old.version + 1 }
+        : element;
+    });
     let replaced = false;
     scene = scene.flatMap((element) => {
       const owner = element.customData?.fcInsertion;
       const own = element.id === source.id;
-      if (!growth.resized && !own) {
-        return [element];
-      }
       if (owner?.id !== id && !own) {
         return [element];
       }
@@ -294,7 +377,7 @@ export const growBoardTableWriting = (
         newElementWith(element, {
           x,
           y,
-          groupIds: [id],
+          groupIds: [...new Set([...element.groupIds, id])],
           customData: {
             ...element.customData,
             fcInsertion: {

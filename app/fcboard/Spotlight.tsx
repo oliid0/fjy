@@ -3,6 +3,11 @@ import { Popper } from "@mui/material";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { exportToCanvas } from "@fcboard/fcboard";
+
+import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
+
+import { boardCanvasSize, boardPageExportOptions } from "./boardExport";
 import { classroomCommands } from "./commands";
 import {
   keepSpotlightVisible,
@@ -15,7 +20,7 @@ import { FactoryColorWheel } from "./FactoryColorWheel";
 import "./Spotlight.scss";
 
 /** A board-local spotlight also works on devices without the OEM spotlight app. */
-export const Spotlight = () => {
+export const Spotlight = ({ api }: { api: FcboardImperativeAPI }) => {
   useI18n();
   const maskId = useId();
   const shapes = { circle: "○", rectangle: "□", triangle: "△", star: "☆" };
@@ -42,6 +47,82 @@ export const Spotlight = () => {
       window.innerHeight / 2 -
       window.innerHeight / (window.innerWidth >= window.innerHeight ? 4 : 5),
   });
+  const [zoom, setZoom] = useState(1);
+  const [zoomError, setZoomError] = useState("");
+  const [captured, setCaptured] = useState(false);
+  const lens = useRef<HTMLDivElement>(null);
+  const magnifying = state.open && zoom > 1;
+  useEffect(() => {
+    const layer = lens.current;
+    if (!magnifying || !layer) {
+      return;
+    }
+    let current = true;
+    let capturing = false;
+    let dirty = false;
+    const capture = async () => {
+      if (capturing) {
+        dirty = true;
+        return;
+      }
+      capturing = true;
+      const view = api.getAppState();
+      const size = boardCanvasSize(view);
+      try {
+        const canvas = await exportToCanvas(
+          boardPageExportOptions(
+            {
+              elements: api.getSceneElements(),
+              files: api.getFiles(),
+              view,
+            },
+            size,
+          ),
+        );
+        if (!current) {
+          return;
+        }
+        Object.assign(canvas.style, {
+          width: `${size.width}px`,
+          height: `${size.height}px`,
+          position: "absolute",
+          left: `${view.offsetLeft || 0}px`,
+          top: `${view.offsetTop || 0}px`,
+        });
+        layer.replaceChildren(canvas);
+        setCaptured(true);
+      } catch (error) {
+        if (!current) {
+          return;
+        }
+        setZoomError(String(error));
+        dirty = false;
+        setZoom(1);
+      } finally {
+        capturing = false;
+        if (current && dirty) {
+          dirty = false;
+          void capture();
+        }
+      }
+    };
+    let subscribed = false;
+    const stop = api.onSceneMutation?.(() => {
+      if (subscribed) {
+        void capture();
+      }
+    });
+    subscribed = true;
+    void capture();
+    window.addEventListener("resize", capture);
+    return () => {
+      current = false;
+      stop?.();
+      window.removeEventListener("resize", capture);
+      layer.replaceChildren();
+      setCaptured(false);
+    };
+  }, [api, magnifying]);
   const [maskColor, setMaskColor] = useState("#000000");
   const dragging = useRef<
     | {
@@ -92,6 +173,10 @@ export const Spotlight = () => {
             (args.radius < 48 || args.radius > 600))
         ) {
           throw new Error(t("fcboard.invalid_spotlight_parameters"));
+        }
+        if (args.open !== false) {
+          setZoom(1);
+          setZoomError("");
         }
         if (typeof args.shape === "string") {
           setShape(args.shape as keyof typeof shapes);
@@ -170,9 +255,17 @@ export const Spotlight = () => {
   if (!state.open) {
     return null;
   }
+  const visible = keepSpotlightVisible(
+    state,
+    window.innerWidth,
+    window.innerHeight,
+  );
+  const maxRadius = Math.min(600, Math.max(48, (window.innerWidth - 120) / 2));
+  const halfHeight = shape === "circle" ? visible.radius : visible.halfHeight;
   const menu = spotlightMenu(
-    state.x,
-    state.radius,
+    visible.x,
+    visible.y,
+    visible.radius,
     window.innerWidth,
     window.innerHeight,
   );
@@ -183,15 +276,15 @@ export const Spotlight = () => {
   const aperture = (outer = false) => {
     const border = outer ? 10 / 3 : 0;
     if (shape === "circle") {
-      return <circle r={state.radius + border} />;
+      return <circle r={visible.radius + border} />;
     }
     if (shape === "rectangle") {
       return (
         <rect
-          x={-state.radius - border}
-          y={-state.halfHeight - border}
-          width={(state.radius + border) * 2}
-          height={(state.halfHeight + border) * 2}
+          x={-visible.radius - border}
+          y={-halfHeight - border}
+          width={(visible.radius + border) * 2}
+          height={(halfHeight + border) * 2}
         />
       );
     }
@@ -199,12 +292,12 @@ export const Spotlight = () => {
       <polygon
         points={
           shape === "star"
-            ? spotlightStar(state.radius, state.halfHeight, outer)
-            : `0,${-state.halfHeight - (outer ? 20 / 3 : 0)} ${
-                state.radius + (outer ? 20 / 3 : 0)
-              },${state.halfHeight + (outer ? 14 / 3 : 0)} ${
-                -state.radius - (outer ? 20 / 3 : 0)
-              },${state.halfHeight + (outer ? 14 / 3 : 0)}`
+            ? spotlightStar(visible.radius, halfHeight, outer)
+            : `0,${-halfHeight - (outer ? 20 / 3 : 0)} ${
+                visible.radius + (outer ? 20 / 3 : 0)
+              },${halfHeight + (outer ? 14 / 3 : 0)} ${
+                -visible.radius - (outer ? 20 / 3 : 0)
+              },${halfHeight + (outer ? 14 / 3 : 0)}`
         }
       />
     );
@@ -231,8 +324,8 @@ export const Spotlight = () => {
         // MarkSizeView only moves an existing mark when the press starts inside it.
         if (
           dragging.current ||
-          Math.abs(event.clientX - state.x) > state.radius + 8 ||
-          Math.abs(event.clientY - state.y) > state.halfHeight + 8
+          Math.abs(event.clientX - visible.x) > visible.radius + 8 ||
+          Math.abs(event.clientY - visible.y) > halfHeight + 8
         ) {
           return;
         }
@@ -241,7 +334,7 @@ export const Spotlight = () => {
           resize: false,
           x: event.clientX,
           y: event.clientY,
-          state,
+          state: { ...visible, halfHeight },
         };
         event.currentTarget.setPointerCapture?.(event.pointerId);
       }}
@@ -254,7 +347,10 @@ export const Spotlight = () => {
         const change = Math.max(
           Math.max(48 - start.state.radius, 48 - start.state.halfHeight),
           Math.min(
-            Math.min(600 - start.state.radius, 600 - start.state.halfHeight),
+            Math.min(
+              maxRadius - start.state.radius,
+              600 - start.state.halfHeight,
+            ),
             event.clientY - start.y,
           ),
         );
@@ -311,56 +407,81 @@ export const Spotlight = () => {
         }
       }}
     >
-      <svg
-        aria-hidden="true"
-        width="100%"
-        height="100%"
-        style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
-      >
-        <defs>
-          <mask
-            id={maskId}
-            maskUnits="userSpaceOnUse"
-            x="0"
-            y="0"
-            width="100%"
-            height="100%"
-          >
-            <rect width="100%" height="100%" fill="white" />
-            <g transform={`translate(${state.x} ${state.y})`} fill="black">
-              {aperture()}
-            </g>
-          </mask>
-        </defs>
-        <rect
-          width="100%"
-          height="100%"
-          fill={maskColor}
-          mask={`url(#${maskId})`}
-        />
-        <g
-          transform={`translate(${state.x} ${state.y})`}
-          fill="white"
-          fillOpacity={alpha / 255}
-        >
-          {aperture()}
-        </g>
-        <g mask={`url(#${maskId})`}>
-          <g transform={`translate(${state.x} ${state.y})`} fill="#9f9f9f">
-            {aperture(true)}
-          </g>
-        </g>
-      </svg>
       <div
         className="fc-spotlight-ring"
         style={{
-          left: state.x - state.radius,
-          top: state.y - state.halfHeight,
-          width: state.radius * 2,
-          height: state.halfHeight * 2,
-          border: "none",
+          left: visible.x - visible.radius,
+          top: visible.y - halfHeight,
+          width: visible.radius * 2,
+          height: halfHeight * 2,
+          boxShadow: `0 0 0 200vmax ${maskColor}`,
         }}
-      />
+      >
+        {magnifying && (
+          <div className="fc-spotlight-lens">
+            <div
+              ref={lens}
+              style={{
+                transformOrigin: "0 0",
+                transform: `translate3d(${
+                  visible.radius - visible.x * zoom
+                }px,${halfHeight - visible.y * zoom}px,0) scale(${zoom})`,
+              }}
+            />
+          </div>
+        )}
+        <svg
+          aria-hidden="true"
+          width={visible.radius * 2 + 16}
+          height={halfHeight * 2 + 16}
+          style={{ position: "absolute", inset: -8, pointerEvents: "none" }}
+        >
+          <defs>
+            <mask
+              id={maskId}
+              maskUnits="userSpaceOnUse"
+              x="0"
+              y="0"
+              width="100%"
+              height="100%"
+            >
+              <rect width="100%" height="100%" fill="white" />
+              <g
+                transform={`translate(${visible.radius + 8} ${halfHeight + 8})`}
+                fill="black"
+              >
+                {aperture()}
+              </g>
+            </mask>
+          </defs>
+          <rect
+            width="100%"
+            height="100%"
+            fill={maskColor}
+            mask={`url(#${maskId})`}
+          />
+          <g
+            transform={`translate(${visible.radius + 8} ${halfHeight + 8})`}
+            fill="white"
+            fillOpacity={alpha / 255}
+          >
+            {aperture()}
+          </g>
+          <g mask={`url(#${maskId})`}>
+            <g
+              transform={`translate(${visible.radius + 8} ${halfHeight + 8})`}
+              fill="#9f9f9f"
+            >
+              {aperture(true)}
+            </g>
+          </g>
+        </svg>
+      </div>
+      {(zoomError || (magnifying && !captured)) && (
+        <div className="fc-notice" role={zoomError ? "alert" : "status"}>
+          {zoomError || t("labels.loadingScene")}
+        </div>
+      )}
       <div
         className="fc-spotlight-controls"
         style={{
@@ -388,18 +509,37 @@ export const Spotlight = () => {
             setPopup(popup === "settings" ? null : "settings");
           }}
         />
+        <label className="fc-spotlight-zoom">
+          <output>{Number(zoom.toFixed(2))}×</output>
+          <input
+            type="range"
+            min={1}
+            max={5}
+            step={0.05}
+            value={zoom}
+            aria-label={t("fcboard.zoom_level")}
+            aria-orientation="vertical"
+            aria-valuetext={`${zoom.toFixed(2)}×`}
+            onChange={(event) => {
+              setZoomError("");
+              setZoom(Number(event.currentTarget.value));
+              setPopup(null);
+              setPicker(false);
+            }}
+          />
+        </label>
         {popup && (
           <div
             className="fc-spotlight-popup"
             data-shapes={popup === "shape"}
-            data-left={menu.flipped}
+            data-left={menu.popupLeft}
             style={{
               width: popupWidth,
               left: Math.max(
                 12,
                 Math.min(
                   window.innerWidth - popupWidth - 12,
-                  menu.flipped ? menu.x - popupWidth - 12 : menu.x + 62,
+                  menu.popupLeft ? menu.x - popupWidth - 12 : menu.x + 108,
                 ),
               ),
               top: Math.max(
@@ -525,8 +665,8 @@ export const Spotlight = () => {
         role="slider"
         aria-label={t("fcboard.spotlight_size")}
         aria-valuemin={48}
-        aria-valuemax={600}
-        aria-valuenow={Math.round(state.radius)}
+        aria-valuemax={maxRadius}
+        aria-valuenow={Math.round(visible.radius)}
         style={{
           left: menu.resizeX,
           top: menu.resizeY,
@@ -542,7 +682,7 @@ export const Spotlight = () => {
             resize: true,
             x: event.clientX,
             y: event.clientY,
-            state,
+            state: { ...visible, halfHeight },
           };
           event.currentTarget.setPointerCapture?.(event.pointerId);
         }}
@@ -558,39 +698,21 @@ export const Spotlight = () => {
             ].includes(event.key)
           ) {
             event.preventDefault();
-            setState((previous) => ({
-              ...previous,
-              radius:
-                event.key === "Home"
-                  ? 48
-                  : event.key === "End"
-                  ? 600
-                  : Math.max(
-                      48,
-                      Math.min(
-                        600,
-                        previous.radius +
-                          (["ArrowUp", "ArrowRight"].includes(event.key)
-                            ? 12
-                            : -12),
-                      ),
-                    ),
-              halfHeight:
-                event.key === "Home"
-                  ? 48
-                  : event.key === "End"
-                  ? 600
-                  : Math.max(
-                      48,
-                      Math.min(
-                        600,
-                        previous.halfHeight +
-                          (["ArrowUp", "ArrowRight"].includes(event.key)
-                            ? 12
-                            : -12),
-                      ),
-                    ),
-            }));
+            const delta = ["ArrowUp", "ArrowRight"].includes(event.key)
+              ? 12
+              : -12;
+            const resize = (size: number, max: number) =>
+              event.key === "Home"
+                ? 48
+                : event.key === "End"
+                ? max
+                : Math.max(48, Math.min(max, size + delta));
+            const radius = resize(visible.radius, maxRadius);
+            setState({
+              ...visible,
+              radius,
+              halfHeight: shape === "circle" ? radius : resize(halfHeight, 600),
+            });
           }
         }}
       />

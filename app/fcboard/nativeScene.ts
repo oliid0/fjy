@@ -17,7 +17,7 @@ import {
   shouldApplyFrameClip,
   isNonDeletedElement,
 } from "@fcboard/element";
-import { getFreeDrawSvgPath } from "@fcboard/element/shape";
+import { getFreeDrawSvgPath, ShapeCache } from "@fcboard/element/shape";
 import {
   isFactoryBrush,
   traceFactoryBrush,
@@ -35,7 +35,7 @@ import {
   rainbowInkStops,
 } from "@fcboard/element/rainbowInk";
 import { getRenderOpacity } from "@fcboard/element/renderElement";
-import { renderStaticScene } from "@fcboard/fcboard/renderer/staticScene";
+import { paintStaticScene } from "@fcboard/fcboard/renderer/staticScene";
 import {
   backgroundImage,
   backgroundOpacity,
@@ -61,10 +61,10 @@ type NativeNode = {
   bounds: readonly number[];
   bitmap?: string;
   path?: string;
-  strokePoints?: readonly (readonly number[])[];
+  strokePoints?: string;
   inkUnit?: number;
   centerline?: boolean;
-  brush?: { stamps: number[]; angle: number; aspect?: number };
+  brush?: { stamps: string; angle: number; aspect?: number };
   nib?: string;
   transform?: number[];
   clip?: number[];
@@ -114,8 +114,34 @@ const nativeColor = (value: string) => {
     : hex || value;
 };
 
-/** Canonical stroke geometry comes from the same traces used by Canvas/export.
- * Non-ink retains the actual editor renderer, including fonts, images and binds. */
+// Android Path coordinates are floats. Send their exact bits without
+// allocating and parsing one JSONArray per point on the return trip.
+const packCoordinates = (values: Float32Array) => {
+  const bytes = new Uint8Array(
+    values.buffer,
+    values.byteOffset,
+    values.byteLength,
+  );
+  const chunks: string[] = [];
+  for (let i = 0; i < bytes.length; i += 8192) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
+  }
+  return btoa(chunks.join(""));
+};
+
+const packPoints = (points: readonly (readonly number[])[]) => {
+  const values = new Float32Array(points.length * 2);
+  for (let i = 0; i < points.length; i++) {
+    values[2 * i] = points[i][0];
+    values[2 * i + 1] = points[i][1];
+  }
+  return packCoordinates(values);
+};
+
+const pathEncoder = rough.generator();
+
+/** Reuse editor geometry. Fonts, bound labels, images and complex fills use
+ * the editor's offscreen renderer. Plain outlines need no PNG round trip. */
 export const nativeSceneNode = (
   element: FcboardElement,
   config: StaticSceneRenderConfig,
@@ -154,6 +180,58 @@ export const nativeSceneNode = (
     bounds,
   };
   if (
+    !label &&
+    !element.frameId &&
+    !element.link &&
+    !element.customData?.fcPlot &&
+    element.strokeStyle === "solid" &&
+    element.strokeWidth > 0 &&
+    config.appState.theme !== "dark" &&
+    config.appState.openDialog?.name !== "elementLinkSelector" &&
+    (element.type === "line" ||
+      element.type === "rectangle" ||
+      element.type === "diamond" ||
+      element.type === "ellipse") &&
+    (element.backgroundColor === "transparent" ||
+      (element.type === "rectangle" &&
+        element.strokeColor === "transparent" &&
+        element.fillStyle === "solid"))
+  ) {
+    const shapes =
+      element.type === "line"
+        ? ShapeCache.generateElementShape(element, null)
+        : [ShapeCache.generateElementShape(element, null)];
+    const filled = element.backgroundColor !== "transparent";
+    const shape = shapes[0];
+    const paths = shape?.sets.filter(
+      (set) => set.type === (filled ? "fillPath" : "path"),
+    );
+    if (shapes.length === 1 && paths?.length === 1 && paths[0].ops.length) {
+      const [x1, y1, x2, y2] = getElementAbsoluteCoords(
+        element,
+        config.elementsMap,
+      );
+      const cx = (x1 + x2) / 2;
+      const cy = (y1 + y2) / 2;
+      return {
+        ...base,
+        path: pathEncoder.opsToPath(paths[0]),
+        transform: [cx, cy, cx - element.x, cy - element.y, element.angle],
+        color: nativeColor(
+          filled ? element.backgroundColor : element.strokeColor,
+        ),
+        strokeWidth: filled ? 0 : shape.options.strokeWidth,
+        opacity: getRenderOpacity(
+          element,
+          null,
+          config.renderConfig.elementsPendingErasure,
+          config.renderConfig.pendingFlowchartNodes,
+          1,
+        ),
+      };
+    }
+  }
+  if (
     element.type === "freedraw" &&
     element.backgroundColor === "transparent"
   ) {
@@ -185,14 +263,14 @@ export const nativeSceneNode = (
       ...(brush
         ? {
             brush: {
-              stamps,
+              stamps: packCoordinates(new Float32Array(stamps)),
               angle: element.customData?.fcInk?.brushAngle || 0,
               ...(factoryBrushAspect(element) === 1 ? { aspect: 1 } : {}),
             },
           }
         : factory && element.customData?.fcInk?.subpixel
         ? {
-            strokePoints: element.points,
+            strokePoints: packPoints(element.points),
             inkUnit: factoryInkUnit(element),
             centerline: element.customData.fcInk.centerline === true,
           }
@@ -282,7 +360,7 @@ export const nativeSceneNode = (
     Math.ceil((bottom - top) * state.zoom.value * config.scale),
   );
   try {
-    renderStaticScene({
+    paintStaticScene({
       ...config,
       canvas,
       rc: rough.canvas(canvas),
@@ -320,7 +398,7 @@ const background = (config: StaticSceneRenderConfig) => {
     Math.round(config.appState.height * config.scale),
   );
   try {
-    renderStaticScene({
+    paintStaticScene({
       ...config,
       canvas,
       rc: rough.canvas(canvas),
@@ -770,7 +848,6 @@ export const createNativeSceneRenderer = (
   document.fonts?.addEventListener?.("loadingdone", fonts);
   return {
     selectionFor,
-    currentElements: () => [...sources.values()],
     finishedInk(id: string, birth: number) {
       const element = sources.get(id);
       if (element) {
@@ -808,9 +885,12 @@ export const createNativeSceneRenderer = (
       eraseThrough = 0;
       // Keep the installed frame until synchronize atomically installs the next
       // epoch. Removing it exposes the transparent WebView between pages.
+      dirty.clear();
+      removals.clear();
       for (const id of sources.keys()) {
         dirty.set(id, -1);
       }
+      stopRenderer.invalidate();
     },
     dispose() {
       if (!alive) {

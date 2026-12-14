@@ -47,20 +47,12 @@ it.each(["fourline", "mindmap"] as const)(
       angle: (Math.PI / 2) as typeof body.angle,
     };
     const targets = insertionWritingTargets(boardWritingParts([moved]));
-    const viewport = { left: 0, top: 0, right: 1000, bottom: 800 };
-    const target = insertionWritingForStroke(
-      targets,
-      [[540, 230]],
-      viewport,
-      2,
-    )?.target;
+    const target = insertionWritingForStroke(targets, [[540, 230]], 2)?.target;
     expect(target).toBeTruthy();
     if (!target) {
       throw new Error("Writing target missing");
     }
-    expect(
-      insertionWritingForStroke(targets, [[405, 185]], viewport, 2),
-    ).toBeUndefined();
+    expect(insertionWritingForStroke(targets, [[405, 185]], 2)).toBeUndefined();
     const text = insertionWritingText(
       target,
       "Writing in the visible object",

@@ -85,7 +85,7 @@ export const ResourceWindow = ({
         x: number;
         y: number;
         mode: "move" | "resize";
-        moveAfter: number;
+        tapToClose: boolean;
         before: ResourceWindowBounds;
         next: ResourceWindowBounds;
       }
@@ -93,6 +93,9 @@ export const ResourceWindow = ({
   >(undefined);
   const cancel = () => {
     gesture.current = undefined;
+    if (section.current) {
+      section.current.style.transform = "";
+    }
     setPreview(undefined);
   };
   useEffect(() => {
@@ -140,7 +143,7 @@ export const ResourceWindow = ({
       x: event.clientX,
       y: event.clientY,
       mode,
-      moveAfter: mode === "move" && dragToClose ? performance.now() + 350 : 0,
+      tapToClose: mode === "move" && dragToClose,
       before: bounds,
       next: bounds,
     };
@@ -177,8 +180,14 @@ export const ResourceWindow = ({
   };
   const move = (event: PointerEvent) => {
     const drag = gesture.current;
-    if (drag?.id !== event.pointerId || performance.now() < drag.moveAfter) {
+    if (drag?.id !== event.pointerId) {
       return;
+    }
+    if (drag.tapToClose) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) {
+        return;
+      }
+      drag.tapToClose = false;
     }
     const x = (event.clientX - drag.x) / scale;
     const y = (event.clientY - drag.y) / scale;
@@ -192,7 +201,13 @@ export const ResourceWindow = ({
         : resizeAspectRatio
         ? resize(drag.before, x, y)
         : bounded(resize(drag.before, x, y));
-    setPreview(drag.next);
+    if (drag.mode === "move" && !onPreviewBounds && section.current) {
+      section.current.style.transform = `translate3d(${
+        drag.next.x - bounds.x
+      }px, ${drag.next.y - bounds.y}px, 0)`;
+    } else {
+      setPreview(drag.next);
+    }
   };
   const finish = (event: PointerEvent) => {
     const drag = gesture.current;
@@ -200,8 +215,11 @@ export const ResourceWindow = ({
       return;
     }
     gesture.current = undefined;
+    if (section.current) {
+      section.current.style.transform = "";
+    }
     setPreview(undefined);
-    if (drag.moveAfter && performance.now() < drag.moveAfter) {
+    if (drag.tapToClose) {
       if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 8) {
         onClose();
       }

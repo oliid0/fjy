@@ -192,6 +192,7 @@ export const carryBoardInsertionContents = (
 export const carryDocumentInsertionContents = (
   strokes: readonly InkStroke[],
   next: InsertObject,
+  writingCell?: number,
 ) => {
   const members = strokes.filter((stroke) => stroke.insertion?.id === next.id);
   const previous = readDocumentInsertions(members)[0];
@@ -200,7 +201,10 @@ export const carryDocumentInsertionContents = (
     if (owner.inkCell === undefined) {
       return [];
     }
-    const shift = insertionShift(previous || owner, next, owner.inkCell);
+    const shift =
+      writingCell === owner.inkCell
+        ? { cell: owner.inkCell, dx: 0, dy: 0 }
+        : insertionShift(previous || owner, next, owner.inkCell);
     if (!shift) {
       return [];
     }

@@ -59,6 +59,41 @@ describe("persistent whiteboard book", () => {
     const book = new BoardBook(api, vi.fn(), async () => undefined, save);
     return { book, api, save };
   };
+  it("drains the last ink commit before replacing any of four pages", async () => {
+    const { book, api } = setup();
+    await book.initialize();
+    const pages = new Map<string, readonly FcboardElement[]>();
+    let pending: readonly FcboardElement[] | undefined;
+    const stop = classroomCommands.register(
+      "board.settleInk",
+      "@internal",
+      async () => {
+        await Promise.resolve();
+        if (pending) {
+          api.resetScene({ elements: pending });
+          pending = undefined;
+        }
+      },
+    );
+    try {
+      for (let i = 0; i < 4; i++) {
+        pending = convertToFcboardElements([
+          { type: "ellipse", x: i * 20, y: 0, width: 12, height: 12 },
+        ]);
+        pages.set(book.value.active, pending);
+        if (i < 3) {
+          await book.create();
+        }
+      }
+      for (const [id, scene] of pages) {
+        await book.switch(id);
+        expect(api.getSceneElements()).toEqual(scene);
+      }
+    } finally {
+      stop();
+      book.dispose();
+    }
+  });
   it("reorders persisted pages without changing the active canvas or its undo history", async () => {
     const { book, api, save } = setup();
     await book.initialize();

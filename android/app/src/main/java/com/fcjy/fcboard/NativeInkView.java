@@ -67,6 +67,42 @@ final class NativeInkView extends View {
     private final Map<NativeInputStream, Contact> active = new HashMap<>();
     private final Set<NativeInputStream> ownedDevices = new HashSet<>();
     private final Map<String, Contact> pending = new java.util.LinkedHashMap<>();
+    // Keep the insertion order of lifted pens. Only a full canvas or a
+    // pending non-pen overlay needs the complete ordered list.
+    private final Map<Long, List<Contact>> liftedByCell = new HashMap<>();
+    private final android.graphics.Rect previewClip = new android.graphics.Rect();
+    private int pendingOverlays;
+
+    private void indexLifted(Contact contact) {
+        if (contact.finishedMasks == null) {
+            pendingOverlays++;
+            return;
+        }
+        for (Long key : contact.finishedMasks.keySet()) {
+            liftedByCell.computeIfAbsent(key, ignored -> new ArrayList<>()).add(contact);
+        }
+    }
+
+    private void unindexLifted(Contact contact) {
+        if (contact.finishedMasks == null) {
+            pendingOverlays--;
+            return;
+        }
+        for (Long key : contact.finishedMasks.keySet()) {
+            List<Contact> cell = liftedByCell.get(key);
+            cell.remove(contact);
+            if (cell.isEmpty()) liftedByCell.remove(key);
+        }
+    }
+
+    private Iterable<Contact> visiblePending(Canvas canvas) {
+        if (pending.isEmpty() || pendingOverlays != 0 || !canvas.getClipBounds(previewClip)) return pending.values();
+        int size = NativeScene.SIZE;
+        int x = Math.floorDiv(previewClip.left, size), y = Math.floorDiv(previewClip.top, size);
+        if (previewClip.right > (x + 1) * size || previewClip.bottom > (y + 1) * size) return pending.values();
+        return liftedByCell.getOrDefault(NativeScene.key(x, y), java.util.Collections.emptyList());
+    }
+
     private static final class LiftedInkCut {
         final String gesture;
         final long liftedThrough;
@@ -218,7 +254,7 @@ final class NativeInkView extends View {
         float dashOn, dashOff, dashDistance;
         final PathMeasure measure = new PathMeasure();
         int sent, broadSamples;
-        boolean establishedPen;
+        boolean establishedPen, batching;
         RectF selection;
         float anchorX,anchorY,transformScale=1,dx,dy,startX,startY;
         boolean resize;
@@ -452,6 +488,7 @@ final class NativeInkView extends View {
         } else if (!contact.mode.equals("erase")) {
             if (contact.mode.equals("pen")) contact.liftedAt = ++liftedSequence;
             pending.put(contact.id, contact);
+            indexLifted(contact);
         }
         // UP may repeat the last sample, so sample() need not invalidate. The
         // cursor is transient input, never wait for asynchronous vector/JS ack.
@@ -576,6 +613,15 @@ final class NativeInkView extends View {
         return ownedDevices.contains(device);
     }
     private void samplePointer(Contact contact, MotionEvent event, int i, float offsetX, float offsetY) {
+        // MotionEvent history is already ordered per pointer. Join its stable
+        // midpoint segments before rasterization, preserving each turn and the
+        // original pressure/time ordering. Dashed paths keep per-segment phase.
+        contact.batching = event.getHistorySize() > 0 && contact.raster != null
+            && contact.dashOn == 0 && contact.cuts.isEmpty();
+        if (contact.batching) {
+            contact.delta.rewind();
+            contact.delta.moveTo(contact.rasterX, contact.rasterY);
+        }
         if (!contact.mode.equals("transform")) {
             for (int h = 0; h < event.getHistorySize(); h++) {
                 sample(contact, event.getHistoricalX(i,h)-offsetX, event.getHistoricalY(i,h)-offsetY,
@@ -583,7 +629,18 @@ final class NativeInkView extends View {
             }
         }
         sample(contact, event.getX(i)-offsetX, event.getY(i)-offsetY, event.getPressure(i), false);
+        if (contact.batching) {
+            contact.batching = false;
+            contact.raster.commit(contact.delta, contact.paint, contact.points.size() - 1);
+            updateTip(contact);
+        }
         renderSamples(contact, event.getEventTime());
+    }
+    private void updateTip(Contact contact) {
+        contact.tip.rewind();
+        contact.tip.moveTo(contact.rasterX, contact.rasterY);
+        contact.tip.lineTo(contact.lastX, contact.lastY);
+        contact.revision++;
     }
     private void renderSamples(Contact contact, long sampleTime) {
         NativeSceneView surface = display;
@@ -692,24 +749,23 @@ final class NativeInkView extends View {
     }
     private void geometry(Contact contact,float px,float py,float pressure,boolean first,int source){
         if (contact.raster != null) {
-            contact.delta.rewind();
+            if (!contact.batching) contact.delta.rewind();
             if (first) contact.delta.addCircle(px, py, contact.paint.getStrokeWidth() / 2, Path.Direction.CW);
             else {
-                contact.delta.moveTo(contact.rasterX, contact.rasterY);
+                if (!contact.batching) contact.delta.moveTo(contact.rasterX, contact.rasterY);
                 NativeInkRaster.segment(contact.delta, contact.rasterX, contact.rasterY,
                     contact.lastX, contact.lastY, (contact.lastX + px) / 2, (contact.lastY + py) / 2, contact.inkUnit);
             }
             Paint geometry = contact.paint;
-            Paint.Style previousStyle = geometry.getStyle();
             if (first) geometry.setStyle(Paint.Style.FILL);
-            contact.raster.commit(contact.delta, geometry,source); geometry.setStyle(previousStyle);
+            if (!contact.batching) contact.raster.commit(contact.delta, geometry,source);
+            if (first) geometry.setStyle(Paint.Style.STROKE);
             if (!first && contact.dashOn > 0) {
                 contact.measure.setPath(contact.delta, false); contact.dashDistance += contact.measure.getLength();
                 contact.paint.setPathEffect(new DashPathEffect(new float[]{contact.dashOn, contact.dashOff}, contact.dashDistance % (contact.dashOn + contact.dashOff)));
             }
             contact.rasterX = first ? px : (contact.lastX + px) / 2;
             contact.rasterY = first ? py : (contact.lastY + py) / 2;
-            contact.tip.rewind(); contact.tip.moveTo(contact.rasterX, contact.rasterY); contact.tip.lineTo(px, py); contact.revision++;
         }
         if (contact.brush != null) contact.brush.add(px, py, pressure);
         else if (contact.raster != null) { /* Stable geometry already rasterized. */ }
@@ -718,6 +774,7 @@ final class NativeInkView extends View {
             else contact.path.lineTo(px,py);
         }
         contact.lastX = px; contact.lastY = py;
+        if (contact.raster != null && !contact.batching) updateTip(contact);
     }
     private void erasePreview(Contact contact,InkCut cut){
         if(contact.brush!=null)contact.brush.erase(cut.path,cut.at);
@@ -734,8 +791,12 @@ final class NativeInkView extends View {
             while(next<contact.cuts.size()&&contact.cuts.get(next).at==i)erasePreview(contact,contact.cuts.get(next++));
         }
         if (pending.containsKey(contact.id)) {
+            // Rebuild the index in lift order after cancelling a concurrent erase.
+            liftedByCell.clear();
+            pendingOverlays = 0;
             if (contact.brush != null) contact.finishedMasks = contact.brush.finish();
             else contact.finishedMasks = contact.raster.finish(contact.tip, contact.paint, contact.points.size()-1);
+            for (Contact lifted : pending.values()) indexLifted(lifted);
         }
         requestRender(contact.bounds);
     }
@@ -797,6 +858,7 @@ final class NativeInkView extends View {
         }
     }
     private void invalidateLifted(Contact contact) {
+        unindexLifted(contact);
         if (contact.finishedMasks == null) requestRender(contact.bounds);
         else contact.coverage().invalidateFinished(this::requestRender);
     }
@@ -839,6 +901,8 @@ final class NativeInkView extends View {
         }
         active.clear();
         pending.clear();
+        liftedByCell.clear();
+        pendingOverlays = 0;
         liftedCuts.clear();
         ownedDevices.clear();
     }
@@ -879,7 +943,8 @@ final class NativeInkView extends View {
     }
     synchronized boolean hasPreviewIn(int left, int top, int size) {
         // Keep cut processing and lifted contacts on the normal paint path.
-        if (splitInk != null || !pending.isEmpty() || !liftedCuts.isEmpty()) return true;
+        if (splitInk != null || pendingOverlays != 0 || !liftedCuts.isEmpty()
+                || liftedByCell.containsKey(NativeScene.key(left / size, top / size))) return true;
         for (Contact contact : active.values()) {
             if (contact.bounds.intersects(left, top, left + size, top + size)) return true;
         }
@@ -905,16 +970,20 @@ final class NativeInkView extends View {
         int scope=canvas.save();
         if (overlayPreview) for(RectF box:blocked)canvas.clipOutRect((box.left-x)*scale,(box.top-y)*scale,(box.right-x)*scale,(box.bottom-y)*scale);
         if(splitInk!=null)splitInk.draw(canvas);
-        for (Contact contact : pending.values()) {
+        // Register cuts for all affected cells once, even when this first
+        // clip is nowhere near the eraser.
+        if (!liftedCuts.isEmpty()) for (Contact contact : pending.values()) {
             if (contact.liftedAt > 0) {
                 for (LiftedInkCut cut : liftedCuts) {
                     if (contact.liftedAt <= cut.liftedThrough && RectF.intersects(contact.bounds,cut.bounds))
                         contact.coverage().eraseFinished(cut.gesture,cut.path,cut.bounds);
                 }
             }
-            if (!canvas.quickReject(contact.bounds, Canvas.EdgeType.AA)) draw(canvas,contact);
         }
         liftedCuts.clear();
+        for (Contact contact : visiblePending(canvas)) {
+            if (!canvas.quickReject(contact.bounds, Canvas.EdgeType.AA)) draw(canvas,contact);
+        }
         for (Contact contact : active.values()) {
             if (!contact.mode.equals("erase") && !canvas.quickReject(contact.bounds, Canvas.EdgeType.AA)) draw(canvas, contact);
             if (contact.mode.equals("erase") && contact.nativeSequence == 0 && !contact.awaitingFrame && contact.points.size() > contact.sent) {

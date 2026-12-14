@@ -412,7 +412,15 @@ const NoteScene = ({ api }: { api: FcboardImperativeAPI }) => {
       <NativeToolbarItems api={api} />
       <Calculator />
       <ToolTimer />
-      <ToolWindows api={api} />
+      <ToolWindows
+        api={api}
+        inkProfile={{
+          hardPenWidth: 1.5,
+          brushPenWidth: 8,
+          eraserSize: 30,
+          palmThreshold: 30,
+        }}
+      />
     </TimerRendererContext.Provider>
   );
 };
@@ -469,6 +477,7 @@ it("keeps note ink local and retains all three floating tools across page change
   pointer("pointermove", 90, 80);
   pointer("pointerup", 90, 80);
   pointer("pointermove", 120, 100);
+  expect(context).toMatchObject({ lineWidth: 1.5 });
   expect(context.lineTo.mock.calls).toEqual([
     [30, 40],
     [90, 80],

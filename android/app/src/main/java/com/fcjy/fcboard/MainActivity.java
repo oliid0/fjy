@@ -209,7 +209,9 @@ public class MainActivity extends BridgeActivity {
         // Check the first-launch directory before the provider can create it.
         nativeStartup = new NativeBoardStartup(this);
         ((FcboardApplication)getApplication()).prepareBoardWebView();
-        if (savedInstanceState == null && android.content.Intent.ACTION_MAIN.equals(getIntent().getAction())) {
+        String action = getIntent().getAction();
+        if (savedInstanceState == null && (android.content.Intent.ACTION_MAIN.equals(action)
+                || (action == null && getIntent().getData() == null))) {
             openingProfile = nativeStartup.openingProfile();
         }
         SplashScreen splash = SplashScreen.installSplashScreen(this);

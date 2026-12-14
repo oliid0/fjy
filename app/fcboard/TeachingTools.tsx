@@ -15,7 +15,7 @@ import { FactoryIcon } from "@fcboard/fcboard/components/FactoryIcon";
 
 import { useToolbarItems } from "@fcboard/fcboard/toolbarPreferences";
 
-import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
+import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
 import { ToolWindows } from "./FloatingToolWindows";
 
@@ -103,7 +103,13 @@ const labels = {
   vy: "vertical_speed_m_s",
 } as const;
 
-export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
+export const TeachingTools = ({
+  api,
+  inkProfile,
+}: {
+  api: FcboardImperativeAPI;
+  inkProfile?: UIOptions["inkProfile"];
+}) => {
   useI18n();
   const pinned = useToolbarItems();
   const setOpen = (value: boolean) => {
@@ -952,7 +958,7 @@ export const TeachingTools = ({ api }: { api: FcboardImperativeAPI }) => {
       <NativeToolbarItems api={api} />
       <FactoryGizmos api={api} />
       <FactoryShapes api={api} />
-      <ToolWindows api={api} />
+      <ToolWindows api={api} inkProfile={inkProfile} />
       <Calculator />
       <ToolTimer />
       <Curtain />

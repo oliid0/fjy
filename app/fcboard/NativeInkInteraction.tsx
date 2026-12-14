@@ -87,6 +87,7 @@ type OpeningPen = {
 const openingToken = "native-opening-page";
 
 const ink = registerPlugin<{
+  checkpoint(): Promise<void>;
   ready(options: { native: boolean; owner: string }): Promise<void>;
   configure(options: {
     owner: string;
@@ -264,7 +265,7 @@ export const NativeInkInteraction = ({
             compositionBounds.delete(element.id);
             continue;
           }
-          if (element.customData?.fcInsertion) {
+          if (element.type === "rectangle" && element.customData?.fcInsertion) {
             compositionBounds.set(element.id, getCommonBounds([element]));
           } else {
             compositionBounds.delete(element.id);
@@ -462,6 +463,22 @@ export const NativeInkInteraction = ({
       }
       reportStartup(api.getAppState(), false);
     };
+    // The native frame may arrive after configure resolves. Do not wait
+    // for another busy WebView animation frame to acknowledge both.
+    const checkStartup = () => {
+      const signature = previous;
+      const display = sceneDisplay;
+      if (!startupReported && display !== "pending" && inputConfiguration) {
+        void inputConfiguration.then(
+          () => {
+            if (signature === previous && !failed && sceneDisplay === display) {
+              reportStartup(api.getAppState(), display === "native");
+            }
+          },
+          () => {},
+        );
+      }
+    };
     const scene = createNativeSceneRenderer(
       api,
       fail,
@@ -469,6 +486,7 @@ export const NativeInkInteraction = ({
         const display = fallback ? "web" : "native";
         if (sceneDisplay !== display) {
           sceneDisplay = display;
+          checkStartup();
           schedule();
         }
       },
@@ -821,17 +839,7 @@ export const NativeInkInteraction = ({
         inputConfiguration = ink.configure(options);
         void inputConfiguration.catch(fail);
       }
-      const display = sceneDisplay;
-      if (!startupReported && display !== "pending" && inputConfiguration) {
-        void inputConfiguration.then(
-          () => {
-            if (signature === previous && !failed && sceneDisplay === display) {
-              reportStartup(api.getAppState(), display === "native");
-            }
-          },
-          () => {},
-        );
-      }
+      checkStartup();
     };
     const schedule = () => {
       if (!frame) {
@@ -1239,6 +1247,15 @@ export const NativeInkInteraction = ({
               target instanceof Element && target.closest(".fc-unified-toolbar")
             );
           }
+          // The spotlight itself covers the entire viewport. Moving its
+          // lens or zooming never changes the area reserved for WebView.
+          if (
+            target instanceof Element &&
+            target.closest(".fc-spotlight") &&
+            !target.matches(".fc-spotlight")
+          ) {
+            return false;
+          }
           // Inner orb frames animate CSS variables, not the button's hit area.
           // Scanning all controls here on every frame stalls geometry gestures.
           if (
@@ -1313,6 +1330,12 @@ export const NativeInkInteraction = ({
     });
     const stops = [
       api.onChange(schedule),
+      classroomCommands.register("board.settleInk", "@internal", async () => {
+        if (!failed) {
+          await ink.checkpoint();
+          await contactQueue;
+        }
+      }),
       classroomCommands.watch("document", schedule),
       classroomCommands.watch("boards", schedule),
       classroomCommands.onInvalidate(() => {
@@ -1321,6 +1344,7 @@ export const NativeInkInteraction = ({
         settlingLift = undefined;
         token = "";
         previous = "";
+        inputConfiguration = undefined;
         for (const [id, { mode }] of contacts) {
           apply(
             {
@@ -1340,7 +1364,12 @@ export const NativeInkInteraction = ({
         }
         contacts.clear();
         void eraser.reset().catch(fail);
-        eraser.synchronize(scene?.currentElements() ?? [], []);
+        const revision = generation;
+        queueMicrotask(() => {
+          if (active && revision === generation) {
+            eraser.synchronize(api.getSceneElements(), []);
+          }
+        });
         scene?.reset();
         void ink.remove({ owner: api.id }).catch(() => {});
         schedule();

@@ -62,6 +62,7 @@ type Gesture = {
   lastAngle?: number;
   sweep: number;
   previewRequested?: boolean;
+  rulerWidth?: number;
   pinch?: { span: number };
   viewport: { x: number; y: number; scale: number };
   controls: Element | null;
@@ -586,6 +587,15 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       viewport,
       controls: event.currentTarget.closest("[data-gizmo]"),
       points: [],
+      rulerWidth:
+        action === "resize" &&
+        widget.kind === "ruler" &&
+        widget.params.gizmo?.layout
+          ? (() => {
+              const { viewport } = gizmoViewport(api);
+              return (viewport.right - viewport.left) / widget.params.size - 24;
+            })()
+          : undefined,
       before: document?.ink.filter((stroke) => stroke.widget?.id === widget.id),
       target: identity(),
       revision: classroomCommands.revision,
@@ -751,12 +761,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                   ? (144 * original.params.gizmo.unit) / original.params.size
                   : 400 * GIZMO_UNIT,
                 Math.min(
-                  original.params.gizmo?.layout
-                    ? (gizmoViewport(api).viewport.right -
-                        gizmoViewport(api).viewport.left) /
-                        original.params.size -
-                        24
-                    : Infinity,
+                  active.rulerWidth ?? Infinity,
                   layout.width + after[0] - before[0],
                 ),
               ) / 360,
@@ -854,7 +859,12 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           compassArc.current?.setAttribute("d", compassArcPath(active));
         }
         if (isLine(active.action)) {
-          setPreview([...active.points]);
+          if (active.points.length > 1) {
+            compassArc.current?.setAttribute(
+              "d",
+              `M${active.points.join(" L")}`,
+            );
+          }
         }
         if (isLine(active.action) || active.action === "delete") {
           return;

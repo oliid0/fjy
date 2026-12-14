@@ -24,6 +24,21 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public class NativeInkFrameTest {
+    @Test public void repairUsesOnlyMissingSwapsAndFallsBackWhenAgeIsUnknown() {
+        java.util.ArrayDeque<java.util.BitSet> history = new java.util.ArrayDeque<>();
+        history.add(java.util.BitSet.valueOf(new long[]{2}));
+        history.add(java.util.BitSet.valueOf(new long[]{4}));
+        java.util.BitSet changed = java.util.BitSet.valueOf(new long[]{1});
+        for (int age = 0; age <= 4; age++) {
+            int expected = new int[]{15, 1, 3, 7, 15}[age];
+            assertEquals(expected, NativeInkOutput.repairTiles(changed, history, age, 4).toLongArray()[0]);
+        }
+        assertEquals(1, changed.cardinality());
+        int[] damage = new int[4];
+        assertEquals(1, NativeInkOutput.damageRectangles(history.getFirst(), 2, 300, 270, damage));
+        assertArrayEquals(new int[]{256, 14, 44, 256}, damage);
+    }
+
     @Test public void sparsePageOnlyPaintsOccupiedTilesAndClearsRemovedContent() throws Exception {
         ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
         try {

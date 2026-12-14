@@ -2570,6 +2570,8 @@
     "interactive_function_plot": "Interactive function plot",
     "interactive_function_plot_help": "Drag to pan, scroll or pinch to zoom, and move to read coordinates. Edit the expression to update the saved vector graph locally.",
     "area_background": "Site",
+    "float_note": "Float note over other apps",
+    "float_note_failed": "Could not float the note. Check display over other apps permission.",
     "sticky_notes": "StickyNotes",
     "periodic_table": "PeriodicTable",
     "subject_tools": "Subject tools",

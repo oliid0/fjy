@@ -121,6 +121,7 @@ const sameSceneVersions = (
 export class BoardBook {
   value: Workspace = { active: "", boards: [] };
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private refreshVisible?: () => void;
   private unsubscribe?: () => void;
   private unobserveScene?: () => void;
   private listeners = new Set<() => void>();
@@ -268,7 +269,7 @@ export class BoardBook {
     this.unobserveScene = this.api.onSceneMutation?.(() => {
       sceneChanged = true;
     });
-    this.unsubscribe = this.api.onChange(() => {
+    this.refreshVisible = () => {
       if (this.switching) {
         return;
       }
@@ -345,7 +346,8 @@ export class BoardBook {
         this.timer = undefined;
         void this.flush().catch(this.onError);
       }, 1200);
-    });
+    };
+    this.unsubscribe = this.api.onChange(this.refreshVisible);
     this.releaseResultHistory = this.api.onIncrement?.((increment) => {
       if (
         this.switching ||
@@ -610,6 +612,18 @@ export class BoardBook {
       localStorage.setItem(recoveryKey, JSON.stringify({ ...page, files: {} }));
     }
   }
+  async settleVisible() {
+    if (classroomCommands.has("board.settleInk")) {
+      await classroomCommands.execute({ name: "board.settleInk" });
+    }
+    // Scene commits precede React's onChange, especially on a busy page.
+    const page = this.value.boards.find(
+      (item) => item.id === this.visibleActive,
+    );
+    if (page && page.elements !== this.api.getSceneElements()) {
+      this.refreshVisible?.();
+    }
+  }
   private restore(id: string, source?: AbortSignal) {
     const board = this.value.boards.find((item) => item.id === id);
     if (!board) {
@@ -617,64 +631,67 @@ export class BoardBook {
     }
     source?.throwIfAborted();
     this.switching = true;
-    this.resultMoves.clear();
-    const previousState = this.api.getAppState();
-    classroomCommands.invalidate(source);
-    this.api.resetScene({ elements: board.elements });
-    const files = Object.values(board.files);
-    if (files.length) {
-      this.api.addFiles(files);
+    try {
+      this.resultMoves.clear();
+      const previousState = this.api.getAppState();
+      classroomCommands.invalidate(source);
+      this.api.resetScene({ elements: board.elements });
+      const files = Object.values(board.files);
+      if (files.length) {
+        this.api.addFiles(files);
+      }
+      this.api.updateScene({
+        appState: {
+          scrollX: board.view.scrollX,
+          scrollY: board.view.scrollY,
+          zoom: board.view.zoom,
+          viewBackgroundColor: board.view.viewBackgroundColor,
+          currentItemStrokeWidth: previousState.currentItemStrokeWidth,
+          currentItemOpacity: previousState.currentItemOpacity,
+          currentItemPenMode: previousState.currentItemPenMode,
+          currentItemInkGradient: previousState.currentItemInkGradient,
+          currentItemInkAssist: previousState.currentItemInkAssist,
+          whiteboardPenWidths: previousState.whiteboardPenWidths,
+          whiteboardBrushVariation: previousState.whiteboardBrushVariation,
+          whiteboardHardNib: previousState.whiteboardHardNib,
+          whiteboardPenTip: previousState.whiteboardPenTip,
+          whiteboardPenTips: previousState.whiteboardPenTips,
+          whiteboardPenTipsVersion: previousState.whiteboardPenTipsVersion,
+          whiteboardDualPen: previousState.whiteboardDualPen,
+          whiteboardThickThreshold: previousState.whiteboardThickThreshold,
+          whiteboardFineThreshold: previousState.whiteboardFineThreshold,
+          multiStroke: previousState.multiStroke,
+          eraserMode: previousState.eraserMode,
+          eraserSize: previousState.eraserSize,
+          palmEraser: previousState.palmEraser,
+          palmEraserThreshold: previousState.palmEraserThreshold,
+          whiteboardBackground: board.view.whiteboardBackground,
+          whiteboardCustomBackground: validBackgroundImage(
+            board.view.whiteboardCustomBackground,
+          )
+            ? board.view.whiteboardCustomBackground
+            : validBackgroundImage(this.value.customBackground)
+            ? this.value.customBackground
+            : undefined,
+          selectedElementIds: {},
+          currentItemStrokeColor: [
+            DEFAULT_ELEMENT_PROPS.strokeColor,
+            "#ffffff",
+            "#1e1e1e",
+          ].includes(previousState.currentItemStrokeColor)
+            ? canvasStrokeColor(
+                board.view.viewBackgroundColor,
+                previousState.currentItemStrokeColor,
+                previousState.viewBackgroundColor,
+              )
+            : previousState.currentItemStrokeColor,
+        },
+      });
+      this.api.history.clear();
+      this.api.setActiveTool({ type: "freedraw" });
+    } finally {
+      this.switching = false;
     }
-    this.api.updateScene({
-      appState: {
-        scrollX: board.view.scrollX,
-        scrollY: board.view.scrollY,
-        zoom: board.view.zoom,
-        viewBackgroundColor: board.view.viewBackgroundColor,
-        currentItemStrokeWidth: previousState.currentItemStrokeWidth,
-        currentItemOpacity: previousState.currentItemOpacity,
-        currentItemPenMode: previousState.currentItemPenMode,
-        currentItemInkGradient: previousState.currentItemInkGradient,
-        currentItemInkAssist: previousState.currentItemInkAssist,
-        whiteboardPenWidths: previousState.whiteboardPenWidths,
-        whiteboardBrushVariation: previousState.whiteboardBrushVariation,
-        whiteboardHardNib: previousState.whiteboardHardNib,
-        whiteboardPenTip: previousState.whiteboardPenTip,
-        whiteboardPenTips: previousState.whiteboardPenTips,
-        whiteboardPenTipsVersion: previousState.whiteboardPenTipsVersion,
-        whiteboardDualPen: previousState.whiteboardDualPen,
-        whiteboardThickThreshold: previousState.whiteboardThickThreshold,
-        whiteboardFineThreshold: previousState.whiteboardFineThreshold,
-        multiStroke: previousState.multiStroke,
-        eraserMode: previousState.eraserMode,
-        eraserSize: previousState.eraserSize,
-        palmEraser: previousState.palmEraser,
-        palmEraserThreshold: previousState.palmEraserThreshold,
-        whiteboardBackground: board.view.whiteboardBackground,
-        whiteboardCustomBackground: validBackgroundImage(
-          board.view.whiteboardCustomBackground,
-        )
-          ? board.view.whiteboardCustomBackground
-          : validBackgroundImage(this.value.customBackground)
-          ? this.value.customBackground
-          : undefined,
-        selectedElementIds: {},
-        currentItemStrokeColor: [
-          DEFAULT_ELEMENT_PROPS.strokeColor,
-          "#ffffff",
-          "#1e1e1e",
-        ].includes(previousState.currentItemStrokeColor)
-          ? canvasStrokeColor(
-              board.view.viewBackgroundColor,
-              previousState.currentItemStrokeColor,
-              previousState.viewBackgroundColor,
-            )
-          : previousState.currentItemStrokeColor,
-      },
-    });
-    this.api.history.clear();
-    this.api.setActiveTool({ type: "freedraw" });
-    this.switching = false;
   }
   /** Persist the destination while in-flight edits still belong to the visible source page. */
   private async commitWorkspace(next: Workspace, source?: AbortSignal) {
@@ -731,6 +748,8 @@ export class BoardBook {
     if (!this.value.boards.some((board) => board.id === id)) {
       throw new Error(t("fcboard.board_does_not_exist"));
     }
+    await this.settleVisible();
+    source?.throwIfAborted();
     await this.flush();
     source?.throwIfAborted();
     const previous = this.value;
@@ -740,6 +759,8 @@ export class BoardBook {
     this.emit();
   }
   async create(name?: string, source?: AbortSignal) {
+    source?.throwIfAborted();
+    await this.settleVisible();
     source?.throwIfAborted();
     await this.flush();
     source?.throwIfAborted();
@@ -775,6 +796,8 @@ export class BoardBook {
     if (!active || pages.length > 100) {
       throw new Error("Invalid board pages");
     }
+    await this.settleVisible();
+    source?.throwIfAborted();
     await this.flush();
     source?.throwIfAborted();
     const previous = this.value;
@@ -842,6 +865,8 @@ export class BoardBook {
     ) {
       throw new Error(t("fcboard.board_does_not_exist"));
     }
+    await this.settleVisible();
+    source?.throwIfAborted();
     await this.flush();
     source?.throwIfAborted();
     const previous = this.value;
@@ -876,6 +901,8 @@ export class BoardBook {
     if (!removal) {
       return;
     }
+    await this.settleVisible();
+    source?.throwIfAborted();
     await this.flush();
     source?.throwIfAborted();
     const current = this.value;

@@ -14,6 +14,11 @@ import static org.junit.Assert.*;
 /** Actual Android pixels for retained scene composition, with no WebView. */
 @RunWith(AndroidJUnit4.class)
 public class NativeSceneTest {
+    private static String packed(float... values) {
+        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(values.length * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        buffer.asFloatBuffer().put(values);
+        return android.util.Base64.encodeToString(buffer.array(), android.util.Base64.NO_WRAP);
+    }
     private static JSONObject ink(String id,String order,String path,String color,boolean editable,long through)throws Exception{
         return new JSONObject().put("id",id).put("order",order).put("version",1).put("nonce",1).put("through",through).put("ink",editable)
             .put("bounds",new JSONArray("[0,0,600,200]")).put("path",path).put("nib","").put("transform",new JSONArray("[0,0,0,0,0]"))
@@ -120,7 +125,7 @@ public class NativeSceneTest {
     }
     @Test public void brushStampsUseExactNativeEllipsesAndPreserveOpacity()throws Exception{
         JSONObject brush=ink("brush","a0","","#ff0000",true,0).put("strokeWidth",0)
-            .put("brush",new JSONObject().put("angle",0).put("stamps",new JSONArray("[100,60,40,110,60,40]")));
+            .put("brush",new JSONObject().put("angle",0).put("stamps",packed(100,60,40,110,60,40)));
         brush.remove("path");
         NativeScene scene=new NativeScene();NativeScene.Frame frame=scene.synchronize(update(new JSONArray().put(brush),true),1,0,java.util.Collections.emptyList());
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
@@ -184,7 +189,7 @@ public class NativeSceneTest {
         NativeScene.Frame first=scene.synchronize(update(nodes,true),1,0,java.util.Collections.emptyList());
         NativeScene.Frame selected=scene.synchronize(update(new JSONArray(),false).put("selectionIds",new JSONArray().put("chosen")).put("selectionBounds",new JSONArray("[20,50,140,70]")),1,0,java.util.Collections.emptyList());
         assertEquals("Selection only rebuilds its own tile",1,selected.tiles.size());
-        assertEquals("Only the chosen selection and its idle composite are drawn",2,selected.rasterizedNodes);
+        assertEquals("The prior idle composite is reused",1,selected.rasterizedNodes);
         assertFalse(selected.tiles.containsKey(NativeScene.key(1,0)));
         NativeScene.Frame cleared=scene.synchronize(update(new JSONArray(),false),1,0,java.util.Collections.emptyList());
         assertEquals(1,cleared.tiles.size());assertEquals(1,cleared.rasterizedNodes);assertTrue(cleared.selected.isEmpty());
@@ -420,7 +425,7 @@ public class NativeSceneTest {
                 assertEquals(0,pending.getPixel(256,65));
                 assertTrue(Color.alpha(pending.getPixel(100,69))>0);
                 JSONObject node=ink(id,"a0","","#ff0000",true,-1).put("inkBirth",0)
-                    .put("strokePoints",new JSONArray("[[20.25,61.5],[160.5,76.25],[258.75,52.5],[405.25,92.5]]"));
+                    .put("strokePoints",packed(20.25f,61.5f,160.5f,76.25f,258.75f,52.5f,405.25f,92.5f));
                 view.apply(worker.synchronize(update(new JSONArray().put(node),false),1,view.sequence(),
                     java.util.Collections.emptyList(), java.util.Collections.singletonMap(id,input.finishedMasks(id))));
                 Bitmap installed=pixels(view);
@@ -447,7 +452,7 @@ public class NativeSceneTest {
 
     @Test public void retainedSubpixelPathKeepsExactTurnsAndReturnStrokes() throws Exception {
         JSONObject stroke = ink("turn","a0","","#ff0000",true,-1).put("strokeWidth",4)
-            .put("inkUnit",1).put("strokePoints",new JSONArray("[[10,20],[120,20],[120,130],[120,60]]"));
+            .put("inkUnit",1).put("strokePoints",packed(10,20,120,20,120,130,120,60));
         NativeScene.Frame frame = new NativeScene().synchronize(update(new JSONArray().put(stroke),true),
             1,0,java.util.Collections.emptyList());
         Bitmap tile = frame.tiles.get(NativeScene.key(0,0)).pixels();

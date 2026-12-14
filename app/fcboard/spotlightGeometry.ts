@@ -1,22 +1,21 @@
-/** MarkSizeView's hdpi assets and raw-pixel offsets, expressed in CSS/dp units. */
+const menuWidth = 100;
+const gap = 12;
+
 export const spotlightMenu = (
   x: number,
+  y: number,
   radius: number,
   width: number,
   height: number,
 ) => {
-  const left = x - radius;
-  const right = x + radius;
-  const flipped = right > width * 0.75;
+  const left = x + radius + gap;
+  const top = Math.max(4, Math.min(height - 228, y - 87));
   return {
-    x: Math.max(8, Math.min(width - 58, flipped ? left - 85 : right + 35)),
-    y: Math.max(8, Math.min(height - 182, height / 2 - 260 / 3)),
-    resizeX: Math.max(
-      8,
-      Math.min(width - 52, flipped ? left - 155 / 3 : right + 15),
-    ),
-    resizeY: Math.max(8, Math.min(height - 52, height / 2 + 295 / 3)),
-    flipped,
+    x: left,
+    y: top,
+    resizeX: left + 3,
+    resizeY: Math.min(height - 44, top + 178),
+    popupLeft: left + menuWidth + 230 > width,
   };
 };
 
@@ -28,13 +27,14 @@ export const keepSpotlightVisible = <
   height: number,
 ): T => {
   const overflow = (size: number) => Math.min(size / 3, Math.max(0, size - 80));
-  const horizontal = overflow(state.radius * 2);
+  const right = width - menuWidth - gap - 8;
   const vertical = overflow(state.halfHeight * 2);
   return {
     ...state,
-    x: Math.max(
-      state.radius - horizontal,
-      Math.min(width - state.radius + horizontal, state.x),
+    radius: Math.min(state.radius, Math.max(48, right / 2)),
+    x: Math.min(
+      right - Math.min(state.radius, Math.max(48, right / 2)),
+      Math.max(state.radius - overflow(state.radius * 2), state.x),
     ),
     y: Math.max(
       state.halfHeight - vertical,

@@ -161,6 +161,32 @@ it("hides and restores only the moving gizmo while the native canvas keeps rende
   }
 });
 
+it("sends table rules and plain shapes as editor paths without bitmap encoding", async () => {
+  const api = await setup();
+  const rectangle = newElementWith(
+    API.createElement({ type: "rectangle", width: 180, height: 70 }),
+    {
+      roughness: 0,
+      backgroundColor: "transparent",
+      strokeStyle: "solid",
+    },
+  );
+  act(() => api.updateScene({ elements: [rectangle] }));
+  let controller!: NonNullable<ReturnType<typeof createNativeSceneRenderer>>;
+  act(() => {
+    controller = createNativeSceneRenderer(api, vi.fn())!;
+  });
+  try {
+    await waitFor(() => expect(native.synchronize).toHaveBeenCalled());
+    const [node] = native.synchronize.mock.calls[0][0].nodes;
+    expect(node.path).toMatch(/^M/);
+    expect(node.ink).toBe(false);
+    expect(node.bitmap).toBeUndefined();
+  } finally {
+    act(() => controller.dispose());
+  }
+});
+
 it("sends the actual styled brush stamps without SVG semicircle parsing", async () => {
   const api = await setup();
   const brush = newElementWith(ink(100), {
@@ -188,7 +214,11 @@ it("sends the actual styled brush stamps without SVG semicircle parsing", async 
     await waitFor(() => expect(native.synchronize).toHaveBeenCalled());
     const node = native.synchronize.mock.calls[0][0].nodes[0];
     expect(stamps.length).toBeGreaterThan(3);
-    expect(node.brush).toEqual({ stamps, angle: 0.4 });
+    expect(node.brush.angle).toBe(0.4);
+    const bytes = Uint8Array.from(atob(node.brush.stamps), (char) =>
+      char.charCodeAt(0),
+    );
+    expect(new Float32Array(bytes.buffer)).toEqual(new Float32Array(stamps));
     expect(node.path).toBeUndefined();
     expect(node.strokeWidth).toBe(0);
   } finally {

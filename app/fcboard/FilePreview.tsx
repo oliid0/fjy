@@ -97,7 +97,7 @@ import {
 import { DocumentTextEditor } from "./DocumentTextEditor";
 import { validImageCrop } from "./imageCropGeometry";
 import {
-  growWritingInsertionHeight,
+  growWritingInsertion,
   insertionSkeletons,
   readDocumentInsertions,
   renderInsertion,
@@ -3434,8 +3434,6 @@ export const FilePreview = ({
       const target = insertionWritingForStroke(
         targets,
         stroke.points,
-        visibleDocumentArea(stage.current, size, zoomRef.current, scroll)
-          .viewport,
         stroke.width,
       )?.target;
       return mode || target?.insertion.kind === "fourline" ? target : undefined;
@@ -5142,14 +5140,12 @@ export const FilePreview = ({
             const hit = insertionWritingForStroke(
               insertionWritingTargets(documentWritingParts(currentInk)),
               stroke.points,
-              visibleDocumentArea(stage.current, size, zoomRef.current, scroll)
-                .viewport,
               stroke.width,
             );
             if (hit) {
-              const { target, height } = hit;
+              const { target, width, height } = hit;
               const object =
-                height > target.height
+                width > target.width || height > target.height
                   ? readDocumentInsertions(
                       currentInk.filter(
                         (item) => item.insertion?.id === target.insertion.id,
@@ -5157,7 +5153,7 @@ export const FilePreview = ({
                     )[0]
                   : undefined;
               const insertion = object
-                ? growWritingInsertionHeight(object, target.index, height)
+                ? growWritingInsertion(object, hit)
                 : target.insertion;
               stroke = {
                 ...stroke,
@@ -5178,7 +5174,11 @@ export const FilePreview = ({
                   ...insertionSkeletons(insertion).map((shape) =>
                     shapeInk(shape, "insertion"),
                   ),
-                  ...carryDocumentInsertionContents(currentInk, insertion),
+                  ...carryDocumentInsertionContents(
+                    currentInk,
+                    insertion,
+                    target.index,
+                  ),
                 ];
               }
             }

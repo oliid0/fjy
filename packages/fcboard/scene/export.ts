@@ -61,7 +61,7 @@ import { serializeAsJSON } from "../data/json";
 
 import { Fonts } from "../fonts";
 
-import { renderStaticScene } from "../renderer/staticScene";
+import { paintStaticScene } from "../renderer/staticScene";
 import { renderSceneToSvg } from "../renderer/staticSvgScene";
 
 import type { RenderableElementsMap } from "./types";
@@ -245,7 +245,7 @@ export const exportToCanvas = async (
   });
 
   await loadBackground(appState.whiteboardBackground);
-  renderStaticScene({
+  paintStaticScene({
     canvas,
     rc: rough.canvas(canvas),
     elementsMap: toBrandedType<RenderableElementsMap>(

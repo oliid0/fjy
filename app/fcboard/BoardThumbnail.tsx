@@ -20,6 +20,7 @@ export const BoardThumbnail = ({
   canvasSize?: BoardCanvasSize;
 }) => {
   const [source, setSource] = useState("");
+  const [failed, setFailed] = useState(false);
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(
     () => typeof IntersectionObserver === "undefined",
@@ -40,6 +41,7 @@ export const BoardThumbnail = ({
     let active = true;
     let url = "";
     setSource("");
+    setFailed(false);
     if (!visible) {
       return;
     }
@@ -74,12 +76,19 @@ export const BoardThumbnail = ({
             ),
             mimeType: "image/png",
           });
-          if (active && blob) {
+          if (!blob) {
+            throw new Error("Empty page preview");
+          }
+          if (active) {
             thumbnails.set(board, { size, blob });
             show(blob);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          if (active) {
+            setFailed(true);
+          }
+        });
     }
     return () => {
       active = false;
@@ -107,9 +116,19 @@ export const BoardThumbnail = ({
         aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
       }}
     >
+      {visible && !source && (
+        <span role="status">
+          {failed ? board.name : t("labels.loadingScene")}
+        </span>
+      )}
       {source && (
         <img
           src={source}
+          onError={() => {
+            thumbnails.delete(board);
+            setSource("");
+            setFailed(true);
+          }}
           decoding="async"
           draggable={false}
           alt={t("fcboard.preview_of_name", { name: board.name })}

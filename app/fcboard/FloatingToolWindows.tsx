@@ -3,7 +3,7 @@ import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
 import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
 import type { ResourceWindowBounds } from "@fcboard/fcboard/components/ResourceWindow";
-import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
+import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
 import { StickyNote } from "./StickyNote";
 import { Visualizer } from "./Visualizer";
@@ -20,7 +20,13 @@ import {
   watchWindows,
 } from "./toolWindows";
 
-export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
+export const ToolWindows = ({
+  api,
+  inkProfile,
+}: {
+  api: FcboardImperativeAPI;
+  inkProfile?: UIOptions["inkProfile"];
+}) => {
   const windows = useSyncExternalStore(watchWindows, toolWindows);
   useEffect(() => {
     const board = () =>
@@ -74,7 +80,13 @@ export const ToolWindows = ({ api }: { api: FcboardImperativeAPI }) => {
                 frame={frame}
               />
             ) : resource.id === stickyNoteResourceId ? (
-              <StickyNote api={api} title={resource.title} frame={frame} />
+              <StickyNote
+                id={id}
+                inkProfile={inkProfile}
+                api={api}
+                title={resource.title}
+                frame={frame}
+              />
             ) : resource.id === visualizerResourceId ? (
               <Visualizer api={api} title={resource.title} frame={frame} />
             ) : (

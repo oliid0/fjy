@@ -923,7 +923,28 @@
   height: calc(20 * var(--fc-unit));
 }
 
+.fc-tool-window:has(.fc-sticky-note[data-pinned="true"]) {
+  visibility: hidden;
+  pointer-events: none;
+}
 .fc-sticky-note {
+  .fc-note-pin,
+  .fc-note-error {
+    position: absolute;
+    left: 4px;
+    top: 2px;
+    color: #393018;
+    background: #ffeb89;
+    border: 0;
+    border-radius: 5px;
+    padding: 4px 7px;
+    font-size: 16px;
+  }
+  .fc-note-error {
+    top: 34px;
+    font-size: 13px;
+    pointer-events: none;
+  }
   width: 100%;
   height: 100%;
 

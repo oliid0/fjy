@@ -4120,8 +4120,8 @@ export const Classroom = ({
         }}
       />
       <Teacher api={api} />
-      <TeachingTools api={api} />
-      <Spotlight />
+      <TeachingTools api={api} inkProfile={inkProfile} />
+      <Spotlight api={api} />
       <TransientMessage
         message={
           listening || voicePaused || voiceCaption ? "" : error || status

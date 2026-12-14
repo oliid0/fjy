@@ -24,7 +24,7 @@ final class NativeStrokeEraser {
     private static final double CELL = 256;
     private static final class Node {
         final double x, y, pressure, distance, width;
-        int source;
+        int source, sampleIndex = -1;
         Node(double x, double y, double pressure, double distance, double width) {
             this.x=x; this.y=y; this.pressure=pressure; this.distance=distance; this.width=width;
         }
@@ -64,6 +64,7 @@ final class NativeStrokeEraser {
                 bytes.getDouble(), bytes.getDouble());
             if (!Double.isFinite(point.x + point.y + point.pressure + point.distance + point.width)
                     || point.width < 0) throw new IllegalArgumentException("Invalid native eraser geometry");
+            point.sampleIndex = points.size();
             points.add(point);
         }
         return points;
@@ -316,20 +317,36 @@ final class NativeStrokeEraser {
         return changed;
     }
 
+    private static void writePoint(ByteBuffer packed, Node point) {
+        packed.putDouble(point.x).putDouble(point.y).putDouble(point.pressure)
+            .putDouble(point.distance).putDouble(point.width);
+    }
+
     private static JSONObject result(Stroke stroke) throws JSONException {
-        // Big-endian point count followed by five float64 values for each point.
-        // Keep fragment boundaries and exact geometry without formatting each number as JSON.
+        // A negative count encodes two exact endpoints around a contiguous
+        // range of the original binary samples. Mixed/interpolated runs stay literal.
         int size = 0;
-        for (List<Node> piece : stroke.pieces) {
-            size = Math.addExact(size, Math.addExact(Integer.BYTES,
-                Math.multiplyExact(piece.size(), 5 * Double.BYTES)));
+        int[] starts = new int[stroke.pieces.size()];
+        for (int i = 0; i < starts.length; i++) {
+            List<Node> piece = stroke.pieces.get(i);
+            int start = piece.size() > 2 ? piece.get(1).sampleIndex : -1;
+            for (int k = 2; start >= 0 && k < piece.size() - 1; k++) {
+                if (piece.get(k).sampleIndex != start + k - 1) start = -1;
+            }
+            starts[i] = start;
+            size = Math.addExact(size, start >= 0 ? 88 :
+                Math.addExact(Integer.BYTES, Math.multiplyExact(piece.size(), 5 * Double.BYTES)));
         }
         ByteBuffer packed = ByteBuffer.allocate(size);
-        for (List<Node> piece : stroke.pieces) {
-            packed.putInt(piece.size());
-            for (Node point : piece) {
-                packed.putDouble(point.x).putDouble(point.y).putDouble(point.pressure)
-                    .putDouble(point.distance).putDouble(point.width);
+        for (int i = 0; i < starts.length; i++) {
+            List<Node> piece = stroke.pieces.get(i);
+            if (starts[i] >= 0) {
+                packed.putInt(-piece.size()).putInt(starts[i]);
+                writePoint(packed, piece.get(0));
+                writePoint(packed, piece.get(piece.size() - 1));
+            } else {
+                packed.putInt(piece.size());
+                for (Node point : piece) writePoint(packed, point);
             }
         }
         return new JSONObject().put("pieces", Base64.encodeToString(packed.array(), Base64.NO_WRAP))

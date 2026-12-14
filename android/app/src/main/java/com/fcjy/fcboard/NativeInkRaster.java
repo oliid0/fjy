@@ -48,7 +48,7 @@ final class NativeInkRaster {
         FinishedCut(String gesture, Path path) { this.gesture = gesture; this.path = path; }
     }
     private final Paint clear=new Paint(Paint.ANTI_ALIAS_FLAG);
-    private static final int SIZE = 256;
+    private static final int SIZE = NativeScene.SIZE;
     private static final class Tile {
         final int x, y;
         final Bitmap stable = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ALPHA_8);
@@ -123,7 +123,15 @@ final class NativeInkRaster {
         int right = Math.min((width - 1) / SIZE, (int)Math.floor(area.right / SIZE)), bottom = Math.min((height - 1) / SIZE, (int)Math.floor(area.bottom / SIZE));
         for (int row = top; row <= bottom; row++) for (int col = left; col <= right; col++) {
             Tile tile = tile(col, row); tile.painted.union(area);
-            int saved=tile.canvas.save();clip(tile.canvas,source);tile.canvas.drawPath(path, mask);tile.canvas.restoreToCount(saved);tile.revision++;
+            if (cuts.isEmpty() || cuts.get(cuts.size() - 1).through < source) {
+                tile.canvas.drawPath(path, mask);
+            } else {
+                int saved = tile.canvas.save();
+                clip(tile.canvas, source);
+                tile.canvas.drawPath(path, mask);
+                tile.canvas.restoreToCount(saved);
+            }
+            tile.revision++;
             if (tile.preview != null) tile.previewDamage.union(area);
         }
     }
@@ -210,10 +218,13 @@ final class NativeInkRaster {
         // coverage. Translucent/gradient ink needs a single combined mask.
         boolean direct = !tip.isEmpty() && color.getAlpha() == 255 && color.getShader() == null
             && color.getPathEffect() == null && cuts.isEmpty();
-        RectF area = bounds(tip, color); style(color);
+        boolean hasTip = !tip.isEmpty();
+        RectF area = hasTip ? bounds(tip, color) : bounds;
+        if (!hasTip) area.setEmpty();
+        else if (!direct) style(color);
         int left = Math.max(0, (int)Math.floor(area.left / SIZE)), top = Math.max(0, (int)Math.floor(area.top / SIZE));
         int right = Math.min((width - 1) / SIZE, (int)Math.floor(area.right / SIZE)), bottom = Math.min((height - 1) / SIZE, (int)Math.floor(area.bottom / SIZE));
-        if (!direct && !tip.isEmpty()) for (int row = top; row <= bottom; row++) for (int col = left; col <= right; col++) tile(col, row);
+        if (!direct && hasTip) for (int row = top; row <= bottom; row++) for (int col = left; col <= right; col++) tile(col, row);
         Shader pigment = color.getShader();
         image.setColor(pigment == null ? color.getColor() : Color.WHITE);
         image.setAlpha(color.getAlpha());
@@ -224,7 +235,7 @@ final class NativeInkRaster {
           for (int col = Math.max(0, visibleBounds.left) / SIZE; col <= lastCol; col++) {
             Tile tile = tiles.get(NativeScene.key(col, row));
             if (tile == null) continue;
-            boolean live = !direct && !tip.isEmpty() && tile.x <= area.right && tile.x + SIZE >= area.left && tile.y <= area.bottom && tile.y + SIZE >= area.top;
+            boolean live = !direct && hasTip && tile.x <= area.right && tile.x + SIZE >= area.left && tile.y <= area.bottom && tile.y + SIZE >= area.top;
             if (live) {
                 if (tile.preview == null) {
                     tile.preview = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ALPHA_8);
@@ -262,8 +273,13 @@ final class NativeInkRaster {
             if (live) paintedBounds.union(area);
             if (!paintedBounds.intersect(tileBounds) || target.quickReject(paintedBounds, Canvas.EdgeType.AA)) continue;
             applyFinishedCuts(tile);
-            int scope = target.save();
-            target.clipRect(paintedBounds);
+            // Solid coverage outside the painted area is already zero.
+            // The destination canvas is clipped to this frame's damage.
+            int scope = 0;
+            if (pigment != null) {
+                scope = target.save();
+                target.clipRect(paintedBounds);
+            }
             if (pigment == null) {
                 image.setShader(null);
                 Bitmap coverage = live ? tile.preview : tile.erased != null ? tile.erased : tile.stable;
@@ -272,7 +288,7 @@ final class NativeInkRaster {
                 image.setShader(tile.color(pigment, live));
                 target.drawRect(paintedBounds, image);
             }
-            target.restoreToCount(scope);
+            if (pigment != null) target.restoreToCount(scope);
           }
         }
         if (direct && !target.quickReject(area, Canvas.EdgeType.AA)) target.drawPath(tip, color);

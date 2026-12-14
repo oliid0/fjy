@@ -62,7 +62,7 @@ it("grows a table cell around its raw handwriting without invoking recognition",
 });
 
 it.each(["fourline", "mindmap"] as const)(
-  "keeps the %s width while admitting ink near the bottom edge",
+  "grows %s on both axes and keeps ownership beyond the previous viewport cap",
   async (kind) => {
     const base = sceneAPI();
     await renderInsertion(base, {
@@ -96,7 +96,7 @@ it.each(["fourline", "mindmap"] as const)(
       const grown = insertionWritingTargets(
         boardWritingParts(api.getSceneElements()),
       ).find((item) => item.key === target.key)!;
-      expect(grown.width).toBeCloseTo(target.width);
+      expect(grown.width).toBeCloseTo(target.width + 5);
       expect(grown.height).toBeCloseTo(target.height + 6);
       expect(
         api.getSceneElements().find(({ id }) => id === inside.id),
@@ -115,14 +115,12 @@ it.each(["fourline", "mindmap"] as const)(
       expect(
         api.getSceneElements().find(({ id }) => id === outside.id)?.customData
           ?.fcInsertion,
-      ).toBeUndefined();
-      const unchanged = insertionWritingTargets(
+      ).toMatchObject({ inkCell: target.index });
+      const expanded = insertionWritingTargets(
         boardWritingParts(api.getSceneElements()),
       ).find((item) => item.key === target.key)!;
-      expect([unchanged.width, unchanged.height]).toEqual([
-        grown.width,
-        grown.height,
-      ]);
+      expect(expanded.width).toBeGreaterThan(grown.width);
+      expect(expanded.height).toBe(grown.height);
     } finally {
       release();
     }

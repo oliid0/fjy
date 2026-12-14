@@ -26,6 +26,7 @@ import {
 } from "./tableContents";
 import { insertionLabelParts } from "./insertionLabels";
 
+import type { WritingGrowth } from "./insertionWriting";
 import type { InkStroke } from "./documents";
 
 export type InsertKind = "table" | "mindmap" | "fourline";
@@ -933,20 +934,45 @@ export const readSceneInsertions = (
     });
 };
 
-export const growWritingInsertionHeight = (
+export const growWritingInsertion = (
   object: InsertObject,
-  cell: number,
-  height: number,
+  { target, width, height, left, top, right, bottom }: WritingGrowth,
 ): InsertObject => {
   if (object.kind === "fourline") {
-    return { ...object, height };
+    return {
+      ...object,
+      position: { x: target.x - left, y: target.y - top },
+      width,
+      height,
+    };
   }
   const nodes = mindMapNodes(object);
+  const cell = target.index;
+  const origin = nodes[cell];
   return {
     ...object,
-    nodePositions: nodes.map(({ x, y }) => ({ x, y })),
+    // Preserve the gap to downstream columns and rows. Existing ink in
+    // those nodes follows the same translation as the connector endpoints.
+    nodePositions: nodes.map(({ x, y, width: w, height: h }, index) =>
+      index === cell
+        ? { x: x - left, y: y - top }
+        : {
+            x:
+              x >= origin.x + origin.width
+                ? x + right
+                : x + w <= origin.x
+                ? x - left
+                : x,
+            y:
+              y >= origin.y + origin.height
+                ? y + bottom
+                : y + h <= origin.y
+                ? y - top
+                : y,
+          },
+    ),
     nodeStyles: nodes.map((node, index) => ({
-      width: node.width,
+      width: index === cell ? width : node.width,
       height: index === cell ? height : node.height,
       color: node.color,
       opacity: node.opacity,
@@ -1000,13 +1026,12 @@ export const renderInsertion = async (
     exact?: boolean;
     preserveSelection?: boolean;
     removeIds?: readonly string[];
-    sourceScene?: readonly FcboardElement[];
   } = {},
 ) => {
   object = configureInsertion(object, object);
   const existing = classroomCommands.has("document.insertion")
     ? []
-    : transaction.sourceScene ?? api.getSceneElements();
+    : api.getSceneElements();
   if (
     !transaction.exact &&
     !classroomCommands.has("document.insertion") &&

@@ -1,9 +1,42 @@
+import { exportToCanvas } from "@fcboard/fcboard";
 import { t } from "@fcboard/fcboard/i18n";
 import { act, fireEvent, screen } from "@testing-library/react";
 
+import { sceneAPI } from "./test/scene";
 import { render } from "./test/render";
 import { classroomCommands } from "./commands";
 import { Spotlight } from "./Spotlight";
+
+vi.mock("@fcboard/fcboard", async (original) => ({
+  ...(await original<typeof import("@fcboard/fcboard")>()),
+  exportToCanvas: vi.fn(),
+}));
+
+it("magnifies the board around the spotlight center and reuses the capture", async () => {
+  const api = sceneAPI();
+  api.getFiles = () => ({});
+  const canvas = document.createElement("canvas");
+  vi.mocked(exportToCanvas).mockResolvedValue(canvas);
+  render(<Spotlight api={api} />);
+  await act(async () => {
+    await classroomCommands.execute({
+      name: "tools.spotlight",
+      args: { x: 200, y: 200, radius: 100 },
+    });
+  });
+  const slider = screen.getByRole("slider", { name: t("fcboard.zoom_level") });
+  expect(slider).toHaveValue("1");
+  expect(exportToCanvas).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.change(slider, { target: { value: "2" } });
+  });
+  expect(canvas.parentElement?.style.transform).toContain("-300px");
+  fireEvent.change(slider, { target: { value: "5" } });
+  expect(canvas.parentElement?.style.transform).toContain("scale(5)");
+  expect(exportToCanvas).toHaveBeenCalledTimes(1);
+  fireEvent.change(slider, { target: { value: "1" } });
+  expect(canvas.isConnected).toBe(false);
+});
 
 afterEach(() => {
   vi.useRealTimers();
@@ -11,10 +44,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps the vendor portrait aperture proportions and flips the screen-centered menu when the mark moves past the right quarter", async () => {
+it("reserves space for zoom and keeps the menu to the right of the aperture", async () => {
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("innerHeight", 844);
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(async () => {
     await classroomCommands.execute({
       name: "tools.spotlight",
@@ -23,7 +56,7 @@ it("keeps the vendor portrait aperture proportions and flips the screen-centered
   });
   const overlay = screen.getByRole("region", { name: t("fcboard.spotlight") });
   const aperture = overlay.querySelector("mask g rect")!;
-  expect(Number(aperture.getAttribute("width"))).toBeCloseTo((844 * 2) / 5);
+  expect(Number(aperture.getAttribute("width"))).toBeCloseTo(270);
   expect(Number(aperture.getAttribute("height"))).toBeCloseTo((844 * 3) / 5);
   const controls = overlay.querySelector<HTMLElement>(
     ".fc-spotlight-controls",
@@ -39,8 +72,12 @@ it("keeps the vendor portrait aperture proportions and flips the screen-centered
   const fixedY = controls.style.top;
   expect(parseFloat(controls.style.left)).toBeGreaterThan(240);
   await move(350, 600);
-  expect(parseFloat(controls.style.left)).toBeLessThan(260);
-  expect(controls.style.top).toBe(fixedY);
+  const ring = overlay.querySelector<HTMLElement>(".fc-spotlight-ring")!;
+  expect(parseFloat(controls.style.left)).toBeGreaterThan(
+    parseFloat(ring.style.left) + parseFloat(ring.style.width),
+  );
+  expect(parseFloat(controls.style.left) + 100).toBeLessThanOrEqual(390);
+  expect(controls.style.top).not.toBe(fixedY);
   fireEvent.click(
     screen.getByRole("button", { name: t("fcboard.spotlight_shape") }),
   );
@@ -56,7 +93,7 @@ it("keeps the vendor portrait aperture proportions and flips the screen-centered
 
 it("moves and resizes one spotlight, cancels interrupted dragging and retains keyboard controls", async () => {
   vi.useFakeTimers();
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(async () => {
     await classroomCommands.execute({
       name: "tools.spotlight",
@@ -99,7 +136,9 @@ it("moves and resizes one spotlight, cancels interrupted dragging and retains ke
   send(resize, "pointermove", 800, 300);
   expect(resize).toHaveAttribute("aria-valuenow", "136");
   fireEvent.keyDown(resize, { key: "End" });
-  expect(resize).toHaveAttribute("aria-valuenow", "600");
+  expect(resize.getAttribute("aria-valuenow")).toBe(
+    resize.getAttribute("aria-valuemax"),
+  );
   fireEvent.keyDown(resize, { key: "Home" });
   expect(resize).toHaveAttribute("aria-valuenow", "48");
   fireEvent.click(
@@ -111,7 +150,7 @@ it("moves and resizes one spotlight, cancels interrupted dragging and retains ke
 });
 
 it("uses the original opaque backdrop, adjustable white aperture tint, shape chooser and outside-dismiss behavior", async () => {
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(async () => {
     await classroomCommands.execute({
       name: "tools.spotlight",
@@ -150,7 +189,7 @@ it("uses the original opaque backdrop, adjustable white aperture tint, shape cho
 
 it("coalesces dragging to one display frame and commits the final position before release", async () => {
   vi.useFakeTimers();
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(async () => {
     await classroomCommands.execute({
       name: "tools.spotlight",
@@ -186,7 +225,7 @@ it("coalesces dragging to one display frame and commits the final position befor
 });
 
 it("reuses the pen color wheel and updates only the spotlight mask from real pointer input", async () => {
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(async () =>
     classroomCommands.execute({
       name: "tools.spotlight",
@@ -226,7 +265,7 @@ it("reuses the pen color wheel and updates only the spotlight mask from real poi
 });
 
 it("keeps a shared-picker custom color distinct from preset selection and dismisses the topmost popup first", async () => {
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(() => classroomCommands.execute({ name: "tools.spotlight" }));
   fireEvent.click(screen.getByRole("button", { name: t("fcboard.settings") }));
   const custom = screen.getByRole("button", { name: t("fcboard.colour") });
@@ -259,7 +298,7 @@ it("keeps a shared-picker custom color distinct from preset selection and dismis
 it("keeps the shared pen picker in its own portal and closes it when the settings tool changes", async () => {
   vi.stubGlobal("innerWidth", 390);
   vi.stubGlobal("innerHeight", 180);
-  render(<Spotlight />);
+  render(<Spotlight api={sceneAPI()} />);
   await act(() =>
     classroomCommands.execute({
       name: "tools.spotlight",

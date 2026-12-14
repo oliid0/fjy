@@ -211,6 +211,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
         "Save the current board on this device.",
         async (args) => {
           const savedExit = args.preserveForExit === true;
+          await controller.settleVisible();
           await controller.flush(savedExit);
           if (savedExit) {
             await LocalData.saveForExit(
@@ -246,6 +247,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
         "board.export",
         "Save all boards to a native BZD file using the actual save-location picker. saved=false means cancellation, never success.",
         async (args) => {
+          await controller.settleVisible();
           await controller.flush();
           const source =
             args.signal instanceof AbortSignal
@@ -296,6 +298,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
         },
       ),
       classroomCommands.register("board.pages", "@internal", async () => {
+        await controller.settleVisible();
         await controller.flush();
         return {
           ...controller.value,
@@ -349,6 +352,22 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
     if (!open) {
       return;
     }
+    const controller = book.current;
+    let current = true;
+    if (controller) {
+      void controller
+        .settleVisible()
+        .then(() => {
+          if (current) {
+            setValue({ ...controller.value });
+          }
+        })
+        .catch((failure) => {
+          if (current) {
+            setError(String(failure));
+          }
+        });
+    }
     setEditing(false);
     setOrder([]);
     setChosen([]);
@@ -368,6 +387,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
     const stop = api.onCanvasPress(close);
     window.addEventListener("pointerdown", dismiss);
     return () => {
+      current = false;
       stop();
       window.removeEventListener("pointerdown", dismiss);
     };
@@ -657,6 +677,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
           <div
             ref={list}
             className="fc-board-list"
+            data-editing={editing}
             role="list"
             aria-label={t("fcboard.my_boards")}
           >

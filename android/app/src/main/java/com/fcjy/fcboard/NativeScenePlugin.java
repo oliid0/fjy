@@ -113,7 +113,7 @@ public final class NativeScenePlugin extends Plugin {
                     entry.firstFrame = call;
                     entry.abortFirstFrame = () -> finishFirstFrame(target,
                         "Native whiteboard surface did not present a frame", "NATIVE_SCENE_FIRST_FRAME_TIMEOUT");
-                    main.postDelayed(entry.abortFirstFrame, FIRST_FRAME_TIMEOUT_MS);
+                    if (!entry.presented) main.postDelayed(entry.abortFirstFrame, FIRST_FRAME_TIMEOUT_MS);
                 }
                 worker.execute(()->{
                     try {
@@ -163,6 +163,13 @@ public final class NativeScenePlugin extends Plugin {
                     states.put(owner, state);
                 }
                 NativeScene.Frame frame=state.scene.synchronize(data,scale,received,eraseSamples,masks);
+                // Once the surface has presented, measure surface stalls separately
+                // from decoding and rasterizing a dense replacement page.
+                if (first) main.post(() -> {
+                    if (target.firstFrame == call && target.presented) {
+                        main.postDelayed(target.abortFirstFrame, FIRST_FRAME_TIMEOUT_MS);
+                    }
+                });
                 if(!closed)inkWork().execute(()->{
                     if(!closed&&!target.retired&&target.epoch==epoch){
                         target.view.apply(frame, first ? () -> {

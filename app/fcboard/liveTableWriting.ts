@@ -9,7 +9,11 @@ import type {
   OrderedFcboardElement,
 } from "@fcboard/element/types";
 
-import { boardWritingParts } from "./insertionWriting";
+import {
+  boardWritingParts,
+  insertionWritingForStroke,
+  insertionWritingTargets,
+} from "./insertionWriting";
 
 import {
   growBoardTableWriting,
@@ -220,12 +224,26 @@ export class LiveTableWriting {
         return;
       }
       const start = element.points[0];
-      const target =
-        start &&
-        tableWritingContact(this.writingParts(), [
-          element.x + start[0],
-          element.y + start[1],
-        ]);
+      if (!start) {
+        return;
+      }
+      const parts = this.writingParts();
+      if (!parts.length) {
+        return;
+      }
+      const point = [element.x + start[0], element.y + start[1]];
+      let target = tableWritingContact(parts, point);
+      const assist = element.customData?.fcInk?.assist;
+      if (!target && (!assist || assist === "text")) {
+        const hit = insertionWritingForStroke(
+          insertionWritingTargets(parts),
+          [point],
+          element.strokeWidth,
+        );
+        if (hit && !hit.target.angle) {
+          target = { tableId: hit.target.insertion.id, cell: hit.target.index };
+        }
+      }
       if (!target) {
         return;
       }
@@ -265,16 +283,25 @@ export class LiveTableWriting {
       contact &&
       table &&
       this.read(element, contact) &&
-      tableWritingNeedsGrowth(table.parts, contact.target)
+      (table.parts[0]?.insertion.kind === "table"
+        ? tableWritingNeedsGrowth(table.parts, contact.target)
+        : table.parts.some((part) => {
+            const box = contact.target.bounds;
+            return (
+              part.rectangle &&
+              part.insertion.textIndex === contact.target.cell &&
+              (box.left < part.x ||
+                box.top < part.y ||
+                box.right > part.x + part.width ||
+                box.bottom > part.y + part.height)
+            );
+          }))
     ) {
       this.render();
     }
   };
   commit = (element: FcboardFreeDrawElement) => {
-    if (
-      !this.contacts.size &&
-      !this.writingParts().some((part) => part.insertion.kind === "table")
-    ) {
+    if (!this.contacts.size && !this.writingParts().length) {
       return;
     }
     const restored = this.restore(this.api.getSceneElements());

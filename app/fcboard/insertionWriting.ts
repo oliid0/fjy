@@ -6,7 +6,6 @@ import type { FcboardElementSkeleton } from "@fcboard/element/transform";
 import { layoutBoardText } from "./textLayout";
 
 import type { InkStroke } from "./documents";
-import type { ContentRect } from "./placement";
 
 type Insertion = NonNullable<InkStroke["insertion"]>;
 type WritingPart = {
@@ -200,7 +199,6 @@ export const insertionWritingAt = (
 export const insertionWritingForStroke = (
   targets: readonly InsertionWritingTarget[],
   points: readonly (readonly number[])[],
-  viewport: ContentRect,
   strokeWidth: number,
 ) => {
   if (!points.length) {
@@ -224,30 +222,48 @@ export const insertionWritingForStroke = (
   if (!target) {
     return;
   }
-  const maxHeight = Math.max(
-    target.height,
-    (viewport.bottom - viewport.top) / 5,
-  );
-  let height = target.height;
   const margin = Math.max(2, strokeWidth);
+  let left = 0;
+  let top = 0;
+  let right = 0;
+  let bottom = 0;
   for (const point of points) {
-    const { x, y } = localPoint(target, point);
-    if (
-      x < -margin ||
-      y < -margin ||
-      x > target.width + margin ||
-      y > maxHeight
-    ) {
+    const { x, y } = target.angle
+      ? localPoint(target, point)
+      : { x: point[0] - target.x, y: point[1] - target.y };
+    if (!Number.isFinite(x + y)) {
       return;
     }
-    if (!target.angle) {
-      height = Math.min(maxHeight, Math.max(height, y + margin));
-    } else if (x > target.width || y > height) {
-      return;
+    if (target.angle) {
+      if (x < -margin || y < -margin || x > target.width || y > target.height) {
+        return;
+      }
+      continue;
+    }
+    if (x < 0) {
+      left = Math.max(left, margin - x);
+    }
+    if (y < 0) {
+      top = Math.max(top, margin - y);
+    }
+    if (x > target.width) {
+      right = Math.max(right, x + margin - target.width);
+    }
+    if (y > target.height) {
+      bottom = Math.max(bottom, y + margin - target.height);
     }
   }
-  return { target, height };
+  const width = target.width + left + right;
+  const height = target.height + top + bottom;
+  if (width > 100000 || height > 100000) {
+    return;
+  }
+  return { target, width, height, left, top, right, bottom };
 };
+
+export type WritingGrowth = NonNullable<
+  ReturnType<typeof insertionWritingForStroke>
+>;
 
 export const insertionWritingTextIds = (
   target: InsertionWritingTarget,

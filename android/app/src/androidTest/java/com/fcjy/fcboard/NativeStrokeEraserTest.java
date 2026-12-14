@@ -115,6 +115,21 @@ public class NativeStrokeEraserTest {
     }
 
 
+    @Test public void denseSurvivorsReferenceTheirOriginalInterior() throws Exception {
+        ByteBuffer bytes=ByteBuffer.allocate(1000*40);
+        for(int i=0;i<1000;i++) bytes.putDouble(i).putDouble(0).putDouble(.5).putDouble(i).putDouble(4);
+        JSONObject ink=stroke("dense",0,false).put("samplesBinary",Base64.encodeToString(bytes.array(),Base64.NO_WRAP));
+        NativeStrokeEraser kernel=new NativeStrokeEraser();
+        kernel.synchronize(new JSONArray().put(ink),new JSONArray());
+        JSONObject patch=kernel.erase(new JSONArray("[[500,-5],[500,5]]"),10,10).getJSONObject(0);
+        ByteBuffer result=ByteBuffer.wrap(Base64.decode(patch.getString("pieces"),Base64.NO_WRAP));
+        assertEquals(176,result.remaining());
+        assertTrue(result.getInt() < -480);
+        assertEquals(1,result.getInt());
+        assertEquals(0,result.getDouble(),0);
+        assertEquals(999,result.getDouble(136),0);
+    }
+
     @Test public void binarySamplesGiveTheSameIntersectionsAsLegacyCoordinates() throws Exception {
         JSONObject data=stroke("binary",0,false);
         JSONArray points=data.getJSONArray("samples");

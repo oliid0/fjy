@@ -124,6 +124,15 @@ final class NativeScene {
         long eraseThrough;
         long rasterizedNodes;
     }
+    private static float[] coordinates(String encoded, int stride) {
+        byte[] bytes = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
+        if (bytes.length % (stride * 4) != 0) throw new IllegalArgumentException("Invalid native ink coordinates");
+        float[] values = new float[bytes.length / 4];
+        java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(values);
+        for (float v : values) if (!Float.isFinite(v)) throw new IllegalArgumentException("Invalid native ink coordinate");
+        return values;
+    }
+
     private static final class Node {
         String id,order;
         boolean ink,inline;
@@ -144,20 +153,19 @@ final class NativeScene {
             if(id.isEmpty()||!Float.isFinite(bounds.left+bounds.top+bounds.right+bounds.bottom)) throw new IllegalArgumentException("Invalid native scene bounds");
             if(value.has("bitmap")) { image=bitmap(value.getString("bitmap")); return; }
             JSONObject brush=value.optJSONObject("brush");
-            JSONArray points = value.optJSONArray("strokePoints");
-            if (points != null) {
+            if (value.has("strokePoints")) {
+                float[] points = coordinates(value.getString("strokePoints"), 2);
+                if (points.length == 0) throw new IllegalArgumentException("Empty native ink stroke");
                 path = new Path();
-                JSONArray first = points.getJSONArray(0);
-                float px=number(first,0), py=number(first,1);
+                float px=points[0], py=points[1];
                 path.moveTo(px,py);
                 boolean centerline=value.optBoolean("centerline");
                 float unit = (float)value.optDouble("inkUnit", 1);
                 float fromX = px, fromY = py;
                 boolean nibTail=!centerline && !value.optString("nib","").isEmpty();
-                int end=points.length()-(nibTail?1:0);
-                for (int i=1;i<end;i++) {
-                    JSONArray next=points.getJSONArray(i);
-                    float x=number(next,0), y=number(next,1);
+                int end=points.length-(nibTail?2:0);
+                for (int i=2;i<end;i+=2) {
+                    float x=points[i], y=points[i+1];
                     if (centerline) path.lineTo(x,y);
                     else {
                         float endX = (px+x)/2, endY = (py+y)/2;
@@ -172,13 +180,13 @@ final class NativeScene {
                 // The brush already consists of exact 2:1 ellipse stamps. SVG
                 // semicircles round to impossible radii in PathParser, causing
                 // recursive radius repair and thousands of warnings per second.
-                path=new Path();JSONArray stamps=brush.getJSONArray("stamps");
-                if(stamps.length()%3!=0)throw new IllegalArgumentException("Invalid native brush stamps");
+                path=new Path();
+                float[] stamps=coordinates(brush.getString("stamps"), 3);
                 float angle=(float)brush.optDouble("angle",0);if(!Float.isFinite(angle))throw new IllegalArgumentException("Invalid brush angle");
                 float aspect=brush.optDouble("aspect",.5)==1 ? 1 : .5f;
                 Path ellipse=new Path();Matrix position=new Matrix();
-                for(int i=0;i<stamps.length();i+=3){
-                    float x=number(stamps,i),y=number(stamps,i+1),width=number(stamps,i+2);
+                for(int i=0;i<stamps.length;i+=3){
+                    float x=stamps[i],y=stamps[i+1],width=stamps[i+2];
                     if(width<=0)throw new IllegalArgumentException("Invalid brush width");
                     float rx=width/2,ry=rx*aspect;
                     if(angle==0)path.addOval(x-rx,y-ry,x+rx,y+ry,Path.Direction.CW);
@@ -422,6 +430,7 @@ final class NativeScene {
         if(frame.reset){selectionPixels.clear();selectionIdleTiles.clear();rasterTiles.clear();viewport=nextView;width=nextWidth;height=nextHeight;zoom=nextZoom;scrollX=nextX;scrollY=nextY;buckets.clear();for(Node node:nodes.values()){node.cells.clear();index(node,dirty);}}
         Set<String> selected=new HashSet<>();JSONArray selectedIds=data.optJSONArray("selectionIds");
         if(selectedIds!=null)for(int i=0;i<selectedIds.length();i++)selected.add(selectedIds.getString(i));
+        boolean enteringSelection=selection.isEmpty()&&!selected.isEmpty();
         boolean selectionChanged=!selected.equals(selection);
         if(selectionChanged){
             // Like FocusSelectionView's retained background/selection bitmap,
@@ -512,8 +521,13 @@ final class NativeScene {
         // for every old contact sequence makes rapid write/erase allocate layers
         // without bound. Newer ink keeps its birth sequence for pending sweeps.
         reconciledThrough=Math.max(reconciledThrough,frame.eraseThrough);
+        // The last composited tile already has the exact idle stacking order.
+        // Keep it when the only change is lifting a selection for a transform.
+        boolean reuseIdle = enteringSelection && !frame.reset && updates.length()==0 &&
+            removed.length()==0 && erasedCells.isEmpty() && frame.selectionBounds!=null;
         for(long key:dirty){
             Tile tile=rasterTiles.get(key);List<Node> appended=additions.get(key);
+            if (reuseIdle && tile != null) selectionIdleTiles.put(key, tile.snapshot(reconciledThrough));
             boolean erasedOnly = rasterErasure && tile != null && appended == null && !rebuild.contains(key) && buckets.containsKey(key);
             if (erasedOnly) {
                 Rect patch = erasedCells.get(key);
@@ -550,7 +564,8 @@ final class NativeScene {
         }
         if(frame.selectionBounds==null){selectionPixels.clear();selectionIdleTiles.clear();}
         else for(long cell:dirty){
-            selectionPixels.remove(cell);selectionIdleTiles.remove(cell);
+            selectionPixels.remove(cell);
+            if (!reuseIdle) selectionIdleTiles.remove(cell);
             TreeMap<String,Node> bucket=buckets.get(cell);if(bucket==null)continue;
             Tile tile=null;Canvas canvas=null;
             for(Node node:bucket.values())if(selection.contains(node.id)){
@@ -561,6 +576,7 @@ final class NativeScene {
                 selectionPixels.put(cell,tile.pixels());
                 // Idle selection preserves the actual interleaved scene order.
                 // Only an active transform lifts selected pixels into a preview.
+                if (reuseIdle && selectionIdleTiles.containsKey(cell)) continue;
                 Tile idle = rasterTile(cell, bucket, false);
                 idle.compose();
                 // Only the display thread mutates this published idle tile.

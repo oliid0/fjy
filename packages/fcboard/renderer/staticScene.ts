@@ -291,7 +291,7 @@ const paintProjection = (
   context.fillRect(x, y, w, h);
 };
 
-const _renderStaticScene = ({
+export const paintStaticScene = ({
   canvas,
   rc,
   elementsMap,
@@ -585,7 +585,7 @@ const _renderStaticScene = ({
 /** throttled to animation framerate */
 export const renderStaticSceneThrottled = throttleRAF(
   (config: StaticSceneRenderConfig) => {
-    _renderStaticScene(config);
+    paintStaticScene(config);
   },
 );
 
@@ -604,5 +604,5 @@ export const renderStaticScene = (
   // Switching from queued painting to an already frame-coalesced gesture must
   // not let the old viewport repaint over the current one on the next frame.
   renderStaticSceneThrottled.cancel();
-  _renderStaticScene(renderConfig);
+  paintStaticScene(renderConfig);
 };

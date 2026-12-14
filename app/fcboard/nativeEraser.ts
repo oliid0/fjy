@@ -30,6 +30,7 @@ const plugin = registerPlugin<{
 // centerlines otherwise parse five decimal JSON numbers per sample on Android.
 const encodeSamples = (
   samples: ReturnType<typeof prepareNativeEraseStroke>["samples"],
+  retain: (view: DataView) => void,
 ) => {
   if (samples.length < 64) {
     return {
@@ -57,6 +58,7 @@ const encodeSamples = (
   for (let i = 0; i < bytes.length; i += 8192) {
     chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
   }
+  retain(view);
   return { samplesBinary: btoa(chunks.join("")) };
 };
 
@@ -105,6 +107,24 @@ export const createNativeEraserBackend = (owner: string) => {
       nibHit: result.nibHit,
     });
   };
+  // Keep at most the same byte budget as sixteen spare 256x256 ARGB
+  // tiles. Eviction affects only reconstruction cost, never sample precision.
+  const originals = new Map<Cached, DataView>();
+  let bytes = 0;
+  const drop = (entry?: Cached) => {
+    if (entry && originals.has(entry)) {
+      bytes -= originals.get(entry)!.byteLength;
+      originals.delete(entry);
+    }
+  };
+  const retain = (entry: Cached, view: DataView) => {
+    drop(entry);
+    originals.set(entry, view);
+    bytes += view.byteLength;
+    while (bytes > 4 * 1024 * 1024) {
+      drop(originals.keys().next().value);
+    }
+  };
   const cache = new Map<string, Cached>();
   const indexed = new Map<string, Cached>();
   const dirty = new Map<string, Cached>();
@@ -128,7 +148,7 @@ export const createNativeEraserBackend = (owner: string) => {
         brush: geometry.brush,
         brushAngle: geometry.brushAngle,
         brushAspect: geometry.brushAspect,
-        ...encodeSamples(samples),
+        ...encodeSamples(samples, (view) => retain(entry, view)),
         nibOutline: geometry.nibOutline.map((p) => [p.x, p.y]),
       };
     }
@@ -146,8 +166,7 @@ export const createNativeEraserBackend = (owner: string) => {
     }
     for (const [id, entry] of entries) {
       indexed.set(id, entry);
-      // Android owns the samples now. Only fragment metadata needs to stay
-      // in the WebView. A rejected edit can regenerate its own payload.
+      // Drop the base64 string. Dense patches reference the exact source bytes.
       entry.payload = undefined;
       if (dirty.get(id) === entry) {
         dirty.delete(id);
@@ -229,6 +248,7 @@ export const createNativeEraserBackend = (owner: string) => {
     removals: readonly string[],
   ) => {
     for (const id of removals) {
+      drop(cache.get(id));
       cache.delete(id);
       preparation.delete(id);
       dirty.delete(id);
@@ -241,6 +261,7 @@ export const createNativeEraserBackend = (owner: string) => {
         source.locked ||
         !source.points.length
       ) {
+        drop(cache.get(source.id));
         if (cache.delete(source.id) || indexed.has(source.id)) {
           preparation.delete(source.id);
           dirty.delete(source.id);
@@ -256,6 +277,7 @@ export const createNativeEraserBackend = (owner: string) => {
       ) {
         continue;
       }
+      drop(previous);
       const entry: Cached = {
         source,
         version: source.version,
@@ -353,7 +375,17 @@ export const createNativeEraserBackend = (owner: string) => {
       if (cache.get(patch.id) === entry) {
         dirty.set(patch.id, entry);
       }
-      const pieces = decodePieces(patch.pieces);
+      if (
+        entry.version !== entry.source.version ||
+        entry.nonce !== entry.source.versionNonce
+      ) {
+        continue;
+      }
+      const pieces = decodePieces(
+        patch.pieces,
+        originals.get(entry),
+        entry.source,
+      );
       patches.push({
         source: entry.source,
         version: entry.version,
@@ -395,6 +427,8 @@ export const createNativeEraserBackend = (owner: string) => {
     clearTimeout(preparationTimer);
     preparationTimer = undefined;
     preparation.clear();
+    originals.clear();
+    bytes = 0;
     cache.clear();
     indexed.clear();
     dirty.clear();
@@ -410,7 +444,14 @@ export const createNativeEraserBackend = (owner: string) => {
   };
 };
 
-const decodePieces = (packed: string) => {
+const decodePieces = (
+  packed: string,
+  source?: DataView,
+  element?: FcboardFreeDrawElement,
+) => {
+  let regenerated:
+    | ReturnType<typeof prepareNativeEraseStroke>["samples"]
+    | undefined;
   const binary = atob(packed);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -421,18 +462,43 @@ const decodePieces = (packed: string) => {
   const pointBytes = 5 * Float64Array.BYTES_PER_ELEMENT;
   let offset = 0;
   while (offset < view.byteLength) {
-    const count = view.getUint32(offset);
-    offset += Uint32Array.BYTES_PER_ELEMENT;
-    if (!count || count > (view.byteLength - offset) / pointBytes) {
+    const header = view.getInt32(offset);
+    offset += 4;
+    const count = Math.abs(header);
+    if (header < 0 && !source && !regenerated && element) {
+      regenerated = prepareNativeEraseStroke(element).samples;
+    }
+    const start = header < 0 ? view.getUint32(offset) : 0;
+    if (header < 0) {
+      offset += 4;
+    }
+    const available = source
+      ? source.byteLength / pointBytes
+      : regenerated?.length ?? 0;
+    if (
+      !count ||
+      (header < 0 && (count < 3 || start + count - 2 > available)) ||
+      (header < 0 ? 2 : count) * pointBytes > view.byteLength - offset
+    ) {
       throw new Error("Native eraser returned invalid geometry");
     }
     const piece = [];
-    for (let index = 0; index < count; index++, offset += pointBytes) {
-      const x = view.getFloat64(offset);
-      const y = view.getFloat64(offset + 8);
-      const pressure = view.getFloat64(offset + 16);
-      const distance = view.getFloat64(offset + 24);
-      const brushWidth = view.getFloat64(offset + 32);
+    for (let index = 0; index < count; index++) {
+      const interior = header < 0 && index > 0 && index < count - 1;
+      if (interior && regenerated) {
+        piece.push(regenerated[start + index - 1]);
+        continue;
+      }
+      const data = interior ? source! : view;
+      const pos = interior ? (start + index - 1) * pointBytes : offset;
+      if (!interior) {
+        offset += pointBytes;
+      }
+      const x = data.getFloat64(pos);
+      const y = data.getFloat64(pos + 8);
+      const pressure = data.getFloat64(pos + 16);
+      const distance = data.getFloat64(pos + 24);
+      const brushWidth = data.getFloat64(pos + 32);
       if (
         !Number.isFinite(x + y + pressure + distance + brushWidth) ||
         brushWidth < 0

@@ -5,11 +5,6 @@ on:
     branches: [main, codex/offline-arm-interactive-math, fyusy]
   workflow_dispatch:
     inputs:
-      signing_key:
-        description: Signing certificate for release builds
-        type: choice
-        options: [app, platform]
-        default: app
       build_type:
         description: Release APKs are signed and non-debuggable
         type: choice
@@ -147,10 +142,10 @@ jobs:
         id: android-package
         working-directory: android
         env:
-          FCBOARD_RELEASE_KEYSTORE: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_BASE64', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
-          FCBOARD_SIGNING_STORE_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEYSTORE_PASSWORD', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
-          FCBOARD_SIGNING_KEY_ALIAS: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_ALIAS', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
-          FCBOARD_SIGNING_KEY_PASSWORD: ${{ inputs.build_type == 'release' && secrets[format('FCBOARD_{0}_KEY_PASSWORD', inputs.signing_key == 'platform' && 'SYSTEM_RELEASE' || 'RELEASE')] || '' }}
+          FCBOARD_RELEASE_KEYSTORE: ${{ inputs.build_type == 'release' && secrets.FCBOARD_RELEASE_KEYSTORE_BASE64 || '' }}
+          FCBOARD_SIGNING_STORE_PASSWORD: ${{ inputs.build_type == 'release' && secrets.FCBOARD_RELEASE_KEYSTORE_PASSWORD || '' }}
+          FCBOARD_SIGNING_KEY_ALIAS: ${{ inputs.build_type == 'release' && secrets.FCBOARD_RELEASE_KEY_ALIAS || '' }}
+          FCBOARD_SIGNING_KEY_PASSWORD: ${{ inputs.build_type == 'release' && secrets.FCBOARD_RELEASE_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
           chmod +x gradlew
@@ -160,7 +155,7 @@ jobs:
           if [ "$FCBOARD_BUILD_TYPE" = release ]; then
             if [ -z "$FCBOARD_RELEASE_KEYSTORE" ] || [ -z "$FCBOARD_SIGNING_STORE_PASSWORD" ] ||
                [ -z "$FCBOARD_SIGNING_KEY_ALIAS" ] || [ -z "$FCBOARD_SIGNING_KEY_PASSWORD" ]; then
-              echo "::error::Set the signing secrets for the selected release certificate before packaging Release."
+              echo "::error::Set all four FCBOARD_RELEASE_* signing secrets before packaging Release."
               exit 1
             fi
             signing_temp=$(mktemp "$RUNNER_TEMP/fcboard-signing.XXXXXX")
@@ -186,19 +181,27 @@ jobs:
           if [ "$FCBOARD_BUILD_TYPE" = release ]; then expected=false; fi
           shopt -s nullglob
           output_dir="android/app/build/outputs/apk/$FCBOARD_BUILD_TYPE"
+          signer=
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
             apks=("$output_dir/"*-"$abi-$FCBOARD_BUILD_TYPE.apk")
             if [ "${#apks[@]}" -ne 1 ]; then
               echo "::error::Expected one $FCBOARD_BUILD_TYPE APK for $abi"
               exit 1
             fi
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "${apks[0]}"
+            digest=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "${apks[0]}" |
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
+            if [[ ! "$digest" =~ ^[[:xdigit:]]{64}$ || ( -n "$signer" && "$digest" != "$signer" ) ]]; then
+              echo "::error::Expected one matching signing certificate across all APKs ($abi)"
+              exit 1
+            fi
+            signer=$digest
             debuggable=$("$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest debuggable "${apks[0]}")
             if [ "$debuggable" != "$expected" ]; then
               echo "::error::$abi has debuggable=$debuggable, expected $expected"
               exit 1
             fi
           done
+          printf 'APK signing certificate SHA-256 `%s`\n' "$signer" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload Android APK (arm64-v8a)
         uses: actions/upload-artifact@v4
         timeout-minutes: 3

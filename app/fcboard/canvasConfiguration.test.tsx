@@ -301,9 +301,10 @@ it("applies background and calibrated preferences atomically, reads committed st
         <BoardSettings api={api} device={device} />
       </SettingsNavigation>,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: t("fcboard.fine_pen") }),
-    );
+    expect(
+      screen.queryByRole("button", { name: t("fcboard.fine_pen") }),
+    ).toBeNull();
+    await configure({ tip: "fine" });
     expect(api.getAppState()).toMatchObject({
       whiteboardPenTip: "fine",
       currentItemPenMode: "brush",
@@ -311,9 +312,7 @@ it("applies background and calibrated preferences atomically, reads committed st
       currentItemStrokeColor: "#aa2222",
     });
     await configure({ tip: "thick" });
-    expect(
-      screen.getByRole("button", { name: t("fcboard.thick_pen") }),
-    ).toHaveAttribute("aria-pressed", "true");
+    expect(api.getAppState().whiteboardPenTip).toBe("thick");
     expect(api.getAppState().currentItemStrokeColor).toBe("#ffffff");
   } finally {
     panel?.unmount();
@@ -333,6 +332,7 @@ it("rejects a whole invalid batch before changing any preference or background",
       { backgroundPattern: 1, backgroundImage: "data:image/png;base64,YQ==" },
       { backgroundColor: "red" },
       { dualPen: "yes" },
+      { fineThreshold: 10, thickThreshold: 9 },
       { tip: "unknown" },
       { palmEraser: "yes" },
       { eraserSize: NaN },
@@ -527,10 +527,9 @@ it("moves two-color mode and pressure to General and preserves independent multi
     </SettingsNavigation>,
   );
   try {
-    const toggle = screen.getByRole("switch", {
-      name: t("fcboard.multi_point_switch"),
-    });
-    expect(toggle).toBeChecked();
+    expect(
+      screen.queryByRole("switch", { name: t("fcboard.multi_point_switch") }),
+    ).toBeNull();
     expect(
       screen.queryByRole("switch", {
         name: t("fcboard.factorySettings.dual_pen"),
@@ -539,6 +538,21 @@ it("moves two-color mode and pressure to General and preserves independent multi
     fireEvent.click(
       screen.getByRole("button", { name: t("fcboard.general_settings") }),
     );
+    const toggle = screen.getByRole("switch", {
+      name: t("fcboard.multi_point_switch"),
+    });
+    expect(toggle).toBeChecked();
+    expect(
+      screen.queryByLabelText(t("fcboard.palm_eraser_threshold")),
+    ).toBeNull();
+    expect(
+      screen.queryByLabelText(t("fcboard.thick_pen_contact_threshold_px")),
+    ).toBeNull();
+    expect(
+      screen.getByRole("slider", {
+        name: t("fcboard.factorySettings.variation"),
+      }),
+    ).toHaveValue("35");
     const mode = screen.getByRole("switch", {
       name: t("fcboard.factorySettings.dual_pen"),
     });
@@ -550,7 +564,6 @@ it("moves two-color mode and pressure to General and preserves independent multi
       screen.getByRole("switch", { name: t("fcboard.pen_pressure") }),
     );
     expect(api.getAppState().whiteboardPressure).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: t("fcboard.back") }));
     fireEvent.click(
       screen.getByRole("switch", { name: t("fcboard.multi_point_switch") }),
     );

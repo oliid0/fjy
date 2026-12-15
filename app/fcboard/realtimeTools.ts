@@ -217,10 +217,29 @@ const bindings = [
     required: [],
   },
   {
+    name: "board_plot",
+    command: "math.plot",
+    description:
+      "Insert an editable function graph. Supply the right side in math notation, e.g. x for y=x. Set surface for a 3D graph.",
+    properties: {
+      expression: { type: "string" },
+      surface: { type: "boolean" },
+    },
+    required: ["expression"],
+  },
+  {
+    name: "board_widget",
+    command: "tools.insert",
+    description:
+      "Insert an interactive teaching object. Use cube for a rotatable cube. For other tools inspect the tools.insert schema.",
+    properties: { kind: { type: "string" } },
+    required: ["kind"],
+  },
+  {
     name: "board_shape",
     command: "shapes.insert",
     description:
-      "Insert an editable factory shape. Use kind=cube for a cube. Omit start/end for a sensible, automatically placed default size. For exact extents pass start/end and the inspected revision. Other kinds appear in the command description.",
+      "Insert an editable factory shape. Use board_widget for interactive, rotatable solids. Omit start/end for a sensible, automatically placed default size. For exact extents pass start/end and the inspected revision. Other kinds appear in the command description.",
     properties: {
       kind: { type: "string" },
       start: point,

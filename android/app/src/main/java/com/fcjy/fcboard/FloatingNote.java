@@ -19,7 +19,6 @@ import android.view.ViewConfiguration;
 import com.getcapacitor.JSObject;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
-import android.widget.TextView;
 import com.getcapacitor.PluginCall;
 
 /** A background copy at the same screen position and with the same bitmap as the board note. */
@@ -78,24 +77,26 @@ final class FloatingNote extends FrameLayout {
         paper.setOnTouchListener((view, event) -> drawSamples(event));
         addView(paper, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        TextView dismiss = new TextView(context);
-        dismiss.setText("×");
-        dismiss.setTextSize(22);
-        dismiss.setGravity(Gravity.CENTER);
-        dismiss.setTextColor(0xff393018);
+        ImageView dismiss = addHandle(context, false, R.drawable.fc_note_close);
         dismiss.setContentDescription(call.getString("dismiss", ""));
         dismiss.setOnClickListener(view -> close.run());
-        int target = Math.round(44 * context.getResources().getDisplayMetrics().density);
-        dismiss.setOnTouchListener(new Handle(false));
-        addView(dismiss, new LayoutParams(target, target, Gravity.TOP | Gravity.RIGHT));
-        TextView resize = new TextView(context);
-        resize.setText("◢");
-        resize.setGravity(Gravity.CENTER);
-        resize.setTextSize(16);
-        resize.setTextColor(0x92393018);
+        ImageView resize = addHandle(context, true, R.drawable.fc_note_resize);
         resize.setContentDescription(call.getString("resize", ""));
-        resize.setOnTouchListener(new Handle(true));
-        addView(resize, new LayoutParams(target, target, Gravity.BOTTOM | Gravity.RIGHT));
+    }
+
+    private ImageView addHandle(Context context, boolean resize, int drawable) {
+        ImageView handle = new ImageView(context);
+        handle.setScaleType(ImageView.ScaleType.FIT_XY);
+        handle.setImageResource(drawable);
+        handle.setAlpha(0.55f);
+        int icon = Math.round(18 * scale);
+        int target = Math.round(30 * scale);
+        int right = resize ? 0 : Math.round(2 * scale);
+        int top = resize ? target - icon : Math.round(scale);
+        handle.setPadding(target - icon - right, top, right, target - icon - top);
+        handle.setOnTouchListener(new Handle(resize));
+        addView(handle, new LayoutParams(target, target, Gravity.RIGHT | (resize ? Gravity.BOTTOM : Gravity.TOP)));
+        return handle;
     }
 
     private final class Handle implements View.OnTouchListener {

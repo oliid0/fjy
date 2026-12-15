@@ -417,6 +417,22 @@ const voiceNumber = (value: string) =>
     ? Number(value)
     : (voiceVocabulary.numbers as Record<string, number>)[value.toLowerCase()];
 
+const { speechWords, patterns } = voiceVocabulary;
+const speechPatterns = {
+  timerTens: new RegExp(patterns.timerTens, "iu"),
+  timerPrefix: new RegExp(patterns.timerPrefix, "iu"),
+  intentPrefix: new RegExp(patterns.intentPrefix, "iu"),
+  alarm: new RegExp(patterns.alarm, "iu"),
+  minutes: new RegExp(patterns.minutes, "iu"),
+  pm: new RegExp(patterns.pm, "iu"),
+  note: new RegExp(patterns.note, "iu"),
+  title: new RegExp(patterns.title, "iu"),
+  emptyTitle: new RegExp(patterns.emptyTitle, "iu"),
+  two: new RegExp(patterns.two, "gu"),
+  zero: new RegExp(patterns.zero, "gu"),
+  deviceTimer: new RegExp(patterns.deviceTimer, "iu"),
+  timerName: new RegExp(patterns.timerName, "iu"),
+};
 const timerRules = timerVocabulary.intents.map(({ action, pattern }) => ({
   action,
   pattern: new RegExp(pattern, "iu"),
@@ -460,21 +476,19 @@ const timerAmount = (input?: string) => {
   if (/^\d+$/.test(input)) {
     return Number(input);
   }
-  const digits = "零一二三四五六七八九";
+  const { digits } = speechWords;
   const value = input
     .toLowerCase()
-    .replace(/[两兩]/g, "二")
-    .replace(/〇/g, "零");
-  const chinese = value.match(
-    /^([一二三四五六七八九])?十([一二三四五六七八九])?$/,
-  );
+    .replace(speechPatterns.two, digits[2])
+    .replace(speechPatterns.zero, digits[0]);
+  const chinese = value.match(speechPatterns.timerTens);
   if (chinese) {
     return (
       (chinese[1] ? digits.indexOf(chinese[1]) : 1) * 10 +
       (chinese[2] ? digits.indexOf(chinese[2]) : 0)
     );
   }
-  if (value === "一百") {
+  if (value === speechWords.hundred) {
     return 100;
   }
   if ([...value].every((digit) => digits.includes(digit))) {
@@ -489,7 +503,7 @@ const timerAmount = (input?: string) => {
 const timerCommand = (text: string): Command | null => {
   const input = text
     .normalize("NFKC")
-    .replace(/^(?:(?:请|帮我|麻烦你|please\s+)\s*)+/iu, "")
+    .replace(speechPatterns.timerPrefix, "")
     .replace(/[.!?。！？]+$/u, "")
     .trim();
   for (const { action, pattern } of timerRules) {
@@ -526,16 +540,16 @@ export const directCommand = (text: string): Command | null => {
   if (classroomCommands.has("system.intent")) {
     const phrase = request
       .normalize("NFKC")
-      .replace(/^(?:(?:请|帮我|给我|麻烦你)\s*)+/u, "")
+      .replace(speechPatterns.intentPrefix, "")
       .replace(/[。！？!]+$/u, "");
-    const alarm = phrase.match(
-      /^(?:设置|设|定)(?:一个|个)?(?:系统)?(早上|上午|下午|晚上)?([零一二三四五六七八九两十\d]{1,3})(?:点|:)(半|[零一二三四五六七八九十\d]{1,3}分?)?的?闹钟$/u,
-    );
+    const alarm = phrase.match(speechPatterns.alarm);
     if (alarm) {
       const [, period, hours, minutes] = alarm;
       let hour = timerAmount(hours);
       const minute =
-        minutes === "半" ? 30 : timerAmount(minutes?.replace(/分$/, ""));
+        minutes === speechWords.half
+          ? 30
+          : timerAmount(minutes?.replace(speechPatterns.minutes, ""));
       if (
         hour >= 0 &&
         hour < 24 &&
@@ -544,22 +558,22 @@ export const directCommand = (text: string): Command | null => {
         (!period || (hour > 0 && hour <= 12))
       ) {
         if (period) {
-          hour = (hour % 12) + (/下午|晚上/.test(period) ? 12 : 0);
+          hour = (hour % 12) + (speechPatterns.pm.test(period) ? 12 : 0);
         }
         return { name: "system.intent", args: { kind: "alarm", hour, minute } };
       }
     }
-    if (phrase.includes("系统计时器") || phrase.includes("系统倒计时")) {
+    if (speechPatterns.deviceTimer.test(phrase)) {
       const seconds = timerCommand(
-        phrase.replace(/系统计时器(?=.)/u, "计时").replace("系统", ""),
+        phrase
+          .replace(speechPatterns.timerName, speechWords.timer)
+          .replace(speechWords.device, ""),
       )?.args?.seconds;
       if (typeof seconds === "number" && seconds <= 86400) {
         return { name: "system.intent", args: { kind: "timer", seconds } };
       }
     }
-    const note = phrase.match(
-      /^(?:记下|记|写|新建)(?:一条|一个|个)?(?:待办|备忘录|笔记)[:，, ]*(.+)$/u,
-    );
+    const note = phrase.match(speechPatterns.note);
     if (note && !compoundRequests.some((pattern) => pattern.test(phrase))) {
       return {
         name: "system.intent",
@@ -594,7 +608,7 @@ export const directCommand = (text: string): Command | null => {
     switch (rule.kind) {
       case "correction": {
         const prefix = request.slice(0, request.lastIndexOf(match[1] || ""));
-        const title = /标题|標題|\b(?:title|heading)\b/i.test(prefix);
+        const title = speechPatterns.title.test(prefix);
         const target = title ? "canvas.recentTitle" : "canvas.recentWriting";
         if (
           value &&
@@ -615,12 +629,7 @@ export const directCommand = (text: string): Command | null => {
       }
       case "title":
       case "write":
-        if (
-          rule.kind === "write" &&
-          /^(?:标题|題目|標題|题目|(?:an? |the )?(?:title|heading))[。.!！?？]*$/i.test(
-            value,
-          )
-        ) {
+        if (rule.kind === "write" && speechPatterns.emptyTitle.test(value)) {
           return null;
         }
         if (value) {

@@ -1,10 +1,7 @@
 import { useEffect, useState } from "react";
 import Slider from "@mui/material/Slider";
 import Switch from "@mui/material/Switch";
-import ToggleButton from "@mui/material/ToggleButton";
-import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
-import { thickContactThreshold } from "@fcboard/fcboard/whiteboardPen";
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
@@ -66,18 +63,17 @@ export const BoardSettings = ({
         ) : (
           <BackgroundSettings state={state} onChange={update} />
         ))}
-      {page === "home" && (
-        <label>
-          {t("fcboard.multi_point_switch")}
-          <Switch
-            checked={state.multiStroke !== false}
-            disabled={document}
-            onChange={(_, value) => update({ multiStroke: value })}
-          />
-        </label>
-      )}
       {page === "general" && (
         <>
+          <label>
+            {t("fcboard.multi_point_switch")}
+            <Switch
+              checked={state.multiStroke !== false}
+              disabled={document}
+              onChange={(_, value) => update({ multiStroke: value })}
+            />
+          </label>
+
           <label>
             {t("fcboard.factorySettings.dual_pen")}
             <Switch
@@ -111,7 +107,7 @@ export const BoardSettings = ({
             <Switch
               checked={
                 device?.hardNibAvailable !== false &&
-                (state.whiteboardHardNib ?? device?.hardNib ?? false)
+                (state.whiteboardHardNib ?? device?.hardNib ?? true)
               }
               disabled={device?.hardNibAvailable === false}
               onChange={(_, checked) => update({ hardNib: checked })}
@@ -124,53 +120,10 @@ export const BoardSettings = ({
               min={0}
               max={50}
               valueLabelDisplay="auto"
-              value={state.whiteboardBrushVariation ?? 45}
+              value={state.whiteboardBrushVariation ?? 35}
               onChange={(_, value) => update({ brushVariation: value })}
             />
-            <output>{state.whiteboardBrushVariation ?? 45}</output>
-          </label>
-          <div className="fc-settings-choice">
-            <span>{t("fcboard.pen_tip")}</span>
-            <ToggleButtonGroup
-              sx={{
-                flexWrap: "wrap",
-                maxWidth: "100%",
-                "& .MuiToggleButton-root": {
-                  minWidth: 0,
-                  textTransform: "none",
-                  overflowWrap: "anywhere",
-                },
-              }}
-              size="small"
-              exclusive
-              value={state.whiteboardPenTip || "thick"}
-              aria-label={t("fcboard.pen_tip")}
-              onChange={(_, tip) => {
-                if (tip) {
-                  update({ tip });
-                }
-              }}
-            >
-              <ToggleButton value="fine">{t("fcboard.fine_pen")}</ToggleButton>
-              <ToggleButton value="thick">
-                {t("fcboard.thick_pen")}
-              </ToggleButton>
-            </ToggleButtonGroup>
-          </div>
-          <label>
-            {t("fcboard.thick_pen_contact_threshold_px")}
-            <input
-              type="number"
-              min="1"
-              max="240"
-              value={thickContactThreshold(state, device) ?? ""}
-              onChange={(event) => {
-                const value = event.target.valueAsNumber;
-                if (Number.isFinite(value) && value >= 1 && value <= 240) {
-                  update({ thickThreshold: value });
-                }
-              }}
-            />
+            <output>{state.whiteboardBrushVariation ?? 35}</output>
           </label>
           <label>
             {t("fcboard.palm_erasing")}
@@ -178,20 +131,6 @@ export const BoardSettings = ({
               checked={state.palmEraser !== false}
               onChange={(_, checked) => update({ palmEraser: checked })}
             />
-          </label>
-          <label>
-            {t("fcboard.palm_eraser_threshold")}
-            <Slider
-              aria-label={t("fcboard.palm_eraser_threshold")}
-              min={16}
-              max={120}
-              valueLabelDisplay="auto"
-              value={state.palmEraserThreshold ?? device?.palmThreshold ?? 36}
-              onChange={(_, value) => update({ palmThreshold: value })}
-            />
-            <output>
-              {state.palmEraserThreshold ?? device?.palmThreshold ?? 36}px
-            </output>
           </label>
         </>
       )}

@@ -67,10 +67,10 @@ export const canvasConfigurationSnapshot = (
         state.whiteboardPenTip ||
         (state.whiteboardDualPen ?? device?.dualPen ? "fine" : "thick"),
       mode: state.currentItemInkAssist || state.currentItemPenMode || "hard",
-      brushVariation: state.whiteboardBrushVariation ?? 45,
+      brushVariation: state.whiteboardBrushVariation ?? 35,
       hardNib:
         device?.hardNibAvailable !== false &&
-        (state.whiteboardHardNib ?? device?.hardNib ?? false),
+        (state.whiteboardHardNib ?? device?.hardNib ?? true),
       hardNibAvailable: device?.hardNibAvailable !== false,
       dualPen: state.whiteboardDualPen ?? device?.dualPen ?? false,
       pressure: state.whiteboardPressure === true,
@@ -158,6 +158,19 @@ export const canvasConfigurationPatch = (
     patch.currentItemInkAssist = undefined;
   }
   const threshold = thickContactThreshold({ ...state, ...patch }, device);
+  const fine =
+    patch.whiteboardFineThreshold ??
+    state.whiteboardFineThreshold ??
+    device?.fineThreshold;
+  if (
+    (patch.whiteboardFineThreshold !== undefined ||
+      patch.whiteboardThickThreshold !== undefined) &&
+    fine !== undefined &&
+    threshold !== undefined &&
+    fine >= threshold
+  ) {
+    throw invalid();
+  }
   if (patch.whiteboardHardNib && device?.hardNibAvailable === false) {
     throw invalid();
   }

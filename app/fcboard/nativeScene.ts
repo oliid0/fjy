@@ -150,8 +150,8 @@ export const nativeSceneNode = (
   if (
     !isNonDeletedElement(element) ||
     !config.elementsMap.has(element.id) ||
-    (config.renderConfig.gizmoPreviewId &&
-      element.customData?.fcWidget?.id === config.renderConfig.gizmoPreviewId)
+    (element.customData?.fcWidget?.id &&
+      config.renderConfig.gizmoPreviewIds?.has(element.customData.fcWidget.id))
   ) {
     return;
   }
@@ -828,12 +828,12 @@ export const createNativeSceneRenderer = (
     }
   };
   const stopRenderer = api.registerNativeSceneRenderer((config) => {
-    const previousGizmo = latest?.renderConfig.gizmoPreviewId;
-    const nextGizmo = config.renderConfig.gizmoPreviewId;
+    const previousGizmo = latest?.renderConfig.gizmoPreviewIds;
+    const nextGizmo = config.renderConfig.gizmoPreviewIds;
     if (previousGizmo !== nextGizmo) {
       for (const [id, widget] of widgetSources) {
         if (
-          (widget === previousGizmo || widget === nextGizmo) &&
+          !!previousGizmo?.has(widget) !== !!nextGizmo?.has(widget) &&
           !dirty.has(id)
         ) {
           dirty.set(id, -1);

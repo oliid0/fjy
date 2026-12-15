@@ -634,6 +634,11 @@ export const TeachingTools = ({
         },
       ),
       classroomCommands.register(
+        "tools.close",
+        "Close the toolbox and its shape palette.",
+        () => setOpen(false),
+      ),
+      classroomCommands.register(
         "tools.insert",
         `Insert a native teaching object; args.kind=${Object.keys(
           teachingTools,

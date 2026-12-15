@@ -401,6 +401,12 @@ it("closes the tool picker with the toolbar and allows the AI to show it again",
   expect(
     screen.getByRole("dialog", { name: t("fcboard.toolbox") }),
   ).toBeInTheDocument();
+  await act(async () => {
+    await classroomCommands.execute({ name: "tools.close" });
+  });
+  expect(
+    screen.queryByRole("dialog", { name: t("fcboard.toolbox") }),
+  ).toBeNull();
 });
 
 it("starts the independent timer without creating a teaching object and rejects its obsolete insertion path", async () => {

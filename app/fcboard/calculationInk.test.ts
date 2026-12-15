@@ -185,7 +185,7 @@ it("recovers the enclosing parentheses around a two-dimensional fraction", () =>
 it("retains fraction bars, single minus signs, and incomplete equals signs", () => {
   for (const ink of [fraction, equals.slice(0, -1), equals.slice(0, 2)]) {
     expect(calculationInk(ink)).toEqual({ complete: false, strokes: ink });
-    expect(inkRecognitionDelay("calculation", ink)).toBe(2000);
+    expect(inkRecognitionDelay("calculation", ink)).toBe(560);
   }
 });
 
@@ -524,4 +524,34 @@ it("separates the handwritten y=x² at an equals sign drawn in three strokes", (
     inkRecognitionDelay("function"),
   );
   expect(hasStructuredMathInk(right)).toBe(true);
+});
+
+it("accepts paired slanted terminal strokes but not a crossing mark", () => {
+  const operands = equals.slice(0, 2);
+  expect(
+    inkRecognitionDelay("calculation", [
+      ...operands,
+      [
+        [80, 35],
+        [105, 25],
+      ],
+      [
+        [80, 46],
+        [105, 36],
+      ],
+    ]),
+  ).toBe(80);
+  expect(
+    calculationInk([
+      ...operands,
+      [
+        [80, 35],
+        [105, 25],
+      ],
+      [
+        [80, 36],
+        [105, 46],
+      ],
+    ]).complete,
+  ).toBeFalsy();
 });

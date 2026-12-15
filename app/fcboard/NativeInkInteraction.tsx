@@ -560,7 +560,7 @@ export const NativeInkInteraction = ({
           pressureEnabled:
             state.whiteboardPressure === true &&
             !fixedRecognitionWidth(data.assist),
-          variation: data.variation ?? 45,
+          variation: data.variation ?? 35,
           ...(data.pen === "rainbow" && !data.gradient
             ? {
                 rainbow: {

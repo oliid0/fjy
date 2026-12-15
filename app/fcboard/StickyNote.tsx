@@ -282,7 +282,16 @@ export const StickyNote = ({
         {...frame}
         title={title}
         dragToClose
-        dragIcon={<span aria-hidden="true">×</span>}
+        dragIcon={
+          <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+            <path
+              d="M5 5L13 13M13 5L5 13"
+              stroke="#393018"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        }
         minimumSize={{ width: 96, height: 80 }}
       >
         {(close) => (

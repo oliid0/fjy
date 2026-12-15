@@ -3081,10 +3081,10 @@
     border: 0;
     font-size: 13px;
   }
-  .fc-settings-layout[data-settings-page="home"]
+  .fc-settings-layout[data-settings-page="general"]
     .fc-settings-fields
     label.fc-settings-brush-variation {
-    grid-template-columns: minmax(100px, 1fr) minmax(70px, 140px) 32px;
+    grid-template-columns: minmax(0, 1fr) minmax(64px, 140px) 32px;
     gap: 5px;
     output {
       grid-column: 3;

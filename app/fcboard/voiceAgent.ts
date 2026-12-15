@@ -75,7 +75,10 @@ export const runVoiceAgent = async (
     assertCurrent();
   }
   const initialState = boardObservationState();
-  const settings = { ...configured, model: visionModel(configured) };
+  const settings =
+    image || voiceNeedsVisualContext(text)
+      ? { ...configured, model: visionModel(configured) }
+      : configured;
   const live = configured.speech === "cloud";
   const allowed = (name: string) =>
     !["agent.say", "agent.checkpoint", "voice.speak"].includes(name) &&

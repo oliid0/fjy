@@ -1,7 +1,7 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import { exportToBlob } from "@fcboard/fcboard";
 
-import { BoardThumbnail } from "./BoardThumbnail";
+import { BoardThumbnail, prepareBoardThumbnail } from "./BoardThumbnail";
 import { render } from "./test/render";
 
 import type { Board } from "./boards";
@@ -174,5 +174,25 @@ it("uses actual portrait canvas proportion and never exports invisible pages or 
   );
   expect(release).toHaveBeenCalledWith("blob:visible");
   expect(screen.getAllByRole("img")).toHaveLength(1);
+  view.unmount();
+});
+
+it("uses the prepared page on the first layout without waiting for intersection or showing a status", async () => {
+  const board = page();
+  const size = { width: 1280, height: 720, pixelRatio: 3 };
+  vi.mocked(exportToBlob).mockResolvedValue(new Blob(["ready"]));
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:prepared");
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await prepareBoardThumbnail(board, size);
+  const view = render(<BoardThumbnail board={board} canvasSize={size} />);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("img")).toHaveAttribute("src", "blob:prepared");
+  expect(exportToBlob).toHaveBeenCalledTimes(1);
   view.unmount();
 });

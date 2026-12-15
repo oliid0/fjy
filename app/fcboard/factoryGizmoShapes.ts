@@ -417,6 +417,26 @@ export const factoryGizmoShapes = (
         angle: 0,
       } as FcboardElementSkeleton;
     }
+    // Linear elements pivot about their bounds, but x/y refer to the first
+    // point. Rotate the actual vertices, including negative leg/tick offsets.
+    if (element.type === "line") {
+      const cos = Math.cos(radians) * size;
+      const sin = Math.sin(radians) * size;
+      const points = element.points.map(([x, y]) =>
+        pointFrom(x * cos - y * sin, x * sin + y * cos),
+      );
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      return {
+        ...element,
+        x: element.x * cos - element.y * sin,
+        y: element.x * sin + element.y * cos,
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys),
+        points,
+        strokeWidth: element.strokeWidth * size,
+      } as FcboardElementSkeleton;
+    }
     const cx = (element.x + element.width / 2) * size;
     const cy = (element.y + element.height / 2) * size;
     return {
@@ -433,13 +453,6 @@ export const factoryGizmoShapes = (
       height: element.height * size,
       angle: radians,
       strokeWidth: element.strokeWidth * size,
-      ...(element.type === "line"
-        ? {
-            points: element.points.map(([x, y]) =>
-              pointFrom(x * size, y * size),
-            ),
-          }
-        : {}),
       ...(element.type === "text" ? { fontSize: element.fontSize * size } : {}),
     } as FcboardElementSkeleton;
   });

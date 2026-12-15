@@ -19,6 +19,7 @@ public class MainActivity extends BridgeActivity {
             }, "native-ink-state"));
     final AppVisualControl visualControl = new AppVisualControl(this);
     private SplashScreenViewProvider launchSplash;
+    private android.widget.FrameLayout launchCover;
     private final java.util.List<Runnable> startupCallbacks = new java.util.ArrayList<>();
     private boolean startupPending, startupReleased, webPresented;
     private final Runnable startupFrameTimeout = () -> {
@@ -41,7 +42,6 @@ public class MainActivity extends BridgeActivity {
         if (startupPending) return;
         startupPending = true;
         android.webkit.WebView web = getBridge().getWebView();
-        web.setAlpha(1f);
         web.postDelayed(startupVisualTimeout, 1200);
         startup(nativeFrame ? "native.input-ready" : "web.fallback-ready");
         // Wait for the first window frame that includes the final overlays.
@@ -64,8 +64,8 @@ public class MainActivity extends BridgeActivity {
     private void releaseStartup() {
         if (startupReleased || isFinishing() || isDestroyed()) return;
         startupReleased = true;
-        // An opening page can already accept and display real strokes while
-        // the WebView loads. Restore launches reach here only after web commit.
+        // The first Surface frame may be an empty sheet. Reveal only once
+        // both the input configuration and WebView controls have committed.
         removeLaunchSplash();
         startup("board.input-enabled");
         boardInput().recheckTouchMapping();
@@ -83,7 +83,15 @@ public class MainActivity extends BridgeActivity {
         startupCallbacks.clear();
         nativeStartup.completeRestore();
     }
+    private void removeLaunchCover() {
+        if (launchCover == null) return;
+        if (launchCover.getParent() instanceof android.view.ViewGroup) {
+            ((android.view.ViewGroup) launchCover.getParent()).removeView(launchCover);
+        }
+        launchCover = null;
+    }
     private void removeLaunchSplash() {
+        removeLaunchCover();
         if (launchSplash != null) {
             launchSplash.remove();
             launchSplash = null;
@@ -118,10 +126,18 @@ public class MainActivity extends BridgeActivity {
         boardWeb = new CapacitorWebView(this, null);
         boardWeb.setId(com.getcapacitor.android.R.id.webview);
         boardWeb.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        if (openingProfile != null) {
-            boardWeb.setAlpha(0f);
-        }
+        // Keep Chromium drawing beneath the splash. An alpha-zero WebView
+        // defers the first expensive GPU draw until the toolbar is revealed.
         host.addView(boardWeb, new android.widget.FrameLayout.LayoutParams(-1, -1));
+        // Some launchers skip the splash exit callback. Keep the same icon
+        // until the platform hands us its splash or the board is usable.
+        launchCover = new android.widget.FrameLayout(this);
+        launchCover.setBackgroundColor(android.graphics.Color.WHITE);
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.drawable.fcboard_icon);
+        int size = Math.round(288 * getResources().getDisplayMetrics().density);
+        launchCover.addView(logo, new android.widget.FrameLayout.LayoutParams(size, size, android.view.Gravity.CENTER));
+        host.addView(launchCover, new android.widget.FrameLayout.LayoutParams(-1, -1));
         super.setContentView(host);
         startup("surface.preparing");
     }
@@ -140,7 +156,6 @@ public class MainActivity extends BridgeActivity {
         if (openingProfile == null || openingScene == null) return;
         plugin.prepareOpeningPage(openingProfile, () -> {
             if (isFinishing() || isDestroyed()) return;
-            releaseStartup();
             startup("native.opening-page");
         });
     }
@@ -270,6 +285,7 @@ public class MainActivity extends BridgeActivity {
             if (startupReleased || getBridge() == null) provider.remove();
             else {
                 launchSplash = provider;
+                removeLaunchCover();
                 startup("splash.attached");
             }
         });

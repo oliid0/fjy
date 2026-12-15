@@ -19,7 +19,11 @@ import { classroomCommands } from "./commands";
 import { registerCanvasCommands } from "./canvasCommands";
 import { TeachingTools } from "./TeachingTools";
 import { readWidgets, renderWidget, widgetDefaults } from "./widgets";
-import { compassGeometry, gizmoPoint } from "./factoryGizmoShapes";
+import {
+  compassGeometry,
+  gizmoPoint,
+  factoryGizmoShapes,
+} from "./factoryGizmoShapes";
 import { adaptGizmo } from "./adaptiveGizmo";
 
 vi.mock("@fcboard/fcboard", async (original) => ({
@@ -272,7 +276,7 @@ it("measures with the protractor needle and inserts the measured arc rather than
     });
     pointer(draw, "pointerdown", 750, 320);
     expect(
-      tools.container.querySelector(".fc-factory-gizmos polyline"),
+      tools.container.querySelector(".fc-factory-gizmos > g > polyline"),
     ).not.toBeNull();
     expect(draw.querySelector("image")?.getAttribute("href")).toContain(
       "draw_arc_down",
@@ -282,7 +286,7 @@ it("measures with the protractor needle and inserts the measured arc rather than
     ).toBe(false);
     pointer(draw, "pointercancel", 750, 320);
     expect(
-      tools.container.querySelector(".fc-factory-gizmos polyline"),
+      tools.container.querySelector(".fc-factory-gizmos > g > polyline"),
     ).toBeNull();
     pointer(draw, "pointerdown", 750, 320);
     pointer(draw, "pointerup", 750, 320);
@@ -818,3 +822,33 @@ it("preserves the saved compass geometry when the display density changes", () =
     vi.unstubAllGlobals();
   }
 });
+
+it.each([-179.97, 90, 37])(
+  "keeps every committed compass vertex on its handle overlay at %s degrees",
+  (rotation) => {
+    const widget = {
+      id: "pivot",
+      kind: "compass" as const,
+      position: { x: 0, y: 0 },
+      params: { ...widgetDefaults(), size: 0.75, rotation },
+    };
+    const local = factoryGizmoShapes(widget, true);
+    const saved = factoryGizmoShapes(widget);
+    let checked = 0;
+    local.forEach((shape, i) => {
+      const committed = saved[i];
+      if (shape.type !== "line" || committed.type !== "line") {
+        return;
+      }
+      expect(committed.angle).toBe(0);
+      shape.points?.forEach(([dx, dy], j) => {
+        const [x, y] = gizmoPoint(widget, shape.x + dx, shape.y + dy);
+        const [u, v] = committed.points![j];
+        expect(committed.x + u).toBeCloseTo(x);
+        expect(committed.y + v).toBeCloseTo(y);
+        checked++;
+      });
+    });
+    expect(checked).toBeGreaterThan(50);
+  },
+);

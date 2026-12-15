@@ -131,7 +131,7 @@ it("hides and restores only the moving gizmo while the native canvas keeps rende
           present = resolve;
         }),
     );
-    act(() => api.setGizmoPreview!("ruler", hidden));
+    act(() => api.setGizmoPreview!(new Set(["ruler"]), hidden));
     await waitFor(() => expect(native.synchronize).toHaveBeenCalledTimes(1));
     expect(native.synchronize.mock.calls[0][0]).toMatchObject({
       removals: [ruler.id],
@@ -146,7 +146,7 @@ it("hides and restores only the moving gizmo while the native canvas keeps rende
     const restored = vi.fn();
     act(() => {
       api.updateScene({ elements: [moved, other] });
-      api.setGizmoPreview!(undefined, restored);
+      api.setGizmoPreview!(new Set(), restored);
     });
     expect(restored).not.toHaveBeenCalled();
     await waitFor(() => expect(restored).toHaveBeenCalledTimes(1));

@@ -18,7 +18,7 @@ final class NativeBrush {
     private final Path tail = new Path();
     private final Path body = new Path();
     private long revision, tailRevision = -1;
-    private Node previous, current, source;
+    private Node first, previous, current, source;
     private float lastWidth, lastVelocity;
     private int nodes;
     private boolean finished;
@@ -74,7 +74,7 @@ final class NativeBrush {
             }
         }
         previous = current; current = new Node(x, y, Math.max(hard ? unit / 4 : unit, Math.max(base*.08f, lastWidth))); nodes++;
-        if (nodes == 1) { source = current; stamp(null, current); }
+        if (nodes == 1) { first = source = current; stamp(null, current); }
         pending++;
         // The first curve finalized after an erasure can still belong to
         // the pre-erase tip. Clip it independently from the later samples.
@@ -135,7 +135,10 @@ final class NativeBrush {
         if (tailRevision != revision) {
             tail.rewind();
             if (nodes > 1) {
-                Node tip=(hard ? nib : finished) ? new Node(current.x,current.y,0) : current;
+                // Match factoryBrushWidths. Taper only on lift, never shorten a live contact.
+                boolean taper = finished && (!hard || (nib && nodes >= 3 &&
+                    (nodes == 3 || Math.hypot(current.x-first.x, current.y-first.y) >= 30 * unit)));
+                Node tip=taper ? new Node(current.x,current.y,0) : current;
                 Node end=curve(tail,source,previous,tip,nodes==2); line(tail,end,tip);
             }
             tailRevision = revision;

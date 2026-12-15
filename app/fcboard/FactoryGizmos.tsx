@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t, useI18n } from "@fcboard/fcboard/i18n";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
@@ -61,7 +61,6 @@ type Gesture = {
   revision: number;
   lastAngle?: number;
   sweep: number;
-  previewRequested?: boolean;
   rulerWidth?: number;
   pinch?: { span: number };
   viewport: { x: number; y: number; scale: number };
@@ -208,7 +207,16 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
   const [preview, setPreview] = useState<[number, number][]>([]);
   const compassArc = useRef<SVGPathElement>(null);
   const [previewWidget, setPreviewWidget] = useState<Widget>();
-  const [newArtwork, setNewArtwork] = useState<ReadonlySet<string>>();
+  // Keep the artwork and handles in one SVG transform for the full gesture.
+  // Selection, export and document ink continue to use the saved geometry.
+  const liveArtwork =
+    !!api.setGizmoPreview && !view.document && !view.hidden && !view.selecting;
+  useLayoutEffect(() => {
+    api.setGizmoPreview?.(
+      new Set(liveArtwork ? widgets.map(({ id }) => id) : []),
+    );
+  }, [api, liveArtwork, widgets]);
+  useLayoutEffect(() => () => api.setGizmoPreview?.(new Set()), [api]);
   const settleFrame = useRef(0);
   const settling = useRef<Gesture | undefined>(undefined);
   const documentPreview = (id?: string) => {
@@ -298,7 +306,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       compassArc.current?.removeAttribute("d");
     };
     if (!active || (!committed && !hasPreview && !arcCommit)) {
-      api.setGizmoPreview?.();
       documentPreview();
       settle();
       return;
@@ -307,7 +314,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
     setPreviewWidget(committed ? active.next : active.original);
     const restored = () => {
       if (settling.current === active) {
-        setNewArtwork(undefined);
         settleFrame.current = requestAnimationFrame(settle);
       }
     };
@@ -325,17 +331,12 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
             restored();
           }
         });
-    } else if (api.setGizmoPreview) {
-      const acknowledge = () => {
+    } else if (arcCommit && api.setGizmoPreview) {
+      void arcCommit.then(() => {
         if (settling.current === active) {
           api.setGizmoPreview?.(undefined, restored);
         }
-      };
-      if (arcCommit) {
-        void arcCommit.then(acknowledge);
-      } else {
-        acknowledge();
-      }
+      }, restored);
     } else {
       restored();
     }
@@ -401,23 +402,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       const nextWidgets = readWidgets(api).filter((widget) =>
         factoryGizmoKinds.has(widget.kind),
       );
-      const added = nextWidgets.filter(
-        ({ id }) => !liveWidgetIds.current.has(id),
-      );
       liveWidgetIds.current = new Set(nextWidgets.map((widget) => widget.id));
-      if (
-        added.length &&
-        !document &&
-        !gesture.current &&
-        !settling.current &&
-        api.setGizmoPreview
-      ) {
-        setNewArtwork(
-          (previous) =>
-            new Set([...(previous ?? []), ...added.map(({ id }) => id)]),
-        );
-        api.setGizmoPreview(undefined, () => setNewArtwork(undefined));
-      }
       setWidgets((previous) =>
         JSON.stringify(previous) === JSON.stringify(nextWidgets)
           ? previous
@@ -613,22 +598,18 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
       sweep: 0,
     };
     if (settling.current) {
-      const previous = settling.current;
       settling.current = undefined;
       cancelAnimationFrame(settleFrame.current);
       settleFrame.current = 0;
       compassArc.current?.removeAttribute("d");
-      if (previous.next.id === widget.id) {
-        if (view.document) {
-          documentPreview(widget.id);
-        } else {
-          api.setGizmoPreview?.(widget.id);
-        }
-      } else {
-        api.setGizmoPreview?.();
-        documentPreview();
-        setPreviewWidget(undefined);
+      documentPreview();
+      setPreviewWidget(undefined);
+    }
+    if (!isLine(action) && action !== "delete") {
+      if (view.document) {
+        documentPreview(widget.id);
       }
+      setPreviewWidget(widget);
     }
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -882,23 +863,7 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
         }
         const controls = active.controls;
         if (!controls?.hasAttribute("data-gizmo-active")) {
-          if (active.previewRequested) {
-            return;
-          }
-          active.previewRequested = true;
-          const show = () => {
-            if (gesture.current === active) {
-              setPreviewWidget(active.next);
-            }
-          };
-          if (view.document) {
-            documentPreview(active.next.id);
-            show();
-          } else if (api.setGizmoPreview) {
-            api.setGizmoPreview(active.next.id, show);
-          } else {
-            show();
-          }
+          setPreviewWidget(active.next);
         } else if (
           active.action === "move" ||
           (active.original.kind !== "protractor" &&
@@ -1014,7 +979,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
           // SVG paths are not CSS layout boxes. Disable native panning on the
           // SVG viewport so a real touch drag is not cancelled after its slop.
           touchAction: "none",
-          zIndex: view.document ? 22 : "var(--zIndex-svgLayer)",
+          // Floating plots have a transparent gesture layer at 4. Only the
+          // individual instrument handles and bodies intercept input here.
+          zIndex: view.document ? 22 : 5,
           visibility: view.hidden || view.selecting ? "hidden" : "visible",
           // Hidden SVG descendants can override visibility or pointer-events.
           // Remove this interaction layer from hit testing during object selection.
@@ -1285,10 +1252,6 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                 style={{ pointerEvents: "auto" }}
                 transform={transform(widget)}
               >
-                {(previewWidget?.id === widget.id ||
-                  newArtwork?.has(widget.id)) && (
-                  <GizmoArtwork widget={widget} />
-                )}
                 {widget.kind === "protractor" ? (
                   <rect
                     width={360}
@@ -1344,6 +1307,9 @@ export const FactoryGizmos = ({ api }: { api: FcboardImperativeAPI }) => {
                     }}
                     onPointerDown={(event) => begin(event, widget, "move")}
                   />
+                )}
+                {(liveArtwork || previewWidget?.id === widget.id) && (
+                  <GizmoArtwork widget={widget} />
                 )}
                 {(widget.kind === "ruler" || widget.kind === "setSquare") && (
                   <rect

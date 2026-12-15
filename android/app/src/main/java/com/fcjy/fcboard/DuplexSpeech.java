@@ -86,6 +86,7 @@ final class DuplexSpeech {
                 NativeVoiceAudio nativeAudio = new NativeVoiceAudio(
                     routing,
                     (playing) -> {
+                        android.util.Log.i("FcboardVoice", "playing=" + playing);
                         emit(session, new JSObject().put("type", "audio.playing").put("playing", playing));
                     },
                     (message) -> fail(session, message)
@@ -115,6 +116,18 @@ final class DuplexSpeech {
                             JSONObject event = new JSONObject(text);
                             String type = event.optString("type");
                             String responseId = event.optString("response_id");
+                            switch (type) {
+                                case "conversation.item.input_audio_transcription.completed":
+                                case "conversation.item.input_audio_transcription.failed":
+                                case "response.function_call_arguments.done":
+                                case "response.output_audio.started":
+                                case "response.output_audio.done":
+                                case "response.canceled":
+                                case "session.created":
+                                case "session.closed":
+                                    android.util.Log.i("FcboardVoice", type);
+                                    break;
+                            }
                             synchronized (session) {
                                 if ("input_audio_buffer.speech_started".equals(type) ||
                                         "conversation.item.input_audio_transcription.started".equals(type)) {
@@ -150,6 +163,7 @@ final class DuplexSpeech {
                                 JSONObject detail = event.optJSONObject("error");
                                 String message = event.optString("message", detail == null ? "The live speech service returned an error" : detail.optString("message", "The live speech service returned an error"));
                                 long code = event.optLong("status_code", event.optLong("code", detail == null ? 0 : detail.optLong("code", 0)));
+                                android.util.Log.w("FcboardVoice", "service error code=" + code);
                                 fail(session, message + (code == 0 ? "" : " [" + code + "]")); return;
                             }
                             emit(session, event);
@@ -211,12 +225,19 @@ final class DuplexSpeech {
                 if (!("input_audio_mute.commit".equals(type) || "input_audio_unmute.commit".equals(type) ||
                       "input_audio_buffer.append".equals(type) ||
                       "response.cancel".equals(type) ||
+                      "speech_text_buffer.replacement.append".equals(type) ||
+                      "speech_text_buffer.replacement.commit".equals(type) ||
                       "conversation.item.create".equals(type) ||
                       (session.vision && !session.inputMuted && "input_image_buffer.append".equals(type) &&
                         event.optString("image").length() <= 256000 && session.socket.queueSize() <= 64000))) {
                     throw new IOException("Unsupported live speech event");
                 }
-                send(session, event); call.resolve();
+                send(session, event);
+                if ("conversation.item.create".equals(type)) {
+                    org.json.JSONArray items = event.optJSONArray("items");
+                    android.util.Log.i("FcboardVoice", "receipts=" + (items == null ? 0 : items.length()));
+                }
+                call.resolve();
             } catch (Exception | LinkageError error) { call.reject(error.toString()); }
         });
     }

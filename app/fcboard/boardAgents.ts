@@ -185,11 +185,7 @@ export const registerBoardAgents = (
         );
       }
     }
-    const settings = {
-      ...configured,
-      model: visionModel(configured),
-    };
-    const endpoint = agentResponsesEndpoint(settings.endpoint);
+    const endpoint = agentResponsesEndpoint(configured.endpoint);
     const revision = classroomCommands.revision;
     const current = () => classroomCommands.isCurrent(revision, signal);
     const visible =
@@ -199,6 +195,9 @@ export const registerBoardAgents = (
             capture: true,
           })
         : undefined;
+    const settings = visible?.image
+      ? { ...configured, model: visionModel(configured) }
+      : configured;
     const permitted = workerCommand;
     const messages: Message[] = [
       {

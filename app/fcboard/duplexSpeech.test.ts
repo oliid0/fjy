@@ -617,7 +617,7 @@ it("submits a revised board question once and displays the model reply", async (
   }
 });
 
-it("reports running work, then returns the result to a new read call in the same round", async () => {
+it("keeps the first call for slow work and answers every new read without repeating it", async () => {
   const callbacks = view();
   const viewCaption = callbacks.caption;
   const handle = await startDuplexSpeech(callbacks);
@@ -651,14 +651,10 @@ it("reports running work, then returns the result to a new read call in the same
       ],
     });
     const turn = receive.mock.lastCall![2] as DuplexTurn;
-    await vi.advanceTimersByTimeAsync(450);
-    expect(
-      events().find((e) => e.type === "conversation.item.create")?.items[0]
-        .content[0].text,
-    ).toBe('{"state":"running"}');
-    expect(
-      events().some((e) => e.type === "speech_text_buffer.replacement.append"),
-    ).toBe(false);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(events().some((e) => e.type === "conversation.item.create")).toBe(
+      false,
+    );
     const progress = "I’ll look at the slide.";
     emit({
       type: "response.output_text.delta",
@@ -686,12 +682,13 @@ it("reports running work, then returns the result to a new read call in the same
     });
     const outputs = () =>
       events().filter((event) => event.type === "conversation.item.create");
-    expect(outputs()).toHaveLength(1);
+    expect(outputs()).toHaveLength(0);
     const answer = "The slide shows two intersecting lines.";
     await turn.finish({ state: "completed", answer }, answer);
-    expect(outputs()).toHaveLength(2);
-    expect(outputs()[1]).toMatchObject({
+    expect(outputs()).toHaveLength(1);
+    expect(outputs()[0]).toMatchObject({
       items: [
+        { call_id: "slide-read", role: "tool" },
         {
           call_id: "slide-result",
           role: "tool",
@@ -790,6 +787,161 @@ it("keeps sending the screen at the negotiated rate without a camera provider", 
     await vi.advanceTimersByTimeAsync(1000);
     expect(captureBoard).toHaveBeenCalledTimes(3);
   } finally {
+    await handle.cancel();
+  }
+});
+
+it.each([true, false])(
+  "answers a malformed call once and only covers missing speech (model replied %s)",
+  async (replied) => {
+    const handle = await startDuplexSpeech(view());
+    try {
+      await handle.listen(vi.fn(), vi.fn());
+      vi.useFakeTimers();
+      const event = {
+        type: "response.function_call_arguments.done",
+        name: "read_agent_turn",
+        call_id: "bad-json",
+        arguments: "{",
+      };
+      emit(event);
+      emit(event);
+      await vi.advanceTimersByTimeAsync(10);
+      const receipts = events()
+        .flatMap((item) => item.items ?? [])
+        .filter((item) => item.call_id === "bad-json");
+      expect(receipts).toHaveLength(1);
+      expect(JSON.parse(receipts[0].content[0].text).state).toBe("failed");
+      emit({ type: "response.output_audio.started" });
+      if (replied) {
+        emit({ type: "audio.playing", playing: true });
+      }
+      await vi.advanceTimersByTimeAsync(2300);
+      expect(
+        events().filter(
+          (e) => e.type === "speech_text_buffer.replacement.commit",
+        ),
+      ).toHaveLength(replied ? 0 : 1);
+      expect(mocks.engine.stopMicrophone).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      await handle.cancel();
+    }
+  },
+);
+
+it.each([
+  [
+    "Crée un cube que je peux tourner",
+    { operation: "tools.insert", args_json: '{"kind":"cube"}' },
+    { name: "tools.insert", args: { kind: "cube" } },
+  ],
+  [
+    "Zeichne y gleich x",
+    { operation: "math.plot", args_json: '{"expression":"x"}' },
+    { name: "math.plot", args: { expression: "x" } },
+  ],
+  ["画一个立方体和 y=x", {}, undefined],
+] as const)(
+  "uses the final transcript and one verified receipt for %s",
+  async (text, args, expected) => {
+    const handle = await startDuplexSpeech(view());
+    try {
+      const transcript = vi.fn();
+      await handle.listen(transcript, vi.fn());
+      emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        transcript: text,
+      });
+      const request = {
+        type: "response.function_call_arguments.done",
+        name: "read_agent_turn",
+        call_id: "operation",
+        arguments: JSON.stringify({ user_text: "A paraphrase", ...args }),
+      };
+      emit(request);
+      const turn = transcript.mock.lastCall![2] as DuplexTurn;
+      expect(transcript).toHaveBeenLastCalledWith(text, true, turn);
+      expect(turn.command).toEqual(expected);
+      await turn.finish({ state: "completed" });
+      emit(request);
+      emit({ ...request, call_id: "read-again" });
+      expect(transcript.mock.calls.filter(([, final]) => final)).toHaveLength(
+        1,
+      );
+      expect(
+        events()
+          .flatMap((e) => e.items || [])
+          .map((item) => item.call_id),
+      ).toEqual(["operation", "read-again"]);
+    } finally {
+      await handle.cancel();
+    }
+  },
+);
+
+it("returns concurrent task outcomes to their own call after an intervening timer reply", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const readTask = vi.fn(async (id: string | undefined) => {
+    await pending;
+    return id === "a"
+      ? { state: "completed" as const, answer: "42" }
+      : { state: "failed" as const, detail: "No slide" };
+  });
+  const handle = await startDuplexSpeech({ ...view(), readTask });
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    const request = (id: string, text: string, command = {}) => {
+      emit({ type: "input_audio_buffer.speech_started", question_id: id });
+      emit({
+        type: "conversation.item.input_audio_transcription.completed",
+        question_id: id,
+        transcript: text,
+      });
+      emit({
+        type: "response.function_call_arguments.done",
+        question_id: id,
+        name: "read_agent_turn",
+        call_id: id,
+        arguments: JSON.stringify({ user_text: text, ...command }),
+      });
+      return transcript.mock.lastCall![2] as DuplexTurn;
+    };
+    const work = request("work", "Explain both slides").finish({
+      state: "running",
+      taskIds: ["a", "b"],
+    });
+    expect(readTask).toHaveBeenCalledTimes(2);
+    const timer = request("timer", "Abre el temporizador", {
+      operation: "tools.timer",
+      args_json: '{"action":"open"}',
+    });
+    expect(timer.command).toEqual({
+      name: "tools.timer",
+      args: { action: "open" },
+    });
+    await timer.finish({ state: "opened" });
+    emit({ type: "audio.playing", playing: true });
+    finish();
+    await work;
+    const receipts = () => events().flatMap((event) => event.items || []);
+    expect(receipts().map((item) => item.call_id)).toEqual(["timer"]);
+    emit({ type: "response.output_audio.done" });
+    emit({ type: "audio.playing", playing: false });
+    expect(receipts().map((item) => item.call_id)).toEqual(["timer", "work"]);
+    expect(JSON.parse(receipts()[1].content[0].text)).toMatchObject({
+      state: "failed",
+      outcomes: [
+        { id: "a", state: "completed", answer: "42" },
+        { id: "b", state: "failed", detail: "No slide" },
+      ],
+    });
+  } finally {
+    finish();
     await handle.cancel();
   }
 });

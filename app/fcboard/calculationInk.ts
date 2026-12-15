@@ -60,10 +60,27 @@ const calculationEnd = (bounds: ReturnType<typeof boxes>, input: InkInput) => {
   const operandRight = Math.max(
     ...letters.filter((box) => box !== previous).map((box) => box.right),
   );
+  const alignedBars = () => {
+    if (!previous) {
+      return false;
+    }
+    if (horizontal(last) && horizontal(previous)) {
+      return true;
+    }
+    const a = lineSlope(input[last.index]);
+    const b = lineSlope(input[previous.index]);
+    return (
+      a !== undefined &&
+      b !== undefined &&
+      Math.abs(a) <= 0.48 &&
+      Math.abs(b) <= 0.48 &&
+      Math.abs(a - b) < 0.16 &&
+      Math.min(width(last), width(previous)) >= typical * 0.2
+    );
+  };
   if (
     previous &&
-    horizontal(last) &&
-    horizontal(previous) &&
+    alignedBars() &&
     Number.isFinite(operandRight) &&
     last.left >= operandRight - typical * 0.2 &&
     previous.left >= operandRight - typical * 0.2 &&

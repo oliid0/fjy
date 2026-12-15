@@ -233,6 +233,7 @@ const immediateVoiceCommands = new Set([
   "board.menu",
   "board.settings",
   "tools.open",
+  "tools.close",
   "board.share",
   "board.new",
   "board.step",
@@ -254,6 +255,7 @@ const immediateVoiceCommands = new Set([
   "tools.split",
   "tools.vote",
   "tools.insert",
+  "math.plot",
   "shapes.insert",
   "canvas.tool",
   "canvas.style",
@@ -1885,19 +1887,43 @@ export const Classroom = ({
           }
           return image;
         },
+        inspectBoard: async (query, offset, signal) => {
+          const state = (await executeBoardCommand(
+            { name: "canvas.inspect", args: { query, offset, limit: 24 } },
+            signal,
+          )) as Record<string, unknown>;
+          const { elements, selection, viewport, total, truncated, revision } =
+            state;
+          return { elements, selection, viewport, total, truncated, revision };
+        },
         startImmediately: (transcript) => {
           const text = transcript.replace(wakePhrase, "");
           const command = directCommand(text);
           return (
             !!taskCancellation(text) ||
-            (explicitBoardOperation(text) &&
-              !!currentSettings().apiKey.trim()) ||
             !!(
               command &&
               immediateVoiceCommands.has(command.name) &&
               classroomCommands.has(command.name)
             )
           );
+        },
+        cancelTask: async (id, signal) => {
+          const session = voiceTaskResults.current;
+          if (!session?.tasks.has(id) || session.owner.aborted) {
+            return { state: "failed", detail: "Unknown task in this session." };
+          }
+          const task = (await executeBoardCommand(
+            { name: "agent.cancel", args: { id } },
+            signal,
+          )) as import("./boardAgents").BoardTask;
+          return task.state === "cancelled"
+            ? { state: "completed", detail: "Task cancelled.", taskIds: [id] }
+            : {
+                state: "failed",
+                detail: "Task already finished.",
+                taskIds: [id],
+              };
         },
         readTask: async (id, wait, signal) => {
           const session = voiceTaskResults.current;
@@ -2038,9 +2064,10 @@ export const Classroom = ({
       setVoiceState("thinking");
     }
     activeVoice.current = signal;
-    const publish = async ({ state, answer, detail, taskIds }: VoiceResult) => {
+    const publish = async (result: VoiceResult) => {
+      const { state, answer, detail, taskIds } = result;
       if (!current()) {
-        await turn?.finish({ state: "cancelled" });
+        await turn?.finish(signal.aborted ? { state: "cancelled" } : result);
         return;
       }
       const progressAlreadySpoken =
@@ -2066,10 +2093,7 @@ export const Classroom = ({
         }
       }
       if (turn) {
-        await turn.finish(
-          { state, answer, detail, taskIds },
-          answer || detail || statusWords,
-        );
+        await turn.finish(result, answer || detail || statusWords);
       } else if (answer || detail || statusWords) {
         setVoiceCaption(answer || detail || statusWords);
       }
@@ -2079,9 +2103,26 @@ export const Classroom = ({
       command: import("./commands").Command,
     ) => {
       const receipt = result as
-        | { state?: string; status?: string; awaitingUserChoice?: boolean }
+        | {
+            state?: string;
+            status?: string;
+            awaitingUserChoice?: boolean;
+            id?: unknown;
+            ids?: unknown;
+            remaining?: unknown;
+          }
         | undefined;
       return publish({
+        ...(receipt && {
+          objectId: typeof receipt.id === "string" ? receipt.id : undefined,
+          ids: Array.isArray(receipt.ids)
+            ? receipt.ids.slice(0, 64)
+            : undefined,
+          remaining:
+            typeof receipt.remaining === "number"
+              ? receipt.remaining
+              : undefined,
+        }),
         state:
           receipt?.awaitingUserChoice || receipt?.status === "dispatched"
             ? "dispatched"
@@ -2101,7 +2142,11 @@ export const Classroom = ({
             classroomCommands.read("agents") as
               | import("./boardAgents").BoardTask[]
               | undefined
-          )?.filter((task) => task.state === "running") ?? [];
+          )?.filter(
+            (task) =>
+              task.state === "running" &&
+              (!turn || voiceTaskResults.current?.tasks.has(task.id)),
+          ) ?? [];
         const intent =
           cancellation === "drawing"
             ? /画|绘|draw|sketch|illustrat|pen\.generate/i
@@ -2156,13 +2201,13 @@ export const Classroom = ({
         });
         return;
       }
-      const direct = directCommand(text);
+      const direct = turn?.command ?? directCommand(text);
       if (
         direct &&
         direct.name !== "resources.generate" &&
         (!canPlan ||
-          (classroomCommands.has(direct.name) &&
-            immediateVoiceCommands.has(direct.name)))
+          (classroomCommands.isPublic(direct.name) &&
+            (turn?.command || immediateVoiceCommands.has(direct.name))))
       ) {
         const routed =
           direct.name === "record.start" && settings.speech === "cloud"
@@ -4069,8 +4114,12 @@ export const Classroom = ({
       ),
       classroomCommands.register(
         "panel.close",
-        "Close the current tool overlay.",
+        "Close the current tool overlay or whiteboard menu.",
         async () => {
+          const { openMenu, openPopup } = api.getAppState();
+          if (openMenu || openPopup) {
+            api.updateScene({ appState: { openMenu: null, openPopup: null } });
+          }
           await classroomCommands.execute({ name: "assistant.close" });
           close(false);
         },
@@ -4112,20 +4161,24 @@ export const Classroom = ({
         onBoardPresented={onBoardPresented}
       />
       <SkizzePen api={api} />
-      <BoardShare />
       <InsertMenu api={api} />
-      <TeachingResources api={api} />
-      <LanSession api={api} />
-      <ScreenProjection api={api} />
-      <FileTransfer />
-      <LanguagePacks
-        container={languagePackContainer}
-        onNavigate={() => {
-          setSettingsPage("languagePacks");
-          setPanel("settings");
-        }}
-      />
-      <Teacher api={api} />
+      {boardPresented && (
+        <>
+          <BoardShare />
+          <TeachingResources api={api} />
+          <LanSession api={api} />
+          <ScreenProjection api={api} />
+          <FileTransfer />
+          <LanguagePacks
+            container={languagePackContainer}
+            onNavigate={() => {
+              setSettingsPage("languagePacks");
+              setPanel("settings");
+            }}
+          />
+          <Teacher api={api} />
+        </>
+      )}
       <TeachingTools api={api} inkProfile={inkProfile} />
       <Spotlight api={api} />
       <TransientMessage

@@ -4,6 +4,7 @@ import { ToolbarExtras } from "@fcboard/fcboard";
 import { UndoIcon } from "@fcboard/fcboard/components/icons";
 import { FactoryIcon } from "@fcboard/fcboard/components/FactoryIcon";
 
+import type { FcboardElement } from "@fcboard/element/types";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { LocalData } from "../data/LocalData";
@@ -17,7 +18,7 @@ import { useAnchoredPanel } from "./floating";
 
 import { classroomCommands, executeBoardCommand } from "./commands";
 
-import { BoardThumbnail } from "./BoardThumbnail";
+import { BoardThumbnail, prepareBoardThumbnail } from "./BoardThumbnail";
 import { saveBoardFile, openBoardFile } from "./boardFile";
 import { boardCanvasSize } from "./boardExport";
 import { PageNavigation } from "./PageNavigation";
@@ -107,7 +108,71 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
         ),
       );
     };
+    let warmTimer: ReturnType<typeof setTimeout> | undefined;
+    let idle: number | undefined;
+    let generation = 0;
+    let previousPage = "";
+    const cancelWarm = () => {
+      generation++;
+      clearTimeout(warmTimer);
+      if (idle !== undefined) {
+        window.cancelIdleCallback(idle);
+      }
+      idle = undefined;
+    };
+    const warmVisible = () => {
+      if (typeof window.requestIdleCallback !== "function") {
+        return;
+      }
+      cancelWarm();
+      const current = generation;
+      warmTimer = setTimeout(() => {
+        const { active, boards } = controller.value;
+        // Warm the active and recently left pages, then the first two rows
+        // of edit mode. Yield after each export, dropping obsolete work.
+        const pages = [
+          ...new Set([
+            boards.find((b) => b.id === active),
+            boards.find((b) => b.id === previousPage),
+            ...boards.slice(0, 4),
+          ]),
+        ];
+        const next = () => {
+          if (cancelled || generation !== current || !pages.length) {
+            return;
+          }
+          idle = window.requestIdleCallback(() => {
+            idle = undefined;
+            if (
+              cancelled ||
+              generation !== current ||
+              document.hidden ||
+              api.getAppState().isLoading
+            ) {
+              return;
+            }
+            const page = pages.shift();
+            if (
+              page?.elements.length &&
+              controller.value.boards.includes(page)
+            ) {
+              void prepareBoardThumbnail(page, canvasSize).then(next, next);
+            } else {
+              next();
+            }
+          });
+        };
+        next();
+      }, 450);
+    };
+    let lastPage = controller.value.active;
     const unsubscribe = controller.subscribe(() => {
+      const { active } = controller.value;
+      if (lastPage !== active) {
+        previousPage = lastPage;
+        lastPage = active;
+      }
+      warmVisible();
       classroomCommands.changed("boards");
       if (!cancelled) {
         setValue({ ...controller.value });
@@ -122,6 +187,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
         nextSize.pixelRatio !== canvasSize.pixelRatio
       ) {
         canvasSize = nextSize;
+        warmVisible();
         classroomCommands.changed("boards");
         if (!cancelled) {
           setValue({ ...controller.value });
@@ -129,8 +195,13 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
       }
     };
     const resized = () => updateCanvasSize();
-    const stopWatch = api.onChange((_elements, state) => {
+    let lastElements: readonly FcboardElement[] = api.getSceneElements();
+    const stopWatch = api.onChange((elements, state) => {
       updateCanvasSize(state);
+      if (elements !== lastElements) {
+        lastElements = elements;
+        warmVisible();
+      }
       if (state.toolbarHidden) {
         setOpen(false);
       }
@@ -312,6 +383,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
     window.addEventListener("resize", resized);
     return () => {
       cancelled = true;
+      cancelWarm();
       stopWatch();
       window.removeEventListener("resize", resized);
       unsubscribe();
@@ -335,6 +407,9 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
     operation.current?.abort();
     stopDrag(true);
     setOpen(false);
+    setEditing(false);
+    setOrder([]);
+    setChosen([]);
     setError("");
   }, [stopDrag]);
   useEffect(() => {
@@ -357,9 +432,6 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
           }
         });
     }
-    setEditing(false);
-    setOrder([]);
-    setChosen([]);
     panel.current
       ?.querySelector<HTMLButtonElement>(
         ".fc-board-select[aria-pressed='true']",

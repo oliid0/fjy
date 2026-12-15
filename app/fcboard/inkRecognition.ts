@@ -293,16 +293,16 @@ const inkPause = {
   text: 1300,
   shape: 1000,
   magic: 1600,
-  calculation: 2000,
-  function: 900,
+  calculation: 560,
+  function: 430,
   language: 3000,
 };
 const fastInkPause: typeof inkPause = {
   text: inkPause.text,
   shape: 700,
   magic: 1000,
-  calculation: 1200,
-  function: 650,
+  calculation: 390,
+  function: 320,
   language: 1700,
 };
 

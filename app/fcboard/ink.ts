@@ -13,7 +13,12 @@ const displayInkProfile = (): UIOptions["inkProfile"] => {
     hardPenWidth: 4 / scale,
     brushPenWidth: 15 / scale,
     eraserSize: 150 / scale,
-    palmThreshold: 36 / scale,
+    // Paike stores calibration diameters in panel pixels. HTool applies
+    // 2/3 to the palm sample and 4/5 to pen samples before hit testing.
+    factoryThresholds: { palm: 120, fine: 0.5, thick: 5.8 },
+    palmThreshold: 80 / scale,
+    fineThreshold: 0.4 / scale,
+    thickThreshold: (5.8 * 0.8) / scale,
     penWidthMax: 40,
   };
 };

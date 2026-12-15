@@ -438,7 +438,7 @@ final class NativeInkView extends View {
                 boolean hard = "hard".equals(profile.optString("pen"));
                 boolean nib = hard && profile.optBoolean("nib", false);
                 if ("brush".equals(profile.optString("pen")) || (hard && (nib || pressure))) {
-                    float variation=(float)profile.optDouble("variation",45),physicalWidth=penWidth*scale,physicalUnit=penUnit*scale;
+                    float variation=(float)profile.optDouble("variation",35),physicalWidth=penWidth*scale,physicalUnit=penUnit*scale;
                     boolean simulate = !pressure;
                     int viewportWidth=getWidth(),viewportHeight=getHeight();
                     contact.brushFactory=()->new NativeBrush(physicalWidth,physicalUnit,variation,simulate,viewportWidth,viewportHeight,hard,nib);

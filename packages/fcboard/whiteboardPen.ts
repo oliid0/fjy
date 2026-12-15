@@ -28,7 +28,7 @@ export const thickContactThreshold = (
   state.whiteboardThickThreshold ??
   device?.thickThreshold ??
   (state.whiteboardDualPen ?? device?.dualPen
-    ? 20 / Math.max(1, globalThis.devicePixelRatio || 1)
+    ? (5.8 * 0.8) / Math.max(1, globalThis.devicePixelRatio || 1)
     : undefined);
 
 /** HPenSettingWindow selects a profile to edit; HTool chooses one per contact. */
@@ -121,7 +121,8 @@ export const contactPenPreferences = <T extends PenPreferences>(
     ? Math.max(0, contact.height)
     : 0;
   const size = Math.min(width, height);
-  const tip = size >= threshold ? "thick" : "fine";
+  // Native MotionEvent dimensions and its threshold are both floats.
+  const tip = Math.fround(size) >= Math.fround(threshold) ? "thick" : "fine";
   return {
     ...state,
     ...switchWhiteboardTip({ ...state, whiteboardDualPen: true }, tip),
@@ -172,7 +173,7 @@ export const whiteboardInkStyle = (
     mode === "hard" &&
     !fixedWidth &&
     device?.hardNibAvailable !== false &&
-    (state.whiteboardHardNib ?? device?.hardNib ?? false);
+    (state.whiteboardHardNib ?? device?.hardNib ?? true);
   const fcInk: FactoryInkData = {
     version: mode === "brush" || (mode === "hard" && (nib || pressure)) ? 3 : 2,
     pen: mode,
@@ -181,7 +182,7 @@ export const whiteboardInkStyle = (
     // recognition pen must still recognize contacts measured as the other tip.
     assist: state.currentItemInkAssist,
     tip: pen.whiteboardPenTip || "thick",
-    variation: state.whiteboardBrushVariation ?? 45,
+    variation: state.whiteboardBrushVariation ?? 35,
     ...(mode === "hard" ? { nib, pressure } : {}),
     ...(pen.currentItemInkGradient
       ? {

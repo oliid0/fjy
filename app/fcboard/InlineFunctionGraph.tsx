@@ -120,23 +120,17 @@ export const InlineFunctionGraph = ({
     if (!target || !props.current.drawFunctionGraph) {
       return;
     }
-    const rect = target.getBoundingClientRect();
-    const size = props.current.displaySize;
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
-    const width = Math.max(
-      1,
-      Math.min(
-        4096,
-        Math.round((size?.width || rect.width || plotSize.width) * ratio),
-      ),
+    const size = props.current.displaySize ?? target.getBoundingClientRect();
+    // Use the measured layout directly. Bound backing storage even at UHD zoom.
+    const cssWidth = size.width || plotSize.width;
+    const cssHeight = size.height || plotSize.height;
+    const ratio = Math.min(
+      window.devicePixelRatio || 1,
+      Math.sqrt(4194304 / (cssWidth * cssHeight)),
+      4096 / Math.max(cssWidth, cssHeight),
     );
-    const height = Math.max(
-      1,
-      Math.min(
-        4096,
-        Math.round((size?.height || rect.height || plotSize.height) * ratio),
-      ),
-    );
+    const width = Math.max(1, Math.round(cssWidth * ratio));
+    const height = Math.max(1, Math.round(cssHeight * ratio));
     if (target.width !== width || target.height !== height) {
       target.width = width;
       target.height = height;

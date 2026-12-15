@@ -19,11 +19,11 @@ describe("display density ink calibration", () => {
     });
     const { result, unmount } = renderHook(useDeviceInkProfile);
     expect(result.current?.hardPenWidth).toBe(4 / 3);
-    expect(result.current?.palmThreshold).toBe(12);
+    expect(result.current?.palmThreshold).toBeCloseTo(80 / 3);
     vi.stubGlobal("devicePixelRatio", 2);
     act(() => media[0].dispatchEvent(new Event("change")));
     expect(result.current?.hardPenWidth).toBe(2);
-    expect(result.current?.palmThreshold).toBe(18);
+    expect(result.current?.palmThreshold).toBe(40);
     expect(queries).toHaveBeenLastCalledWith("(resolution: 2dppx)");
     unmount();
     const count = queries.mock.calls.length;
@@ -40,7 +40,10 @@ describe("display density ink calibration", () => {
       hardPenWidth: 4,
       brushPenWidth: 15,
       eraserSize: 150,
-      palmThreshold: 36,
+      factoryThresholds: { palm: 120, fine: 0.5, thick: 5.8 },
+      palmThreshold: 80,
+      fineThreshold: 0.4,
+      thickThreshold: 5.8 * 0.8,
       penWidthMax: 40,
     });
   });

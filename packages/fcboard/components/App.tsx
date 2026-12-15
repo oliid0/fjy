@@ -2448,7 +2448,6 @@ class App extends React.Component<AppProps, AppState> {
                           <StaticCanvas
                             nativeRenderer={this.nativeSceneRenderer}
                             synchronous={
-                              !!this.gizmoPreviewId ||
                               !!this.onGizmoRestored ||
                               (!!this.props.UIOptions.unifiedToolbar &&
                                 this.state.shouldCacheIgnoreZoom)
@@ -2458,12 +2457,13 @@ class App extends React.Component<AppProps, AppState> {
                             elementsMap={elementsMap}
                             allElementsMap={allElementsMap}
                             visibleElements={
-                              this.gizmoPreviewId
-                                ? visibleElements.filter(
-                                    (element) =>
-                                      element.customData?.fcWidget?.id !==
-                                      this.gizmoPreviewId,
-                                  )
+                              this.gizmoPreviewIds?.size
+                                ? visibleElements.filter((element) => {
+                                    const id = element.customData?.fcWidget?.id;
+                                    return (
+                                      !id || !this.gizmoPreviewIds?.has(id)
+                                    );
+                                  })
                                 : visibleElements
                             }
                             sceneNonce={sceneNonce}
@@ -2478,7 +2478,7 @@ class App extends React.Component<AppProps, AppState> {
                             renderConfig={{
                               imageCache: this.imageCache,
                               projection: this.sceneProjection,
-                              gizmoPreviewId: this.gizmoPreviewId,
+                              gizmoPreviewIds: this.gizmoPreviewIds,
                               onGizmoRestored: this.onGizmoRestored,
                               isExporting: false,
                               renderGrid: isGridModeEnabled(this),
@@ -9909,20 +9909,35 @@ class App extends React.Component<AppProps, AppState> {
 
   private nativeEraserBackend: NativeEraserBackend | null = null;
   private sceneProjection?: import("../scene/types").SceneProjection;
-  private gizmoPreviewId?: string;
+  private gizmoPreviewIds?: ReadonlySet<string>;
   private onGizmoRestored?: () => void;
-  public setGizmoPreview = (id?: string, restored?: () => void) => {
-    if (this.gizmoPreviewId === id && !this.onGizmoRestored && !restored) {
-      return;
-    }
-    this.gizmoPreviewId = id;
-    const acknowledge = () => {
-      if (this.onGizmoRestored === acknowledge) {
-        this.onGizmoRestored = undefined;
-        restored?.();
+  public setGizmoPreview = (
+    ids?: ReadonlySet<string>,
+    restored?: () => void,
+  ) => {
+    // An acknowledgement alone (e.g. a shape commit) leaves the live tools in place.
+    if (ids) {
+      const current = this.gizmoPreviewIds;
+      if (
+        ids.size !== (current?.size ?? 0) ||
+        [...ids].some((id) => !current?.has(id))
+      ) {
+        this.gizmoPreviewIds = ids.size ? ids : undefined;
+      } else if (!restored) {
+        return;
       }
-    };
-    this.onGizmoRestored = restored ? acknowledge : undefined;
+    }
+    if (restored) {
+      const previous = this.onGizmoRestored;
+      const acknowledge = () => {
+        if (this.onGizmoRestored === acknowledge) {
+          this.onGizmoRestored = previous;
+          previous?.();
+          restored();
+        }
+      };
+      this.onGizmoRestored = acknowledge;
+    }
     this.triggerRender(true);
   };
 

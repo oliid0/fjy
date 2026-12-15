@@ -24,6 +24,13 @@ final class NativeVoiceAudio implements AutoCloseable {
     private volatile long playbackEpoch;
     private volatile AudioTrack speaker;
     private long writtenFrames;
+    private boolean playing;
+
+    private void setPlaying(boolean value) {
+        if (playing == value) return;
+        playing = value;
+        speaking.accept(value);
+    }
     private Byte carry;
 
     NativeVoiceAudio(AudioManager routing, Consumer<Boolean> speaking, Consumer<String> failure) {
@@ -79,13 +86,13 @@ final class NativeVoiceAudio implements AutoCloseable {
                 }
                 synchronized (this) {
                     if (closed || epoch != playbackEpoch) return;
-                    track.play();
-                    speaking.accept(true);
+                    if (!playing) track.play();
                 }
                 int offset = 0;
                 while (offset < data.length && !closed && epoch == playbackEpoch) {
                     int count = track.write(data, offset, data.length - offset, AudioTrack.WRITE_BLOCKING);
                     if (count <= 0) throw new IOException("Native playback write failed: " + count);
+                    if (!closed && epoch == playbackEpoch) setPlaying(true);
                     offset += count;
                 }
                 if (epoch != playbackEpoch) return;
@@ -95,7 +102,7 @@ final class NativeVoiceAudio implements AutoCloseable {
                 if (closed || epoch != playbackEpoch) return;
                 // Speaker failures never stop the microphone or socket.
                 Log.e("FcboardVoice", "Native playback failed", error);
-                speaking.accept(false);
+                setPlaying(false);
                 if (!closed) failure.accept("Native playback failed: " + error.getMessage());
             } finally {
                 if (epoch == playbackEpoch) queuedBytes.addAndGet(-pcm.length);
@@ -107,7 +114,7 @@ final class NativeVoiceAudio implements AutoCloseable {
         output.schedule(() -> {
             AudioTrack track = speaker;
             if (closed || epoch != playbackEpoch || frames != writtenFrames || track == null) return;
-            if ((track.getPlaybackHeadPosition() & 0xffffffffL) >= frames) speaking.accept(false);
+            if ((track.getPlaybackHeadPosition() & 0xffffffffL) >= frames) setPlaying(false);
             else awaitPlayback(epoch, frames);
         }, 20, TimeUnit.MILLISECONDS);
     }
@@ -121,7 +128,7 @@ final class NativeVoiceAudio implements AutoCloseable {
             try { track.pause(); track.flush(); } catch (IllegalStateException ignored) {}
         }
         if (!closed) {
-            try { output.execute(() -> { writtenFrames = 0; carry = null; speaking.accept(false); }); }
+            try { output.execute(() -> { writtenFrames = 0; carry = null; setPlaying(false); }); }
             catch (RejectedExecutionException ignored) { /* Concurrent close owns cleanup. */ }
         }
     }

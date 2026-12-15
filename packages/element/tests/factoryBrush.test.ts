@@ -174,7 +174,7 @@ describe("factory brush geometry", () => {
     }
   });
 
-  it("widens the hard pen as pressure increases and keeps the live nib on lift", () => {
+  it("widens the hard pen with pressure and only tapers open strokes on lift", () => {
     const input = {
       ...brush(),
       strokeWidth: 4,
@@ -184,12 +184,20 @@ describe("factory brush geometry", () => {
     };
     const live = factoryBrushWidths(input);
     expect(live[1]).toBeGreaterThan(live[0]);
-    expect(live.at(-1)).toBe(0);
+    expect(live.at(-1)).toBeGreaterThan(live[1]);
     const finished = {
       ...input,
       customData: { fcInk: { ...input.customData.fcInk, finished: true } },
     };
-    expect(factoryBrushWidths(finished)).toEqual(live);
+    expect(factoryBrushWidths(finished)).toEqual([...live.slice(0, -1), 0]);
+    for (const points of [
+      input.points.slice(0, 2),
+      [...input.points, pointFrom<LocalPoint>(1, 1)],
+    ]) {
+      expect(
+        factoryBrushWidths({ ...finished, points }).at(-1),
+      ).toBeGreaterThan(0);
+    }
     const continuing = {
       ...input,
       points: [...input.points, pointFrom<LocalPoint>(300, 0)],
@@ -197,7 +205,7 @@ describe("factory brush geometry", () => {
     };
     const continued = factoryBrushWidths(continuing);
     expect(continued[2]).toBeGreaterThan(continued[1]);
-    expect(continued.at(-1)).toBe(0);
+    expect(continued.at(-1)).toBeGreaterThan(continued[2]);
   });
   it("creates native Canvas ellipses from the same SVG stamps and reuses unchanged geometry", () => {
     const OriginalPath = Path2D;

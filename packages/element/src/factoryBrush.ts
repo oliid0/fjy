@@ -66,19 +66,26 @@ export const factoryBrushWidths = (
   const base = hard
     ? element.strokeWidth
     : (element.strokeWidth * 4) / 3 + 3 * unit;
-  // HDataSet.getBzPenThreshold defaults to 45, normalized by 50.
+  // New strokes store their variation. Unspecified historical widths used 45/50.
   const configured = element.customData?.fcInk?.variation;
   const variation =
     (typeof configured === "number" && Number.isFinite(configured)
       ? Math.max(0, Math.min(50, configured))
       : 45) / 50;
   const key = `${unit}|${element.strokeWidth}|${variation}|${element.simulatePressure}|${hard}`;
-  const finished = hard
-    ? element.customData?.fcInk?.nib === true
-    : element.customData?.fcInk?.finished === true;
+  const count = element.points.length;
+  const first = element.points[0];
+  const last = element.points[count - 1];
+  // HCurveObject.addNib skips taps and short returns to the starting point.
+  const finished =
+    element.customData?.fcInk?.finished === true &&
+    (!hard ||
+      (element.customData?.fcInk?.nib === true &&
+        count >= 3 &&
+        (count === 3 ||
+          Math.hypot(last[0] - first[0], last[1] - first[1]) >= 30 * unit)));
   const previous = widthTraces.get(element);
   const cached = previous?.key === key ? previous : undefined;
-  const count = element.points.length;
   const pressure = (index: number) =>
     element.simulatePressure ? 0 : element.pressures[index] ?? 0.5;
   // A prefix may have been edited in place by an object operation. Compare the

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useLayoutEffect } from "react";
 import { exportToBlob } from "@fcboard/fcboard";
 import { t } from "@fcboard/fcboard/i18n";
 
@@ -12,6 +12,59 @@ import type { BoardCanvasSize } from "./boardExport";
 let previewExports = Promise.resolve();
 const thumbnails = new WeakMap<Board, { size: string; blob: Blob }>();
 
+const keyFor = (board: Board, size: BoardCanvasSize) =>
+  `${size.width}/${size.height}/${size.pixelRatio}/${board.updated}`;
+const inFlight = new WeakMap<Board, { size: string; result: Promise<Blob> }>();
+
+// The idle producer and the picker join the same export. Never rasterize
+// the full-size page or allocate a separate canvas for every card at once.
+export const prepareBoardThumbnail = (
+  board: Board,
+  canvasSize: BoardCanvasSize,
+) => {
+  const size = keyFor(board, canvasSize);
+  const cached = thumbnails.get(board);
+  if (cached?.size === size) {
+    return Promise.resolve(cached.blob);
+  }
+  const pending = inFlight.get(board);
+  if (pending?.size === size) {
+    return pending.result;
+  }
+  const result = previewExports
+    .then(async () => {
+      const blob = await exportToBlob({
+        ...boardPageExportOptions(
+          board,
+          canvasSize,
+          Math.min(640, Math.max(320, Math.round(216 * canvasSize.pixelRatio))),
+        ),
+        mimeType: "image/png",
+      });
+      if (!blob) {
+        throw new Error("Empty page preview");
+      }
+      if (
+        inFlight.get(board)?.size === size &&
+        keyFor(board, canvasSize) === size
+      ) {
+        thumbnails.set(board, { size, blob });
+      }
+      return blob;
+    })
+    .finally(() => {
+      if (inFlight.get(board)?.result === result) {
+        inFlight.delete(board);
+      }
+    });
+  inFlight.set(board, { size, result });
+  previewExports = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
+};
+
 export const BoardThumbnail = ({
   board,
   canvasSize = boardCanvasSize(),
@@ -20,10 +73,12 @@ export const BoardThumbnail = ({
   canvasSize?: BoardCanvasSize;
 }) => {
   const [source, setSource] = useState("");
-  const [failed, setFailed] = useState(false);
+
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(
-    () => typeof IntersectionObserver === "undefined",
+    () =>
+      typeof IntersectionObserver === "undefined" ||
+      thumbnails.get(board)?.size === keyFor(board, canvasSize),
   );
   useEffect(() => {
     const element = container.current;
@@ -37,56 +92,31 @@ export const BoardThumbnail = ({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  useEffect(() => {
+  const { width, height, pixelRatio } = canvasSize;
+  useLayoutEffect(() => {
+    const size = { width, height, pixelRatio };
     let active = true;
     let url = "";
-    setSource("");
-    setFailed(false);
     if (!visible) {
+      setSource("");
       return;
     }
-    const size = `${canvasSize.width}/${canvasSize.height}/${canvasSize.pixelRatio}/${board.updated}`;
+    const cached = thumbnails.get(board);
     const show = (blob: Blob) => {
+      if (!active) {
+        return;
+      }
       url = URL.createObjectURL(blob);
       setSource(url);
     };
-    const cached = thumbnails.get(board);
-    if (cached?.size === size) {
+    if (cached?.size === keyFor(board, size)) {
       show(cached.blob);
     } else {
-      previewExports = previewExports
-        .catch(() => {})
-        .then(async () => {
-          if (!active) {
-            return undefined;
-          }
-          const blob = await exportToBlob({
-            ...boardPageExportOptions(
-              {
-                elements: board.elements,
-                files: board.files,
-                view: board.view,
-              },
-              {
-                width: canvasSize.width,
-                height: canvasSize.height,
-                pixelRatio: canvasSize.pixelRatio,
-              },
-              280,
-            ),
-            mimeType: "image/png",
-          });
-          if (!blob) {
-            throw new Error("Empty page preview");
-          }
-          if (active) {
-            thumbnails.set(board, { size, blob });
-            show(blob);
-          }
-        })
+      void prepareBoardThumbnail(board, size)
+        .then(show)
         .catch(() => {
           if (active) {
-            setFailed(true);
+            setSource("");
           }
         });
     }
@@ -103,9 +133,9 @@ export const BoardThumbnail = ({
     board.files,
     board.view,
     board.updated,
-    canvasSize.width,
-    canvasSize.height,
-    canvasSize.pixelRatio,
+    width,
+    height,
+    pixelRatio,
   ]);
   return (
     <span
@@ -116,20 +146,14 @@ export const BoardThumbnail = ({
         aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
       }}
     >
-      {visible && !source && (
-        <span role="status">
-          {failed ? board.name : t("labels.loadingScene")}
-        </span>
-      )}
       {source && (
         <img
           src={source}
           onError={() => {
             thumbnails.delete(board);
             setSource("");
-            setFailed(true);
           }}
-          decoding="async"
+          decoding="sync"
           draggable={false}
           alt={t("fcboard.preview_of_name", { name: board.name })}
         />

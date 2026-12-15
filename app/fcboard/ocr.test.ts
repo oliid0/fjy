@@ -802,19 +802,49 @@ describe("explicit handwriting actions", () => {
       expect(backend.cloud).not.toHaveBeenCalled();
     },
   );
-  it.each(["2","3"])("reads x with a raised %s without any caret or y= strokes",async (digit) => {
-    const ink: import("./digitalInk").InkInput = [
-      [[549,430],[578,456],[617,522],[660,597],[679,614],[693,595]],
-      [[677,432],[631,490],[566,567],[513,635]],
-      [[679,383],[708,396],[724,418],[722,444],[728,458],[773,456],[807,447]],
-    ];
-    backend.nativeAvailable = true;
-    backend.native.mockResolvedValueOnce([`x${digit}`]).mockResolvedValueOnce([digit]);
-    const { recognizeInkContent } = await import("./inkRecognition");
-    const result = await recognizeInkContent("function", vi.fn(), ink, new AbortController().signal);
-    expect(result).toMatchObject({kind:"function",text:`x^{${digit}}`});
-    expect(backend.native.mock.calls[1][0]).toEqual([ink[2]]);
-  });
+  it.each(["2", "3"])(
+    "reads x with a raised %s without any caret or y= strokes",
+    async (digit) => {
+      const ink: import("./digitalInk").InkInput = [
+        [
+          [549, 430],
+          [578, 456],
+          [617, 522],
+          [660, 597],
+          [679, 614],
+          [693, 595],
+        ],
+        [
+          [677, 432],
+          [631, 490],
+          [566, 567],
+          [513, 635],
+        ],
+        [
+          [679, 383],
+          [708, 396],
+          [724, 418],
+          [722, 444],
+          [728, 458],
+          [773, 456],
+          [807, 447],
+        ],
+      ];
+      backend.nativeAvailable = true;
+      backend.native
+        .mockResolvedValueOnce([`x${digit}`])
+        .mockResolvedValueOnce([digit]);
+      const { recognizeInkContent } = await import("./inkRecognition");
+      const result = await recognizeInkContent(
+        "function",
+        vi.fn(),
+        ink,
+        new AbortController().signal,
+      );
+      expect(result).toMatchObject({ kind: "function", text: `x^{${digit}}` });
+      expect(backend.native.mock.calls[1][0]).toEqual([ink[2]]);
+    },
+  );
   it("keeps the handwritten equals sign when the English ink recognizer drops it", async () => {
     const ink: import("./digitalInk").InkInput = [
       [

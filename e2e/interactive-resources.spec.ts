@@ -125,7 +125,9 @@ for (const viewport of [
       .getByRole("button", { name: "AI 生成教学资源", exact: true })
       .click();
     await expect(library).toBeVisible();
-    await library.getByRole("button", { name: "生成资源", exact: true }).click();
+    await library
+      .getByRole("button", { name: "生成资源", exact: true })
+      .click();
     await library
       .getByRole("button", { name: interactiveResource.title, exact: true })
       .click();

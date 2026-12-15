@@ -124,6 +124,11 @@ for (const viewport of [
     await library
       .getByRole("button", { name: "AI 生成教学资源", exact: true })
       .click();
+    await expect(library).toBeVisible();
+    await library.getByRole("button", { name: "生成资源", exact: true }).click();
+    await library
+      .getByRole("button", { name: interactiveResource.title, exact: true })
+      .click();
     await expect(library).toBeHidden();
     const frame = page.locator(`iframe[title="${interactiveResource.title}"]`);
     await expect(frame).toHaveAttribute("sandbox", "allow-scripts");

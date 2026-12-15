@@ -264,7 +264,8 @@ for (const width of [1440, 3080, 390]) {
       .poll(() =>
         page.evaluate(() =>
           JSON.parse(localStorage.getItem("fcboard") || "[]").some(
-            (item: { text?: string }) => item.text === "牛顿第一定律",
+            (item: { originalText?: string; isDeleted?: boolean }) =>
+              !item.isDeleted && item.originalText === "牛顿第一定律",
           ),
         ),
       )

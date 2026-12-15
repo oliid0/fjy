@@ -341,7 +341,7 @@ test("new boards preserve previous work and offer the original teaching tools", 
   await expect(
     page
       .getByRole("button", { name: "切换到 白板 1", exact: true })
-      .locator("img"),
+      .getByRole("img"),
   ).toBeVisible();
   await page
     .getByRole("button", { name: "切换到 白板 1", exact: true })

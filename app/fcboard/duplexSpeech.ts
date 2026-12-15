@@ -84,7 +84,7 @@ const assignments = (args: Event) => {
   if (typeof args?.user_text !== "string" || !args.user_text.trim()) {
     throw new Error("Missing goal");
   }
-  return slots.flatMap((index) => {
+  const tasks = slots.flatMap((index) => {
     const prompt = args[`task_${index}`];
     const role = args[`role_${index}`] ?? "board";
     if (prompt === undefined || prompt === "") {
@@ -102,6 +102,7 @@ const assignments = (args: Event) => {
     }
     return [{ prompt: prompt.trim(), role: role.trim() }];
   });
+  return tasks.length ? tasks : undefined;
 };
 
 const boardOperation = ({ name, args }: Event): Command => {

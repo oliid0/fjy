@@ -92,9 +92,9 @@ export const classroomSummaryInput = async (
   for (const page of pages) {
     assertCurrent();
     const image = await exportToBlob({
-      ...boardPageExportOptions(page, size, 1800),
+      ...boardPageExportOptions(page, size, 1440),
       mimeType: "image/jpeg",
-      quality: 0.88,
+      quality: 0.82,
     });
     if (images.length && bytes + image.size > pdfBudget - 100_000) {
       await extract();

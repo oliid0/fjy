@@ -319,6 +319,9 @@ it("preserves an external factor and does not drop a possible radical index", ()
       [35, 42],
     ],
   ];
+  expect(
+    mathInkLayout([radical[0].slice(0, 4), radical[0].slice(3), radical[1]]),
+  ).toEqual(["\\sqrt{", [radical[1]], "}"]);
   expect(mathInkLayout(radical)).toEqual(["\\sqrt{", [radical[1]], "}"]);
   expect(
     mathInkLayout([
@@ -517,13 +520,19 @@ it("separates the handwritten y=x² at an equals sign drawn in three strokes", (
   ];
   expect(functionInkSides(ink)).toEqual([left, right]);
   // Use the same recorded strokes before and after adding the exponent.
-  expect(inkRecognitionDelay("function", ink.slice(0, -1))).toBe(120);
-  expect(inkRecognitionDelay("function", ink.slice(0, -2))).toBe(280);
-  expect(inkRecognitionDelay("function", ink)).toBe(280);
+  expect(inkRecognitionDelay("function", ink.slice(0, -1))).toBe(800);
+  expect(inkRecognitionDelay("function", ink.slice(0, -2))).toBe(800);
+  expect(inkRecognitionDelay("function", ink)).toBe(800);
   expect(inkRecognitionDelay("function", left)).toBe(
     inkRecognitionDelay("function"),
   );
   expect(hasStructuredMathInk(right)).toBe(true);
+  expect(mathInkLayout(right)).toEqual([
+    right.slice(0, 2),
+    "^{",
+    right.slice(2),
+    "}",
+  ]);
 });
 
 it("accepts paired slanted terminal strokes but not a crossing mark", () => {

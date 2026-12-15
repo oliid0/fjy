@@ -11,6 +11,7 @@ import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
 
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
+import { closeToolWindow, toolWindows } from "./toolWindows";
 import { classroomCommands } from "./commands";
 import { TransientMessage } from "./TransientMessage";
 import { RollCall } from "./RollCall";
@@ -41,17 +42,35 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
     return () => stops.forEach((stop) => stop());
   }, [api]);
   const [error, setError] = useState("");
-  const insertNote = () =>
-    classroomCommands.execute({
-      name: "canvas.resource",
-      args: {
-        resource: {
-          id: stickyNoteResourceId,
-          title: t("fcboard.sticky_notes"),
-          html: "",
+  useEffect(
+    () =>
+      classroomCommands.register(
+        "tools.sticky",
+        "Open a writable sticky note. Set open=false to close the frontmost sticky note.",
+        (args) => {
+          if (args.open === false) {
+            const note = [...toolWindows()]
+              .reverse()
+              .find((item) => item.resource.id === stickyNoteResourceId);
+            if (note) {
+              closeToolWindow(note.id);
+            }
+            return { open: false };
+          }
+          return classroomCommands.execute({
+            name: "canvas.resource",
+            args: {
+              resource: {
+                id: stickyNoteResourceId,
+                title: t("fcboard.sticky_notes"),
+                html: "",
+              },
+            },
+          });
         },
-      },
-    });
+      ),
+    [],
+  );
   const open = async (id: typeof controls[number]) => {
     setError("");
     window.dispatchEvent(new Event("fcboard:toolbox-close"));
@@ -64,7 +83,7 @@ export const NativeToolbarItems = ({ api }: { api: FcboardImperativeAPI }) => {
           args: { id: "chemistry:str_periodic_table" },
         });
       } else {
-        await insertNote();
+        await classroomCommands.execute({ name: "tools.sticky" });
       }
     } catch (failure) {
       setError(String(failure));

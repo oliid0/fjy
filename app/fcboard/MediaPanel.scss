@@ -88,6 +88,7 @@
   }
 
   .fc-generated-summary {
+    overflow-wrap: anywhere;
     padding: 10px clamp(12px, 4vw, 40px);
     line-height: 1.75;
     font-size: 17px;
@@ -348,7 +349,10 @@
   border: 1px solid #ebe7dc;
   border-radius: 14px;
   padding: 10px;
-  flex: none;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  min-width: 0;
   user-select: text;
 }
 

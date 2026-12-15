@@ -30,6 +30,7 @@ export const runVoiceAgent = async (
   onTextPreview?: (text: string) => void,
   onTaskResultRead?: (id: string) => void,
   onTaskStarted?: (id: string) => void,
+  onObjectsCreated?: (ids: string[]) => void,
 ): Promise<string | undefined> => {
   const configured = currentSettings();
   const endpoint = agentResponsesEndpoint(configured.endpoint);
@@ -108,7 +109,21 @@ export const runVoiceAgent = async (
       routed.name === "agent.start" ? taskSignal : owner,
     );
     const verified = verifyBoardCommandResult(routed, result);
-    const task = verified as { id?: string; state?: string } | undefined;
+    const task = verified as
+      | { id?: string; state?: string; ids?: string[] }
+      | undefined;
+    if (
+      task?.ids?.length &&
+      [
+        "canvas.ink",
+        "canvas.text",
+        "shapes.insert",
+        "tools.insert",
+        "math.plot",
+      ].includes(routed.name)
+    ) {
+      onObjectsCreated?.(task.ids);
+    }
     if (
       ["agent.wait", "agent.inspect"].includes(routed.name) &&
       task?.id &&

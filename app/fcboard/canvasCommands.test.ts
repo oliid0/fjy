@@ -962,7 +962,8 @@ it.each(["hard", "brush", "highlighter", "dashed", "rainbow"] as const)(
       }
       expect(element.customData?.fcInk).toMatchObject({
         pen,
-        version: pen === "brush" ? 3 : 2,
+        version: pen === "brush" || pen === "hard" ? 3 : 2,
+        ...(pen === "hard" ? { nib: true } : {}),
         finished: true,
       });
       expect(element.strokeColor).toBe("#1256ab");

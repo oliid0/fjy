@@ -283,3 +283,18 @@ it("restores legacy positional table IDs and layer order when live writing is ca
   pointer("pointercancel", 290, 175);
   expect(JSON.stringify(api.getSceneElements())).toBe(before);
 });
+
+it("pushes only the moving edge continuously and retains a long line in its down cell", () => {
+  pointer("pointerdown", 160, 145);
+  for (const x of [202, 208, 219, 230, 410]) {
+    pointer("pointermove", x, 145);
+    expect(table().columnWidths).toEqual([x - 80, 120, 120]);
+    expect(table().rowHeights).toEqual([60, 60, 60]);
+  }
+  pointer("pointerup", 410, 145);
+  expect(table().columnWidths).toEqual([330, 120, 120]);
+  expect(
+    api.getSceneElements().find((item) => item.type === "freedraw")?.customData
+      ?.fcInsertion.inkCell,
+  ).toBe(0);
+});

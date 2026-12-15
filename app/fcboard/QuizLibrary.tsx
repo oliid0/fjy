@@ -48,6 +48,19 @@ export const QuizLibrary = ({
     >
       <header>
         <h2>{t("fcboard.quizForm.title")}</h2>
+        <IconButton aria-label={t("fcboard.back")} onClick={onNew}>
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden="true"
+          >
+            <path d="M10 5 3 12l7 7M3 12h18" />
+          </svg>
+        </IconButton>
         <IconButton aria-label={t("buttons.close")} onClick={onClose}>
           {CloseIcon}
         </IconButton>

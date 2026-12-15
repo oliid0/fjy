@@ -461,8 +461,7 @@ const operatorInk = (ink: InkInput, bounds: StrokeBox[]) => {
   return signs;
 };
 
-// A pair of crossing diagonals alone on the right of "=" is ready for
-// recognition. This is only a timing hint; the recognizer still reads both sides.
+// Two crossing diagonals can also be the base of a written power.
 export const hasSingleWrittenX = (right: InkInput) =>
   right.length === 2 && operatorInk(right, boxes(right))[0]?.symbol === "*";
 
@@ -636,7 +635,12 @@ const powerInk = (input: InkInput) => {
     );
     if (
       !first ||
-      bounds.some((box) => box.left < first.left && box.right > first.left)
+      bounds.some(
+        (box) =>
+          box.left < first.left &&
+          box.right > first.left &&
+          !(besideBase(box, first) && raised(box, first)),
+      )
     ) {
       continue;
     }
@@ -670,7 +674,7 @@ const radicalOperands = (input: InkInput, bounds: StrokeBox[]) => {
   for (const box of [...bounds].sort((a, b) => width(b) - width(a))) {
     const stroke = input[box.index];
     const h = height(box);
-    if (h < 10 || width(box) < h * 0.6 || stroke.length < 4) {
+    if (h < 10 || stroke.length < 3) {
       continue;
     }
     const bottom = stroke.findIndex((point) => point[1] === box.bottom);
@@ -685,7 +689,18 @@ const radicalOperands = (input: InkInput, bounds: StrokeBox[]) => {
       continue;
     }
     const start = stroke[roof][0];
-    const end = stroke[stroke.length - 1][0];
+    const separate =
+      roof === stroke.length - 1
+        ? bounds.find(
+            (part) =>
+              part !== box &&
+              Math.abs(part.left - start) <= h * 0.2 &&
+              Math.abs(centerY(part) - box.top) <= h * 0.15 &&
+              height(part) <= Math.max(3, h * 0.15) &&
+              width(part) >= h * 0.4,
+          )
+        : undefined;
+    const end = separate?.right ?? stroke[stroke.length - 1][0];
     if (
       end - start < h * 0.4 ||
       !stroke.slice(roof).every((point) => point[1] <= box.top + h * 0.2)
@@ -695,13 +710,14 @@ const radicalOperands = (input: InkInput, bounds: StrokeBox[]) => {
     const operands = bounds.filter(
       (operand) =>
         operand !== box &&
+        operand !== separate &&
         operand.left >= start - h * 0.1 &&
         operand.right <= end + h * 0.12 &&
         operand.top >= box.top + h * 0.12 &&
         operand.bottom <= box.bottom + h * 0.3,
     );
     if (operands.some((operand) => height(operand) > 4)) {
-      return { shell: box, operands };
+      return { shell: box, roof: separate, operands };
     }
   }
 };
@@ -824,6 +840,15 @@ export const mathInkLayout = (input: InkInput): MathInkPart[] | undefined => {
         ...visit(after, depth + 1),
       ];
     };
+    for (const { bar, top, bottom } of divisionSigns(
+      bounds,
+      strokeSize(bounds),
+    )) {
+      const result = compose([bar, top, bottom], ["/"]);
+      if (result && result.length > 1) {
+        return result;
+      }
+    }
     const group = enclosingParentheses(ink, bounds);
     if (group) {
       const result = compose(
@@ -879,7 +904,11 @@ export const mathInkLayout = (input: InkInput): MathInkPart[] | undefined => {
       const result =
         !hasIndex &&
         compose(
-          [radical.shell, ...radical.operands],
+          [
+            radical.shell,
+            ...(radical.roof ? [radical.roof] : []),
+            ...radical.operands,
+          ],
           [
             "\\sqrt{",
             ...visit(

@@ -14,11 +14,7 @@ import {
   languagePenSource,
 } from "./localTranslation";
 import { columnCalculation } from "./columnCalculation";
-import {
-  calculationInk,
-  functionInkSides,
-  hasSingleWrittenX,
-} from "./calculationInk";
+import { calculationInk, functionInkSides } from "./calculationInk";
 import { fitInkShape, isShapeClosed } from "./shapeRecognition";
 import {
   currentTextInkLanguage,
@@ -294,7 +290,7 @@ const inkPause = {
   shape: 1000,
   magic: 1600,
   calculation: 560,
-  function: 430,
+  function: 900,
   language: 3000,
 };
 const fastInkPause: typeof inkPause = {
@@ -302,7 +298,7 @@ const fastInkPause: typeof inkPause = {
   shape: 700,
   magic: 1000,
   calculation: 390,
-  function: 320,
+  function: inkPause.function,
   language: 1700,
 };
 
@@ -311,12 +307,9 @@ export const inkRecognitionDelay = (mode: InkAssistMode, ink?: InkInput) => {
   if (mode === "calculation" && ink && calculationInk(ink).complete) {
     return 80;
   }
-  // A relation with a right hand side can be revised when more ink arrives.
-  if (mode === "function" && ink) {
-    const sides = functionInkSides(ink);
-    if (sides) {
-      return hasSingleWrittenX(sides[1]) ? 120 : 280;
-    }
+  // A handwritten x is often followed by a separately raised exponent.
+  if (mode === "function" && ink && functionInkSides(ink)) {
+    return 800;
   }
   return (fastHandwriting() ? fastInkPause : inkPause)[mode];
 };

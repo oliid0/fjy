@@ -76,7 +76,15 @@ it("starts an output-only session with official mute, selected voice and speed, 
         session: {
           model: "1.2.6.1",
           audio: { output: { voice: "my-voice", speed: 20 } },
-          tools: [expect.objectContaining({ name: "read_agent_turn" })],
+          tools: [
+            expect.objectContaining({ name: "read_agent_turn" }),
+            expect.objectContaining({
+              name: "board_command",
+              parameters: expect.objectContaining({
+                required: ["name", "args"],
+              }),
+            }),
+          ],
         },
       },
     });
@@ -405,7 +413,10 @@ it("executes a direct control on final recognition and hands the same result to 
   mocks.platform.mockReturnValue("android");
   const handle = await startDuplexSpeech({
     ...view(),
-    startImmediately: (text) => text === "打开计时器",
+    shortcut: (text) =>
+      text === "打开计时器"
+        ? { name: "tools.timer", args: { action: "open" } }
+        : undefined,
   });
   try {
     const transcript = vi.fn();
@@ -685,6 +696,9 @@ it("keeps the first call for slow work and answers every new read without repeat
     expect(outputs()).toHaveLength(0);
     const answer = "The slide shows two intersecting lines.";
     await turn.finish({ state: "completed", answer }, answer);
+    expect(outputs()).toHaveLength(0);
+    emit({ type: "response.output_audio.done" });
+    emit({ type: "audio.playing", playing: false });
     expect(outputs()).toHaveLength(1);
     expect(outputs()[0]).toMatchObject({
       items: [
@@ -710,10 +724,10 @@ it("keeps the first call for slow work and answers every new read without repeat
     expect(viewCaption).toHaveBeenLastCalledWith(`${progress} ${answer}`);
     expect(receive.mock.calls.filter(([, final]) => final)).toHaveLength(1);
     expect(
-      events().some(
+      events().filter(
         (event) => event.type === "speech_text_buffer.replacement.append",
       ),
-    ).toBe(false);
+    ).toHaveLength(1);
   } finally {
     await handle.cancel();
   }
@@ -812,8 +826,10 @@ it.each([true, false])(
         .filter((item) => item.call_id === "bad-json");
       expect(receipts).toHaveLength(1);
       expect(JSON.parse(receipts[0].content[0].text).state).toBe("failed");
+      await vi.advanceTimersByTimeAsync(1600);
       emit({ type: "response.output_audio.started" });
       if (replied) {
+        await vi.advanceTimersByTimeAsync(700);
         emit({ type: "audio.playing", playing: true });
       }
       await vi.advanceTimersByTimeAsync(2300);
@@ -833,12 +849,12 @@ it.each([true, false])(
 it.each([
   [
     "Crée un cube que je peux tourner",
-    { operation: "tools.insert", args_json: '{"kind":"cube"}' },
+    { name: "tools.insert", args: { kind: "cube", rotation: [0, 45, 0] } },
     { name: "tools.insert", args: { kind: "cube" } },
   ],
   [
     "Zeichne y gleich x",
-    { operation: "math.plot", args_json: '{"expression":"x"}' },
+    { name: "math.plot", args: { expression: "x" } },
     { name: "math.plot", args: { expression: "x" } },
   ],
   ["画一个立方体和 y=x", {}, undefined],
@@ -855,9 +871,11 @@ it.each([
       });
       const request = {
         type: "response.function_call_arguments.done",
-        name: "read_agent_turn",
+        name: expected ? "board_command" : "read_agent_turn",
         call_id: "operation",
-        arguments: JSON.stringify({ user_text: "A paraphrase", ...args }),
+        arguments: JSON.stringify(
+          expected ? args : { user_text: "A paraphrase" },
+        ),
       };
       emit(request);
       const turn = transcript.mock.lastCall![2] as DuplexTurn;
@@ -874,6 +892,22 @@ it.each([
           .flatMap((e) => e.items || [])
           .map((item) => item.call_id),
       ).toEqual(["operation", "read-again"]);
+      if (expected?.name === "tools.insert") {
+        emit({
+          ...request,
+          call_id: "extra",
+          arguments: JSON.stringify({
+            name: "tools.configure",
+            args: { target: "cube", rotationSpeed: 1 },
+          }),
+        });
+        expect(
+          JSON.parse(events().at(-1)?.items[0].content[0].text).state,
+        ).toBe("not_executed");
+        expect(transcript.mock.calls.filter(([, final]) => final)).toHaveLength(
+          1,
+        );
+      }
     } finally {
       await handle.cancel();
     }
@@ -895,7 +929,11 @@ it("returns concurrent task outcomes to their own call after an intervening time
   try {
     const transcript = vi.fn();
     await handle.listen(transcript, vi.fn());
-    const request = (id: string, text: string, command = {}) => {
+    const request = (
+      id: string,
+      text: string,
+      command?: DuplexTurn["command"],
+    ) => {
       emit({ type: "input_audio_buffer.speech_started", question_id: id });
       emit({
         type: "conversation.item.input_audio_transcription.completed",
@@ -905,9 +943,9 @@ it("returns concurrent task outcomes to their own call after an intervening time
       emit({
         type: "response.function_call_arguments.done",
         question_id: id,
-        name: "read_agent_turn",
+        name: command ? "board_command" : "read_agent_turn",
         call_id: id,
-        arguments: JSON.stringify({ user_text: text, ...command }),
+        arguments: JSON.stringify(command ?? { user_text: text }),
       });
       return transcript.mock.lastCall![2] as DuplexTurn;
     };
@@ -917,8 +955,8 @@ it("returns concurrent task outcomes to their own call after an intervening time
     });
     expect(readTask).toHaveBeenCalledTimes(2);
     const timer = request("timer", "Abre el temporizador", {
-      operation: "tools.timer",
-      args_json: '{"action":"open"}',
+      name: "tools.timer",
+      args: { action: "open" },
     });
     expect(timer.command).toEqual({
       name: "tools.timer",
@@ -942,6 +980,55 @@ it("returns concurrent task outcomes to their own call after an intervening time
     });
   } finally {
     finish();
+    await handle.cancel();
+  }
+});
+
+it("prioritizes a final clear shortcut over an early delegation and accepts a correction without starting another planner", async () => {
+  const updateTask = vi
+    .fn()
+    .mockResolvedValue({ state: "running", taskIds: ["lesson"] });
+  const handle = await startDuplexSpeech({
+    ...view(),
+    updateTask,
+    shortcut: (text) =>
+      text === "清空白板" ? { name: "canvas.clear" } : undefined,
+  });
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    emit({ type: "input_audio_buffer.speech_started", question_id: "clear" });
+    emit({
+      type: "response.function_call_arguments.done",
+      question_id: "clear",
+      name: "read_agent_turn",
+      call_id: "delegated",
+      arguments: JSON.stringify({ user_text: "清空白板" }),
+    });
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      question_id: "clear",
+      transcript: "清空白板",
+    });
+    const turn = transcript.mock.lastCall![2] as DuplexTurn;
+    expect(turn.command).toEqual({ name: "canvas.clear" });
+    await turn.finish({ state: "completed" });
+    const correction = {
+      type: "response.function_call_arguments.done",
+      name: "update_agent_task",
+      call_id: "correct",
+      arguments: JSON.stringify({ task_id: "lesson", prompt: "只讲第二页" }),
+    };
+    emit(correction);
+    emit(correction);
+    await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(1));
+    expect(updateTask.mock.calls[0].slice(0, 2)).toEqual([
+      "lesson",
+      "只讲第二页",
+    ]);
+    expect(transcript.mock.calls.filter(([, final]) => final)).toHaveLength(1);
+    expect(mocks.engine.stopMicrophone).not.toHaveBeenCalled();
+  } finally {
     await handle.cancel();
   }
 });

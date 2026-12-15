@@ -10,7 +10,8 @@ export const voiceCamera = (signal: AbortSignal) => {
     video.srcObject = null;
   };
   signal.addEventListener("abort", stop, { once: true });
-  const ready = (async () => {
+  let ready: Promise<boolean> | undefined;
+  const start = async () => {
     if (signal.aborted || !navigator.mediaDevices?.getUserMedia) {
       return false;
     }
@@ -29,11 +30,13 @@ export const voiceCamera = (signal: AbortSignal) => {
     video.srcObject = stream;
     await video.play();
     return !signal.aborted;
-  })().catch(() => {
-    stop();
-    return false;
-  });
+  };
   return async (waitForCamera = true) => {
+    // Seeduplex can operate the board without opening the physical camera.
+    ready ??= start().catch(() => {
+      stop();
+      return false;
+    });
     if (
       (waitForCamera && !(await ready)) ||
       signal.aborted ||

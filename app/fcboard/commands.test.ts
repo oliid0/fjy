@@ -35,6 +35,16 @@ describe("component commands", () => {
     expect(directCommand("下一页")).toEqual({ name: "document.next" });
     expect(directCommand("打开菜单")?.name).toBe("board.menu");
     expect(directCommand("打开白板设置")?.name).toBe("board.settings");
+    expect(directCommand("打开便签")?.name).toBe("tools.sticky");
+    expect(directCommand("关闭浏览器")).toEqual({
+      name: "web.action",
+      args: { action: "close" },
+    });
+    expect(directCommand("关闭点名")?.args).toEqual({ open: false });
+    expect(directCommand("关闭投票")?.args).toEqual({ action: "close" });
+    expect(directCommand("关闭计时器")?.args).toEqual({ action: "close" });
+    expect(directCommand("帮我清空白板。")?.name).toBe("canvas.clear");
+    expect(directCommand("打开板擦")?.args?.tool).toBe("eraser");
     expect(directCommand("打开工具箱")?.name).toBe("tools.open");
     expect(directCommand("打开一键投屏")?.name).toBe("projection.start");
     expect(directCommand("打开文件快传")?.name).toBe("files.receive");

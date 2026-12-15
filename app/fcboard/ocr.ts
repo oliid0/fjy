@@ -9,6 +9,7 @@ import {
   calculationInk,
   columnInkRows,
   functionInkSides,
+  hasSingleWrittenX,
   hasStructuredMathInk,
   inkOnes,
   columnInkOnes,
@@ -352,6 +353,36 @@ export const recognizeHandwriting = async (
             operand
           ) {
             candidates = [`\\log_{${radix.trim()}}{${operand.trim()}}`];
+          }
+        }
+      }
+    }
+    if (mathMode === "function") {
+      // Read a raised digit directly from its stroke group, with or without y=.
+      const layout = mathInkLayout(functionSides?.[1] ?? strokes);
+      if (
+        layout?.length === 4 &&
+        layout[1] === "^{" &&
+        typeof layout[0] !== "string" &&
+        hasSingleWrittenX(layout[0]) &&
+        typeof layout[2] !== "string"
+      ) {
+        const [lhs, powers] = await Promise.all([
+          functionSides ? read(functionSides[0]) : [],
+          read(layout[2]),
+        ]);
+        const definition = lhs
+          .map((token) => repairMathInk(token, "function", false))
+          .find((token) => /^(?:y|[fgh]\(x\))$/i.test(token));
+        const exponent = powers
+          .map((token) => repairMathInk(token, "calculation", false))
+          .find((token) => /^[+-]?\d+$/.test(token));
+        if ((!functionSides || definition) && exponent) {
+          const recovered = await selectCandidate([
+            `${definition ? `${definition}=` : ""}x^{${exponent}}`,
+          ]);
+          if (recovered) {
+            return recovered;
           }
         }
       }

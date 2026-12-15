@@ -44,6 +44,26 @@ const publish = (next: ToolWindow[]) => {
   windows = next;
   changed.trigger();
 };
+// Keep ordinary panels below fullscreen and modal UI. Re-rank only on
+// activation, without remounting canvases, media or embedded documents.
+export const raiseTool = (target: HTMLElement | null) => {
+  if (!target || target.hasAttribute("data-fullscreen")) {
+    return;
+  }
+  const siblings = Array.from(
+    document.querySelectorAll<HTMLElement>(
+      ".fc-tool-window, .fc-floating-tool:not([data-fullscreen])",
+    ),
+  ).filter((node) => node !== target && node.style.display !== "none");
+  siblings.sort(
+    (left, right) => Number(left.style.zIndex) - Number(right.style.zIndex),
+  );
+  siblings.push(target);
+  siblings.forEach((node, index) => {
+    node.style.zIndex = String(45 + index);
+  });
+};
+
 export const focusToolWindow = (id: string) => {
   const item = windows.find((window) => window.id === id);
   if (item && windows.at(-1) !== item) {

@@ -431,6 +431,19 @@ describe("selection-driven classroom controls", () => {
       await classroomCommands.execute({ name: "canvas.summary" });
     });
     expect(chat.mock.calls[0][3]?.pdf?.filename).toBe("whiteboard-1-1.pdf");
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: t("fcboard.ai_summary") }),
+      ).getByRole("button", { name: t("buttons.close") }),
+    );
+    await act(async () => {
+      await classroomCommands.execute({ name: "canvas.summary" });
+    });
+    expect(chat).toHaveBeenCalledTimes(1);
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.refreshSummary") }),
+    );
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(2));
     expect(
       screen.getByRole("dialog", { name: t("fcboard.ai_summary") }),
     ).toBeVisible();

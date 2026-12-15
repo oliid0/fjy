@@ -32,11 +32,16 @@ export type TableWritingBounds = {
   top: number;
   bottom: number;
 };
-export type TableWritingContact = { tableId: string; cell: number };
+export type TableWritingContact = {
+  tableId: string;
+  cell: number;
+  origin?: readonly number[];
+};
 export type TableWritingTarget = TableWritingContact & {
   bounds: TableWritingBounds;
 };
 type LiveWriting = {
+  preview?: boolean;
   targets: ReadonlyMap<string, TableWritingTarget>;
   active: ReadonlySet<string>;
 };
@@ -126,32 +131,36 @@ const tableGrowth = (
     }),
     { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity },
   );
-  // A continuous stroke spanning several cells is free writing across the
-  // grid, not a request to enlarge the cell under its first point.
+  // Only untracked imports use the cross-cell heuristic. A live pointer
+  // owns its down cell even when it draws through the original next cell.
   if (
-    bounds.right - bounds.left > columns[column] * 1.5 ||
-    bounds.bottom - bounds.top > rows[row] * 1.5
+    !target &&
+    (bounds.right - bounds.left > columns[column] * 1.5 ||
+      bounds.bottom - bounds.top > rows[row] * 1.5)
   ) {
     return;
   }
-  // Keep a cell stationary while its ink fits. Add breathing room only after
-  // the writing actually crosses an edge, rather than chasing every sample.
-  const left =
-    bounds.left < body.x + xs[column]
-      ? body.x + xs[column] + 20 - bounds.left
-      : 0;
-  const right =
-    bounds.right > body.x + xs[column + 1]
-      ? bounds.right + 20 - body.x - xs[column + 1]
-      : 0;
-  const top =
-    bounds.top < body.y + ys[row] ? body.y + ys[row] + 20 - bounds.top : 0;
-  const bottom =
-    bounds.bottom > body.y + ys[row + 1]
-      ? bounds.bottom + 20 - body.y - ys[row + 1]
-      : 0;
-  // Use the model's scene-coordinate range, including tables extended beyond
-  // the initial size picker. The original cell growth is not viewport-limited.
+  // HTableObject moves the edge ahead of the pen by 20. Apply the margin
+  // only in the direction of travel so horizontal strokes never shift rows.
+  const origin = target?.origin;
+  const grow = (distance: number, travel: number) =>
+    distance > 0 || (origin && travel > 1) ? Math.max(0, distance + 20) : 0;
+  const left = grow(
+    body.x + xs[column] - bounds.left,
+    (origin?.[0] ?? bounds.left) - bounds.left,
+  );
+  const right = grow(
+    bounds.right - body.x - xs[column + 1],
+    bounds.right - (origin?.[0] ?? bounds.right),
+  );
+  const top = grow(
+    body.y + ys[row] - bounds.top,
+    (origin?.[1] ?? bounds.top) - bounds.top,
+  );
+  const bottom = grow(
+    bounds.bottom - body.y - ys[row + 1],
+    bounds.bottom - (origin?.[1] ?? bounds.bottom),
+  );
   if (
     object.width + left + right > 100000 ||
     object.height + top + bottom > 100000
@@ -194,7 +203,9 @@ export const tableWritingContact = (
   point: readonly number[],
 ): TableWritingContact | undefined => {
   const growth = tableGrowth(parts, [point]);
-  return growth ? { tableId: growth.object.id, cell: growth.cell } : undefined;
+  return growth
+    ? { tableId: growth.object.id, cell: growth.cell, origin: point }
+    : undefined;
 };
 
 export const tableWritingNeedsGrowth = (
@@ -372,6 +383,11 @@ export const growBoardTableWriting = (
         own || live?.active.has(element.id)
           ? { x: 0, y: 0 }
           : growth.shift(cell);
+      // A preview only changes visible geometry. Avoid invalidating every
+      // stationary stroke in a full table on each move. Commit stamps metadata.
+      if (live?.preview && !own && !shift.x && !shift.y) {
+        return [element];
+      }
       const x = element.x + shift.x;
       const y = element.y + shift.y;
       return [

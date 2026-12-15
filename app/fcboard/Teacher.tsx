@@ -13,6 +13,7 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { generateQuizImage } from "./quizRequests";
 import { boardContext } from "./ai";
+import { raiseTool } from "./toolWindows";
 import { classroomCommands } from "./commands";
 import {
   loadQuizRecords,
@@ -54,6 +55,7 @@ export const Teacher = ({ api }: { api: FcboardImperativeAPI }) => {
   const [composerRequested, setComposerRequested] = useState(false);
   const setAsking = useCallback((open: boolean) => {
     if (open) {
+      raiseTool(document.querySelector<HTMLElement>(".fc-quiz-composer"));
       setComposerRequested(true);
     }
     setAskingState(open);

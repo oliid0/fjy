@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useSyncExternalStore } from "react";
 import { stickyNoteResourceId } from "@fcboard/fcboard/interactiveHtml";
 import { InteractiveResourceFrame } from "@fcboard/fcboard/components/InteractiveResourceFrame";
 
@@ -13,6 +13,7 @@ import {
   closePageTools,
   closeToolWindow,
   focusToolWindow,
+  raiseTool,
   toolWindows,
   toolWindowViewport,
   updateToolWindow,
@@ -41,15 +42,18 @@ export const ToolWindows = ({
       previous = active;
     });
   }, []);
+  const front = windows.at(-1)?.id;
+  useLayoutEffect(() => {
+    if (front) {
+      raiseTool(document.getElementById(`fc-window-${front}`));
+    }
+  }, [front]);
   const mounted = windows
     .filter(({ projection }) => !projection || projection.owner === api.id)
-    .map((item, index) => ({ ...item, rank: index + 1 }))
     .sort((left, right) => left.id.localeCompare(right.id));
   return (
-    <div
-      style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 10 }}
-    >
-      {mounted.map(({ id, bounds, resource, rank, projection }) => {
+    <div style={{ display: "contents" }}>
+      {mounted.map(({ id, bounds, resource, projection }) => {
         const frame = {
           bounds,
           viewport: toolWindowViewport(resource.id),
@@ -61,10 +65,14 @@ export const ToolWindows = ({
           <div
             key={id}
             className="fc-tool-window"
-            onPointerDownCapture={() => focusToolWindow(id)}
+            id={`fc-window-${id}`}
+            onPointerDownCapture={(event) => {
+              raiseTool(event.currentTarget);
+              focusToolWindow(id);
+            }}
             style={{
               position: "fixed",
-              zIndex: rank,
+              zIndex: 45,
               pointerEvents: projection ? "none" : "auto",
               left: bounds.x,
               top: bounds.y,

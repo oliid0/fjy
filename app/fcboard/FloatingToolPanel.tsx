@@ -3,6 +3,7 @@ import { t } from "@fcboard/fcboard/i18n";
 import { CloseIcon, fullscreenIcon } from "@fcboard/fcboard/components/icons";
 import { FactoryWebResizeIcon } from "@fcboard/fcboard/components/FactoryWebIcon";
 
+import { raiseTool } from "./toolWindows";
 import { MaterialPanel } from "./MaterialPanel";
 import "./MediaPanel.scss";
 
@@ -49,6 +50,11 @@ export const FloatingToolPanel = ({
       }
     | undefined
   >(undefined);
+  useLayoutEffect(() => {
+    if (visible && !full) {
+      raiseTool(panel.current);
+    }
+  }, [visible, full]);
   useLayoutEffect(() => {
     const element = panel.current!;
     const fit = () => {
@@ -117,6 +123,7 @@ export const FloatingToolPanel = ({
   return (
     <MaterialPanel
       ref={panel}
+      onPointerDownCapture={() => raiseTool(panel.current)}
       className={`fc-floating-tool ${className || ""}`}
       role="dialog"
       aria-label={title}

@@ -105,19 +105,23 @@ export class LiveTableWriting {
         table.elements.map((element) => [element.id, element] as const),
       ),
     );
-    const restored = scene.flatMap((element) => {
+    const restored: FcboardElement[] = [];
+    for (const element of scene) {
       if (this.contacts.has(element.id)) {
-        return [this.raw(element)];
+        restored.push(this.raw(element));
+        continue;
       }
       const id = owner(element);
-      const table = id && this.tables.get(id);
-      if (!table) {
-        return [element];
+      if (!id || !this.tables.has(id)) {
+        restored.push(element);
+        continue;
       }
       const original = originals.get(element.id);
-      originals.delete(element.id);
-      return original ? [original] : [];
-    });
+      if (original) {
+        originals.delete(element.id);
+        restored.push(original);
+      }
+    }
     return originals.size
       ? // Published scene entries and saved baselines have editor-assigned indices.
         orderByFractionalIndex([
@@ -203,6 +207,7 @@ export class LiveTableWriting {
       ? [...scene, ...Array.from(drafts.values(), ({ stroke }) => stroke)]
       : scene;
     const next = growBoardTableWriting(input, active, {
+      preview: true,
       targets: this.targets(),
       active,
     });

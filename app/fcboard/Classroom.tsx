@@ -104,6 +104,7 @@ import { startDuplexSpeech } from "./duplexSpeech";
 
 import { VoiceOrb } from "./VoiceOrb";
 import { MediaPanel } from "./MediaPanel";
+import { raiseTool } from "./toolWindows";
 import { SummaryText } from "./SummaryText";
 import { autoSaveRecording } from "./recordingExport";
 import { RecordingWidget } from "./RecordingWidget";
@@ -228,41 +229,17 @@ const taskCancellation = (text: string) => {
     return /所有|全部|\ball\b/iu.test(command) ? "all" : "recent";
   }
 };
-const immediateVoiceCommands = new Set([
-  "system.intent",
-  "board.menu",
-  "board.settings",
-  "tools.open",
-  "tools.close",
-  "board.share",
-  "board.new",
-  "board.step",
-  "board.save",
-  "board.saveFile",
-  "projection.start",
-  "projection.stop",
-  "files.receive",
-  "tools.spotlight",
-  "canvas.select",
-  "canvas.action",
-  "canvas.erase",
-  "panel.close",
-  "voice.interrupt",
-  "tools.timer",
-  "tools.calculator",
-  "tools.curtain",
-  "tools.rollcall",
-  "tools.split",
-  "tools.vote",
-  "tools.insert",
-  "math.plot",
-  "shapes.insert",
-  "canvas.tool",
-  "canvas.style",
-  "document.next",
-  "document.previous",
-  "record.open",
-]);
+// Final speech shortcuts already describe a complete operation. The
+// component registry is the authority for availability on this surface.
+const voiceShortcut = (text: string) => {
+  const command = directCommand(text);
+  return command &&
+    command.name !== "resources.generate" &&
+    command.name !== "app.exit" &&
+    classroomCommands.isPublic(command.name)
+    ? command
+    : undefined;
+};
 
 function ModelInput({
   value,
@@ -707,6 +684,8 @@ export const Classroom = ({
   }, []);
   const assistantGeneration = useRef(0);
   const summaryRequest = useRef<AbortController | undefined>(undefined);
+  const completedSummary = useRef("");
+  useEffect(() => () => summaryRequest.current?.abort(), []);
   const [summaryText, setSummaryText] = useState("");
   const [summaryStreaming, setSummaryStreaming] = useState(false);
   const [summaryError, setSummaryError] = useState("");
@@ -1209,9 +1188,6 @@ export const Classroom = ({
   }, [panel]);
 
   const close = (cancel = true) => {
-    if (panel === "summary") {
-      summaryRequest.current?.abort();
-    }
     if (cancel && !ownsAssistantRequest(classroomCommands.interactionSource)) {
       cancelAssistantRequests();
       assistantGeneration.current++;
@@ -1719,8 +1695,15 @@ export const Classroom = ({
   );
 
   const summarize = useCallback(
-    async (source?: AbortSignal) => {
-      summaryRequest.current?.abort();
+    async (source?: AbortSignal, refresh = false) => {
+      raiseTool(document.querySelector<HTMLElement>(".fc-summary-panel"));
+      setPanel("summary");
+      if (summaryRequest.current) {
+        return { running: true };
+      }
+      if (!refresh && completedSummary.current) {
+        return { summary: completedSummary.current };
+      }
       const request = new AbortController();
       summaryRequest.current = request;
       const abort = () => request.abort(source?.reason);
@@ -1734,7 +1717,6 @@ export const Classroom = ({
       setSummaryText("");
       setSummaryStreaming(true);
       setSummaryError("");
-      setPanel("summary");
       try {
         const input = await classroomSummaryInput(api, request.signal);
         if (!isCurrent()) {
@@ -1783,6 +1765,7 @@ export const Classroom = ({
           },
         );
         if (isCurrent()) {
+          completedSummary.current = result;
           setSummaryText(result);
           return { summary: result };
         }
@@ -1794,6 +1777,7 @@ export const Classroom = ({
       } finally {
         source?.removeEventListener("abort", abort);
         if (summaryRequest.current === request) {
+          setSummaryText(completedSummary.current);
           setSummaryStreaming(false);
           summaryRequest.current = undefined;
         }
@@ -1896,17 +1880,24 @@ export const Classroom = ({
             state;
           return { elements, selection, viewport, total, truncated, revision };
         },
-        startImmediately: (transcript) => {
+        shortcut: (transcript) => {
           const text = transcript.replace(wakePhrase, "");
-          const command = directCommand(text);
-          return (
-            !!taskCancellation(text) ||
-            !!(
-              command &&
-              immediateVoiceCommands.has(command.name) &&
-              classroomCommands.has(command.name)
-            )
+          return taskCancellation(text) ? "cancel" : voiceShortcut(text);
+        },
+        updateTask: async (id, prompt, signal) => {
+          const session = voiceTaskResults.current;
+          if (!session?.tasks.has(id) || session.owner.aborted) {
+            return { state: "failed", detail: "Unknown task in this session." };
+          }
+          await executeBoardCommand(
+            { name: "agent.update", args: { id, prompt } },
+            signal,
           );
+          return {
+            state: "running",
+            taskIds: [id],
+            detail: "Correction queued for the running task.",
+          };
         },
         cancelTask: async (id, signal) => {
           const session = voiceTaskResults.current;
@@ -2064,16 +2055,40 @@ export const Classroom = ({
       setVoiceState("thinking");
     }
     activeVoice.current = signal;
+    const created = new Set<string>();
+    const finishTurn = (result: VoiceResult, caption?: string) => {
+      const delivery = turn?.finish(result, caption);
+      if (result.state === "running" && result.taskIds?.length) {
+        // The session now owns completion. Release this speech turn without
+        // waiting for workers or tying their lifetime to the next utterance.
+        void delivery?.catch((failure) => {
+          if (!taskSignal.aborted) {
+            setVoiceCaption(errorMessage(failure));
+          }
+        });
+        return;
+      }
+      return delivery;
+    };
     const publish = async (result: VoiceResult) => {
       const { state, answer, detail, taskIds } = result;
       if (!current()) {
-        await turn?.finish(signal.aborted ? { state: "cancelled" } : result);
+        // A correction may have replaced the drawing while narration was
+        // streaming. Keep independent task results and unrelated replies.
+        const visible =
+          answer && state === "completed" && created.size
+            ? (classroomCommands.read("canvas.ids") as string[] | undefined)
+            : undefined;
+        const superseded = visible && !visible.some((id) => created.has(id));
+        await finishTurn(
+          signal.aborted || superseded ? { state: "cancelled" } : result,
+        );
         return;
       }
       const progressAlreadySpoken =
         order < voiceReplyOrder.current.published && !answer && !detail;
       if (progressAlreadySpoken) {
-        await turn?.finish({ state, taskIds });
+        await finishTurn({ state, taskIds });
         return;
       }
       voiceReplyOrder.current.published = Math.max(
@@ -2093,28 +2108,35 @@ export const Classroom = ({
         }
       }
       if (turn) {
-        await turn.finish(result, answer || detail || statusWords);
+        await finishTurn(result, answer || detail || statusWords);
       } else if (answer || detail || statusWords) {
         setVoiceCaption(answer || detail || statusWords);
       }
     };
-    const complete = (
+    const commandReceipt = (
       result: unknown,
       command: import("./commands").Command,
-    ) => {
+    ): VoiceResult => {
       const receipt = result as
         | {
             state?: string;
             status?: string;
             awaitingUserChoice?: boolean;
+            kind?: unknown;
+            expression?: unknown;
             id?: unknown;
             ids?: unknown;
             remaining?: unknown;
           }
         | undefined;
-      return publish({
+      return {
         ...(receipt && {
           objectId: typeof receipt.id === "string" ? receipt.id : undefined,
+          kind: typeof receipt.kind === "string" ? receipt.kind : undefined,
+          expression:
+            typeof receipt.expression === "string"
+              ? receipt.expression
+              : undefined,
           ids: Array.isArray(receipt.ids)
             ? receipt.ids.slice(0, 64)
             : undefined,
@@ -2131,7 +2153,7 @@ export const Classroom = ({
             : command.name === "tools.timer" && command.args?.action === "close"
             ? "closed"
             : "completed",
-      });
+      };
     };
     try {
       const cancellation = taskCancellation(text);
@@ -2201,13 +2223,43 @@ export const Classroom = ({
         });
         return;
       }
-      const direct = turn?.command ?? directCommand(text);
+      if (turn?.batch?.length) {
+        // Board mutations are ordered. Each function receives its own result.
+        const outcomes: NonNullable<VoiceResult["outcomes"]> = [];
+        for (const { callId, command } of turn.batch) {
+          signal.throwIfAborted();
+          try {
+            if (!classroomCommands.isPublic(command.name)) {
+              throw new Error(t("fcboard.invalid_menu_action"));
+            }
+            const result = verifyBoardCommandResult(
+              command,
+              await executeBoardCommand(command, signal),
+            );
+            outcomes.push({ id: callId, ...commandReceipt(result, command) });
+          } catch (error) {
+            signal.throwIfAborted();
+            outcomes.push({
+              id: callId,
+              state: "failed",
+              detail: errorMessage(error),
+            });
+          }
+        }
+        await publish({
+          state: outcomes.some((item) => item.state === "failed")
+            ? "failed"
+            : "completed",
+          outcomes,
+        });
+        return;
+      }
+      const direct =
+        turn?.command ?? (canPlan ? voiceShortcut(text) : directCommand(text));
       if (
         direct &&
         direct.name !== "resources.generate" &&
-        (!canPlan ||
-          (classroomCommands.isPublic(direct.name) &&
-            (turn?.command || immediateVoiceCommands.has(direct.name))))
+        (!turn?.command || classroomCommands.isPublic(direct.name))
       ) {
         const routed =
           direct.name === "record.start" && settings.speech === "cloud"
@@ -2222,8 +2274,43 @@ export const Classroom = ({
         if (routed.name.startsWith("voice.")) {
           await turn?.finish({ state: "cancelled" });
         } else {
-          await complete(result, routed);
+          await publish(commandReceipt(result, routed));
         }
+        return;
+      }
+      if (canPlan && turn?.tasks?.length) {
+        const session = voiceTaskResults.current;
+        if (!session || session.owner !== taskSignal) {
+          await turn.finish({ state: "cancelled" });
+          return;
+        }
+        // Each start returns a handle immediately. Workers own their lifetime
+        // independently of the next microphone turn.
+        const started = await Promise.allSettled(
+          turn.tasks.map(async (task) => {
+            const handle = (await executeBoardCommand(
+              { name: "agent.start", args: { ...task, signal: taskSignal } },
+              taskSignal,
+            )) as import("./boardAgents").BoardTask;
+            session.tasks.set(handle.id, order);
+            return handle.id;
+          }),
+        );
+        const ids = started.flatMap((task) =>
+          task.status === "fulfilled" ? [task.value] : [],
+        );
+        const failures = started.flatMap((task) =>
+          task.status === "rejected" ? [errorMessage(task.reason)] : [],
+        );
+        if (!ids.length) {
+          await publish({ state: "failed", detail: failures.join("\n") });
+          return;
+        }
+        await publish({
+          state: "running",
+          taskIds: ids,
+          detail: failures.join("\n") || undefined,
+        });
         return;
       }
       if (Capacitor.getPlatform() === "android") {
@@ -2321,6 +2408,7 @@ export const Classroom = ({
             session.tasks.set(id, order);
           }
         },
+        (ids) => ids.forEach((id) => created.add(id)),
       );
       await publish({
         state: running.size ? "running" : "completed",
@@ -2423,8 +2511,7 @@ export const Classroom = ({
       {
         interrupt: false,
         concurrent: true,
-        immediate: (text) =>
-          ["voice.interrupt"].includes(directCommand(text)?.name || ""),
+        immediate: (text) => directCommand(text)?.name === "voice.interrupt",
         onActivity: () => {
           lastVoiceInput.current = Date.now();
           delivery?.activity();
@@ -3701,7 +3788,7 @@ export const Classroom = ({
             name: args.command,
             args: args.args as Record<string, unknown> | undefined,
           });
-        }, args.command === "voice.toggle" || args.command === "files.pick");
+        }, args.command === "voice.toggle" || args.command === "files.pick" || args.command === "canvas.summary" || args.command === "record.open" || args.command === "assistant.open");
       }),
       classroomCommands.register(
         "voice.speak",
@@ -3975,6 +4062,7 @@ export const Classroom = ({
           if (!recorder.current) {
             setActiveId(typeof args.id === "string" ? args.id : "");
           }
+          raiseTool(document.querySelector<HTMLElement>(".fc-recordings"));
           setPanel("record");
         },
       ),
@@ -4259,6 +4347,29 @@ export const Classroom = ({
               : t("fcboard.ai_summary")
           }
           onClose={() => close(false)}
+          className="fc-summary-panel"
+          headerActions={
+            <button
+              type="button"
+              className="fc-floating-chrome"
+              aria-label={t("fcboard.refreshSummary")}
+              title={t("fcboard.refreshSummary")}
+              disabled={summaryStreaming}
+              onClick={() => void summarize(undefined, true).catch(() => {})}
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+              >
+                <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7" />
+              </svg>
+            </button>
+          }
           width={640}
           height={480}
         >

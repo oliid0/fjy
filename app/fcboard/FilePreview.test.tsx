@@ -2552,7 +2552,8 @@ it.each(["hard", "brush", "highlighter", "dashed", "rainbow"] as const)(
       expect(ink).toHaveLength(1);
       expect(ink[0].fcInk).toMatchObject({
         pen,
-        version: pen === "brush" ? 3 : 2,
+        version: pen === "brush" || pen === "hard" ? 3 : 2,
+        ...(pen === "hard" ? { nib: true } : {}),
         finished: true,
       });
       expect(ink[0].color).toBe("#2367ab");

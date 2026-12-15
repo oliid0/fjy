@@ -1919,28 +1919,12 @@ describe("selection-driven classroom controls", () => {
       image: undefined,
     });
     let reply!: (value: string) => void;
-    const chat = vi
-      .spyOn(ai, "chat")
-      .mockImplementationOnce(
-        () =>
-          new Promise<string>((resolve) => {
-            reply = resolve;
-          }),
-      )
-      .mockResolvedValueOnce(
-        JSON.stringify({
-          action: "commands",
-          commands: [
-            {
-              name: "canvas.text",
-              args: { text: "2", presentation: "handwritten" },
-            },
-          ],
+    const chat = vi.spyOn(ai, "chat").mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          reply = resolve;
         }),
-      )
-      .mockResolvedValueOnce(
-        JSON.stringify({ action: "text", text: "已写好" }),
-      );
+    );
     const view = render(<Classroom api={api} />);
     vi.useFakeTimers();
     try {
@@ -1978,7 +1962,8 @@ describe("selection-driven classroom controls", () => {
         await vi.advanceTimersByTimeAsync(0);
       });
       expect(handwritingText(scene)).toEqual(["2"]);
-      expect(chat).toHaveBeenCalledTimes(3);
+      // The local handwriting shortcut must not send a second model request.
+      expect(chat).toHaveBeenCalledTimes(1);
       expect(classroomCommands.read("classroom")).toMatchObject({
         listening: true,
       });

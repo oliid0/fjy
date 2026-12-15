@@ -436,7 +436,6 @@ export const prepareInkWriting = async (
     finished: true,
     centerline: true,
     subpixel: true,
-    nib: false,
     ...(style.inkStyle?.customData.fcInk.pen === "rainbow"
       ? {
           rainbow: {

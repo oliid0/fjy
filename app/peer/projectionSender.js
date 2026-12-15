@@ -122,6 +122,24 @@ export function startProjectionPage(room, strings) {
         if ("contentHint" in track) {
           track.contentHint = "detail";
         }
+        const transceiver = peer
+          .getTransceivers()
+          .find((entry) => entry.sender === sender);
+        if (transceiver?.setCodecPreferences) {
+          const codecs = RTCRtpReceiver.getCapabilities?.("video")?.codecs;
+          const isVp8 = ({ mimeType }) =>
+            mimeType.toLowerCase() === "video/vp8";
+          if (codecs?.some(isVp8)) {
+            try {
+              transceiver.setCodecPreferences([
+                ...codecs.filter(isVp8),
+                ...codecs.filter((codec) => !isVp8(codec)),
+              ]);
+            } catch {
+              // Keep the browser's codec order when preferences are rejected.
+            }
+          }
+        }
         const parameters = sender.getParameters();
         parameters.degradationPreference = "maintain-resolution";
         await sender.setParameters(parameters).catch(() => {});

@@ -11,7 +11,7 @@ on:
         options: [release, debug]
         default: release
       version_name:
-        description: "版本名称（留空自动递增，如 1.3.29，手填如 1.3 或 1.4.0，安装版本码始终自动递增）"
+        description: "version(e.g., 1.3.29)"
         type: string
         required: false
 

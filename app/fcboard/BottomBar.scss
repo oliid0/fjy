@@ -338,64 +338,6 @@
   color: #979797;
   opacity: 1;
 }
-.app .fc-board-preview-list {
-  .fc-board-list {
-    padding-inline: 8px;
-  }
-  .fc-board-card {
-    overflow: visible;
-    grid-template-columns: 32px minmax(0, 1fr) 32px;
-    align-items: center;
-    gap: 4px;
-    border-radius: 8px;
-  }
-  .fc-board-select {
-    grid-column: 2;
-    min-height: 80px !important;
-  }
-  .fc-board-card > input:not([type="checkbox"]) {
-    grid-column: 2;
-    width: 100%;
-    box-sizing: border-box;
-  }
-  .fc-board-card > .fc-board-delete {
-    position: static;
-    grid-column: 3;
-    grid-row: 2;
-    width: 28px;
-    height: 28px;
-    padding: 5px;
-  }
-  .fc-board-drag {
-    grid-column: 1;
-    grid-row: 1 / 3;
-    width: 32px;
-    min-width: 32px;
-    padding: 0;
-    background: transparent;
-    color: #8d8c90;
-    touch-action: none;
-    cursor: grab;
-  }
-  .fc-board-check {
-    grid-column: 3;
-    grid-row: 1;
-  }
-  .fc-board-drag[aria-pressed="true"] {
-    color: #0368ff;
-    background: #e8f0ff;
-  }
-  > p {
-    margin: 8px 12px;
-    color: #8d8c90;
-    line-height: 1.5;
-  }
-  footer {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-}
 .app .fc-split-launcher {
   position: absolute;
   z-index: 25;

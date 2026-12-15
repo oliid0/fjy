@@ -23,7 +23,10 @@ import { classroomCommands } from "./commands";
 import { registerBoardAgents } from "./boardAgents";
 import { TeachingResources, teachingResources } from "./TeachingResources";
 import * as ai from "./ai";
-import { deleteGeneratedResource } from "./generatedResources";
+import {
+  deleteGeneratedResource,
+  generatedResources,
+} from "./generatedResources";
 import * as resourceStorage from "./generatedResources";
 import { interactiveResource } from "./test/interactiveResource";
 import { comparisonVisualization } from "./test/comparisonVisualization";
@@ -881,6 +884,17 @@ it("uses Vega from the visible AI teaching-resource button and reuses the saved 
         name: t("fcboard.generate_teaching_resource_with_ai"),
       }),
     );
+    expect(
+      screen.getByRole("button", {
+        name: t("fcboard.generate_teaching_resource_with_ai"),
+      }),
+    ).toBeEnabled();
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.my_resources") }),
+    );
+    const card = await screen.findByRole("button", { name: "函数比较" });
+    expect(insert).not.toHaveBeenCalled();
+    fireEvent.click(card);
     await waitFor(() => expect(insert).toHaveBeenCalledTimes(1));
     const resource = insert.mock.calls[0][0].resource;
     id = resource.id;
@@ -939,6 +953,64 @@ it("prepares a chart topic through the same generator without inserting it", asy
     release();
     if (id) {
       await deleteGeneratedResource(id);
+    }
+  }
+});
+
+it("queues repeated gallery requests and deletes selected results without inserting", async () => {
+  const finish: ((value: string) => void)[] = [];
+  const chat = vi
+    .spyOn(ai, "chat")
+    .mockImplementation(() => new Promise((resolve) => finish.push(resolve)));
+  const view = render(<TeachingResources api={api} />);
+  const titles = ["Gallery experiment A", "Gallery experiment B"];
+  try {
+    await act(async () => {
+      await classroomCommands.execute({ name: "resources.open" });
+    });
+    const button = screen.getByRole("button", {
+      name: t("fcboard.generate_teaching_resource_with_ai"),
+    });
+    expect(button.textContent).toBe("");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: t("fcboard.search_resources") }),
+      { target: { value: "force and acceleration" } },
+    );
+    expect(chat).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(finish).toHaveLength(2));
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.my_resources") }),
+    );
+    expect(
+      screen.getAllByText(t("fcboard.generating_teaching_resource")),
+    ).toHaveLength(2);
+    await act(async () => {
+      for (const i of [1, 0]) {
+        finish[i](JSON.stringify({ ...interactiveResource, title: titles[i] }));
+      }
+    });
+    const first = await screen.findByRole("button", { name: titles[0] });
+    const second = await screen.findByRole("button", { name: titles[1] });
+    expect(screen.queryByText(t("labels.delete"), { exact: false })).toBeNull();
+    fireEvent.contextMenu(first);
+    expect(first).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(second);
+    fireEvent.click(
+      screen.getByRole("button", { name: `${t("labels.delete")} (2)` }),
+    );
+    await waitFor(() => expect(first).not.toBeInTheDocument());
+    expect(second).not.toBeInTheDocument();
+    expect(
+      (await generatedResources()).some((item) => titles.includes(item.title)),
+    ).toBe(false);
+  } finally {
+    view.unmount();
+    for (const item of await generatedResources()) {
+      if (titles.includes(item.title)) {
+        await deleteGeneratedResource(item.id);
+      }
     }
   }
 });

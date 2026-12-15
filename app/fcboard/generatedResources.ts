@@ -43,8 +43,12 @@ const updateResources = (
   return task;
 };
 
-export const deleteGeneratedResource = (id: string) =>
-  updateResources((items) => items.filter((item) => item.id !== id));
+export const deleteGeneratedResource = (ids: string | ReadonlySet<string>) =>
+  updateResources((items) =>
+    items.filter((item) =>
+      typeof ids === "string" ? item.id !== ids : !ids.has(item.id),
+    ),
+  );
 
 export const parseGeneratedResource = async (
   response: string,
@@ -154,7 +158,10 @@ export const generateTeachingResource = async (
       continue;
     }
     signal.throwIfAborted();
-    await updateResources((items) => [item, ...items]);
+    await updateResources((items) => {
+      signal.throwIfAborted();
+      return [item, ...items];
+    });
     return item;
   }
   throw new Error(t("fcboard.the_generated_teaching_resource_is_invalid"));

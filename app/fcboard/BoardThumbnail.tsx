@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
-import { exportToBlob } from "@fcboard/fcboard";
+import { exportToCanvas } from "@fcboard/fcboard";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { boardPageExportOptions, boardCanvasSize } from "./boardExport";
@@ -10,11 +10,48 @@ import type { BoardCanvasSize } from "./boardExport";
 // Native RecyclerView creates only visible previews. Serialize exports so opening
 // a long book never allocates a canvas for every saved page at once.
 let previewExports = Promise.resolve();
-const thumbnails = new WeakMap<Board, { size: string; blob: Blob }>();
+// Keep decoded pixels, without retaining boards, their files or scene history.
+const tokens = new WeakMap<Board, symbol>();
+const previews = new Map<symbol, { size: string; canvas: HTMLCanvasElement }>();
+const maxPixels = 3 * 1024 * 1024;
+let pixels = 0;
+const cachedPreview = (board: Board, size: string) => {
+  const token = tokens.get(board);
+  const preview = token && previews.get(token);
+  if (!token || preview?.size !== size) {
+    return;
+  }
+  previews.delete(token);
+  previews.set(token, preview);
+  return preview.canvas;
+};
+const remember = (board: Board, size: string, canvas: HTMLCanvasElement) => {
+  const token = tokens.get(board) ?? Symbol();
+  tokens.set(board, token);
+  const remove = (key: symbol) => {
+    const old = previews.get(key);
+    if (old) {
+      previews.delete(key);
+      pixels -= old.canvas.width * old.canvas.height;
+    }
+  };
+  remove(token);
+  previews.set(token, { size, canvas });
+  pixels += canvas.width * canvas.height;
+  for (const key of previews.keys()) {
+    if (pixels <= maxPixels && previews.size <= 24) {
+      break;
+    }
+    remove(key);
+  }
+};
 
 const keyFor = (board: Board, size: BoardCanvasSize) =>
   `${size.width}/${size.height}/${size.pixelRatio}/${board.updated}`;
-const inFlight = new WeakMap<Board, { size: string; result: Promise<Blob> }>();
+const inFlight = new WeakMap<
+  Board,
+  { size: string; result: Promise<HTMLCanvasElement> }
+>();
 
 // The idle producer and the picker join the same export. Never rasterize
 // the full-size page or allocate a separate canvas for every card at once.
@@ -23,9 +60,9 @@ export const prepareBoardThumbnail = (
   canvasSize: BoardCanvasSize,
 ) => {
   const size = keyFor(board, canvasSize);
-  const cached = thumbnails.get(board);
-  if (cached?.size === size) {
-    return Promise.resolve(cached.blob);
+  const cached = cachedPreview(board, size);
+  if (cached) {
+    return Promise.resolve(cached);
   }
   const pending = inFlight.get(board);
   if (pending?.size === size) {
@@ -33,24 +70,20 @@ export const prepareBoardThumbnail = (
   }
   const result = previewExports
     .then(async () => {
-      const blob = await exportToBlob({
-        ...boardPageExportOptions(
+      const canvas = await exportToCanvas(
+        boardPageExportOptions(
           board,
           canvasSize,
-          Math.min(640, Math.max(320, Math.round(216 * canvasSize.pixelRatio))),
+          Math.min(512, Math.max(256, Math.round(216 * canvasSize.pixelRatio))),
         ),
-        mimeType: "image/png",
-      });
-      if (!blob) {
-        throw new Error("Empty page preview");
-      }
+      );
       if (
         inFlight.get(board)?.size === size &&
         keyFor(board, canvasSize) === size
       ) {
-        thumbnails.set(board, { size, blob });
+        remember(board, size, canvas);
       }
-      return blob;
+      return canvas;
     })
     .finally(() => {
       if (inFlight.get(board)?.result === result) {
@@ -68,17 +101,18 @@ export const prepareBoardThumbnail = (
 export const BoardThumbnail = ({
   board,
   canvasSize = boardCanvasSize(),
+  eager = false,
 }: {
   board: Board;
   canvasSize?: BoardCanvasSize;
+  eager?: boolean;
 }) => {
-  const [source, setSource] = useState("");
-
   const container = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(
     () =>
+      eager ||
       typeof IntersectionObserver === "undefined" ||
-      thumbnails.get(board)?.size === keyFor(board, canvasSize),
+      Boolean(cachedPreview(board, keyFor(board, canvasSize))),
   );
   useEffect(() => {
     const element = container.current;
@@ -94,37 +128,47 @@ export const BoardThumbnail = ({
   }, []);
   const { width, height, pixelRatio } = canvasSize;
   useLayoutEffect(() => {
-    const size = { width, height, pixelRatio };
-    let active = true;
-    let url = "";
-    if (!visible) {
-      setSource("");
+    const element = container.current;
+    if (!visible || !element) {
       return;
     }
-    const cached = thumbnails.get(board);
-    const show = (blob: Blob) => {
+    let active = true;
+    const size = { width, height, pixelRatio };
+    const show = (canvas: HTMLCanvasElement) => {
       if (!active) {
         return;
       }
-      url = URL.createObjectURL(blob);
-      setSource(url);
+      // A share picker and the page list may display the same page.
+      const preview = canvas.parentNode
+        ? document.createElement("canvas")
+        : canvas;
+      if (preview !== canvas) {
+        preview.width = canvas.width;
+        preview.height = canvas.height;
+        preview.getContext("2d")?.drawImage(canvas, 0, 0);
+      }
+      preview.setAttribute("role", "img");
+      preview.setAttribute(
+        "aria-label",
+        t("fcboard.preview_of_name", { name: board.name }),
+      );
+      element.appendChild(preview);
     };
-    if (cached?.size === keyFor(board, size)) {
-      show(cached.blob);
+    const cached = cachedPreview(board, keyFor(board, size));
+    if (cached) {
+      show(cached);
     } else {
       void prepareBoardThumbnail(board, size)
         .then(show)
         .catch(() => {
           if (active) {
-            setSource("");
+            element.textContent = board.name;
           }
         });
     }
     return () => {
       active = false;
-      if (url) {
-        URL.revokeObjectURL(url);
-      }
+      element.textContent = "";
     };
   }, [
     visible,
@@ -143,21 +187,8 @@ export const BoardThumbnail = ({
       className="fc-board-thumbnail"
       style={{
         backgroundColor: board.view.viewBackgroundColor || "#ffffff",
-        aspectRatio: `${canvasSize.width} / ${canvasSize.height}`,
+        paddingTop: `${String((100 * height) / width)}%`,
       }}
-    >
-      {source && (
-        <img
-          src={source}
-          onError={() => {
-            thumbnails.delete(board);
-            setSource("");
-          }}
-          decoding="sync"
-          draggable={false}
-          alt={t("fcboard.preview_of_name", { name: board.name })}
-        />
-      )}
-    </span>
+    />
   );
 };

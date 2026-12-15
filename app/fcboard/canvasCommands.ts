@@ -302,6 +302,10 @@ export const registerCanvasCommands = (
             : element.customData?.fcWrittenText ||
               element.customData?.fcInteractiveResource?.title,
         color: element.strokeColor,
+        background: element.backgroundColor,
+        width: element.strokeWidth,
+        strokeStyle: element.strokeStyle,
+        fillStyle: element.fillStyle,
         groupIds: element.groupIds.length ? element.groupIds : undefined,
         locked: element.locked || undefined,
         writtenGroup: element.customData?.fcWrittenGroup,
@@ -367,6 +371,8 @@ export const registerCanvasCommands = (
         (!ids || ids.has(element.id)) &&
         (!query ||
           [
+            element.id,
+            element.type,
             element.text,
             element.name,
             element.drawing?.name,
@@ -1103,7 +1109,7 @@ export const registerCanvasCommands = (
     ),
     classroomCommands.register(
       "canvas.text",
-      'Insert or update any editable text; args.text is required. Optional position=[x,y] sets the exact top-left without auto-layout (coordinateSpace=scene or normalized viewport 0..1000, optional revision). fontSize=8..200 in scene units overrides inherited size. args.id updates the existing text object or the complete generated handwriting group containing that stroke. Without id, insert beside the selection using its color/size. args.presentation=match|handwritten|text; placement=center finds space in the current visible canvas independently of previous selection. For titles use {"text":"complete title","role":"title","presentation":"handwritten","placement":"center","sourceIds":[]}, laid out at 36 screen pixels; body text follows nearby handwriting. Returns the actual written object IDs, which may change when strokes are replaced.',
+      "Insert or update any editable text; args.text is required. Optional position=[x,y] sets the exact top-left without auto-layout (coordinateSpace=scene or normalized viewport 0..1000, optional revision). fontSize=8..200 in scene units overrides inherited size. args.id updates the existing text object or the complete generated handwriting group containing that stroke. Without id, insert beside the selection using its color/size. args.presentation=match|handwritten|text; placement=center finds space in the current visible canvas independently of previous selection. New role=title text centers in the visible canvas by default at 36 screen pixels; body text follows nearby handwriting. Returns the actual written object IDs, which may change when strokes are replaced.",
       trackWriting(async (args) => {
         if (args.signal instanceof AbortSignal) {
           args.signal.throwIfAborted();
@@ -1124,10 +1130,12 @@ export const registerCanvasCommands = (
         if (args.role !== undefined && args.role !== "title") {
           throw new Error(t("fcboard.invalid_style_parameters"));
         }
+        const placement =
+          args.placement ?? (args.role === "title" ? "center" : undefined);
         if (classroomCommands.has("document.draw")) {
           return (await classroomCommands.execute({
             name: "document.text",
-            args,
+            args: { ...args, placement },
           })) as { ids: string[] };
         }
         if (
@@ -1309,7 +1317,7 @@ export const registerCanvasCommands = (
           args.text,
           undefined,
           undefined,
-          args.placement === "center" ? undefined : source,
+          placement === "center" ? undefined : source,
           presentation,
           {
             fontSize:
@@ -1319,9 +1327,9 @@ export const registerCanvasCommands = (
                 : undefined),
             role: args.role as "title" | undefined,
             mode:
-              args.placement === "center"
+              placement === "center"
                 ? "center"
-                : args.placement === "inline"
+                : placement === "inline"
                 ? "inline"
                 : "below",
           },

@@ -5,7 +5,7 @@ import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { getDataURL } from "@fcboard/fcboard/data/blob";
 import { factoryResources as sourceResourceNames } from "@fcboard/fcboard/locales/zh-CN.json";
-import { CloseIcon } from "@fcboard/fcboard/components/icons";
+import { CloseIcon, MagicIcon } from "@fcboard/fcboard/components/icons";
 import { ResourceWindow } from "@fcboard/fcboard/components/ResourceWindow";
 
 import type { ResourceWindowBounds } from "@fcboard/fcboard/components/ResourceWindow";
@@ -49,6 +49,9 @@ import {
   deleteGeneratedResource,
 } from "./generatedResources";
 
+import { GeneratedGallery } from "./GeneratedGallery";
+
+import type { GenerationJob } from "./GeneratedGallery";
 import type { GeneratedResource } from "./generatedResources";
 import type { InkStroke } from "./documents";
 import type { BrowserSearchEngine } from "./searchService";
@@ -159,7 +162,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
   const pending = useRef(false);
   const [error, setError] = useState("");
   const [generated, setGenerated] = useState<GeneratedResource[]>([]);
-  const [generating, setGenerating] = useState(false);
+  const [jobs, setJobs] = useState<GenerationJob[]>([]);
   const generation = useRef(new Set<AbortController>());
   const foregroundGeneration = useRef(new Set<AbortController>());
   const panel = useRef<HTMLElement>(null);
@@ -286,8 +289,6 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     generation.current.add(controller);
     if (!prepare) {
       foregroundGeneration.current.add(controller);
-      setBusy(true);
-      setGenerating(true);
       setError("");
     }
     const target = JSON.stringify([
@@ -347,9 +348,34 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       signal?.removeEventListener("abort", cancel);
       generation.current.delete(controller);
       foregroundGeneration.current.delete(controller);
-      setBusy(pending.current || foregroundGeneration.current.size > 0);
-      setGenerating(foregroundGeneration.current.size > 0);
     }
+  };
+  const dismissJob = (job: GenerationJob) => {
+    job.controller.abort();
+    setJobs((current) => current.filter((item) => item.id !== job.id));
+  };
+  const enqueue = (prompt: string) => {
+    const job = {
+      id: crypto.randomUUID(),
+      prompt,
+      controller: new AbortController(),
+    };
+    setJobs((current) => [job, ...current]);
+    setError("");
+    void generate(prompt, job.controller.signal, true).then(
+      () => setJobs((current) => current.filter((item) => item.id !== job.id)),
+      (failure) => {
+        if (failure?.name === "AbortError") {
+          dismissJob(job);
+          return;
+        }
+        setJobs((current) =>
+          current.map((item) =>
+            item.id === job.id ? { ...job, error: String(failure) } : item,
+          ),
+        );
+      },
+    );
   };
   const openWeb = async (
     url: unknown,
@@ -658,7 +684,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     const stops = [
       classroomCommands.register(
         "visualizations.generate",
-        "Generate and insert a teaching visualization from args.prompt. Honor explicit engine/medium choices and exclusions; otherwise freely choose or combine HTML/Canvas/SVG, offline Vega/Vega-Lite and JSXGraph. Do not assign a subject to an engine. Save to My resources and preserve other content. args.signal cancels generation.",
+        "Generate and insert a teaching visualization from args.prompt. Honor explicit engine/medium choices and exclusions; otherwise freely choose or combine HTML/Canvas/SVG, offline Vega/Vega-Lite and JSXGraph. Do not assign a subject to an engine. Save to Generated resources and preserve other content. args.signal cancels generation.",
         (args) =>
           generate(
             typeof args.prompt === "string" ? args.prompt : "",
@@ -668,7 +694,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       ),
       classroomCommands.register(
         "resources.generate",
-        "Generate a scientifically grounded teaching resource from args.prompt: honor explicit engine/medium choices and exclusions; otherwise freely choose or combine HTML/Canvas/SVG, offline Vega/Vega-Lite and JSXGraph according to the resource. Save to My resources and insert in the visible whiteboard or courseware, preserving existing content.",
+        "Generate a scientifically grounded teaching resource from args.prompt: honor explicit engine/medium choices and exclusions; otherwise freely choose or combine HTML/Canvas/SVG, offline Vega/Vega-Lite and JSXGraph according to the resource. Save to Generated resources and insert in the visible whiteboard or courseware, preserving existing content.",
         (args) =>
           generate(
             typeof args.prompt === "string" ? args.prompt : "",
@@ -882,7 +908,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       setError(String(failure));
     } finally {
       pending.current = false;
-      setBusy(foregroundGeneration.current.size > 0);
+      setBusy(false);
     }
   };
   const visibleIds =
@@ -899,6 +925,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       (resourceMatches(item, query) ||
         item.id.toLowerCase().includes(query.toLowerCase())),
   );
+  const visibleJobs = category === "generated" || !category ? jobs : [];
   const savedItems = generated.filter(
     (item) =>
       (!category || category === "generated") &&
@@ -1047,10 +1074,20 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
               {[
                 ...factoryResourceSubjects
                   .filter((subject) => subject.id !== "function")
-                  .map((subject) => ({
-                    ...subject,
-                    title: resourceMenuTitle(subject.titleKey),
-                  })),
+                  .flatMap((subject) => [
+                    ...(subject.id === "web"
+                      ? [
+                          {
+                            id: "generated",
+                            titleKey: "",
+                            title: t("fcboard.my_resources"),
+                            action: undefined,
+                            sections: undefined,
+                          },
+                        ]
+                      : []),
+                    { ...subject, title: resourceMenuTitle(subject.titleKey) },
+                  ]),
                 {
                   id: "",
                   titleKey: "",
@@ -1058,17 +1095,6 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
                   action: undefined,
                   sections: undefined,
                 },
-                ...(generated.length
-                  ? [
-                      {
-                        id: "generated",
-                        titleKey: "",
-                        title: t("fcboard.my_resources"),
-                        action: undefined,
-                        sections: undefined,
-                      },
-                    ]
-                  : []),
               ].map(({ id, title, action, sections }) => (
                 <Fragment key={id}>
                   <ListItemButton
@@ -1076,11 +1102,21 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
                     selected={category === id}
                     aria-current={category === id ? "page" : undefined}
                     aria-expanded={sections ? category === id : undefined}
-                    onClick={() =>
-                      action ? void run(action) : chooseCategory(id)
-                    }
+                    onClick={() => {
+                      if (action) {
+                        void run(action);
+                        return;
+                      }
+                      if (id === "generated") {
+                        setQuery("");
+                      }
+                      chooseCategory(id);
+                    }}
                   >
                     {title}
+                    {id === "generated" && jobs.length > 0 && (
+                      <small aria-hidden="true"> ({jobs.length})</small>
+                    )}
                   </ListItemButton>
                   {category === id &&
                     !query &&
@@ -1200,74 +1236,49 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
                   )}
                 </div>
               )}
-              <label>
-                {t("fcboard.search_resources")}
+              <div className="fc-resource-generation">
                 <input
                   value={query}
+                  aria-label={t("fcboard.search_resources")}
+                  placeholder={t("fcboard.search_resources")}
                   onChange={(event) => setQuery(event.target.value)}
                 />
-              </label>
-              <div className="fc-resource-generation">
                 <button
-                  disabled={busy || !query.trim()}
-                  onClick={() =>
-                    void generate(query).catch((failure) => {
-                      if (failure?.name !== "AbortError") {
-                        setError(String(failure));
-                      }
-                    })
-                  }
+                  disabled={!query.trim()}
+                  aria-label={t("fcboard.generate_teaching_resource_with_ai")}
+                  title={t("fcboard.generate_teaching_resource_with_ai")}
+                  onClick={() => enqueue(query.trim())}
                 >
-                  {generating
-                    ? t("fcboard.generating_teaching_resource")
-                    : t("fcboard.generate_teaching_resource_with_ai")}
+                  {MagicIcon}
                 </button>
-                {generating && (
-                  <button
-                    onClick={() =>
-                      foregroundGeneration.current.forEach((request) =>
-                        request.abort(),
-                      )
-                    }
-                  >
-                    {t("fcboard.cancel_recognition")}
-                  </button>
-                )}
               </div>
               <TransientMessage message={error} role="alert" />
               {busy && <p role="status">{t("fcboard.opening_resource")}</p>}
-              {!items.length && !savedItems.length && (
+              {!items.length && !savedItems.length && !visibleJobs.length && (
                 <p role="status">{t("fcboard.no_matching_resources")}</p>
               )}
-              {savedItems.length > 0 && (
-                <section aria-label={t("fcboard.my_resources")}>
-                  <strong>{t("fcboard.my_resources")}</strong>
-                  <div className="fc-resource-grid">
-                    {savedItems.map((item) => (
-                      <div key={item.id} className="fc-generated-resource">
-                        <button
-                          disabled={busy}
-                          onClick={() => void run(item.id)}
-                        >
-                          {item.title}
-                        </button>
-                        <button
-                          disabled={busy}
-                          aria-label={t("fcboard.delete_resource_name", {
-                            name: item.title,
-                          })}
-                          onClick={() =>
-                            void deleteGeneratedResource(item.id)
-                              .then(setGenerated)
-                              .catch((failure) => setError(String(failure)))
-                          }
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </section>
+              {(savedItems.length > 0 || visibleJobs.length > 0) && (
+                <GeneratedGallery
+                  key={`${category}-${query}`}
+                  items={savedItems}
+                  jobs={visibleJobs}
+                  busy={busy}
+                  open={(id) => void run(id)}
+                  dismiss={dismissJob}
+                  retry={(job) => {
+                    dismissJob(job);
+                    enqueue(job.prompt);
+                  }}
+                  remove={async (ids) => {
+                    try {
+                      setGenerated(await deleteGeneratedResource(ids));
+                      return true;
+                    } catch (failure) {
+                      setError(String(failure));
+                      return false;
+                    }
+                  }}
+                />
               )}
               {menu.content?.groups && !query ? (
                 menu.content.groups.map((group) => (

@@ -4,7 +4,7 @@
 }
 
 https://{$FCBOARD_PEER_PUBLIC_HOST} {
-	tls {
+	tls force_automate {
 		issuer acme {
 			dir https://acme-v02.api.letsencrypt.org/directory
 			profile shortlived

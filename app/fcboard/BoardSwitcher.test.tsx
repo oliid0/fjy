@@ -5,7 +5,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { convertToFcboardElements, exportToBlob } from "@fcboard/fcboard";
+import { convertToFcboardElements, exportToCanvas } from "@fcboard/fcboard";
 import { getDefaultAppState } from "@fcboard/fcboard/appState";
 import { t } from "@fcboard/fcboard/i18n";
 import { TimerRendererContext } from "@fcboard/fcboard/components/InteractiveResourceFrame";
@@ -32,7 +32,7 @@ const persistence = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn() }));
 vi.mock("@fcboard/fcboard", async (original) => ({
   ...(await original<typeof import("@fcboard/fcboard")>()),
   ToolbarExtras: ({ children }: { children: ReactNode }) => children,
-  exportToBlob: vi.fn(),
+  exportToCanvas: vi.fn(),
 }));
 vi.mock("./boards", async (original) => {
   const actual = await original<typeof import("./boards")>();
@@ -76,11 +76,9 @@ const setup = async () => {
   };
   persistence.load.mockReset().mockResolvedValue(workspace);
   persistence.save.mockReset().mockResolvedValue(undefined);
-  vi.mocked(exportToBlob).mockResolvedValue(
-    new Blob(["preview"], { type: "image/png" }),
+  vi.mocked(exportToCanvas).mockImplementation(async () =>
+    document.createElement("canvas"),
   );
-  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:thumbnail");
-  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   let elements: readonly FcboardElement[] = workspace.boards[0].elements;
   let state = {
     ...getDefaultAppState(),
@@ -316,13 +314,10 @@ it("cancels pointer sorting without a write and commits a drop once while keepin
       name: t("fcboard.switch_to_name", { name: "first" }),
     });
     expect(preview.querySelector(".fc-board-thumbnail")).toHaveStyle({
-      aspectRatio: "1280 / 720",
+      paddingTop: "56.25%",
     });
     await waitFor(() =>
-      expect(preview.querySelector("img")).toHaveAttribute(
-        "src",
-        "blob:thumbnail",
-      ),
+      expect(preview.querySelector("canvas")).toHaveAttribute("role", "img"),
     );
     expect(preview.textContent).toBe("03");
   } finally {

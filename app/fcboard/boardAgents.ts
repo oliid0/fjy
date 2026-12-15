@@ -99,6 +99,7 @@ export const voiceBoardCommand = (
 /** Each task owns its inference and cancellation; no shared assistant request or FIFO. */
 export const registerBoardAgents = (
   onOutcome?: (outcome: BoardTaskOutcome, owner?: AbortSignal) => void,
+  readConversation?: (owner?: AbortSignal) => readonly Message[] | undefined,
 ) => {
   const tasks = new Map<
     string,
@@ -129,6 +130,7 @@ export const registerBoardAgents = (
     signal: AbortSignal,
     updates: () => string[],
     receipts: BoardTaskOutcome["receipts"],
+    conversation: readonly Message[] | undefined,
   ) => {
     const results: {
       name: string;
@@ -212,7 +214,7 @@ export const registerBoardAgents = (
           prompt: task.prompt,
           sourceIds: task.sourceIds,
           visible: boardViewContext(visible),
-          conversation: classroomCommands.read("conversation"),
+          conversation,
           results: results.length ? results : undefined,
         }),
         visible?.image,
@@ -504,7 +506,14 @@ export const registerBoardAgents = (
         changed();
         const updates = () => tasks.get(task.id)?.updates.splice(0) || [];
         const receipts: BoardTaskOutcome["receipts"] = [];
-        void run(task, command, request.signal, updates, receipts)
+        void run(
+          task,
+          command,
+          request.signal,
+          updates,
+          receipts,
+          readConversation?.(parent),
+        )
           .then(
             (result) => {
               if (!request.signal.aborted) {

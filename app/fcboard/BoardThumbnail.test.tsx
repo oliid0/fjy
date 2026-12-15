@@ -1,5 +1,5 @@
 import { act, screen, waitFor } from "@testing-library/react";
-import { exportToBlob } from "@fcboard/fcboard";
+import { exportToCanvas } from "@fcboard/fcboard";
 
 import { BoardThumbnail, prepareBoardThumbnail } from "./BoardThumbnail";
 import { render } from "./test/render";
@@ -8,7 +8,7 @@ import type { Board } from "./boards";
 
 vi.mock("@fcboard/fcboard", async (original) => ({
   ...(await original<typeof import("@fcboard/fcboard")>()),
-  exportToBlob: vi.fn(),
+  exportToCanvas: vi.fn(),
 }));
 const page = (): Board => ({
   id: "one",
@@ -31,11 +31,7 @@ afterEach(() => {
 });
 
 it("renders the full background of an empty page instead of leaving its thumbnail blank", async () => {
-  vi.mocked(exportToBlob).mockResolvedValue(
-    new Blob(["actual renderer result"], { type: "image/png" }),
-  );
-  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:empty-page");
-  const release = vi.spyOn(URL, "revokeObjectURL");
+  vi.mocked(exportToCanvas).mockResolvedValue(document.createElement("canvas"));
   const board = page();
   const view = render(
     <BoardThumbnail
@@ -43,36 +39,29 @@ it("renders the full background of an empty page instead of leaving its thumbnai
       canvasSize={{ width: 1280, height: 720, pixelRatio: 1 }}
     />,
   );
-  expect(await screen.findByRole("img")).toHaveAttribute(
-    "src",
-    "blob:empty-page",
-  );
-  const options = vi.mocked(exportToBlob).mock.calls.at(-1)![0];
+  const bitmap = await screen.findByRole("img");
+  const options = vi.mocked(exportToCanvas).mock.calls.at(-1)![0];
   expect(options.elements).toHaveLength(0);
   expect(options.appState?.whiteboardBackground).toEqual(
     board.view.whiteboardBackground,
   );
   expect(options.exportingFrame).toMatchObject({ width: 1280, height: 720 });
   view.unmount();
-  expect(release).toHaveBeenCalledWith("blob:empty-page");
   const reopened = render(
     <BoardThumbnail
       board={board}
       canvasSize={{ width: 1280, height: 720, pixelRatio: 1 }}
     />,
   );
-  expect(await screen.findByRole("img")).toHaveAttribute(
-    "src",
-    "blob:empty-page",
-  );
-  expect(exportToBlob).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("img")).toBe(bitmap);
+  expect(exportToCanvas).toHaveBeenCalledTimes(1);
   reopened.unmount();
 });
 
 it("releases a stale render after changing page size and displays only the latest full-page preview", async () => {
-  let old!: (blob: Blob) => void;
-  let latest!: (blob: Blob) => void;
-  vi.mocked(exportToBlob)
+  let old!: (canvas: HTMLCanvasElement) => void;
+  let latest!: (canvas: HTMLCanvasElement) => void;
+  vi.mocked(exportToCanvas)
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -85,8 +74,6 @@ it("releases a stale render after changing page size and displays only the lates
           latest = resolve;
         }),
     );
-  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:latest");
-  const release = vi.spyOn(URL, "revokeObjectURL");
   const board = page();
   const view = render(
     <BoardThumbnail
@@ -94,22 +81,21 @@ it("releases a stale render after changing page size and displays only the lates
       canvasSize={{ width: 1280, height: 720, pixelRatio: 1 }}
     />,
   );
-  await waitFor(() => expect(exportToBlob).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(exportToCanvas).toHaveBeenCalledTimes(1));
   view.rerender(
     <BoardThumbnail
       board={board}
       canvasSize={{ width: 720, height: 1280, pixelRatio: 1 }}
     />,
   );
-  expect(exportToBlob).toHaveBeenCalledTimes(1);
-  act(() => old(new Blob(["old"], { type: "image/png" })));
-  await waitFor(() => expect(exportToBlob).toHaveBeenCalledTimes(2));
-  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(exportToCanvas).toHaveBeenCalledTimes(1);
+  act(() => old(document.createElement("canvas")));
+  await waitFor(() => expect(exportToCanvas).toHaveBeenCalledTimes(2));
   expect(screen.queryByRole("img")).toBeNull();
-  act(() => latest(new Blob(["new"], { type: "image/png" })));
-  expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:latest");
+  const bitmap = document.createElement("canvas");
+  act(() => latest(bitmap));
+  expect(await screen.findByRole("img")).toBe(bitmap);
   view.unmount();
-  expect(release).toHaveBeenCalledWith("blob:latest");
 });
 
 it("uses actual portrait canvas proportion and never exports invisible pages or overlaps preview canvases", async () => {
@@ -129,17 +115,15 @@ it("uses actual portrait canvas proportion and never exports invisible pages or 
       disconnect() {}
     },
   );
-  let finish!: (blob: Blob) => void;
-  vi.mocked(exportToBlob)
+  let finish!: (canvas: HTMLCanvasElement) => void;
+  vi.mocked(exportToCanvas)
     .mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           finish = resolve;
         }),
     )
-    .mockResolvedValue(new Blob(["next"], { type: "image/png" }));
-  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:visible");
-  const release = vi.spyOn(URL, "revokeObjectURL");
+    .mockResolvedValue(document.createElement("canvas"));
   const view = render(
     <div className="fc-board-list">
       <BoardThumbnail
@@ -149,30 +133,31 @@ it("uses actual portrait canvas proportion and never exports invisible pages or 
       <BoardThumbnail board={{ ...page(), id: "two" }} />
     </div>,
   );
-  expect(exportToBlob).not.toHaveBeenCalled();
+  expect(exportToCanvas).not.toHaveBeenCalled();
   const nodes = Array.from(observed.keys());
-  expect(nodes[0]).toHaveStyle({ aspectRatio: "720 / 1280" });
+  expect(parseFloat((nodes[0] as HTMLElement).style.paddingTop)).toBeCloseTo(
+    (1280 / 720) * 100,
+  );
   act(() =>
     observed.get(nodes[0])!([
       { isIntersecting: true } as IntersectionObserverEntry,
     ]),
   );
-  await waitFor(() => expect(exportToBlob).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(exportToCanvas).toHaveBeenCalledTimes(1));
   act(() =>
     observed.get(nodes[1])!([
       { isIntersecting: true } as IntersectionObserverEntry,
     ]),
   );
-  expect(exportToBlob).toHaveBeenCalledTimes(1);
-  act(() => finish(new Blob(["first"], { type: "image/png" })));
-  await waitFor(() => expect(exportToBlob).toHaveBeenCalledTimes(2));
+  expect(exportToCanvas).toHaveBeenCalledTimes(1);
+  act(() => finish(document.createElement("canvas")));
+  await waitFor(() => expect(exportToCanvas).toHaveBeenCalledTimes(2));
   expect(await screen.findAllByRole("img")).toHaveLength(2);
   act(() =>
     observed.get(nodes[0])!([
       { isIntersecting: false } as IntersectionObserverEntry,
     ]),
   );
-  expect(release).toHaveBeenCalledWith("blob:visible");
   expect(screen.getAllByRole("img")).toHaveLength(1);
   view.unmount();
 });
@@ -180,8 +165,7 @@ it("uses actual portrait canvas proportion and never exports invisible pages or 
 it("uses the prepared page on the first layout without waiting for intersection or showing a status", async () => {
   const board = page();
   const size = { width: 1280, height: 720, pixelRatio: 3 };
-  vi.mocked(exportToBlob).mockResolvedValue(new Blob(["ready"]));
-  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:prepared");
+  vi.mocked(exportToCanvas).mockResolvedValue(document.createElement("canvas"));
   vi.stubGlobal(
     "IntersectionObserver",
     class {
@@ -189,10 +173,10 @@ it("uses the prepared page on the first layout without waiting for intersection 
       disconnect() {}
     },
   );
-  await prepareBoardThumbnail(board, size);
+  const prepared = await prepareBoardThumbnail(board, size);
   const view = render(<BoardThumbnail board={board} canvasSize={size} />);
   expect(screen.queryByRole("status")).toBeNull();
-  expect(screen.getByRole("img")).toHaveAttribute("src", "blob:prepared");
-  expect(exportToBlob).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("img")).toBe(prepared);
+  expect(exportToCanvas).toHaveBeenCalledTimes(1);
   view.unmount();
 });

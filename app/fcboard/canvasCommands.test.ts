@@ -45,8 +45,6 @@ it.each([0.5, 0.634303, 1, 2])(
           text: "牛顿第二定律",
           role: "title",
           presentation: "handwritten",
-          placement: "center",
-          sourceIds: [],
         },
       });
       const elements = api.getSceneElements();

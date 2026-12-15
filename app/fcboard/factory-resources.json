@@ -1891,6 +1891,7 @@
       "title": "baidu",
       "titleKey": "str_baidu",
       "category": "web",
+      "cover": "/factory-resources/ic_baidu.svg",
       "url": "https://www.baidu.com/"
     },
     {
@@ -1898,6 +1899,7 @@
       "title": "Xueke.com",
       "titleKey": "str_xueke",
       "category": "web",
+      "cover": "/factory-resources/ic_xueke.png",
       "url": "https://www.zxxk.com/"
     },
     {
@@ -1913,6 +1915,7 @@
       "title": "Geometer Sketchpad",
       "titleKey": "str_geogebra_gs",
       "category": "web",
+      "cover": "/factory-resources/geogebra.png",
       "url": "https://www.geogebra.org/geometry"
     },
     {
@@ -1920,6 +1923,7 @@
       "title": "3D calculator",
       "titleKey": "str_geogebra_3d_calculator",
       "category": "web",
+      "cover": "/factory-resources/geogebra.png",
       "url": "https://www.geogebra.org/3d"
     },
     {
@@ -1927,6 +1931,7 @@
       "title": "Scientific calculator",
       "titleKey": "str_geogebra_sc_calculator",
       "category": "web",
+      "cover": "/factory-resources/geogebra.png",
       "url": "https://www.geogebra.org/scientific"
     },
     {

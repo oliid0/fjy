@@ -2,6 +2,8 @@ import { waitFor } from "@testing-library/react";
 
 import { startDuplexSpeech } from "./duplexSpeech";
 
+import { classroomCommands } from "./commands";
+import { decodeVoiceArguments } from "./realtimeTools";
 import { defaults, saveSettings } from "./settings";
 
 import type { DuplexTurn } from "./duplexSpeech";
@@ -914,15 +916,12 @@ it.each([
   },
 );
 
-it("returns concurrent task outcomes to their own call after an intervening timer reply", async () => {
-  let finish!: () => void;
-  const pending = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+it("acknowledges task IDs immediately and speaks verified outcomes after an intervening timer reply", async () => {
+  const resolvers = new Map<string, () => void>();
   const readTask = vi.fn(async (id: string | undefined) => {
-    await pending;
+    await new Promise<void>((resolve) => resolvers.set(id!, resolve));
     return id === "a"
-      ? { state: "completed" as const, answer: "42" }
+      ? { state: "completed" as const, answer: "Answer is 42" }
       : { state: "failed" as const, detail: "No slide" };
   });
   const handle = await startDuplexSpeech({ ...view(), readTask });
@@ -945,42 +944,151 @@ it("returns concurrent task outcomes to their own call after an intervening time
         question_id: id,
         name: command ? "board_command" : "read_agent_turn",
         call_id: id,
-        arguments: JSON.stringify(command ?? { user_text: text }),
+        arguments: JSON.stringify(
+          command ?? {
+            user_text: text,
+            role_1: "reader",
+            task_1: "Read slide one",
+            role_2: "reviewer",
+            task_2: "Review slide two",
+          },
+        ),
       });
       return transcript.mock.lastCall![2] as DuplexTurn;
     };
-    const work = request("work", "Explain both slides").finish({
+    const work = request("work", "Explain both slides");
+    expect(work.tasks).toEqual([
+      { role: "reader", prompt: "Read slide one" },
+      { role: "reviewer", prompt: "Review slide two" },
+    ]);
+    await work.finish({ state: "running", taskIds: ["a", "b"] });
+    expect(readTask).toHaveBeenCalledTimes(2);
+    const receipts = () => events().flatMap((event) => event.items || []);
+    expect(JSON.parse(receipts()[0].content[0].text)).toEqual({
       state: "running",
       taskIds: ["a", "b"],
     });
-    expect(readTask).toHaveBeenCalledTimes(2);
-    const timer = request("timer", "Abre el temporizador", {
+    const timer = request("timer", "Set a five-minute timer", {
       name: "tools.timer",
-      args: { action: "open" },
+      args: { action: "configure", seconds: 300 },
     });
-    expect(timer.command).toEqual({
-      name: "tools.timer",
-      args: { action: "open" },
-    });
-    await timer.finish({ state: "opened" });
+    await timer.finish({ state: "completed", remaining: 300 });
     emit({ type: "audio.playing", playing: true });
-    finish();
-    await work;
-    const receipts = () => events().flatMap((event) => event.items || []);
-    expect(receipts().map((item) => item.call_id)).toEqual(["timer"]);
+    resolvers.get("a")!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(receipts().map(({ call_id }) => call_id)).toEqual(["work", "timer"]);
     emit({ type: "response.output_audio.done" });
     emit({ type: "audio.playing", playing: false });
-    expect(receipts().map((item) => item.call_id)).toEqual(["timer", "work"]);
-    expect(JSON.parse(receipts()[1].content[0].text)).toMatchObject({
-      state: "failed",
-      outcomes: [
-        { id: "a", state: "completed", answer: "42" },
-        { id: "b", state: "failed", detail: "No slide" },
-      ],
-    });
+    await waitFor(() =>
+      expect(events()).toContainEqual(
+        expect.objectContaining({
+          type: "speech_text_buffer.replacement.append",
+          text: expect.stringContaining("Answer is 42"),
+        }),
+      ),
+    );
+    expect(events().some(({ text }) => String(text).includes("No slide"))).toBe(
+      false,
+    );
+    emit({ type: "audio.playing", playing: true });
+    emit({ type: "response.output_audio.done" });
+    emit({ type: "audio.playing", playing: false });
+    resolvers.get("b")!();
+    await waitFor(() =>
+      expect(events()).toContainEqual(
+        expect.objectContaining({
+          type: "speech_text_buffer.replacement.append",
+          text: expect.stringContaining("No slide"),
+        }),
+      ),
+    );
+    expect(receipts().map(({ call_id }) => call_id)).toEqual(["work", "timer"]);
   } finally {
-    finish();
+    resolvers.forEach((resolve) => resolve());
     await handle.cancel();
+  }
+});
+
+it("executes sequential typed selection, move and visible control operations once with actual results", async () => {
+  const stop = [
+    "canvas.select",
+    "canvas.move",
+    "canvas.style",
+    "ui.interact",
+  ].map((name) =>
+    classroomCommands.register(name, "Available real command", () => {}),
+  );
+  const handle = await startDuplexSpeech(view());
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    const { tools } = mocks.engine.start.mock.calls[0][0].configuration.session;
+    const style = tools.find(
+      (tool: { name: string }) => tool.name === "board_style",
+    ).parameters.properties;
+    expect(style.fontWeight).toEqual({
+      type: "integer",
+      description: expect.stringContaining("400, 700"),
+    });
+    expect(style.fontFamily).not.toHaveProperty("enum");
+    expect(style.target.enum).toEqual(["pen", "selection"]);
+    emit({ type: "input_audio_buffer.speech_started", question_id: "group" });
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      question_id: "group",
+      transcript: "Select and move the square, then adjust the shown control.",
+    });
+    const call = (name: string, id: string, args: Record<string, unknown>) =>
+      emit({
+        type: "response.function_call_arguments.done",
+        question_id: "group",
+        name,
+        call_id: id,
+        arguments: JSON.stringify(args),
+      });
+    call("board_select", "select", { ids: ["square"] });
+    const select = transcript.mock.lastCall![2] as DuplexTurn;
+    expect(select.command).toEqual({
+      name: "canvas.select",
+      args: { ids: ["square"] },
+    });
+    await select.finish({ state: "completed", ids: ["square"] });
+    call("board_move", "move", { ids: '["square"]', dx: "100", dy: -15 });
+    const move = transcript.mock.lastCall![2] as DuplexTurn;
+    expect(move.command).toEqual({
+      name: "canvas.move",
+      args: { ids: ["square"], dx: 100, dy: -15 },
+    });
+    await move.finish({ state: "completed", ids: ["square"] });
+    call("board_move", "move-retry", { dy: -15, dx: 100, ids: ["square"] });
+    call("board_control", "control", {
+      control: "test-switch",
+      version: "p4",
+      action: "set",
+      value: true,
+    });
+    await waitFor(() =>
+      expect(transcript.mock.lastCall![2].command).toMatchObject({
+        name: "ui.interact",
+      }),
+    );
+    await transcript.mock.lastCall![2].finish({
+      state: "completed",
+      data: { version: "p5" },
+    });
+    expect(transcript.mock.calls.filter(([, final]) => final)).toHaveLength(3);
+    expect(
+      events()
+        .flatMap((e) => e.items || [])
+        .map((item) => item.call_id),
+    ).toEqual(["select", "move", "move-retry", "control"]);
+    expect(JSON.parse(events().at(-1)?.items[0].content[0].text)).toMatchObject(
+      { data: { version: "p5" } },
+    );
+  } finally {
+    await handle.cancel();
+    stop.forEach((unsubscribe) => unsubscribe());
   }
 });
 
@@ -1031,4 +1139,63 @@ it("prioritizes a final clear shortcut over an early delegation and accepts a co
   } finally {
     await handle.cancel();
   }
+});
+
+it("accepts the duplex string boolean for the actual function pen", async () => {
+  const unregister = classroomCommands.register(
+    "math.plot",
+    "Plot functions",
+    () => {},
+  );
+  const handle = await startDuplexSpeech(view());
+  try {
+    const transcript = vi.fn();
+    await handle.listen(transcript, vi.fn());
+    emit({ type: "input_audio_buffer.speech_started", question_id: "plot" });
+    emit({
+      type: "conversation.item.input_audio_transcription.completed",
+      question_id: "plot",
+      transcript: "Write y=x with the function pen",
+    });
+    emit({
+      type: "response.function_call_arguments.done",
+      items: [
+        {
+          name: "board_plot",
+          call_id: "plot-1",
+          arguments: JSON.stringify({
+            expression: "x",
+            useFunctionPen: "True",
+          }),
+        },
+      ],
+    });
+    expect(transcript.mock.lastCall?.[2].command).toEqual({
+      name: "math.plot",
+      args: { expression: "x", useFunctionPen: true },
+    });
+  } finally {
+    unregister();
+    await handle.cancel();
+  }
+});
+
+it("preserves literal labels while decoding pen colors and typed paths", () => {
+  expect(
+    decodeVoiceArguments("canvas.ink", {
+      color: "red",
+      strokes: "[[1,2],[3,4]]",
+      text: "True",
+    }),
+  ).toEqual({
+    color: "#ff0000",
+    strokes: [
+      [1, 2],
+      [3, 4],
+    ],
+    text: "True",
+  });
+  expect(decodeVoiceArguments("ui.interact", { value: "[100]" })).toEqual({
+    value: "[100]",
+  });
 });

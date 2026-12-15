@@ -409,11 +409,11 @@ it("uses the same quiet period for local and cloud smart pens", async () => {
     { ...defaults, mathRecognition: "cloud", translationProvider: "cloud" },
     false,
   );
-  expect(inkRecognitionDelay("function")).toBe(430);
+  expect(inkRecognitionDelay("function")).toBe(900);
   expect(inkRecognitionDelay("calculation")).toBe(560);
   expect(inkRecognitionDelay("language")).toBe(3000);
   saveSettings({ ...defaults, translationProvider: "local" }, false);
-  expect(inkRecognitionDelay("function")).toBe(430);
+  expect(inkRecognitionDelay("function")).toBe(900);
   expect(inkRecognitionDelay("calculation")).toBe(560);
   expect(inkRecognitionDelay("language")).toBe(3000);
 });

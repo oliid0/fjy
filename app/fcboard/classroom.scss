@@ -1184,121 +1184,21 @@
 .fc-widget-panel {
   animation: none;
 }
-.fc-board-picker {
-  position: absolute;
-  z-index: 20;
-  left: 16px;
-  bottom: 84px;
-  width: min(calc(560 * var(--fc-unit)), calc(100% - 32px));
-  font-size: calc(11 * var(--fc-unit));
-  max-height: calc(100% - 108px);
-  overflow: auto;
-}
-.fc-board-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  padding: 0 12px;
-  gap: 12px;
-}
-.fc-board-card {
-  display: grid;
-  grid-template-columns: 1fr 48px;
-  border: 1px solid var(--fc-border);
-  border-radius: 12px;
-  overflow: hidden;
-}
-.fc-board-card.is-active {
-  border: 2px solid var(--fc-blue);
-}
-.fc-board-select {
-  position: relative;
-  flex-direction: column;
-  grid-column: 1 / -1;
-  min-height: 112px !important;
-  width: 100%;
-  border: 0 !important;
-  align-items: flex-start !important;
-  text-align: start;
-  font-size: 14px !important;
-}
+// Reserve the preview before any asynchronous rendering on older WebViews.
 .fc-board-thumbnail {
+  position: relative;
   display: block;
   width: 100%;
-  height: 108px;
+  height: 0;
+  box-sizing: content-box;
   overflow: hidden;
-  img {
+  canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
     width: 100%;
     height: 100%;
-    object-fit: contain;
-  }
-}
-.fc-board-select small {
-  opacity: 0.55;
-}
-.fc-board-select span {
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.fc-board-card input {
-  min-width: 0;
-  border: 0 !important;
-  border-top: 1px solid var(--fc-border) !important;
-  border-radius: 0 !important;
-  font-size: 14px !important;
-}
-.fc-board-card > button:last-child {
-  border: 0;
-}
-.fc-board-preview-list {
-  width: min(260px, calc(100% - 24px));
-  border-radius: 18px;
-  background: #fafafaf5;
-  backdrop-filter: blur(16px);
-  .fc-board-list {
-    grid-template-columns: minmax(0, 1fr);
-    padding: 0 12px 12px;
-    gap: 12px;
-  }
-  .fc-board-card {
-    position: relative;
-    border: 0;
-    border-radius: 0;
-    &.is-active {
-      outline: 2px solid #0065ff;
-    }
-    > button:last-child {
-      position: absolute;
-      top: 4px;
-      right: 4px;
-      width: 26px;
-      height: 26px;
-      min-width: 0;
-      min-height: 0;
-      padding: 5px;
-      border-radius: 50%;
-      color: #fff;
-      background: #0065ff;
-    }
-  }
-  .fc-board-select {
-    padding: 0;
-    small {
-      position: absolute;
-      top: 5px;
-      left: 6px;
-      z-index: 1;
-      font-size: 18px;
-      color: #fff;
-      opacity: 1;
-      text-shadow: 0 1px 3px #0008;
-    }
-    > span:not(.fc-board-thumbnail) {
-      display: none;
-    }
-  }
-  .fc-board-thumbnail {
-    height: auto;
-    aspect-ratio: 16 / 9;
+    pointer-events: none;
   }
 }
 .fc-classroom .fc-share-dialog {
@@ -1383,11 +1283,6 @@
       width: 20px;
       height: 20px;
       accent-color: #0065ff;
-    }
-    .fc-board-thumbnail {
-      width: 100%;
-      height: auto;
-      aspect-ratio: 16 / 9;
     }
     > span:last-child {
       font-size: 14px;
@@ -2401,27 +2296,67 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
-.fc-generated-resource {
-  display: flex;
-  gap: calc(4 * var(--fc-unit));
-  align-items: stretch;
-  > button:first-child {
-    flex: 1;
-    overflow-wrap: anywhere;
+.fc-resource-generation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px;
+  input {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
   }
-  > button:last-child {
-    flex: 0 0 auto;
-    align-self: start;
+  button {
+    padding: 6px;
+    min-width: 0;
+    height: 40px;
+    color: var(--fc-blue);
+  }
+  svg {
+    width: 22px;
+    height: 22px;
   }
 }
-.fc-resource-generation {
+.fc-classroom .fc-generated-grid > button {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+  &[aria-pressed="true"] {
+    border-color: var(--fc-blue);
+    box-shadow: inset 0 0 0 2px var(--fc-blue);
+    background: #eef5ff;
+  }
+}
+.fc-classroom .fc-generation-job {
   display: flex;
-  flex-wrap: wrap;
-  gap: calc(8 * var(--fc-unit));
-  > button {
-    min-width: 0;
-    white-space: normal;
-    overflow-wrap: anywhere;
+  align-items: center;
+  flex-direction: column;
+  justify-content: center;
+  border: 1px solid #e5e7eb;
+  border-radius: 18px;
+  padding: 6px;
+  min-width: 0;
+  span,
+  small {
+    overflow: auto;
+    max-height: 56px;
+  }
+  button {
+    height: auto;
+    min-height: 30px;
+    color: var(--fc-blue);
+  }
+}
+.fc-generation-actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px;
+  gap: 8px;
+  background: white;
+  button:last-child {
+    color: #b91c1c;
   }
 }
 .fc-web-resource {

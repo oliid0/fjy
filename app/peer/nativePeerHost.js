@@ -12,17 +12,26 @@ const init = invoke("init");
 const controller = new AbortController();
 const report = (event) => invoke("event", event);
 
+let retry;
+const restart = () => {
+  if (retry !== undefined || controller.signal.aborted) {
+    return;
+  }
+  retry = setTimeout(() => {
+    retry = undefined;
+    void project().catch(projectionUnavailable);
+  }, 4000);
+};
+
+const projectionUnavailable = () => {
+  if (!controller.signal.aborted && retry === undefined) {
+    report({ kind: "offline", state: "error", url: "" });
+    restart();
+  }
+};
+
 async function project() {
   const video = document.querySelector("video");
-  const restart = () => {
-    if (!controller.signal.aborted) {
-      setTimeout(() => {
-        if (!controller.signal.aborted) {
-          void project().catch(restart);
-        }
-      }, 4000);
-    }
-  };
   let peer;
   let timeout;
   const state = { url: "" };
@@ -43,9 +52,12 @@ async function project() {
     "cast",
     async (message) => {
       if (message.kind === "left" || message.kind === "offline") {
-        disconnected(message.kind === "left" ? "waiting" : "error");
         if (message.kind === "offline") {
-          restart();
+          close();
+          controller.signal.removeEventListener("abort", close);
+          projectionUnavailable();
+        } else {
+          disconnected("waiting");
         }
         return;
       }
@@ -146,9 +158,12 @@ async function project() {
   controller.signal.addEventListener("abort", close, { once: true });
 }
 
-window.addEventListener("pagehide", () => controller.abort(), { once: true });
-void project().catch(() => {
-  if (!controller.signal.aborted) {
-    report({ kind: "offline", state: "error" });
-  }
-});
+window.addEventListener(
+  "pagehide",
+  () => {
+    controller.abort();
+    clearTimeout(retry);
+  },
+  { once: true },
+);
+void project().catch(projectionUnavailable);

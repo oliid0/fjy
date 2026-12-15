@@ -14,6 +14,7 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.ViewGroup
 import android.webkit.WebView
+import com.airplay.util.webProjectionBufferSize
 import kotlin.math.roundToInt
 
 /** Only the display surface lives beside the WebView. Media never passes through the JS bridge. */
@@ -80,6 +81,9 @@ class BoardReceiver(private val web: WebView, val protocol: String, private val 
                 displayName = name
                 width = w
                 height = h
+                if (protocol == "web" && next == "connected") {
+                    texture.surfaceTexture?.let(::sizeWebBuffer)
+                }
                 audioOnly = audio
                 title = item
                 onStatusChanged.run()
@@ -142,7 +146,13 @@ class BoardReceiver(private val web: WebView, val protocol: String, private val 
         try { service?.authorize(protocol, token, allow, events) } catch (_: RemoteException) { lost() }
     }
 
+    private fun sizeWebBuffer(value: SurfaceTexture) {
+        val buffer = webProjectionBufferSize(width, height)
+        value.setDefaultBufferSize(buffer.width, buffer.height)
+    }
+
     override fun onSurfaceTextureAvailable(value: SurfaceTexture, w: Int, h: Int) {
+        if (protocol == "web") sizeWebBuffer(value)
         val target = Surface(value)
         surface = target
         if (started) {
@@ -158,6 +168,7 @@ class BoardReceiver(private val web: WebView, val protocol: String, private val 
         catch (_: RemoteException) { lost() }
     }
     override fun onSurfaceTextureSizeChanged(value: SurfaceTexture, w: Int, h: Int) {
+        if (protocol == "web") sizeWebBuffer(value)
         if (started && protocol == "cast") {
             try { service?.redraw(protocol, events) } catch (_: RemoteException) { lost() }
         }

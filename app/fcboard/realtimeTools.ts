@@ -1,3 +1,5 @@
+import { colorToHex } from "@fcboard/common";
+
 import { classroomCommands } from "./commands";
 import { nativeShapeSchema } from "./nativeShapes";
 import { penDrawingSchema } from "./penScene";
@@ -119,7 +121,7 @@ const bindings = [
     name: "board_write",
     command: "canvas.text",
     description:
-      "Write or correct any editable text, including labels, paragraphs and titles. role=title only sets the initial heading size. Use placement=center and sourceIds=[] for centered writing. Pass an observed text ID or a stroke ID from a generated writtenGroup to correct content in place. Optional position=[x,y] gives exact top-left in scene or normalized viewport coordinates; fontSize=8..200 in scene units applies to any text. Use the returned IDs for subsequent operations.",
+      "Write or correct any editable text, including labels, paragraphs and titles. For a centered title use role=title, placement=center, sourceIds=[] and omit position. Use presentation=handwritten when asked to use the pen. Pass an observed text ID or a stroke ID from a generated writtenGroup to correct content in place. Optional position=[x,y] gives exact top-left in scene or normalized viewport coordinates; fontSize=8..200 in scene units applies to any text. Use the returned IDs for subsequent operations.",
     properties: {
       text: { type: "string" },
       id: { type: "string" },
@@ -220,10 +222,14 @@ const bindings = [
     name: "board_plot",
     command: "math.plot",
     description:
-      "Insert an editable function graph. Supply the right side in math notation, e.g. x for y=x. Set surface for a 3D graph.",
+      "Insert an editable function graph. Supply the right side in math notation, e.g. x for y=x. Set useFunctionPen=true to switch to the function pen and handwrite the expression when the user asks for that pen. Use false to plot only. Set surface for a 3D graph.",
     properties: {
       expression: { type: "string" },
       surface: { type: "boolean" },
+      useFunctionPen: {
+        type: "boolean",
+        description: "True when the user requests a function pen.",
+      },
     },
     required: ["expression"],
   },
@@ -287,6 +293,100 @@ const bindings = [
       vertical: { type: "string", enum: ["top", "center", "bottom"] },
     },
     required: [],
+  },
+  {
+    name: "board_action",
+    command: "canvas.action",
+    description:
+      "Operate on the current selection. Use the real actions copy, cut, duplicateSelection, bringToFront, bringForward, sendBackward, sendToBack, group, ungroup, flipHorizontal, flipVertical, toggleElementLock, undo, redo or selectAll. For copy/cut select the real objects first. For duplicate and layer changes you can supply observed ids.",
+    properties: {
+      action: {
+        type: "string",
+        enum: [
+          "copy",
+          "cut",
+          "duplicateSelection",
+          "bringToFront",
+          "bringForward",
+          "sendBackward",
+          "sendToBack",
+          "group",
+          "ungroup",
+          "flipHorizontal",
+          "flipVertical",
+          "toggleElementLock",
+          "undo",
+          "redo",
+          "selectAll",
+        ],
+      },
+      ids,
+    },
+    required: ["action"],
+  },
+  {
+    name: "board_timer",
+    command: "tools.timer",
+    description:
+      "Control the real countdown. Use configure with seconds to set a duration without running. Use start with seconds to set and start in one call. Use pause, reset, read, open or close for those requests. Convert minutes and hours to seconds.",
+    properties: {
+      action: {
+        type: "string",
+        enum: ["configure", "start", "pause", "reset", "read", "open", "close"],
+      },
+      seconds: { type: "number", minimum: 1, maximum: 359999 },
+      muted: { type: "boolean" },
+    },
+    required: ["action"],
+  },
+  {
+    name: "board_select_tool",
+    command: "canvas.tool",
+    description:
+      "Switch the active tool. Use selection to enable the board's circle selector, then use board_inspect and board_select to select a specific object by ID.",
+    properties: {
+      tool: {
+        type: "string",
+        enum: ["selection", "lasso", "freedraw", "eraser", "text", "hand"],
+      },
+      eraserMode: { type: "string", enum: ["stroke", "object"] },
+      eraserSize: { type: "number", minimum: 12, maximum: 240 },
+    },
+    required: ["tool"],
+  },
+  {
+    name: "board_controls",
+    command: "ui.inspect",
+    description:
+      "Read current visible panel/window controls, values, labels and enabled states. Use query to find an open floating tool or its settings. Use the actual control ID and state version with board_control.",
+    properties: {
+      query: { type: "string", maxLength: 256 },
+      offset: { type: "integer", minimum: 0 },
+    },
+    required: [],
+  },
+  {
+    name: "board_control",
+    command: "ui.interact",
+    description:
+      "Operate on one actual visible control from board_controls. Use the current ID and version. Use set for inputs, switches and ranges; click for buttons; key for keyboard controls; drag for sliders or handles. Returns the real updated controls and their version.",
+    properties: {
+      control: { type: "string" },
+      version: { type: "string" },
+      action: { type: "string", enum: ["click", "set", "key", "drag"] },
+      value: {
+        anyOf: [
+          { type: "string" },
+          { type: "number" },
+          { type: "boolean" },
+          { type: "array", items: { type: "string" } },
+        ],
+      },
+      key: { type: "string" },
+      dx: { type: "number" },
+      dy: { type: "number" },
+    },
+    required: ["control", "version", "action"],
   },
   {
     name: "board_style",
@@ -416,6 +516,58 @@ const bindings = [
     required: ["id"],
   },
 ];
+
+// Decode only fields whose registered type rules out a string. Dictated
+// text, labels and UI values must survive verbatim, even if they look like JSON.
+export const decodeVoiceArguments = (
+  command: string,
+  args: Record<string, unknown>,
+) => {
+  const fields = bindings.find((binding) => binding.command === command)
+    ?.properties as
+    | Record<string, { type?: string; anyOf?: { type: string }[] }>
+    | undefined;
+  const result = { ...args };
+  for (const [key, value] of Object.entries(args)) {
+    const field = fields?.[key];
+    if (!field || typeof value !== "string") {
+      continue;
+    }
+    if (
+      (key === "color" || key === "background") &&
+      !value.startsWith("#") &&
+      value !== "transparent"
+    ) {
+      result[key] = colorToHex(value) ?? value;
+      continue;
+    }
+    const type =
+      field.type ??
+      (field.anyOf?.every((option) => option.type === "array")
+        ? "array"
+        : undefined);
+    if (type === "boolean" && /^(true|false)$/i.test(value)) {
+      result[key] = value.toLowerCase() === "true";
+    } else if (
+      (type === "integer" || type === "number") &&
+      value.trim() &&
+      Number.isFinite(Number(value))
+    ) {
+      result[key] = Number(value);
+    } else if (type === "array" || type === "object") {
+      const parsed = JSON.parse(value);
+      if (
+        type === "array"
+          ? !Array.isArray(parsed)
+          : !parsed || Array.isArray(parsed) || typeof parsed !== "object"
+      ) {
+        throw new Error("Invalid structured argument");
+      }
+      result[key] = parsed;
+    }
+  }
+  return result;
+};
 
 type FunctionTool = {
   type: string;

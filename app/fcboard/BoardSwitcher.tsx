@@ -121,27 +121,24 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
       idle = undefined;
     };
     const warmVisible = () => {
-      if (typeof window.requestIdleCallback !== "function") {
-        return;
-      }
       cancelWarm();
       const current = generation;
       warmTimer = setTimeout(() => {
         const { active, boards } = controller.value;
         // Warm the active and recently left pages, then the first two rows
-        // of edit mode. Yield after each export, dropping obsolete work.
+        // and nearby rows in edit mode. Yield after each export, dropping obsolete work.
         const pages = [
           ...new Set([
             boards.find((b) => b.id === active),
             boards.find((b) => b.id === previousPage),
-            ...boards.slice(0, 4),
+            ...boards.slice(0, 12),
           ]),
         ];
         const next = () => {
           if (cancelled || generation !== current || !pages.length) {
             return;
           }
-          idle = window.requestIdleCallback(() => {
+          const renderNext = () => {
             idle = undefined;
             if (
               cancelled ||
@@ -152,18 +149,20 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
               return;
             }
             const page = pages.shift();
-            if (
-              page?.elements.length &&
-              controller.value.boards.includes(page)
-            ) {
+            if (page && controller.value.boards.includes(page)) {
               void prepareBoardThumbnail(page, canvasSize).then(next, next);
             } else {
               next();
             }
-          });
+          };
+          if (typeof window.requestIdleCallback === "function") {
+            idle = window.requestIdleCallback(renderNext, { timeout: 600 });
+          } else {
+            warmTimer = setTimeout(renderNext, 32);
+          }
         };
         next();
-      }, 450);
+      }, 180);
     };
     let lastPage = controller.value.active;
     const unsubscribe = controller.subscribe(() => {
@@ -196,6 +195,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
     };
     const resized = () => updateCanvasSize();
     let lastElements: readonly FcboardElement[] = api.getSceneElements();
+    const stopMutation = api.onSceneMutation?.(warmVisible);
     const stopWatch = api.onChange((elements, state) => {
       updateCanvasSize(state);
       if (elements !== lastElements) {
@@ -385,6 +385,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
       cancelled = true;
       cancelWarm();
       stopWatch();
+      stopMutation?.();
       window.removeEventListener("resize", resized);
       unsubscribe();
       registrations.forEach((stop) => stop());
@@ -839,6 +840,7 @@ export const BoardSwitcher = ({ api }: { api: FcboardImperativeAPI }) => {
                   >
                     <BoardThumbnail
                       board={board}
+                      eager={index < (editing ? 4 : 2)}
                       canvasSize={boardCanvasSize(api.getAppState())}
                     />
                     <small>{String(index + 1).padStart(2, "0")}</small>

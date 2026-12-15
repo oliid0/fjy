@@ -1,5 +1,8 @@
 .app .fc-board-panel.fc-board-preview-list.MuiPaper-root {
   --fc-board-unit: 0.67px;
+  position: absolute;
+  z-index: 20;
+  max-height: calc(100% - 108px);
   display: flex;
   flex-direction: column;
   width: min(calc(357 * var(--fc-board-unit)), calc(100% - 24px));
@@ -34,6 +37,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
+    align-content: start;
     &[data-editing="true"] {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       .fc-board-card {
@@ -41,6 +45,13 @@
       }
       .fc-board-preview {
         grid-column: 1;
+      }
+      .fc-board-select small {
+        font-size: 11px;
+        min-width: 17px;
+        height: 17px;
+        top: 6px;
+        left: 6px;
       }
     }
     flex: 0 1 auto;
@@ -98,6 +109,7 @@
     position: relative;
     width: 100%;
     min-height: 0 !important;
+    height: auto;
     box-sizing: border-box;
     padding: calc(4 * var(--fc-board-unit));
     border: calc(2 * var(--fc-board-unit)) solid transparent !important;
@@ -132,20 +144,7 @@
     border-color: #4fa6ff !important;
   }
   .fc-board-thumbnail {
-    display: block;
-    width: 100%;
-    height: auto;
-    position: relative;
-    overflow: hidden;
     border-radius: calc(14 * var(--fc-board-unit));
-    img {
-      position: absolute;
-      inset: 0;
-      display: block;
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-    }
   }
   .fc-board-preview > .fc-board-delete,
   .fc-board-preview > .fc-board-check {

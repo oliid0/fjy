@@ -219,6 +219,9 @@ const taskCancellation = (text: string) => {
     return command.includes("画") ? "drawing" : "writing";
   }
   if (
+    /^(?:刚才(?:那个|的任务)[,，\s]*)?(?:不用了|不需要了|别做了)(?:[，,\s]*谢谢)?$/u.test(
+      command,
+    ) ||
     /^(?:请)?取消(?:所有|全部|当前|上一个|刚才的)?(?:后台)?任务$/u.test(
       command,
     ) ||
@@ -723,12 +726,18 @@ export const Classroom = ({
   useEffect(registerAppScreenCommands, [api]);
   useEffect(
     () =>
-      registerBoardAgents((outcome, owner) => {
-        const session = voiceTaskResults.current;
-        if (session && session.owner === owner && !owner.aborted) {
-          session.delivery?.enqueue(outcome);
-        }
-      }),
+      registerBoardAgents(
+        (outcome, owner) => {
+          const session = voiceTaskResults.current;
+          if (session && session.owner === owner && !owner.aborted) {
+            session.delivery?.enqueue(outcome);
+          }
+        },
+        (owner) =>
+          owner && voiceTaskResults.current?.owner === owner
+            ? voiceConversation.current
+            : undefined,
+      ),
     [api],
   );
   useEffect(() => {
@@ -2049,7 +2058,9 @@ export const Classroom = ({
       !signal.aborted && generation === assistantGeneration.current;
     const history = voiceConversation.current;
     const input: Message = { role: "user", content: text };
-    voiceConversation.current = [...history, input].slice(-12);
+    if (!turn?.continuation) {
+      voiceConversation.current = [...history, input].slice(-12);
+    }
     if (!voicePlaying.current) {
       setVoiceCaption(text);
       setVoiceState("thinking");
@@ -2071,7 +2082,7 @@ export const Classroom = ({
       return delivery;
     };
     const publish = async (result: VoiceResult) => {
-      const { state, answer, detail, taskIds } = result;
+      const { state, answer, detail } = result;
       if (!current()) {
         // A correction may have replaced the drawing while narration was
         // streaming. Keep independent task results and unrelated replies.
@@ -2088,7 +2099,7 @@ export const Classroom = ({
       const progressAlreadySpoken =
         order < voiceReplyOrder.current.published && !answer && !detail;
       if (progressAlreadySpoken) {
-        await finishTurn({ state, taskIds });
+        await finishTurn(result);
         return;
       }
       voiceReplyOrder.current.published = Math.max(
@@ -2130,6 +2141,20 @@ export const Classroom = ({
           }
         | undefined;
       return {
+        ...([
+          "ui.inspect",
+          "ui.interact",
+          "canvas.inspect",
+          "canvas.move",
+          "canvas.resize",
+          "canvas.align",
+          "canvas.style",
+          "canvas.action",
+          "math.plot",
+          "tools.timer",
+          "resources.inspect",
+          "resources.interact",
+        ].includes(command.name) && { data: result }),
         ...(receipt && {
           objectId: typeof receipt.id === "string" ? receipt.id : undefined,
           kind: typeof receipt.kind === "string" ? receipt.kind : undefined,
@@ -2278,7 +2303,13 @@ export const Classroom = ({
         }
         return;
       }
-      if (canPlan && turn?.tasks?.length) {
+      if (turn?.tasks !== undefined) {
+        if (!canPlan) {
+          await publish({
+            state: navigator.onLine === false ? "offline" : "requires_key",
+          });
+          return;
+        }
         const session = voiceTaskResults.current;
         if (!session || session.owner !== taskSignal) {
           await turn.finish({ state: "cancelled" });
@@ -2286,8 +2317,11 @@ export const Classroom = ({
         }
         // Each start returns a handle immediately. Workers own their lifetime
         // independently of the next microphone turn.
+        const delegates = turn.tasks.length
+          ? turn.tasks
+          : [{ role: "board", prompt: text }];
         const started = await Promise.allSettled(
-          turn.tasks.map(async (task) => {
+          delegates.map(async (task) => {
             const handle = (await executeBoardCommand(
               { name: "agent.start", args: { ...task, signal: taskSignal } },
               taskSignal,
@@ -3873,7 +3907,7 @@ export const Classroom = ({
       }),
       classroomCommands.register(
         "math.plot",
-        "Insert a function graph from args.expression; args.surface selects 3D. Optional numeric x,y,z,a,b,c. Returns the committed object's IDs and expression for follow-up actions.",
+        "Insert a function graph from args.expression; args.surface selects 3D. useFunctionPen activates the pen and writes the expression beside the graph. Optional numeric x,y,z,a,b,c. Returns the graph IDs, any written expression IDs, and the expression.",
         async (args) => {
           const signal =
             args.signal instanceof AbortSignal ? args.signal : undefined;
@@ -3917,14 +3951,46 @@ export const Classroom = ({
           if (!current()) {
             return { cancelled: true };
           }
+          let writtenIds: string[] | undefined;
+          if (args.useFunctionPen === true) {
+            await executeBoardCommand(
+              {
+                name: "canvas.style",
+                args: { target: "pen", pen: "function" },
+              },
+              signal,
+            );
+            if (!ids.length && current()) {
+              const formula =
+                next.equation ||
+                `${next.surface ? "z" : "y"}${next.relation || "="}${
+                  next.expression
+                }`;
+              const written = (await executeBoardCommand(
+                {
+                  name: "canvas.text",
+                  args: {
+                    text: formula,
+                    presentation: "handwritten",
+                    sourceIds: [],
+                  },
+                },
+                signal,
+              )) as { ids: string[] };
+              writtenIds = written.ids;
+            }
+            if (!current()) {
+              return { cancelled: true };
+            }
+          }
           const inserted = await createPlot(
             next,
             false,
             typeof args.sourceSignature === "string"
               ? args.sourceSignature
               : undefined,
-            args.quiet === true,
-            ids,
+            args.quiet === true || args.useFunctionPen === true,
+            writtenIds ?? ids,
             current,
             draw,
           );
@@ -3939,6 +4005,7 @@ export const Classroom = ({
           }
           return {
             ids: inserted,
+            ...(writtenIds && { writtenIds }),
             expression: next.expression,
             surface: next.surface,
           };

@@ -64,8 +64,6 @@ public class MainActivity extends BridgeActivity {
     private void releaseStartup() {
         if (startupReleased || isFinishing() || isDestroyed()) return;
         startupReleased = true;
-        // The first Surface frame may be an empty sheet. Reveal only once
-        // both the input configuration and WebView controls have committed.
         removeLaunchSplash();
         startup("board.input-enabled");
         boardInput().recheckTouchMapping();
@@ -157,6 +155,9 @@ public class MainActivity extends BridgeActivity {
         plugin.prepareOpeningPage(openingProfile, () -> {
             if (isFinishing() || isDestroyed()) return;
             startup("native.opening-page");
+            // Only fresh sheets have an opening profile and buffer contacts
+            // until the editor takes ownership. Restores wait for boardReady.
+            releaseStartup();
         });
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {

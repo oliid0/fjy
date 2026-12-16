@@ -972,6 +972,7 @@ it("queues repeated gallery requests and deletes selected results without insert
       name: t("fcboard.generate_teaching_resource_with_ai"),
     });
     expect(button.textContent).toBe("");
+    expect(button.querySelector("img")).not.toBeNull();
     fireEvent.change(
       screen.getByRole("textbox", { name: t("fcboard.search_resources") }),
       { target: { value: "force and acceleration" } },
@@ -980,9 +981,6 @@ it("queues repeated gallery requests and deletes selected results without insert
     fireEvent.click(button);
     fireEvent.click(button);
     await waitFor(() => expect(finish).toHaveLength(2));
-    fireEvent.click(
-      screen.getByRole("button", { name: t("fcboard.my_resources") }),
-    );
     expect(
       screen.getAllByText(t("fcboard.generating_teaching_resource")),
     ).toHaveLength(2);

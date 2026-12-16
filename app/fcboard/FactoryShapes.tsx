@@ -11,7 +11,7 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import { classroomCommands } from "./commands";
 import { contentViewport } from "./board";
 import { findVisibleContentPosition } from "./placement";
-import { factoryShapeCatalog } from "./factoryShapeGeometry";
+import { factoryShapeCatalog, shapeStrokeColor } from "./factoryShapeGeometry";
 import { FactoryShapeIcon } from "./factoryShapeIcons";
 import { renderWidget, widgetDefaults, widgetShapes } from "./widgets";
 import { TransientMessage } from "./TransientMessage";
@@ -217,7 +217,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         }
         const state = api.getAppState();
         let widget = draggedFactoryShape(index, start, end, {
-          color: state.whiteboardShapeStyle?.color || "#000000",
+          color: shapeStrokeColor(state),
           width:
             document?.pen?.penWidth ||
             state.currentItemStrokeWidth /
@@ -245,7 +245,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
             [0, 0],
             [120 * ratio, 120 * ratio],
             {
-              color: state.whiteboardShapeStyle?.color || "#000000",
+              color: shapeStrokeColor(state),
               width: document?.pen?.penWidth || state.currentItemStrokeWidth,
               opacity: document?.pen?.opacity ?? state.currentItemOpacity,
               fill: state.whiteboardShapeStyle?.fill ?? false,
@@ -331,6 +331,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
         (
           [
             "whiteboardShapeStyle",
+            "viewBackgroundColor",
             "currentItemStrokeWidth",
             "currentItemPenMode",
             "currentItemOpacity",
@@ -402,7 +403,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
     state.activeTool.customType?.startsWith(prefix)
       ? Number(state.activeTool.customType.slice(prefix.length))
       : -1;
-  const color = state.whiteboardShapeStyle?.color || "#000000";
+  const color = shapeStrokeColor(state);
   const filled = state.whiteboardShapeStyle?.fill ?? false;
   const point = (event: ReactPointerEvent): ShapePoint => {
     if (documentStage) {
@@ -698,11 +699,7 @@ export const FactoryShapes = ({ api }: { api: FcboardImperativeAPI }) => {
                 key={color}
                 type="button"
                 aria-label={t("fcboard.pen_colour_color", { color })}
-                aria-pressed={
-                  (
-                    state.whiteboardShapeStyle?.color || "#000000"
-                  ).toLowerCase() === color
-                }
+                aria-pressed={shapeStrokeColor(state).toLowerCase() === color}
                 onClick={() =>
                   api.updateScene({
                     appState: {

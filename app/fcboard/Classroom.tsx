@@ -1713,6 +1713,11 @@ export const Classroom = ({
       if (!refresh && completedSummary.current) {
         return { summary: completedSummary.current };
       }
+      if (!currentSettings().apiKey.trim()) {
+        const message = t("fcboard.enter_the_key_in_the_api_key_field");
+        setSummaryError(message);
+        throw new Error(message);
+      }
       const request = new AbortController();
       summaryRequest.current = request;
       const abort = () => request.abort(source?.reason);

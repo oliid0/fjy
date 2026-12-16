@@ -10,8 +10,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Prepare HTTP bodies off the UI thread and let the existing dispatcher run concurrent calls. */
 final class AiRequestClient {
-    // Capacitor constructs the plugin on the launch thread. Initialize
-    // HTTP/TLS on the single setup worker only when an AI request arrives.
+    // The service binds on the UI thread. HTTP/TLS initialization stays on the setup worker.
     private volatile AIStreamTransport transport;
     private final Map<String, Job> jobs = new ConcurrentHashMap<>();
     private final ThreadPoolExecutor setup = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,

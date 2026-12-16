@@ -16,6 +16,8 @@ import { FONT_FAMILY, sceneCoordsToViewportCoords } from "@fcboard/common";
 import { switchWhiteboardPen } from "@fcboard/fcboard/whiteboardPen";
 import { eraseSceneRegion } from "@fcboard/fcboard/eraser/stroke";
 import { pointFrom } from "@fcboard/math";
+import { getNormalizedZoom } from "@fcboard/fcboard/scene";
+import { getStateForPinch } from "@fcboard/fcboard/scene/zoom";
 
 import type { GlobalPoint } from "@fcboard/math";
 
@@ -30,6 +32,7 @@ import { boardContext, selectedBoardElements } from "./ai";
 import {
   insertElements,
   insertText,
+  revealNewContent,
   contentViewport,
   objectSelection,
 } from "./board";
@@ -423,7 +426,20 @@ export const registerCanvasCommands = (
       recentWriting = result;
       recentTitle = title ? result : previousTitle;
       try {
-        return await result;
+        const receipt = await result;
+        if (
+          recentWriting === result &&
+          scope === classroomCommands.revision &&
+          !classroomCommands.has("document.draw")
+        ) {
+          const written = new Set(receipt.ids);
+          revealNewContent(
+            api,
+            api.getSceneElements().filter((el) => written.has(el.id)),
+            [],
+          );
+        }
+        return receipt;
       } catch (failure) {
         if (recentWriting === result) {
           recentWriting = previous;
@@ -558,7 +574,9 @@ export const registerCanvasCommands = (
       "canvas.action",
       `Perform an existing board action; args.action must be ${Array.from(
         actions,
-      ).join(",")}`,
+      ).join(
+        ",",
+      )}, setZoom (args.zoom is a factor), or pan (args.dx/dy move the canvas in screen pixels)`,
       async (args) => {
         if (classroomCommands.has("document.draw")) {
           if (
@@ -608,6 +626,39 @@ export const registerCanvasCommands = (
               "fcboard.this_action_is_for_the_board_in_a_document_turn_pages_annotate_circle_undo_or_describe_what_to",
             ),
           );
+        }
+        if (args.action === "setZoom" || args.action === "pan") {
+          const state = api.getAppState();
+          const zoom = args.action === "setZoom" ? args.zoom : state.zoom.value;
+          const dx = args.action === "pan" ? args.dx ?? 0 : 0;
+          const dy = args.action === "pan" ? args.dy ?? 0 : 0;
+          if (
+            typeof zoom !== "number" ||
+            !Number.isFinite(zoom) ||
+            zoom <= 0 ||
+            typeof dx !== "number" ||
+            typeof dy !== "number" ||
+            !Number.isFinite(dx + dy) ||
+            Math.max(Math.abs(dx), Math.abs(dy)) > 1e6 ||
+            (args.action === "pan" && !dx && !dy)
+          ) {
+            throw new Error(t("fcboard.invalid_ai_command_please_try_again"));
+          }
+          const center = {
+            x: state.offsetLeft + state.width / 2,
+            y: state.offsetTop + state.height / 2,
+          };
+          const view = getStateForPinch(
+            center,
+            { x: center.x + dx, y: center.y + dy },
+            getNormalizedZoom(zoom),
+            state,
+          );
+          api.updateScene({
+            appState: { ...view, userToFollow: null },
+            captureUpdate: CaptureUpdateAction.NEVER,
+          });
+          return view;
         }
         if (args.action === "toggleBoardPin") {
           const selection = selectedBoardElements(api);
@@ -1104,6 +1155,7 @@ export const registerCanvasCommands = (
             : { appState: objectSelection(elements) }),
           captureUpdate: CaptureUpdateAction.IMMEDIATELY,
         });
+        revealNewContent(api, elements, []);
         return { ids: elements.map((element) => element.id) };
       },
     ),
@@ -1469,6 +1521,15 @@ export const registerCanvasCommands = (
         } finally {
           signal?.removeEventListener("abort", abort);
           animations.delete(renderer);
+        }
+        if (!classroomCommands.has("document.draw")) {
+          revealNewContent(
+            api,
+            api
+              .getSceneElements()
+              .filter((el) => el.customData?.fcLessonId === renderer.id),
+            [],
+          );
         }
         return {
           lessonId: renderer.id,

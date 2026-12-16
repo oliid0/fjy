@@ -20,7 +20,7 @@ import {
 import { getFreeDrawSvgPath, ShapeCache } from "@fcboard/element/shape";
 import {
   isFactoryBrush,
-  traceFactoryBrush,
+  factoryBrushSamples,
   factoryBrushAspect,
 } from "@fcboard/element/factoryBrush";
 import {
@@ -48,6 +48,7 @@ import type { StaticSceneRenderConfig } from "@fcboard/fcboard/scene/types";
 import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 
 import { classroomCommands } from "./commands";
+import { encodeInkBytes } from "./nativeInkBytes";
 
 type NativeNode = {
   id: string;
@@ -64,7 +65,15 @@ type NativeNode = {
   strokePoints?: string;
   inkUnit?: number;
   centerline?: boolean;
-  brush?: { stamps: string; angle: number; aspect?: number };
+  brush?: {
+    samples: string;
+    unit: number;
+    angle: number;
+    aspect: number;
+    dash?: number;
+    gap?: number;
+    offset?: number;
+  };
   nib?: string;
   transform?: number[];
   clip?: number[];
@@ -114,28 +123,13 @@ const nativeColor = (value: string) => {
     : hex || value;
 };
 
-// Android Path coordinates are floats. Send their exact bits without
-// allocating and parsing one JSONArray per point on the return trip.
-const packCoordinates = (values: Float32Array) => {
-  const bytes = new Uint8Array(
-    values.buffer,
-    values.byteOffset,
-    values.byteLength,
-  );
-  const chunks: string[] = [];
-  for (let i = 0; i < bytes.length; i += 8192) {
-    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  }
-  return btoa(chunks.join(""));
-};
-
 const packPoints = (points: readonly (readonly number[])[]) => {
   const values = new Float32Array(points.length * 2);
   for (let i = 0; i < points.length; i++) {
     values[2 * i] = points[i][0];
     values[2 * i + 1] = points[i][1];
   }
-  return packCoordinates(values);
+  return encodeInkBytes(values);
 };
 
 const pathEncoder = rough.generator();
@@ -241,11 +235,32 @@ export const nativeSceneNode = (
     const cy = (y1 + y2) / 2;
     const factory = isFactoryStroke(element);
     const brush = isFactoryBrush(element);
-    const stamps: number[] = [];
+    let brushGeometry: NativeNode["brush"];
     if (brush) {
-      traceFactoryBrush(element, (point) => {
-        stamps.push(point.x, point.y, point.width);
-      });
+      const samples = factoryBrushSamples(element);
+      const coordinates = new Float32Array(samples.length * 3);
+      for (let i = 0; i < samples.length; i++) {
+        const { x, y, width } = samples[i];
+        coordinates[3 * i] = x;
+        coordinates[3 * i + 1] = y;
+        coordinates[3 * i + 2] = width;
+      }
+      const unit = factoryInkUnit(element);
+      const [dash, gap] =
+        element.strokeStyle === "solid" ? [] : factoryInkDashes(element);
+      brushGeometry = {
+        samples: encodeInkBytes(coordinates),
+        unit,
+        angle: element.customData?.fcInk?.brushAngle || 0,
+        aspect: factoryBrushAspect(element),
+        ...(gap === undefined
+          ? {}
+          : {
+              dash: dash || 2 * unit,
+              gap,
+              offset: element.customData?.fcInk?.dashOffset || 0,
+            }),
+      };
     }
     const gradient = nativeInkGradient(element);
     const rainbow = gradient ? null : rainbowInkCoordinates(element);
@@ -258,14 +273,8 @@ export const nativeSceneNode = (
     );
     return {
       ...base,
-      ...(brush
-        ? {
-            brush: {
-              stamps: packCoordinates(new Float32Array(stamps)),
-              angle: element.customData?.fcInk?.brushAngle || 0,
-              ...(factoryBrushAspect(element) === 1 ? { aspect: 1 } : {}),
-            },
-          }
+      ...(brushGeometry
+        ? { brush: brushGeometry }
         : factory && element.customData?.fcInk?.subpixel
         ? {
             strokePoints: packPoints(element.points),

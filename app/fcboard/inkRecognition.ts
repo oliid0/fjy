@@ -100,6 +100,7 @@ export const scheduleMathPreparation = () => {
   let idle: number | undefined;
   let stage = 0;
   let retries = 0;
+  let waitedForStartup = false;
   const queue = (delay: number) => {
     if (stopped || document.hidden) {
       return;
@@ -122,6 +123,14 @@ export const scheduleMathPreparation = () => {
     running = true;
     const { busy, recentTouch, fast } = await handwritingBudget(true);
     if (!stopped && !document.hidden) {
+      // On a slow board the first idle callback can precede the first
+      // real touch. Keep speculative model loading off that first gesture.
+      if (!fast && !waitedForStartup) {
+        waitedForStartup = true;
+        running = false;
+        queue(7500);
+        return;
+      }
       if (busy || recentTouch) {
         running = false;
         if (++retries < 20) {

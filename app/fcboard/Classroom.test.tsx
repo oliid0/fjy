@@ -423,6 +423,20 @@ describe("selection-driven classroom controls", () => {
     ).toBeNull();
   });
 
+  it("prompts for a key before reading the board for a summary", async () => {
+    saveSettings({ ...defaults, apiKey: "" }, false);
+    const chat = vi.spyOn(ai, "chat");
+    render(<Classroom api={api} />);
+    const message = t("fcboard.enter_the_key_in_the_api_key_field");
+    await act(async () => {
+      await expect(
+        classroomCommands.execute({ name: "canvas.summary" }),
+      ).rejects.toThrow(message);
+    });
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(chat).not.toHaveBeenCalled();
+  });
+
   it("summarizes the entire current board in a draggable dialog and toggles summary full screen without writing the scene", async () => {
     selectText("selected topic");
     const chat = vi.spyOn(ai, "chat").mockResolvedValue("完整白板总结");

@@ -125,7 +125,7 @@ public class NativeSceneTest {
     }
     @Test public void brushStampsUseExactNativeEllipsesAndPreserveOpacity()throws Exception{
         JSONObject brush=ink("brush","a0","","#ff0000",true,0).put("strokeWidth",0)
-            .put("brush",new JSONObject().put("angle",0).put("stamps",packed(100,60,40,110,60,40)));
+            .put("brush",new JSONObject().put("angle",0).put("samples",packed(100,60,40,110,60,40)));
         brush.remove("path");
         NativeScene scene=new NativeScene();NativeScene.Frame frame=scene.synchronize(update(new JSONArray().put(brush),true),1,0,java.util.Collections.emptyList());
         InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{
@@ -143,7 +143,7 @@ public class NativeSceneTest {
         }
         JSONObject stroke = ink("long","a0","","#ff0000",true,0).put("strokeWidth",0)
             .put("transform", new JSONArray("[64,40,0,0,0]"))
-            .put("brush",new JSONObject().put("aspect",1).put("stamps",packed(data)));
+            .put("brush",new JSONObject().put("aspect",1).put("samples",packed(data)));
         NativeScene.Frame frame = new NativeScene().synchronize(update(new JSONArray().put(stroke),true),
             1,0,java.util.Collections.emptyList());
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {

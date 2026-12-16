@@ -298,7 +298,7 @@ const bindings = [
     name: "board_action",
     command: "canvas.action",
     description:
-      "Operate on the current selection. Use the real actions copy, cut, duplicateSelection, bringToFront, bringForward, sendBackward, sendToBack, group, ungroup, flipHorizontal, flipVertical, toggleElementLock, undo, redo or selectAll. For copy/cut select the real objects first. For duplicate and layer changes you can supply observed ids.",
+      "Control the view with zoomIn, zoomOut, resetZoom, zoomToFit, zoomToFitSelection, setZoom (zoom=2 means 200%) or pan (dx/dy move the canvas right/down in screen pixels). For objects use the real actions copy, cut, duplicateSelection, bringToFront, bringForward, sendBackward, sendToBack, group, ungroup, flipHorizontal, flipVertical, toggleElementLock, undo, redo or selectAll. For copy/cut select the real objects first. For duplicate and layer changes you can supply observed ids.",
     properties: {
       action: {
         type: "string",
@@ -318,8 +318,18 @@ const bindings = [
           "undo",
           "redo",
           "selectAll",
+          "zoomIn",
+          "zoomOut",
+          "resetZoom",
+          "zoomToFit",
+          "zoomToFitSelection",
+          "setZoom",
+          "pan",
         ],
       },
+      zoom: { type: "number" },
+      dx: { type: "number" },
+      dy: { type: "number" },
       ids,
     },
     required: ["action"],

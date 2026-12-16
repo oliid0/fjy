@@ -133,29 +133,47 @@ final class NativeScene {
         return values;
     }
 
-    // A newly lifted stroke normally arrives with ready-to-use alpha masks.
-    // Retain compact triples for future replays instead of constructing a
-    // board-sized Path even when the masks will satisfy the entire frame.
-    private static final class Stamps {
-        static final int STRIDE = 64 * 3;
+    // First presentation normally has native coverage masks. Keep curve
+    // samples and only expand visible groups on subsequent vector redraws.
+    private static final class Brush {
+        static final int STRIDE = 24 * 3;
         final float[] data;
-        final float angle, aspect;
+        final float angle, aspect, unit;
+        final double dash, cycle;
+        final double[] offsets;
         final RectF[] groups;
-        Stamps(JSONObject brush) throws JSONException {
-            data = coordinates(brush.getString("stamps"), 3);
+        Brush(JSONObject brush) throws JSONException {
+            data = coordinates(brush.getString("samples"), 3);
             angle = (float)Math.toDegrees(brush.optDouble("angle", 0));
-            if (!Float.isFinite(angle)) throw new IllegalArgumentException("Invalid brush angle");
+            unit = (float)brush.optDouble("unit", 1);
+            if (!Float.isFinite(angle) || !Float.isFinite(unit) || unit <= 0 || data.length == 0) {
+                throw new IllegalArgumentException("Invalid brush geometry");
+            }
             aspect = brush.optDouble("aspect", .5) == 1 ? 1 : .5f;
+            dash = brush.optDouble("dash", 0);
+            cycle = dash + brush.optDouble("gap", 0);
+            double distance = brush.optDouble("offset", 0);
             groups = new RectF[(data.length + STRIDE - 1) / STRIDE];
+            offsets = cycle > 0 ? new double[groups.length] : null;
             for (int g = 0; g < groups.length; g++) {
                 RectF box = groups[g] = new RectF();
-                int end = Math.min(data.length, (g + 1) * STRIDE);
-                for (int i = g * STRIDE; i < end; i += 3) {
+                if (offsets != null) offsets[g] = distance;
+                int start = g * STRIDE, end = Math.min(data.length, start + STRIDE);
+                for (int i = Math.max(0, start - 3); i < end; i += 3) {
                     float x = data[i], y = data[i+1], r = data[i+2] / 2;
-                    if (r <= 0) throw new IllegalArgumentException("Invalid brush width");
-                    box.union(x-r, y-r, x+r, y+r);
+                    if (r < 0) throw new IllegalArgumentException("Invalid brush width");
+                    // RectF.union ignores zero-area rectangles. Include the
+                    // tapered endpoint even if its radius reaches zero.
+                    float extent = Math.max(r, unit / 64);
+                    box.union(x-extent, y-extent, x+extent, y+extent);
+                    if (offsets != null && i >= start && i > 0) {
+                        distance += Math.hypot(x - data[i-3], y - data[i-2]);
+                    }
                 }
             }
+        }
+        boolean visible(double distance) {
+            return offsets == null || ((distance % cycle) + cycle) % cycle <= dash;
         }
     }
     private static final class Node {
@@ -164,7 +182,7 @@ final class NativeScene {
         long through;
         RectF bounds, maskExtent;
         Path path,nib,clip;
-        Stamps stamps;
+        Brush stroke;
         Matrix transform;
         Paint geometry;
         Shader pigment;
@@ -203,15 +221,15 @@ final class NativeScene {
                 }
                 if (!nibTail) path.lineTo(px,py);
             } else if(brush!=null){
-                stamps = new Stamps(brush);
+                stroke = new Brush(brush);
             }else path=PathParser.createPathFromPathData(value.getString("path"));
-            if(path==null && stamps==null) throw new IllegalArgumentException("Invalid native stroke path");
+            if(path==null && stroke==null) throw new IllegalArgumentException("Invalid native stroke path");
             JSONArray at=value.getJSONArray("transform"); transform=new Matrix();
             transform.setTranslate(-number(at,2),-number(at,3));transform.postRotate((float)Math.toDegrees(number(at,4)));transform.postTranslate(number(at,0),number(at,1));
             RectF rendered = new RectF();
-            if (stamps != null) {
+            if (stroke != null) {
                 RectF transformedGroup = new RectF();
-                for (RectF group : stamps.groups) {
+                for (RectF group : stroke.groups) {
                     transform.mapRect(transformedGroup, group);
                     rendered.union(transformedGroup);
                 }
@@ -311,30 +329,56 @@ final class NativeScene {
     }
     private final Path visibleStamps = new Path(), ellipse = new Path();
     private final Matrix stampPosition = new Matrix();
+    private void addBrushStamp(Brush brush, float x, float y, float width) {
+        if (width <= 0) return;
+        float rx = width / 2, ry = rx * brush.aspect;
+        if (brush.angle == 0) {
+            visibleStamps.addOval(x-rx, y-ry, x+rx, y+ry, Path.Direction.CW);
+        } else {
+            ellipse.rewind();
+            ellipse.addOval(-rx, -ry, rx, ry, Path.Direction.CW);
+            stampPosition.setRotate(brush.angle);
+            stampPosition.postTranslate(x, y);
+            visibleStamps.addPath(ellipse, stampPosition);
+        }
+    }
     private void drawPaths(Node node, Canvas canvas, Paint paint) {
         if (node.clip != null) canvas.clipPath(node.clip);
-        Stamps stamps = node.stamps;
-        if (stamps == null) canvas.drawPath(node.path, paint);
+        Brush stroke = node.stroke;
+        if (stroke == null) canvas.drawPath(node.path, paint);
         else {
             int save = canvas.save();
             canvas.concat(node.transform);
             visibleStamps.rewind();
-            for (int g = 0; g < stamps.groups.length; g++) {
-                if (canvas.quickReject(stamps.groups[g], Canvas.EdgeType.AA)) continue;
-                int end = Math.min(stamps.data.length, (g + 1) * Stamps.STRIDE);
-                for (int i = g * Stamps.STRIDE; i < end; i += 3) {
-                    float x = stamps.data[i], y = stamps.data[i+1], rx = stamps.data[i+2] / 2, ry = rx * stamps.aspect;
-                    if (stamps.angle == 0) visibleStamps.addOval(x-rx,y-ry,x+rx,y+ry,Path.Direction.CW);
-                    else {
-                        ellipse.rewind();
-                        ellipse.addOval(-rx,-ry,rx,ry,Path.Direction.CW);
-                        stampPosition.setRotate(stamps.angle);
-                        stampPosition.postTranslate(x,y);
-                        visibleStamps.addPath(ellipse,stampPosition);
+            float[] samples = stroke.data;
+            for (int g = 0; g < stroke.groups.length; g++) {
+                if (canvas.quickReject(stroke.groups[g], Canvas.EdgeType.AA)) continue;
+                int start = g * Brush.STRIDE, end = Math.min(samples.length, start + Brush.STRIDE);
+                double offset = stroke.offsets == null ? 0 : stroke.offsets[g];
+                if (start == 0 && stroke.visible(offset)) {
+                    addBrushStamp(stroke, samples[0], samples[1], samples[2]);
+                }
+                for (int i = Math.max(3, start); i < end; i += 3) {
+                    float x = samples[i-3], y = samples[i-2], width = samples[i-1];
+                    float dx = samples[i] - x, dy = samples[i+1] - y;
+                    float endWidth = samples[i+2];
+                    if (stroke.aspect == 1 && stroke.offsets == null) {
+                        if (i == start) addBrushStamp(stroke, x, y, width);
+                        NativeBrush.roundSegment(visibleStamps, x, y, width, samples[i], samples[i+1], endWidth);
+                        continue;
                     }
+                    double length = Math.hypot(dx, dy);
+                    int steps = NativeBrush.stampSteps(stroke.unit, width, endWidth, length);
+                    for (int step = 1; step <= steps; step++) {
+                        float t = (float)step / steps;
+                        if (stroke.visible(offset + length * t)) {
+                            addBrushStamp(stroke, x + dx * t, y + dy * t, width + (endWidth - width) * t);
+                        }
+                    }
+                    offset += length;
                 }
             }
-            // One coverage pass keeps overlapping groups at the same opacity.
+            // Draw coverage once so adjacent segments share the same opacity.
             canvas.drawPath(visibleStamps, paint);
             canvas.restoreToCount(save);
         }
@@ -765,12 +809,9 @@ final class NativeSceneView extends NativeCanvasView {
     }
     private synchronized void install(NativeScene.Frame frame){
         boolean repaintAll=frame.reset||frame.backgroundChanged;
-        RectF selectionDamage=null;
-        if(!repaintAll&&(!selectionKey.equals(frame.selectionKey)||!selectionGesture.isEmpty())){
-            selectionDamage=new RectF(selectionCoverage);
-            selectionMatrix.mapRect(oldSelection,selectionCoverage);
-            selectionDamage.union(oldSelection);
-        }
+        boolean selectionChanged = !repaintAll &&
+            (!selectionKey.equals(frame.selectionKey) || !selectionGesture.isEmpty());
+        if (selectionChanged) selectionMatrix.mapRect(oldSelection, selectionCoverage);
         if (frame.reset) {
             tiles.clear(); pendingCuts.clear(); elements.clear();
             if (frame.reprojectCuts != null) {
@@ -832,13 +873,18 @@ final class NativeSceneView extends NativeCanvasView {
         if (frame.reset) return;  // apply() submits the complete replacement once.
         if(repaintAll)requestRender();
         else {
-            if(selectionDamage!=null){
-                selectionDamage.union(selectionCoverage);
-                selectionMatrix.mapRect(newSelection,selectionCoverage);
-                selectionDamage.union(newSelection);
-                if(!selectionDamage.isEmpty()){
-                    selectionDamage.inset(-7,-7);
-                    requestRender(selectionDamage);
+            // The committed frame already invalidates changed scene cells.
+            // Keep old and new handles separate even when the object crossed
+            // the whole display in a single event.
+            if (selectionChanged) {
+                selectionMatrix.mapRect(newSelection, selectionCoverage);
+                if (!oldSelection.isEmpty()) {
+                    oldSelection.inset(-7, -7);
+                    requestRender(oldSelection);
+                }
+                if (!newSelection.isEmpty()) {
+                    newSelection.inset(-7, -7);
+                    requestRender(newSelection);
                 }
             }
             for (Map.Entry<Long, NativeScene.Tile> entry : frame.tiles.entrySet()) {

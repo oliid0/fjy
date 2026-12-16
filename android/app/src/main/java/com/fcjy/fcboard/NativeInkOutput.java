@@ -85,8 +85,20 @@ final class NativeInkOutput {
         GLES20.glDisable(GLES20.GL_DITHER);
     }
 
-    void present(NativeInkFrame frame) throws GlUtil.GlException {
+    NativeInkFrame present(java.util.function.Supplier<NativeInkFrame> latest) throws GlUtil.GlException {
         if (program == null) initialize();
+        int bufferAge = 0;
+        if (queryAge && !history.isEmpty()) {
+            if (EGL14.eglQuerySurface(display, window, EGL_BUFFER_AGE, age, 0)) bufferAge = age[0];
+            else {
+                EGL14.eglGetError();
+                queryAge = false;
+            }
+        }
+        // Acquire can wait for SurfaceFlinger. Sample the mailbox afterwards
+        // so time spent waiting does not turn into visible pen lag.
+        NativeInkFrame frame = latest.get();
+        if (frame == null) return null;
         boolean resized = width != frame.width || height != frame.height;
         if (resized) {
             GLES20.glDeleteTextures(textures.length, textures, 0);
@@ -94,6 +106,7 @@ final class NativeInkOutput {
             uploaded = new Bitmap[frame.tileCount()];
             bufferDamage = new int[4 * textures.length];
             history.clear();
+            bufferAge = 0;
             width = frame.width;
             height = frame.height;
         }
@@ -103,14 +116,6 @@ final class NativeInkOutput {
         if (history.isEmpty() || postedColor != frame.baseColor) changed.set(0, textures.length);
         else for (int i = 0; i < textures.length; i++) {
             if (frame.tileAt(i) != uploaded[i]) changed.set(i);
-        }
-        int bufferAge = 0;
-        if (queryAge && changed.cardinality() < textures.length) {
-            if (EGL14.eglQuerySurface(display, window, EGL_BUFFER_AGE, age, 0)) bufferAge = age[0];
-            else {
-                EGL14.eglGetError();
-                queryAge = false;
-            }
         }
         BitSet repaint = repairTiles(changed, history, bufferAge, textures.length);
         android.os.Trace.beginSection("NativeInk.composeSurface");
@@ -131,6 +136,7 @@ final class NativeInkOutput {
         postedColor = frame.baseColor;
         history.addFirst(changed);
         if (history.size() > 4) history.removeLast();
+        return frame;
     }
 
     static BitSet repairTiles(BitSet changed, ArrayDeque<BitSet> history, int age, int count) {

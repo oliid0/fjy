@@ -513,6 +513,7 @@ it("starts English ink and both math modes only after native input is quiet", as
   vi.spyOn(digitalInk, "hasDigitalInk").mockReturnValue(true);
   const check = vi
     .spyOn(digitalInk, "handwritingBudget")
+    .mockResolvedValueOnce({ fast: false, busy: false })
     .mockResolvedValueOnce({ fast: false, busy: false, recentTouch: true })
     .mockResolvedValueOnce({ fast: false, busy: true })
     .mockResolvedValue({ fast: false, busy: false, limited: true });
@@ -525,7 +526,9 @@ it("starts English ink and both math modes only after native input is quiet", as
   const stop = scheduleMathPreparation();
   try {
     expect(check).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(7900);
+    expect(native).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1100);
     expect(native).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
     expect(native).toHaveBeenCalledWith("en-US");
@@ -596,7 +599,7 @@ it("does not restart the math worker after memory pressure during native warmup"
     .mockImplementation(() => {});
   const stop = scheduleMathPreparation();
   try {
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(8000);
     expect(native).toHaveBeenCalledTimes(1);
     stop?.();
     complete();

@@ -99,22 +99,26 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
 
     @OptIn(markerClass = UnstableApi.class)
     private void present(long stamp) {
-        NativeInkFrame frame;
         NativeInkOutput target;
         synchronized (lifecycle) {
             if (stamp != generation || output == null || latest == null) return;
             target = output;
-            frame = latest;
             awaitingPresentation = false;
         }
-        // While the driver presents this frame, the worker can prepare one
-        // successor. Subsequent input accumulates damage until it is consumed.
+        // Compose at most one successor while the display thread waits.
         producer.presentationStarted();
-        boolean posted = false;
+        NativeInkFrame frame = null;
         android.os.Trace.beginSection("NativeInk.present");
         try {
-            target.present(frame);
-            posted = true;
+            frame = target.present(() -> {
+                synchronized (lifecycle) {
+                    if (stamp != generation) return null;
+                    awaitingPresentation = false;
+                    return latest;
+                }
+            });
+            if (frame == null) return;
+            producer.presentationStarted();
             if (frame.sampleTime != 0 && android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()) {
                 android.os.Trace.setCounter("Fcboard ink submit age ms", SystemClock.uptimeMillis() - frame.sampleTime);
             }
@@ -124,6 +128,7 @@ abstract class NativeCanvasView extends SurfaceView implements SurfaceHolder.Cal
         } finally {
             android.os.Trace.endSection();
         }
+        boolean posted = frame != null;
         boolean first = false;
         synchronized (lifecycle) {
             if (stamp != generation) return;

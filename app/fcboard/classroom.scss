@@ -2296,7 +2296,7 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
-.fc-resource-generation {
+.fc-classroom .fc-resource-generation {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 40px;
   align-items: center;
@@ -2306,13 +2306,15 @@
     width: 100%;
     box-sizing: border-box;
   }
-  button {
+  button:not(.MuiButtonBase-root) {
     padding: 6px;
     min-width: 0;
     height: 40px;
-    color: var(--fc-blue);
+    border: 0;
+    box-shadow: none;
+    background: transparent;
   }
-  svg {
+  img {
     width: 22px;
     height: 22px;
   }

@@ -7,6 +7,7 @@ import { getCommonBounds, newElementWith } from "@fcboard/element";
 import {
   DEFAULT_ELEMENT_PROPS,
   FONT_FAMILY,
+  MIN_ZOOM,
   getFontString,
   getLineHeight,
 } from "@fcboard/common";
@@ -218,7 +219,7 @@ export const revealNewContent = (
       .filter((element) => state.selectedElementIds[element.id]);
   api.scrollToContent?.([...selected, ...elements], {
     fitToContent: true,
-    minZoom: Math.min(0.5, zoom),
+    minZoom: context?.length === 0 ? MIN_ZOOM : Math.min(0.5, zoom),
     maxZoom: zoom,
     animate: true,
     canvasOffsets: { top: 16, right: 16, bottom: clearance, left: 16 },

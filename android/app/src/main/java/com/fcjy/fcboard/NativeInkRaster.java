@@ -122,7 +122,12 @@ final class NativeInkRaster {
         int left = Math.max(0, (int)Math.floor(area.left / SIZE)), top = Math.max(0, (int)Math.floor(area.top / SIZE));
         int right = Math.min((width - 1) / SIZE, (int)Math.floor(area.right / SIZE)), bottom = Math.min((height - 1) / SIZE, (int)Math.floor(area.bottom / SIZE));
         for (int row = top; row <= bottom; row++) for (int col = left; col <= right; col++) {
-            Tile tile = tile(col, row); tile.painted.union(area);
+            Tile tile = tile(col, row);
+            // A long stroke touches the same tile in many short batches.
+            // Bound later preview/cut work to the part actually in this cell.
+            tileBounds.set(area);
+            if (!tileBounds.intersect(tile.x, tile.y, tile.x + SIZE, tile.y + SIZE)) continue;
+            tile.painted.union(tileBounds);
             if (cuts.isEmpty() || cuts.get(cuts.size() - 1).through < source) {
                 tile.canvas.drawPath(path, mask);
             } else {
@@ -132,7 +137,7 @@ final class NativeInkRaster {
                 tile.canvas.restoreToCount(saved);
             }
             tile.revision++;
-            if (tile.preview != null) tile.previewDamage.union(area);
+            if (tile.preview != null) tile.previewDamage.union(tileBounds);
         }
     }
     // A lifted contact never appends geometry again. The worker may read these

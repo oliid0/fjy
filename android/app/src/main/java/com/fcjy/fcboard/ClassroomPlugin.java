@@ -51,7 +51,7 @@ import java.io.ByteArrayOutputStream;
 public class ClassroomPlugin extends Plugin {
     private static final int MODEL_DEFAULTS_VERSION = 1;
     private static final long LOCAL_MODEL_MIN_AVAILABLE_BYTES = 7L * 1024 * 1024 * 1024 / 2;
-    private final AiRequestClient aiTransport = new AiRequestClient();
+    private final java.util.Map<String, NetworkRequest> requests = new java.util.HashMap<>();
     private final java.util.concurrent.ExecutorService systemVoice = java.util.concurrent.Executors.newSingleThreadExecutor(
         task -> new Thread(task, "system-voice-actions"));
 
@@ -540,28 +540,90 @@ public class ClassroomPlugin extends Plugin {
         });
     }
 
-    @PluginMethod
-    public void postAIStream(PluginCall call) {
-        try {
-            String id = call.getString("id");
-            JSObject inputHeaders = call.getObject("headers", new JSObject());
-            aiTransport.start(id, call.getString("url"), inputHeaders.getString("Authorization", ""), inputHeaders.getString("Idempotency-Key", ""),
-                call.getString("body"), new AIStreamTransport.Callback() {
-                public void chunk(String chunk) {
-                    JSObject event = new JSObject(); event.put("id", id); event.put("chunk", chunk);
-                    notifyListeners("aiStream", event);
-                }
-                public void complete(int status, String data, boolean stream) {
-                    JSObject result = new JSObject(); result.put("status", status); result.put("data", data); result.put("stream", stream);
-                    call.resolve(result);
-                }
-                public void failed(Exception error) { call.reject("AI connection failed: " + error.toString(), error); }
-            });
-        } catch (Exception error) { call.reject("AI request failed: " + error.toString(), error); }
+    private final class NetworkRequest implements android.content.ServiceConnection, AIStreamTransport.Callback {
+        final String id;
+        final PluginCall call;
+        final android.content.Context context = getContext().getApplicationContext();
+        AiRequestClient client;
+        boolean bound;
+
+        NetworkRequest(String id, PluginCall call) {
+            this.id = id;
+            this.call = call;
+        }
+
+        @Override public void onServiceConnected(android.content.ComponentName name, android.os.IBinder binder) {
+            synchronized (requests) {
+                if (requests.get(id) != this) return;
+                try {
+                    client = ((NetworkSessionService.Requests) binder).client;
+                    JSObject headers = call.getObject("headers", new JSObject());
+                    client.start(id, call.getString("url"), headers.getString("Authorization", ""),
+                        headers.getString("Idempotency-Key", ""), call.getString("body"), this);
+                } catch (Exception error) { failed(error); }
+            }
+        }
+
+        @Override public void onServiceDisconnected(android.content.ComponentName name) {
+            failed(new IOException("Network service disconnected"));
+        }
+        @Override public void onNullBinding(android.content.ComponentName name) { onServiceDisconnected(name); }
+        @Override public void onBindingDied(android.content.ComponentName name) { onServiceDisconnected(name); }
+
+        private boolean finish(boolean cancel) {
+            synchronized (requests) {
+                if (!requests.remove(id, this)) return false;
+                if (cancel && client != null) client.cancel(id);
+                if (bound) context.unbindService(this);
+                return true;
+            }
+        }
+        void cancel() {
+            if (finish(true)) call.reject("AI request cancelled");
+        }
+        @Override public void chunk(String chunk) {
+            JSObject event = new JSObject();
+            event.put("id", id);
+            event.put("chunk", chunk);
+            notifyListeners("aiStream", event);
+        }
+        @Override public void complete(int status, String data, boolean stream) {
+            if (!finish(false)) return;
+            JSObject result = new JSObject();
+            result.put("status", status);
+            result.put("data", data);
+            result.put("stream", stream);
+            call.resolve(result);
+        }
+        @Override public void failed(Exception error) {
+            if (finish(false)) call.reject("AI connection failed: " + error, error);
+        }
     }
 
-    @PluginMethod
-    public void cancelAIStream(PluginCall call) { aiTransport.cancel(call.getString("id")); call.resolve(); }
+    @PluginMethod public void postAIStream(PluginCall call) {
+        String id = call.getString("id");
+        synchronized (requests) {
+            if (id == null || requests.containsKey(id) || requests.size() >= 32) {
+                call.reject("AI request unavailable");
+                return;
+            }
+            NetworkRequest request = new NetworkRequest(id, call);
+            requests.put(id, request);
+            try {
+                request.bound = request.context.bindService(new Intent(request.context, NetworkSessionService.class),
+                    request, android.content.Context.BIND_AUTO_CREATE);
+                if (!request.bound) request.failed(new IOException("Network service unavailable"));
+            } catch (Exception error) { request.failed(error); }
+        }
+    }
+
+    @PluginMethod public void cancelAIStream(PluginCall call) {
+        synchronized (requests) {
+            NetworkRequest request = requests.get(call.getString("id"));
+            if (request != null) request.cancel();
+        }
+        call.resolve();
+    }
 
     private BrowserProcessClient browsers;
     private BrowserProcessClient browsers() {
@@ -1046,7 +1108,9 @@ public class ClassroomPlugin extends Plugin {
             VoiceWakeService.host = null;
             VoiceWakeService.hostCapturing = false;
         }
-        aiTransport.close();
+        synchronized (requests) {
+            for (NetworkRequest request : new ArrayList<>(requests.values())) request.cancel();
+        }
         closeSignalResource();
         stopBoardShare();
         inputDiscovery.shutdownNow();

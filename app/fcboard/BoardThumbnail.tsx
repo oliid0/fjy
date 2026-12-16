@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import { isFactoryBrush } from "@fcboard/element/factoryBrush";
 import { exportToCanvas } from "@fcboard/fcboard";
 import { t } from "@fcboard/fcboard/i18n";
 
 import { boardPageExportOptions, boardCanvasSize } from "./boardExport";
 
+import type { PreviewInk } from "./boardPreview.worker";
 import type { Board } from "./boards";
 import type { BoardCanvasSize } from "./boardExport";
 
@@ -48,16 +50,49 @@ const remember = (board: Board, size: string, canvas: HTMLCanvasElement) => {
 
 const keyFor = (board: Board, size: BoardCanvasSize) =>
   `${size.width}/${size.height}/${size.pixelRatio}/${board.updated}`;
+// Exports are serialized. Create a worker only when a visible ink card
+// needs one and release it as soon as the queue drains.
+let renderer: Worker | undefined;
+const renderInk = async (request: PreviewInk) => {
+  const worker = (renderer ||= new Worker(
+    new URL("./boardPreview.worker.ts", import.meta.url),
+    { type: "module" },
+  ));
+  const bitmap = await new Promise<ImageBitmap>((resolve, reject) => {
+    worker.onmessage = (event: MessageEvent<ImageBitmap>) =>
+      resolve(event.data);
+    worker.onerror = worker.onmessageerror = reject;
+    worker.postMessage(request);
+  });
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("No preview canvas");
+    }
+    context.drawImage(bitmap, 0, 0);
+    return canvas;
+  } finally {
+    bitmap.close();
+  }
+};
+
 const inFlight = new WeakMap<
   Board,
-  { size: string; result: Promise<HTMLCanvasElement> }
+  {
+    size: string;
+    result: Promise<HTMLCanvasElement>;
+    readers: Set<() => boolean>;
+  }
 >();
 
-// The idle producer and the picker join the same export. Never rasterize
-// the full-size page or allocate a separate canvas for every card at once.
+// Visible cards in the page picker and sharing panel join the same export.
 export const prepareBoardThumbnail = (
   board: Board,
   canvasSize: BoardCanvasSize,
+  visible = () => true,
 ) => {
   const size = keyFor(board, canvasSize);
   const cached = cachedPreview(board, size);
@@ -66,17 +101,68 @@ export const prepareBoardThumbnail = (
   }
   const pending = inFlight.get(board);
   if (pending?.size === size) {
+    pending.readers.add(visible);
     return pending.result;
   }
+  const readers = new Set([visible]);
   const result = previewExports
     .then(async () => {
-      const canvas = await exportToCanvas(
-        boardPageExportOptions(
-          board,
-          canvasSize,
-          Math.min(512, Math.max(256, Math.round(216 * canvasSize.pixelRatio))),
-        ),
+      if (![...readers].some((read) => read())) {
+        throw new DOMException("Preview closed", "AbortError");
+      }
+      const options = boardPageExportOptions(
+        board,
+        canvasSize,
+        Math.min(512, Math.max(256, Math.round(216 * canvasSize.pixelRatio))),
       );
+      // At card scale pressure stamps are smaller than a pixel. Trace the
+      // same points once with the round pen, leaving the saved ink intact.
+      const elements = options.elements.map((element) => {
+        if (element.type !== "freedraw" || !isFactoryBrush(element)) {
+          return element;
+        }
+        const ink = element.customData!.fcInk!;
+        return {
+          ...element,
+          customData: {
+            ...element.customData,
+            fcInk: { ...ink, version: 2 as const, pen: "hard" as const },
+          },
+        };
+      });
+      let canvas: HTMLCanvasElement | undefined;
+      if (
+        typeof OffscreenCanvas !== "undefined" &&
+        typeof Worker !== "undefined" &&
+        !board.view.whiteboardBackground &&
+        elements.length &&
+        elements.every(
+          (el) =>
+            el.type === "freedraw" &&
+            el.customData?.fcInk?.version === 2 &&
+            el.customData.fcInk.pen === "hard" &&
+            !el.customData.fcInk.gradient &&
+            !el.angle &&
+            !el.frameId &&
+            el.strokeStyle === "solid" &&
+            el.backgroundColor === "transparent",
+        )
+      ) {
+        const frame = options.exportingFrame;
+        try {
+          canvas = await renderInk({
+            ...options.getDimensions(frame.width, frame.height),
+            x: frame.x,
+            y: frame.y,
+            color: board.view.viewBackgroundColor,
+            strokes: elements as PreviewInk["strokes"],
+          });
+        } catch {
+          renderer?.terminate();
+          renderer = undefined;
+        }
+      }
+      canvas ??= await exportToCanvas({ ...options, elements });
       if (
         inFlight.get(board)?.size === size &&
         keyFor(board, canvasSize) === size
@@ -90,11 +176,18 @@ export const prepareBoardThumbnail = (
         inFlight.delete(board);
       }
     });
-  inFlight.set(board, { size, result });
+  inFlight.set(board, { size, result, readers });
   previewExports = result.then(
     () => {},
     () => {},
   );
+  const tail = previewExports;
+  void tail.then(() => {
+    if (tail === previewExports) {
+      renderer?.terminate();
+      renderer = undefined;
+    }
+  });
   return result;
 };
 
@@ -158,7 +251,7 @@ export const BoardThumbnail = ({
     if (cached) {
       show(cached);
     } else {
-      void prepareBoardThumbnail(board, size)
+      void prepareBoardThumbnail(board, size, () => active)
         .then(show)
         .catch(() => {
           if (active) {

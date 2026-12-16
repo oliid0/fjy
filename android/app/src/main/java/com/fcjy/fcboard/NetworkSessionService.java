@@ -12,7 +12,16 @@ import android.os.Build;
 /** Keep local whiteboard collaboration alive when switching applications. */
 public class NetworkSessionService extends Service {
     static volatile Runnable stopSession;
-    @Override public IBinder onBind(Intent intent) { return null; }
+    // A local binding keeps large summary PDFs out of Binder transactions.
+    // AI jobs never start the connected-device foreground notification.
+    static final class Requests extends android.os.Binder {
+        final AiRequestClient client = new AiRequestClient();
+    }
+    private Requests requests;
+    @Override public IBinder onBind(Intent intent) {
+        if (requests == null) requests = new Requests();
+        return requests;
+    }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && "stop".equals(intent.getAction())) {
             Runnable stop = stopSession; stopSession = null;
@@ -33,6 +42,7 @@ public class NetworkSessionService extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy() {
+        if (requests != null) requests.client.close();
         Runnable stop = stopSession; stopSession = null;
         if (stop != null) new Thread(stop, "Fcboard-end-session").start();
         super.onDestroy();

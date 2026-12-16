@@ -5,7 +5,7 @@ import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { getDataURL } from "@fcboard/fcboard/data/blob";
 import { factoryResources as sourceResourceNames } from "@fcboard/fcboard/locales/zh-CN.json";
-import { CloseIcon, MagicIcon } from "@fcboard/fcboard/components/icons";
+import { CloseIcon } from "@fcboard/fcboard/components/icons";
 import { ResourceWindow } from "@fcboard/fcboard/components/ResourceWindow";
 
 import type { ResourceWindowBounds } from "@fcboard/fcboard/components/ResourceWindow";
@@ -21,6 +21,7 @@ import { TransientMessage } from "./TransientMessage";
 import { MaterialPanel } from "./MaterialPanel";
 import { chartSvg, isChartData } from "./chartData";
 import { periodicElementSvg, periodicElements } from "./periodicTableData";
+import aiIcon from "./factory-selection-icons/ai.svg";
 import periodicIcon from "./factory-resource-icons/periodic.svg?url";
 import scoreboardIcon from "./factory-resource-icons/scoreboard.svg?url";
 import tabLeft from "./factory-resource-icons/tab-left.svg?url";
@@ -128,6 +129,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     };
   }, [resourceTool]);
   const [query, setQuery] = useState("");
+  const [submitted, setSubmitted] = useState("");
   const [category, setCategory] = useState("math");
   const [section, setSection] = useState("experiment");
   const [resourceTab, setResourceTab] = useState("concept");
@@ -279,7 +281,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
   const generate = async (
     prompt: string,
     signal?: AbortSignal,
-    prepare = false,
+    prepare: boolean | "gallery" = false,
     kind: "auto" | "experiment" | "visualization" = "auto",
   ) => {
     signal?.throwIfAborted();
@@ -303,17 +305,18 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
         ?.page,
     ]);
     try {
-      const context = classroomCommands.has("canvas.snapshot")
-        ? ((await classroomCommands.execute({
-            name: "canvas.snapshot",
-            args: { signal: controller.signal },
-          })) as {
-            text?: string;
-            image?: string;
-            name?: string;
-            page?: number;
-          })
-        : undefined;
+      const context =
+        prepare !== "gallery" && classroomCommands.has("canvas.snapshot")
+          ? ((await classroomCommands.execute({
+              name: "canvas.snapshot",
+              args: { signal: controller.signal },
+            })) as {
+              text?: string;
+              image?: string;
+              name?: string;
+              page?: number;
+            })
+          : undefined;
       const item = await generateTeachingResource(
         prompt,
         controller.signal,
@@ -360,12 +363,14 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       prompt,
       controller: new AbortController(),
     };
+    chooseCategory("generated");
+    setSubmitted(prompt);
     setJobs((current) => [job, ...current]);
     setError("");
-    void generate(prompt, job.controller.signal, true).then(
+    void generate(prompt, job.controller.signal, "gallery").then(
       () => setJobs((current) => current.filter((item) => item.id !== job.id)),
       (failure) => {
-        if (failure?.name === "AbortError") {
+        if (job.controller.signal.aborted) {
           dismissJob(job);
           return;
         }
@@ -715,6 +720,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
         "resources.open",
         "Open teaching resources. args.query searches names; args.category is math|physics|chemistry|biology|geography_weather|web|other|generated. Inspect resources context for actual section/tab IDs and use args.section and args.tab to navigate the original menus. Parent selection resets to its first section and tab.",
         (args) => {
+          setSubmitted("");
           setQuery(typeof args.query === "string" ? args.query : "");
           chooseCategory(
             typeof args.category === "string"
@@ -929,7 +935,9 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
   const savedItems = generated.filter(
     (item) =>
       (!category || category === "generated") &&
-      (!query || item.title.toLowerCase().includes(query.toLowerCase())),
+      (!query ||
+        query.trim() === submitted ||
+        item.title.toLowerCase().includes(query.toLowerCase())),
   );
   const resourceCard = (item: TeachingResource) => (
     <button
@@ -1241,7 +1249,10 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
                   value={query}
                   aria-label={t("fcboard.search_resources")}
                   placeholder={t("fcboard.search_resources")}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => {
+                    setSubmitted("");
+                    setQuery(event.target.value);
+                  }}
                 />
                 <button
                   disabled={!query.trim()}
@@ -1249,7 +1260,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
                   title={t("fcboard.generate_teaching_resource_with_ai")}
                   onClick={() => enqueue(query.trim())}
                 >
-                  {MagicIcon}
+                  <img src={aiIcon} alt="" draggable={false} />
                 </button>
               </div>
               <TransientMessage message={error} role="alert" />

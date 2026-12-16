@@ -69,7 +69,7 @@ const page = (id: string): Board => ({
   },
   updated: 1,
 });
-const setup = async () => {
+const setup = async (open = true) => {
   const workspace: Workspace = {
     active: "first",
     boards: [page("first"), page("second"), page("third")],
@@ -136,10 +136,12 @@ const setup = async () => {
       screen.getByRole("button", { name: t("fcboard.new_board") }),
     ).toBeEnabled(),
   );
-  fireEvent.click(
-    screen.getByRole("button", { name: t("fcboard.switch_board") }),
-  );
-  await screen.findByRole("dialog");
+  if (open) {
+    fireEvent.click(
+      screen.getByRole("button", { name: t("fcboard.switch_board") }),
+    );
+    await screen.findByRole("dialog");
+  }
   return {
     api,
     view,
@@ -150,6 +152,22 @@ afterEach(() => {
   act(() => toolWindows().forEach(({ id }) => closeToolWindow(id)));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("does not rasterize page cards while writing with the picker closed", async () => {
+  const { api, view } = await setup(false);
+  vi.mocked(exportToCanvas).mockClear();
+  vi.useFakeTimers();
+  try {
+    act(() => api.updateScene({ elements: page("writing").elements }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(exportToCanvas).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    view.unmount();
+  }
 });
 
 it("dismisses the page picker when Android reports a canvas press", async () => {

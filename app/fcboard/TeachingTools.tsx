@@ -20,6 +20,7 @@ import {
 
 import type { FcboardImperativeAPI, UIOptions } from "@fcboard/fcboard/types";
 
+import { shapeStrokeColor } from "./factoryShapeGeometry";
 import { ToolWindows } from "./FloatingToolWindows";
 
 import { TransientMessage } from "./TransientMessage";
@@ -395,7 +396,7 @@ export const TeachingTools = ({
               ? "#ffffff"
               : api.getAppState().viewBackgroundColor || "#ffffff",
           )
-        : api.getAppState().whiteboardShapeStyle?.color || "#000000";
+        : shapeStrokeColor(api.getAppState());
     }
     if (kind === "ruler" || kind === "setSquare") {
       const state = api.getAppState();

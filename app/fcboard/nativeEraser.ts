@@ -14,6 +14,8 @@ import type {
   FcboardFreeDrawElement,
 } from "@fcboard/element/types";
 
+import { encodeInkBytes } from "./nativeInkBytes";
+
 const plugin = registerPlugin<{
   synchronize(options: { owner: string; payload: string }): Promise<void>;
   erase(options: { owner: string; payload: string }): Promise<{
@@ -26,14 +28,6 @@ const plugin = registerPlugin<{
   }>;
 }>("FcboardNativeEraser");
 
-const encodeBytes = (bytes: Uint8Array) => {
-  const chunks: string[] = [];
-  for (let i = 0; i < bytes.length; i += 8192) {
-    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  }
-  return btoa(chunks.join(""));
-};
-
 const encodeSweep = (path: readonly { x: number; y: number }[]) => {
   const bytes = new Uint8Array(path.length * 16);
   const view = new DataView(bytes.buffer);
@@ -41,7 +35,7 @@ const encodeSweep = (path: readonly { x: number; y: number }[]) => {
     view.setFloat64(i * 16, path[i].x);
     view.setFloat64(i * 16 + 8, path[i].y);
   }
-  return encodeBytes(bytes);
+  return encodeInkBytes(bytes);
 };
 
 // Match the worker's big-endian float64 result format. Large, interpolated
@@ -79,11 +73,11 @@ const encodeSamples = (
     const indices = new DataView(new ArrayBuffer(samples.length * 4));
     sources.forEach((source, i) => indices.setUint32(i * 4, source));
     return {
-      samplesBinary: encodeBytes(bytes),
-      sourcesBinary: encodeBytes(new Uint8Array(indices.buffer)),
+      samplesBinary: encodeInkBytes(bytes),
+      sourcesBinary: encodeInkBytes(new Uint8Array(indices.buffer)),
     };
   }
-  return { samplesBinary: encodeBytes(bytes) };
+  return { samplesBinary: encodeInkBytes(bytes) };
 };
 
 type Cached = {

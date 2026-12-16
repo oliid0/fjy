@@ -105,7 +105,8 @@ export const generateTeachingResource = async (
   const messages: Message[] = [
     {
       role: "system",
-      content: teachingResourceInstructions(format),
+      content: `${teachingResourceInstructions(format)}
+Keep the first working lesson compact. Include a visible SVG or canvas in the initial HTML, including for language lessons, or use a declared engine container. Use buttons instead of forms. Avoid long embedded datasets, base64 assets and repeated markup.`,
     },
     visualMessage(
       JSON.stringify({
@@ -125,7 +126,7 @@ export const generateTeachingResource = async (
       messages,
       signal,
       { ...settings, model: settings.model },
-      { maxTokens: 12000, stream: true },
+      { maxTokens: 12000, stream: true, directOutput: true },
     );
     signal.throwIfAborted();
     let item: GeneratedResource;
@@ -138,8 +139,11 @@ export const generateTeachingResource = async (
     } catch (failure) {
       signal.throwIfAborted();
       if (attempt === 1) {
+        const reason = failure instanceof Error ? failure.message : "";
         throw new Error(
-          t("fcboard.the_generated_teaching_resource_is_invalid"),
+          [t("fcboard.the_generated_teaching_resource_is_invalid"), reason]
+            .filter(Boolean)
+            .join(" "),
         );
       }
       messages.push(

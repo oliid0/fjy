@@ -104,9 +104,39 @@ final class NativeBrush {
         }
         target.addOval(x-rx, y-ry, x+rx, y+ry, Path.Direction.CW);
     }
+    static int stampSteps(float unit, float startWidth, float endWidth, double length) {
+        float spacing = Math.min(2 * unit, Math.max(unit / 4, Math.min(startWidth, endWidth) / 4));
+        return (int)Math.min(4096, Math.floor(length / spacing) + 1);
+    }
+    // The envelope of a linearly varying round nib is the convex hull
+    // of its endpoint discs. Keep the same winding as addCircle(CW).
+    static void roundSegment(Path path, float x, float y, float width,
+            float endX, float endY, float endWidth) {
+        float r = width / 2, endRadius = endWidth / 2;
+        float dx = endX - x, dy = endY - y;
+        double distance = Math.hypot(dx, dy);
+        if (distance > Math.abs(endRadius - r)) {
+            float ux = (float)(dx / distance), uy = (float)(dy / distance);
+            float along = (float)((r - endRadius) / distance);
+            float across = (float)Math.sqrt(Math.max(0, 1 - along * along));
+            float ax = along * ux + across * uy, ay = along * uy - across * ux;
+            float bx = along * ux - across * uy, by = along * uy + across * ux;
+            path.moveTo(x + r * ax, y + r * ay);
+            path.lineTo(endX + endRadius * ax, endY + endRadius * ay);
+            path.lineTo(endX + endRadius * bx, endY + endRadius * by);
+            path.lineTo(x + r * bx, y + r * by);
+            path.close();
+        }
+        if (endRadius > 0) path.addCircle(endX, endY, endRadius, Path.Direction.CW);
+    }
     private void line(Path target, Node a, Node b) {
-        float spacing = Math.min(2 * unit, Math.max(unit / 4, Math.min(a.width, b.width) / 4));
-        int steps = Math.min(4096, (int)Math.floor(Math.hypot(b.x-a.x,b.y-a.y)/spacing)+1);
+        if (hard) {
+            Path path = target == null ? body : target;
+            if (path.isEmpty() && a.width > 0) path.addCircle(a.x, a.y, a.width / 2, Path.Direction.CW);
+            roundSegment(path, a.x, a.y, a.width, b.x, b.y, b.width);
+            return;
+        }
+        int steps = stampSteps(unit, a.width, b.width, Math.hypot(b.x-a.x,b.y-a.y));
         for (int i=1;i<=steps;i++) {
             float t=(float)i/steps;
             stamp(target, a.x+(b.x-a.x)*t, a.y+(b.y-a.y)*t, a.width+(b.width-a.width)*t);

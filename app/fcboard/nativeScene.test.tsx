@@ -2,7 +2,7 @@ import { act, waitFor } from "@testing-library/react";
 import { Fcboard } from "@fcboard/fcboard";
 import { newElementWith } from "@fcboard/element";
 import { pointFrom } from "@fcboard/math";
-import { traceFactoryBrush } from "@fcboard/element/factoryBrush";
+import { factoryBrushSamples } from "@fcboard/element/factoryBrush";
 import { API } from "@fcboard/fcboard/tests/helpers/api";
 import { selectedRegion } from "@fcboard/fcboard/lasso/region";
 import { render } from "@fcboard/fcboard/tests/test-utils";
@@ -187,7 +187,7 @@ it("sends table rules and plain shapes as editor paths without bitmap encoding",
   }
 });
 
-it("sends the actual styled brush stamps without SVG semicircle parsing", async () => {
+it("sends compact styled brush samples and dash phase for native rasterization", async () => {
   const api = await setup();
   const brush = newElementWith(ink(100), {
     strokeStyle: "dashed",
@@ -201,10 +201,11 @@ it("sends the actual styled brush stamps without SVG semicircle parsing", async 
       },
     },
   });
-  const stamps: number[] = [];
-  traceFactoryBrush(brush, (point) => {
-    stamps.push(point.x, point.y, point.width);
-  });
+  const samples = factoryBrushSamples(brush).flatMap(({ x, y, width }) => [
+    x,
+    y,
+    width,
+  ]);
   act(() => api.updateScene({ elements: [brush] }));
   let controller!: NonNullable<ReturnType<typeof createNativeSceneRenderer>>;
   act(() => {
@@ -213,12 +214,13 @@ it("sends the actual styled brush stamps without SVG semicircle parsing", async 
   try {
     await waitFor(() => expect(native.synchronize).toHaveBeenCalled());
     const node = native.synchronize.mock.calls[0][0].nodes[0];
-    expect(stamps.length).toBeGreaterThan(3);
-    expect(node.brush.angle).toBe(0.4);
-    const bytes = Uint8Array.from(atob(node.brush.stamps), (char) =>
+    expect(node.brush).toMatchObject({ angle: 0.4, unit: 1, offset: 0 });
+    expect(node.brush.dash).toBeGreaterThan(0);
+    expect(node.brush.gap).toBeGreaterThan(0);
+    const bytes = Uint8Array.from(atob(node.brush.samples), (char) =>
       char.charCodeAt(0),
     );
-    expect(new Float32Array(bytes.buffer)).toEqual(new Float32Array(stamps));
+    expect(new Float32Array(bytes.buffer)).toEqual(new Float32Array(samples));
     expect(node.path).toBeUndefined();
     expect(node.strokeWidth).toBe(0);
   } finally {

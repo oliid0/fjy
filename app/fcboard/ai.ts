@@ -59,6 +59,7 @@ export const chat = async (
     chatSearch?: (sources: { title: string; url: string }[]) => void;
     jsonObject?: boolean;
     quickVision?: boolean;
+    directOutput?: boolean;
     reasoningEffort?: "low" | "medium";
     stream?: boolean;
     visualModel?: string;
@@ -153,7 +154,8 @@ export const chat = async (
     ...(reasoningEffort
       ? { thinking: { type: "enabled" }, reasoning_effort: reasoningEffort }
       : ark &&
-        ((options.quickVision && visual && model === defaults.model) ||
+        ((options.directOutput && builtIn) ||
+          (options.quickVision && visual && model === defaults.model) ||
           (options.chatSearch && /^doubao-seed-2-1-/.test(model)))
       ? { thinking: { type: "disabled" } }
       : {}),

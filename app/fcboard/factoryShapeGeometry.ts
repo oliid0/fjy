@@ -1,7 +1,19 @@
+import { isColorDark } from "@fcboard/common";
 import { pointFrom } from "@fcboard/math";
 import { convertToFcboardElements } from "@fcboard/fcboard";
 
 import type { FcboardElementSkeleton } from "@fcboard/element/transform";
+
+export const shapeStrokeColor = (state: {
+  whiteboardShapeStyle?: { color: string };
+  viewBackgroundColor: string;
+}) => {
+  const color = state.whiteboardShapeStyle?.color || "#000000";
+  return isColorDark(state.viewBackgroundColor || "#ffffff") &&
+    ["#000000", "#1e1e1e"].includes(color.toLowerCase())
+    ? "#ffffff"
+    : color;
+};
 
 export const factoryShapeCatalog = [
   ["line", "toolBar.line"],

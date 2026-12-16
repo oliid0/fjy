@@ -46,6 +46,9 @@
       .fc-board-preview {
         grid-column: 1;
       }
+      .fc-board-select {
+        min-height: calc(90 * var(--fc-board-unit)) !important;
+      }
       .fc-board-select small {
         font-size: 11px;
         min-width: 17px;
@@ -108,7 +111,7 @@
     display: block;
     position: relative;
     width: 100%;
-    min-height: 0 !important;
+    min-height: calc(168 * var(--fc-board-unit)) !important;
     height: auto;
     box-sizing: border-box;
     padding: calc(4 * var(--fc-board-unit));

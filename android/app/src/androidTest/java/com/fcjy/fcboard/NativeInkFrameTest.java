@@ -90,10 +90,16 @@ public class NativeInkFrameTest {
         try (ImageReader reader = ImageReader.newInstance(width, edge, PixelFormat.RGBA_8888, 3)) {
             NativeInkOutput output = new NativeInkOutput(reader.getSurface());
             try {
+                java.util.concurrent.atomic.AtomicInteger acquired = new java.util.concurrent.atomic.AtomicInteger();
                 for (int i = 0; i < 12; i++) {
                     boolean ink = (i & 1) == 0;
-                    output.present(new NativeInkFrame(width, edge, new Bitmap[]{left, null, ink ? right : null},
-                        Color.WHITE, new Rect(2 * edge, 0, width, edge), true));
+                    NativeInkFrame frame = new NativeInkFrame(width, edge, new Bitmap[]{left, null, ink ? right : null},
+                        Color.WHITE, new Rect(2 * edge, 0, width, edge), true);
+                    assertSame(frame, output.present(() -> {
+                        acquired.incrementAndGet();
+                        return frame;
+                    }));
+                    assertEquals(i + 1, acquired.get());
                     try (Image image = nextImage(reader)) {
                         assertPixel(image, 8, 8, Color.RED);
                         assertPixel(image, edge + 8, 8, Color.WHITE);
@@ -122,23 +128,23 @@ public class NativeInkFrameTest {
             try {
                 output.prepare();
                 assertNull(reader.acquireNextImage());
-                output.present(new NativeInkFrame(width, edge, new Bitmap[]{left, null}, Color.WHITE, area, true));
+                output.present(() -> new NativeInkFrame(width, edge, new Bitmap[]{left, null}, Color.WHITE, area, true));
                 try (Image image = nextImage(reader)) {
                     assertPixel(image, 8, 8, Color.RED);
                     assertPixel(image, 8, edge - 8, Color.BLUE);
                     assertPixel(image, edge + 8, 8, Color.WHITE);
                 }
-                output.present(new NativeInkFrame(width, edge, new Bitmap[]{updated, right}, Color.WHITE, area, true));
+                output.present(() -> new NativeInkFrame(width, edge, new Bitmap[]{updated, right}, Color.WHITE, area, true));
                 try (Image image = nextImage(reader)) {
                     assertPixel(image, 8, 8, Color.GREEN);
                     assertPixel(image, edge + 8, 8, Color.YELLOW);
                 }
-                output.present(new NativeInkFrame(width, edge, new Bitmap[]{null, right}, Color.WHITE, area, true));
+                output.present(() -> new NativeInkFrame(width, edge, new Bitmap[]{null, right}, Color.WHITE, area, true));
                 try (Image image = nextImage(reader)) {
                     assertPixel(image, 8, 8, Color.WHITE);
                     assertPixel(image, edge + 8, 8, Color.YELLOW);
                 }
-                output.present(new NativeInkFrame(width, edge, new Bitmap[]{null, null}, Color.WHITE, area, true));
+                output.present(() -> new NativeInkFrame(width, edge, new Bitmap[]{null, null}, Color.WHITE, area, true));
                 try (Image image = nextImage(reader)) {
                     assertPixel(image, 8, 8, Color.WHITE);
                     assertPixel(image, edge + 8, 8, Color.WHITE);
@@ -201,17 +207,17 @@ public class NativeInkFrameTest {
             try (ImageReader reader = ImageReader.newInstance(edge * 2, edge, PixelFormat.RGBA_8888, 2)) {
                 NativeInkOutput surface = new NativeInkOutput(reader.getSurface());
                 try {
-                    surface.present(first);
+                    surface.present(() -> first);
                     try (Image image = nextImage(reader)) {
                         assertPixel(image, edge + 12, 12, Color.WHITE);
                     }
                     for (int i = 0; i < 3; i++) {
-                        surface.present(stroke);
+                        surface.present(() -> stroke);
                         try (Image image = nextImage(reader)) {
                             assertPixel(image, 12, 12, Color.BLACK);
                             assertPixel(image, edge + 12, 12, Color.WHITE);
                         }
-                        surface.present(first);
+                        surface.present(() -> first);
                         try (Image image = nextImage(reader)) {
                             assertPixel(image, 12, 12, Color.WHITE);
                             assertPixel(image, edge + 12, 12, Color.WHITE);

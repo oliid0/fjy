@@ -433,10 +433,7 @@ const speechPatterns = {
   deviceTimer: new RegExp(patterns.deviceTimer, "iu"),
   timerName: new RegExp(patterns.timerName, "iu"),
 };
-const timerRules = timerVocabulary.intents.map(({ action, pattern }) => ({
-  action,
-  pattern: new RegExp(pattern, "iu"),
-}));
+const timerPatterns = new Map<string, RegExp>();
 const englishTimerUnits = [
   "zero",
   "one",
@@ -506,8 +503,13 @@ const timerCommand = (text: string): Command | null => {
     .replace(speechPatterns.timerPrefix, "")
     .replace(/[.!?。！？]+$/u, "")
     .trim();
-  for (const { action, pattern } of timerRules) {
-    const match = input.match(pattern);
+  for (const { action, pattern } of timerVocabulary.intents) {
+    let expression = timerPatterns.get(pattern);
+    if (!expression) {
+      expression = new RegExp(pattern, "iu");
+      timerPatterns.set(pattern, expression);
+    }
+    const match = input.match(expression);
     if (!match) {
       continue;
     }

@@ -52,25 +52,33 @@ public class NativeInputTest {
         });
     }
 
-    @Test public void openingInkStaysVisibleDuringTheCanonicalHandoff() {
+    @Test public void reconfiguringTheHardPenPreservesItsWidthAtPanelDensity() {
         InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            List<JSObject> events = new ArrayList<>();
-            NativeInkView view = surface(events, "pen");
-            view.configure(NativeBoardStartup.CONTACT_TOKEN, true, 0, 0, 1, 4, 1, 1,
-                "#ff0000", false, 36, Collections.emptyList(), null, 0, "pen", false, 60, null);
-            motion(view, MotionEvent.ACTION_DOWN, 11, 1, 2, 20, 60);
-            assertTrue(view.hasOpenOpeningContact());
-            motion(view, MotionEvent.ACTION_UP, 11, 1, 2, 120, 60);
-            assertFalse(view.hasOpenOpeningContact());
-            view.setInputSpace("canonical");
-            view.configure("canonical", true, 0, 0, 1.01f, 4, 1, 1,
-                "#ff0000", false, 36, Collections.emptyList(), null, 0, "pen", false, 60, null);
-            Bitmap pixels = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
-            try {
-                view.paintCanvas(new Canvas(pixels));
-                assertTrue(Color.alpha(pixels.getPixel(80, 60)) > 0);
-                assertEquals(NativeBoardStartup.CONTACT_TOKEN, events.get(1).optString("token"));
-            } finally { pixels.recycle(); }
+            for (float scale : new float[]{1, 1.5f, 2, 3}) {
+                NativeInkView firstView = surface(new ArrayList<>(), "pen");
+                NativeInkView editor = surface(new ArrayList<>(), "pen");
+                for (NativeInkView view : new NativeInkView[]{firstView, editor, editor}) {
+                    view.configure("editor", true, 0, 0, scale, 4 / scale, 1 / scale, 1, "#1e1e1e",
+                        false, 80 / scale, Collections.emptyList(), null, 0, "pen", true, 150 / scale,
+                        new JSObject().put("pen", "hard").put("nib", true).put("variation", 35));
+                }
+                Bitmap first = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+                Bitmap normal = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+                try {
+                    for (NativeInkView view : new NativeInkView[]{firstView, editor}) {
+                        motion(view, MotionEvent.ACTION_DOWN, 11, 1, 2, 20, 60);
+                        motion(view, MotionEvent.ACTION_MOVE, 11, 1, 2, 120, 60);
+                        motion(view, MotionEvent.ACTION_UP, 11, 1, 2, 120, 140);
+                    }
+                    firstView.paintCanvas(new Canvas(first));
+                    editor.paintCanvas(new Canvas(normal));
+                    assertTrue(Color.alpha(normal.getPixel(60, 60)) > 0);
+                    assertTrue("Opening stroke at density " + scale, first.sameAs(normal));
+                } finally {
+                    first.recycle();
+                    normal.recycle();
+                }
+            }
         });
     }
 

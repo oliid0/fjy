@@ -1,4 +1,4 @@
-import { memo, useId } from "react";
+import { createContext, memo, useContext, useId } from "react";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
 
 import type { NativeInkPalette } from "@fcboard/element/nativeInkColor";
@@ -205,39 +205,6 @@ const icons = {
         strokeWidth: "3.25",
         strokeLinejoin: "round",
         fillRule: "evenodd",
-      },
-    ],
-  },
-  single: {
-    viewBox: "0 0 52.0 52.0",
-    paths: [
-      {
-        fill: "none",
-        d: "M44.417,41.167H20.583V47.667H44.417V41.167Z",
-        stroke: "currentColor",
-        strokeWidth: "3.25",
-        strokeLinejoin: "round",
-      },
-      {
-        fill: "none",
-        d: "M20.584,41.167C13.521,33.45 9.469,28.978 8.427,27.751C6.863,25.91 7.52,23.829 11.433,23.829C15.346,23.829 17.603,29.555 20.584,29.555C20.601,29.559 20.603,22.236 20.587,7.588C20.585,5.792 22.039,4.335 23.835,4.333H23.838C25.636,4.333 27.093,5.79 27.093,7.588V16.265C35.73,17.574 40.426,18.297 41.18,18.432C42.312,18.635 44.417,19.716 44.417,22.824C44.417,24.896 44.417,30.288 44.417,41.167H20.584Z",
-        stroke: "currentColor",
-        strokeWidth: "3.25",
-        strokeLinejoin: "round",
-        fillRule: "evenodd",
-      },
-    ],
-  },
-  multi: {
-    viewBox: "0 0 52.0 52.0",
-    paths: [
-      {
-        fill: "none",
-        d: "M15.408,40.594L7.095,29.233C5.559,27.134 5.979,24.192 8.041,22.607C9.948,21.139 12.648,21.315 14.349,23.016L17.333,26V7.854C17.333,5.91 18.91,4.333 20.854,4.333C22.799,4.333 24.375,5.91 24.375,7.854V6.771C24.375,4.826 25.951,3.25 27.896,3.25C29.84,3.25 31.417,4.826 31.417,6.771V7.854C31.417,5.91 32.993,4.333 34.937,4.333C36.882,4.333 38.458,5.91 38.458,7.854V12.188C38.458,10.243 40.035,8.667 41.979,8.667C43.924,8.667 45.5,10.243 45.5,12.188V32.833C45.5,35.792 44.592,38.702 42.921,41.144C40.144,45.203 35.517,47.667 30.598,47.667H29.347C23.839,47.667 18.661,45.039 15.408,40.594Z",
-        stroke: "currentColor",
-        strokeWidth: "3.25",
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
       },
     ],
   },
@@ -1471,6 +1438,8 @@ const icons = {
   },
 } as const;
 
+export const ToolbarRaster = createContext(false);
+
 export const FactoryIcon = memo(
   ({
     name,
@@ -1484,8 +1453,27 @@ export const FactoryIcon = memo(
     gradient?: NativeInkPalette;
   }) => {
     const id = useId().replace(/:/g, "");
+    const toolbar = useContext(ToolbarRaster);
     const original = xbhToolbarIcons[name as keyof typeof xbhToolbarIcons];
     if (original) {
+      // Only omit the original SVG once the packaged stylesheet has loaded.
+      if (
+        toolbar &&
+        !gradient &&
+        document.documentElement.dataset.fcRaster?.split(" ").includes(name)
+      ) {
+        return (
+          <svg
+            className={className}
+            style={style}
+            data-fc-icon={name}
+            data-fc-raster={name}
+            viewBox={original.viewBox}
+            aria-hidden="true"
+            focusable="false"
+          />
+        );
+      }
       const colors = gradient && nativeInkPalettes[gradient];
       const body = colors
         ? `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">${colors
@@ -1504,6 +1492,7 @@ export const FactoryIcon = memo(
         <svg
           className={className}
           style={style}
+          data-fc-icon={gradient ? undefined : name}
           viewBox={original.viewBox}
           aria-hidden="true"
           focusable="false"

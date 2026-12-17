@@ -27,7 +27,14 @@ import {
   resolvablePromise,
   isDevEnv,
 } from "@fcboard/common";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { loadFromBlob } from "@fcboard/fcboard/data/blob";
 import { t } from "@fcboard/fcboard/i18n";
 
@@ -108,7 +115,7 @@ import { AIComponents } from "./components/AI";
 
 import "./index.scss";
 
-import { Classroom } from "./fcboard/Classroom";
+import { Classroom as ClassroomControls } from "./fcboard/Classroom";
 import { useDeviceInkProfile } from "./fcboard/ink";
 
 window.EXCALIDRAW_THROTTLE_RENDER = true;
@@ -189,6 +196,8 @@ const openSceneFromUrl = async (url: string, hasElements: () => boolean) => {
     ? scene
     : null;
 };
+
+const Classroom = memo(ClassroomControls);
 
 const FcboardWrapper = () => {
   const inkProfile = useDeviceInkProfile();

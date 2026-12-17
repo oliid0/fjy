@@ -39,6 +39,7 @@ public class ProjectionNativePlugin extends Plugin {
     }
 
     @PluginMethod public void start(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> start(call))) return;
         String protocol = call.getString("protocol", "");
         String session = call.getString("session", "");
         if (!PROTOCOLS.contains(protocol)) {

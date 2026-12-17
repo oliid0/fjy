@@ -4,6 +4,9 @@ import android.os.Bundle;
 import android.view.WindowManager;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import com.getcapacitor.PluginCall;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapacitorWebView;
 import com.getcapacitor.WebViewListener;
@@ -21,16 +24,50 @@ public class MainActivity extends BridgeActivity {
     private SplashScreenViewProvider launchSplash;
     private android.widget.FrameLayout launchCover;
     private final java.util.List<Runnable> startupCallbacks = new java.util.ArrayList<>();
-    private boolean startupPending, startupReleased, webPresented;
-    private final Runnable startupFrameTimeout = () -> {
-        startup("web.frame-timeout");
-        presentWebTools();
+    private boolean startupPending, webVisualReady, webPresented;
+    // A slow GPU or a background transition may postpone the first draw.
+    // Request another frame without allowing a timer to reveal an empty page.
+    private final Runnable retryStartupDraw = new Runnable() {
+        @Override public void run() {
+            if (webPresented || isFinishing() || isDestroyed()) return;
+            startup(webVisualReady ? "web.frame-timeout" : "web.visual-timeout");
+            boardWeb.invalidate();
+            if (webVisualReady) awaitWindowFrame();
+            else awaitWebFrame();
+        }
     };
-    private final Runnable startupVisualTimeout = () -> {
-        if (isFinishing() || isDestroyed() || webPresented) return;
-        startup("web.visual-timeout");
-        presentWebTools();
-    };
+    // Several receivers can start together. Ask once, then resume on the
+    // Capacitor worker so sharing a large page never runs on the UI thread.
+    private final java.util.List<java.util.function.Consumer<Boolean>> lanRequests = new java.util.ArrayList<>();
+    private final ActivityResultLauncher<String> lanPermission =
+        registerForActivityResult(new ActivityResultContracts.RequestPermission(), this::finishLanRequests);
+
+    private void finishLanRequests(boolean granted) {
+        for (java.util.function.Consumer<Boolean> request : lanRequests) request.accept(granted);
+        lanRequests.clear();
+    }
+
+    boolean awaitLocalNetwork(PluginCall call, Runnable resume) {
+        if (android.os.Build.VERSION.SDK_INT < 37 ||
+                checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                call.reject("Whiteboard closed");
+                return;
+            }
+            lanRequests.add(granted -> {
+                if (granted && !isFinishing() && !isDestroyed()) getBridge().execute(resume);
+                else call.reject("Local network permission required", "PERMISSION_DENIED");
+            });
+            if (lanRequests.size() == 1) {
+                try { lanPermission.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK); }
+                catch (RuntimeException unavailable) { finishLanRequests(false); }
+            }
+        });
+        return true;
+    }
+
     boolean isBoardUsable() { return webPresented; }
 
     void boardReady(boolean nativeFrame, Runnable complete) {
@@ -41,45 +78,43 @@ public class MainActivity extends BridgeActivity {
         startupCallbacks.add(complete);
         if (startupPending) return;
         startupPending = true;
-        android.webkit.WebView web = getBridge().getWebView();
-        web.postDelayed(startupVisualTimeout, 1200);
         startup(nativeFrame ? "native.input-ready" : "web.fallback-ready");
-        // Wait for the first window frame that includes the final overlays.
-        web.postVisualStateCallback(0, new android.webkit.WebView.VisualStateCallback() {
+        awaitWebFrame();
+    }
+    private void awaitWebFrame() {
+        boardWeb.postDelayed(retryStartupDraw, 1200);
+        boardWeb.postVisualStateCallback(0, new android.webkit.WebView.VisualStateCallback() {
             @Override public void onComplete(long requestId) {
-                if (isFinishing() || isDestroyed() || webPresented) return;
-                web.removeCallbacks(startupVisualTimeout);
-                android.view.ViewTreeObserver observer = web.getViewTreeObserver();
-                if (android.os.Build.VERSION.SDK_INT >= 29 && web.isHardwareAccelerated() && observer.isAlive()) {
-                    observer.registerFrameCommitCallback(() -> web.post(MainActivity.this::presentWebTools));
-                    // The archived low-end trace needed 267 ms for a window draw.
-                    web.postDelayed(startupFrameTimeout, 320);
-                    web.invalidate();
-                } else {
-                    web.postOnAnimation(MainActivity.this::presentWebTools);
-                }
+                if (webVisualReady || isFinishing() || isDestroyed()) return;
+                boardWeb.removeCallbacks(retryStartupDraw);
+                webVisualReady = true;
+                awaitWindowFrame();
             }
         });
     }
-    private void releaseStartup() {
-        if (startupReleased || isFinishing() || isDestroyed()) return;
-        startupReleased = true;
-        removeLaunchSplash();
-        startup("board.input-enabled");
-        boardInput().recheckTouchMapping();
+    private void awaitWindowFrame() {
+        android.view.ViewTreeObserver observer = boardWeb.getViewTreeObserver();
+        if (android.os.Build.VERSION.SDK_INT >= 29 && boardWeb.isHardwareAccelerated() && observer.isAlive()) {
+            observer.registerFrameCommitCallback(() -> boardWeb.post(this::presentWebTools));
+            boardWeb.postDelayed(retryStartupDraw, 320);
+        } else {
+            boardWeb.postOnAnimation(this::presentWebTools);
+        }
+        boardWeb.invalidate();
     }
-
     private void presentWebTools() {
         if (webPresented || isFinishing() || isDestroyed()) return;
         webPresented = true;
-        boardWeb.removeCallbacks(startupVisualTimeout);
-        boardWeb.removeCallbacks(startupFrameTimeout);
-        releaseStartup();
+        boardWeb.removeCallbacks(retryStartupDraw);
+        // A native surface by itself has no toolbar hit regions. Reveal the
+        // board and enable both routes in the same main-thread callback.
+        removeLaunchSplash();
+        startup("board.input-enabled");
+        boardInput().recheckTouchMapping();
         startup("board.usable");
         reportFullyDrawn();
         for (Runnable complete : startupCallbacks) complete.run();
         startupCallbacks.clear();
-        nativeStartup.completeRestore();
     }
     private void removeLaunchCover() {
         if (launchCover == null) return;
@@ -104,10 +139,6 @@ public class MainActivity extends BridgeActivity {
     private android.widget.FrameLayout sceneLayer;
     private NativeSceneView openingScene;
     private CapacitorWebView boardWeb;
-    private NativeBoardStartup nativeStartup;
-    private org.json.JSONObject openingProfile;
-    NativeBoardStartup nativeStartup() { return nativeStartup; }
-
     android.widget.FrameLayout sceneLayer() { return sceneLayer; }
     NativeSceneView openingScene() { return openingScene; }
 
@@ -122,6 +153,22 @@ public class MainActivity extends BridgeActivity {
         sceneLayer.addView(openingScene, new android.widget.FrameLayout.LayoutParams(-1, -1));
         host.addView(sceneLayer, new android.widget.FrameLayout.LayoutParams(-1, -1));
         boardWeb = new CapacitorWebView(this, null);
+        // Share the same admission thresholds as handwriting, including a
+        // normally fast panel starting with only 1 GiB available.
+        android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
+        if (manager != null) {
+            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(memory);
+            boolean limited = BoardPerformance.tier(memory.totalMem, manager.isLowRamDevice(),
+                Runtime.getRuntime().availableProcessors()) == BoardPerformance.Tier.LIMITED
+                || BoardPerformance.lowMemory(memory.totalMem, memory.availMem, memory.lowMemory);
+            if (limited && androidx.webkit.WebViewFeature.isFeatureSupported(
+                    androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                androidx.webkit.WebViewCompat.addDocumentStartJavaScript(boardWeb,
+                    "if(window===top)window.fcLimitedBoard=true;",
+                    java.util.Collections.singleton("https://localhost"));
+            }
+        }
         boardWeb.setId(com.getcapacitor.android.R.id.webview);
         boardWeb.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         // Keep Chromium drawing beneath the splash. An alpha-zero WebView
@@ -150,16 +197,6 @@ public class MainActivity extends BridgeActivity {
     }
     void removeInkSurface(String owner,NativeInkView input){if(nativeScene!=null)nativeScene.removeInput(owner,input);}
     void setInkInput(NativeInkPlugin plugin) { inkInput = plugin; }
-    void prepareOpeningInput(NativeInkPlugin plugin) {
-        if (openingProfile == null || openingScene == null) return;
-        plugin.prepareOpeningPage(openingProfile, () -> {
-            if (isFinishing() || isDestroyed()) return;
-            startup("native.opening-page");
-            // Only fresh sheets have an opening profile and buffer contacts
-            // until the editor takes ownership. Restores wait for boardReady.
-            releaseStartup();
-        });
-    }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         return boardInput().dispatchKey(event) || super.dispatchKeyEvent(event);
     }
@@ -182,7 +219,7 @@ public class MainActivity extends BridgeActivity {
         try { super.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
     }
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        if (!startupReleased) return true;
+        if (!webPresented) return true;
         int action = event.getActionMasked();
         BoardPerformance.reportTouch(event.getEventTime(),
             action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL);
@@ -222,17 +259,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         startup("activity.create");
-        FcboardApplication app = (FcboardApplication)getApplication();
-        nativeStartup = app.boardStartup();
-        if (nativeStartup == null) {
-            nativeStartup = new NativeBoardStartup(this);
-            app.prepareBoardWebView();
-        }
-        String action = getIntent().getAction();
-        if (savedInstanceState == null && (android.content.Intent.ACTION_MAIN.equals(action)
-                || (action == null && getIntent().getData() == null))) {
-            openingProfile = nativeStartup.openingProfile();
-        }
+        ((FcboardApplication)getApplication()).prepareBoardWebView();
         SplashScreen splash = SplashScreen.installSplashScreen(this);
         bridgeBuilder.addWebViewListener(new WebViewListener() {
             @Override public void onPageStarted(android.webkit.WebView view) {
@@ -271,6 +298,17 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SkizzePenPlugin.class);
         // Capacitor registers activity results while the Activity is still being created.
         super.onCreate(savedInstanceState);
+        androidx.activity.EdgeToEdge.enable(this);
+        // SystemBars pads the entire decor for a cutout on WebView < 140.
+        // Keep all three board layers edge-to-edge and resize only for the IME.
+        android.view.View decor = getWindow().getDecorView();
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(decor, (view, insets) -> {
+            int ime = androidx.core.view.WindowInsetsCompat.Type.ime();
+            int bottom = insets.isVisible(ime) ? insets.getInsets(ime).bottom : 0;
+            view.setPadding(0, 0, 0, bottom);
+            return insets;
+        });
+        androidx.core.view.ViewCompat.requestApplyInsets(decor);
         startup("bridge.created");
         // Interactive panels and TVs can omit extra picture processing
         // while the board is foreground. This preference is window-local.
@@ -283,7 +321,7 @@ public class MainActivity extends BridgeActivity {
         hideBoardSystemBars();
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         splash.setOnExitAnimationListener(provider -> {
-            if (startupReleased || getBridge() == null) provider.remove();
+            if (webPresented || getBridge() == null) provider.remove();
             else {
                 launchSplash = provider;
                 removeLaunchCover();
@@ -329,9 +367,9 @@ public class MainActivity extends BridgeActivity {
     }
     @Override public void onDestroy() {
         if (getBridge() != null) {
-            getBridge().getWebView().removeCallbacks(startupVisualTimeout);
-            getBridge().getWebView().removeCallbacks(startupFrameTimeout);
+            getBridge().getWebView().removeCallbacks(retryStartupDraw);
         }
+        finishLanRequests(false);
         startupCallbacks.clear();
         removeLaunchSplash();
         if (windowDown != null) { windowDown.recycle(); windowDown = null; }

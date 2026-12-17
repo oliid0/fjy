@@ -19,8 +19,6 @@ import type { FcboardImperativeAPI } from "@fcboard/fcboard/types";
 import { TransientMessage } from "./TransientMessage";
 
 import { MaterialPanel } from "./MaterialPanel";
-import { chartSvg, isChartData } from "./chartData";
-import { periodicElementSvg, periodicElements } from "./periodicTableData";
 import aiIcon from "./factory-selection-icons/ai.svg";
 import periodicIcon from "./factory-resource-icons/periodic.svg?url";
 import scoreboardIcon from "./factory-resource-icons/scoreboard.svg?url";
@@ -540,6 +538,10 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     }
     let blob: Blob;
     if (resource.action === "periodic-table") {
+      const { periodicElements, periodicElementSvg } = await import(
+        "./periodicTableData"
+      );
+      assertVisibleTarget();
       const element =
         typeof args.element === "number" && Number.isInteger(args.element)
           ? periodicElements[args.element - 1]
@@ -549,6 +551,8 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
       }
       blob = new Blob([periodicElementSvg(element)], { type: "image/svg+xml" });
     } else if (resource.action === "chart") {
+      const { isChartData, chartSvg } = await import("./chartData");
+      assertVisibleTarget();
       if (!isChartData(args.chart)) {
         throw new Error("Invalid chart data");
       }
@@ -921,14 +925,16 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
     menu.content?.items ??
     menu.content?.groups?.flatMap((group) => group.items) ??
     [];
-  const visibleResources =
-    !query && menu.content
-      ? visibleIds.map((id) => resourceById.get(id)!)
-      : teachingResources;
+  const visibleResources = !open
+    ? []
+    : !query && menu.content
+    ? visibleIds.map((id) => resourceById.get(id)!)
+    : teachingResources;
   const items = visibleResources.filter(
     (item) =>
       (!category || item.category === category) &&
-      (resourceMatches(item, query) ||
+      (!query ||
+        resourceMatches(item, query) ||
         item.id.toLowerCase().includes(query.toLowerCase())),
   );
   const visibleJobs = category === "generated" || !category ? jobs : [];
@@ -1107,6 +1113,7 @@ export const TeachingResources = ({ api }: { api: FcboardImperativeAPI }) => {
                 <Fragment key={id}>
                   <ListItemButton
                     component="button"
+                    data-resource-category={id}
                     selected={category === id}
                     aria-current={category === id ? "page" : undefined}
                     aria-expanded={sections ? category === id : undefined}

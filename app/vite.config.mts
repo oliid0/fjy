@@ -20,6 +20,8 @@ import { isolatePptxFileReader } from "../config/pptxRuntimeBoundary";
 
 import { woff2BrowserPlugin } from "../scripts/woff2/woff2-vite-plugins";
 
+import { toolbar, toolbarImages } from "./toolbarImages";
+
 export default defineConfig(({ mode, command }) => {
   const nativeInference = process.env.VITE_NATIVE_INFERENCE === "true";
   const publicAssets = path.resolve(__dirname, "../public");
@@ -163,6 +165,39 @@ export default defineConfig(({ mode, command }) => {
       assetsInlineLimit: 8192,
     },
     plugins: [
+      nativeInference && {
+        name: "fcboard-android-toolbar-images",
+        apply: "build",
+        async generateBundle() {
+          this.emitFile({
+            type: "asset",
+            fileName: "toolbar-icons.css",
+            source: await toolbarImages(),
+          });
+        },
+        transformIndexHtml(_html, { path }) {
+          if (path !== "/index.html") {
+            return;
+          }
+          // One check in the packaged Android page, outside React renders.
+          return [
+            {
+              tag: "script",
+              injectTo: "head-prepend",
+              children: `document.documentElement.classList.add("fc-android-board");
+              if((window.fcLimitedBoard || navigator.deviceMemory<=4) && CSS.supports("-webkit-mask-image","none")){
+                const icons=document.createElement("link");
+                icons.rel="stylesheet";
+                icons.href="/toolbar-icons.css";
+                icons.onload=()=>{document.documentElement.dataset.fcRaster="${toolbar.join(
+                  " ",
+                )}"};
+                document.head.appendChild(icons);
+              }`,
+            },
+          ];
+        },
+      },
       {
         name: "fcboard-pptx-browser-globals",
         enforce: "pre",

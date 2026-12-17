@@ -126,7 +126,7 @@ final class NativeInkView extends View {
     private String token = "", mode = "pen", inputSpace = "";
     synchronized void setInputSpace(String space) {
         if (!inputSpace.equals(space)) {
-            if (!openingContacts()) cancel();
+            cancel();
             inputSpace = space;
         }
     }
@@ -280,19 +280,10 @@ final class NativeInkView extends View {
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         selectionFill.setColor(Color.argb(128,3,136,236)); regionFill.setColor(Color.argb(48, 255, 0, 0)); setFocusable(false);
     }
-    private boolean openingContacts() { return NativeBoardStartup.CONTACT_TOKEN.equals(token); }
-    synchronized boolean hasOpenOpeningContact() {
-        return active.values().stream().anyMatch(contact -> NativeBoardStartup.CONTACT_TOKEN.equals(contact.token));
-    }
-    synchronized boolean keepsOpeningCoordinates(float x, float y, float scale) {
-        return this.x == x && this.y == y && this.scale == scale;
-    }
-
     synchronized void configure(String token, boolean enabled, float x, float y, float scale, float width, float unit, float opacity, String color, boolean dashed, float palm, List<RectF> blocked, org.json.JSONObject thick, float threshold, String mode, boolean palmEnabled, float eraserSize, org.json.JSONObject appearance) {
         // A toolbar update configures the next contact. The input router
         // already owns existing pointers until UP/CANCEL.
-        if ((scale != this.scale || x != this.x || y != this.y)
-                && !openingContacts()) cancel();
+        if (scale != this.scale || x != this.x || y != this.y) cancel();
         if (!mode.equals("pen") && !mode.equals("select") && !mode.equals("regionErase") && !mode.equals("erase")) throw new IllegalArgumentException("Invalid native gesture mode");
         this.palmEnabled = palmEnabled; this.eraserSize = eraserSize;
         this.appearance = appearance;
@@ -367,10 +358,10 @@ final class NativeInkView extends View {
     private Contact start(MotionEvent event, int index, boolean erase, boolean temporary, boolean candidate, float offsetX, float offsetY) {
         return start(event,index,erase,temporary,candidate,offsetX,offsetY,null);
     }
-    private boolean reportedOpeningContact;
+    private boolean reportedFirstContact;
     private Contact start(MotionEvent event, int index, boolean erase, boolean temporary, boolean candidate, float offsetX, float offsetY, Contact deferred) {
-        if (!reportedOpeningContact && !erase && !candidate && NativeBoardStartup.CONTACT_TOKEN.equals(token)) {
-            reportedOpeningContact = true;
+        if (!reportedFirstContact && !erase && !candidate) {
+            reportedFirstContact = true;
             MainActivity.startup("native.first-contact");
         }
         Contact contact = new Contact(); contact.token = token; contact.mode = candidate ? "palm" : erase ? "erase" : mode; contact.palm = temporary;

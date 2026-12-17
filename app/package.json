@@ -23,7 +23,7 @@
     ]
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=24.0.0"
   },
   "dependencies": {
     "@cortex-js/compute-engine": "0.185.1",
@@ -79,6 +79,7 @@
     "build:preview": "npm run build && vite preview --port 5000"
   },
   "devDependencies": {
+    "sharp": "0.34.5",
     "vite-plugin-sitemap": "0.7.1"
   }
 }

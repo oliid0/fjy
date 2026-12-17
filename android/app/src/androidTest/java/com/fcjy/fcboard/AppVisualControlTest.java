@@ -60,7 +60,14 @@ public class AppVisualControlTest {
                 }
                 Thread.sleep(250);
             }
-            assertNotNull("The visible whiteboard window must be available", inspected);
+            if (inspected == null) {
+                scenario.onActivity(activity -> {
+                    android.view.View decor = activity.getWindow().getDecorView();
+                    fail("Whiteboard unavailable: foreground=" + MainActivity.isForeground()
+                        + " ready=" + activity.isBoardUsable() + " focus=" + decor.hasWindowFocus()
+                        + " shown=" + decor.isShown() + " flags=" + activity.getWindow().getAttributes().flags);
+                });
+            }
             assertEquals("whiteboard", inspected.result.getString("window"));
 
             List<Integer> actions = new ArrayList<>();

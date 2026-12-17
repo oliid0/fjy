@@ -15,7 +15,7 @@ on:
         type: string
         required: false
 
-# Node 22.21+ fetch otherwise ignores the runner's trusted proxy environment.
+# Node 24 fetch otherwise ignores the runner's trusted proxy environment.
 env:
   NODE_USE_ENV_PROXY: "1"
 
@@ -37,7 +37,7 @@ jobs:
           version: 10.28.2
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm check
@@ -81,15 +81,16 @@ jobs:
           version: 10.28.2
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
-          packages: platform-tools platforms;android-36 build-tools;35.0.0
+          cmdline-tools-version: 14742923
+          packages: platform-tools platforms;android-37.0 build-tools;36.0.0
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -213,7 +214,7 @@ jobs:
               echo "::error::Expected one $FCBOARD_BUILD_TYPE APK for $abi"
               exit 1
             fi
-            digest=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "${apks[0]}" |
+            digest=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${apks[0]}" |
               awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}')
             if [[ ! "$digest" =~ ^[[:xdigit:]]{64}$ || ( -n "$signer" && "$digest" != "$signer" ) ]]; then
               echo "::error::Expected one matching signing certificate across all APKs ($abi)"

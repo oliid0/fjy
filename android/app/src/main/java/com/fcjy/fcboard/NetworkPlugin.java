@@ -89,6 +89,7 @@ public final class NetworkPlugin extends Plugin {
     }
 
     @PluginMethod public void startCollaboration(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> startCollaboration(call))) return;
         run(call, () -> {
             if (server != null) throw new IllegalStateException("Collaboration is already active");
             Context context = getContext().getApplicationContext();
@@ -167,6 +168,7 @@ public final class NetworkPlugin extends Plugin {
     }
 
     @PluginMethod public void connectPeer(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> connectPeer(call))) return;
         run(call, () -> { peers.connect(call.getString("id", ""), call.getString("url", "")); call.resolve(); });
     }
 
@@ -197,6 +199,7 @@ public final class NetworkPlugin extends Plugin {
     }
 
     @PluginMethod public void resolveCollaborationCode(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> resolveCollaborationCode(call))) return;
         run(call, () -> discovery().resolve(call.getString("id", ""), call.getString("code", ""),
             url -> call.resolve(new JSObject().put("url", url)), call::reject));
     }

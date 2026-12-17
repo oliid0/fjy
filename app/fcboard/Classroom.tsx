@@ -100,7 +100,6 @@ import {
   startLocalSpeech,
 } from "./localSpeech";
 import { createRecordingSpeakerMatcher } from "./recordingSpeakers";
-import { startDuplexSpeech } from "./duplexSpeech";
 
 import { VoiceOrb } from "./VoiceOrb";
 import { MediaPanel } from "./MediaPanel";
@@ -178,6 +177,14 @@ import type { RecordingPhase } from "./RecordingPanel";
 
 const wakePhrase =
   /^(?:嘿|嗨|hey)[，,、\s]*(?:white\s*board(?![a-z])|小\s*方|xiao\s*fang(?![a-z]))[，,。.!！?？、\s]*/iu;
+
+// Keep the original connection promise and cancellation scope while loading
+// the realtime protocol only for an actual connection (including preconnect).
+const startDuplexSpeech: typeof import("./duplexSpeech").startDuplexSpeech =
+  async (options) => {
+    const duplex = await import("./duplexSpeech");
+    return duplex.startDuplexSpeech(options);
+  };
 
 const BoardSettings = lazy(() =>
   import("./BoardSettings").then(({ BoardSettings }) => ({
@@ -305,17 +312,19 @@ export const Classroom = ({
   inkProfile?: UIOptions["inkProfile"];
 }) => {
   const { langCode } = useI18n();
-  const [boardPresented, setBoardPresented] = useState(
-    () => Capacitor.getPlatform() !== "android" || !api.nativeInk,
-  );
-  const onBoardPresented = useCallback(() => setBoardPresented(true), []);
   const stopPreparing = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    if (boardPresented && Capacitor.getPlatform() === "android") {
+  const onBoardPresented = useCallback(() => {
+    if (Capacitor.getPlatform() === "android") {
+      stopPreparing.current?.();
       stopPreparing.current = scheduleMathPreparation();
-      return () => stopPreparing.current?.();
     }
-  }, [boardPresented]);
+  }, []);
+  useEffect(() => {
+    if (!api.nativeInk) {
+      onBoardPresented();
+    }
+    return () => stopPreparing.current?.();
+  }, [api, onBoardPresented]);
   useEffect(() => {
     document.title = t("fcboard.appTitle");
     document
@@ -4313,7 +4322,7 @@ export const Classroom = ({
       <SelectionActions api={api} />
       <IntegratedSearch />
       <BoardSwitcher api={api} />
-      {boardPresented && <BoardFunctionGraphs api={api} />}
+      <BoardFunctionGraphs api={api} />
       <BottomBarActions api={api} />
       <NativeInkInteraction
         api={api}
@@ -4322,23 +4331,19 @@ export const Classroom = ({
       />
       <SkizzePen api={api} />
       <InsertMenu api={api} />
-      {boardPresented && (
-        <>
-          <BoardShare />
-          <TeachingResources api={api} />
-          <LanSession api={api} />
-          <ScreenProjection api={api} />
-          <FileTransfer />
-          <LanguagePacks
-            container={languagePackContainer}
-            onNavigate={() => {
-              setSettingsPage("languagePacks");
-              setPanel("settings");
-            }}
-          />
-          <Teacher api={api} />
-        </>
-      )}
+      <BoardShare />
+      <TeachingResources api={api} />
+      <LanSession api={api} />
+      <ScreenProjection api={api} />
+      <FileTransfer />
+      <LanguagePacks
+        container={languagePackContainer}
+        onNavigate={() => {
+          setSettingsPage("languagePacks");
+          setPanel("settings");
+        }}
+      />
+      <Teacher api={api} />
       <TeachingTools api={api} inkProfile={inkProfile} />
       <Spotlight api={api} />
       <TransientMessage
@@ -4375,7 +4380,7 @@ export const Classroom = ({
               invalidateSavedBoardExit();
             }
             try {
-              await NativeClassroom.exitApp({ preserve: save });
+              await NativeClassroom.exitApp();
             } catch (failure) {
               invalidateSavedBoardExit();
               throw failure;

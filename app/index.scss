@@ -123,8 +123,8 @@
   }
 }
 
-// Mobile safe areas
-:root {
+// The packaged board keeps safe areas on controls, not the canvas.
+:root:not(.fc-android-board) {
   padding-top: env(safe-area-inset-top);
   padding-right: env(safe-area-inset-right);
   padding-bottom: env(safe-area-inset-bottom);

@@ -22,13 +22,21 @@ public class ClassroomCaptureTest {
             boolean ready = false;
             for (int attempt = 0; attempt < 60 && !ready; attempt++) {
                 CountDownLatch checked = new CountDownLatch(1);
-                AtomicReference<String> result = new AtomicReference<>("false");
+                AtomicReference<String> result = new AtomicReference<>();
                 scenario.onActivity(activity -> {
                     if (!activity.isBoardUsable()) { checked.countDown(); return; }
-                    activity.getBridge().getWebView().evaluateJavascript("!!document.querySelector('.fc-unified-toolbar')", value -> { result.set(value); checked.countDown(); });
+                    activity.getBridge().getWebView().evaluateJavascript(
+                        "(() => { const pen = document.querySelector('.fc-unified-toolbar [data-toolbar-pen]');" +
+                        "if (!pen) return false; const r = pen.getBoundingClientRect();" +
+                        "return r.width > 0 && r.height > 0 && pen.contains(" +
+                        "document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()",
+                        value -> { result.set(value); checked.countDown(); });
                 });
                 assertTrue(checked.await(5, TimeUnit.SECONDS));
-                ready = "true".equals(result.get());
+                if (result.get() != null) {
+                    assertEquals("Pen hit target must exist at first reveal", "true", result.get());
+                    ready = true;
+                }
                 if (!ready) Thread.sleep(500);
             }
             assertTrue("Production whiteboard must load", ready);

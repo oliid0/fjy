@@ -5,8 +5,8 @@ import { subsetWoff2GlyphsByCodepoints } from "../subset/subset-main";
 type DataURL = string;
 
 export class FcboardFontFace {
-  public readonly urls: URL[] | DataURL[];
-  public readonly fontFace: FontFace;
+  private sources?: URL[] | DataURL[];
+  private face?: FontFace;
 
   private static readonly ASSETS_FALLBACK_URL = `https://esm.sh/${
     import.meta.env.PKG_NAME
@@ -14,19 +14,30 @@ export class FcboardFontFace {
       : "fcboard" // fallback to the published package (i.e. for app)
   }/dist/prod/`;
 
-  constructor(family: string, uri: string, descriptors?: FontFaceDescriptors) {
-    this.urls = FcboardFontFace.createUrls(uri);
+  constructor(
+    private readonly family: string,
+    private readonly uri: string,
+    private readonly descriptors?: FontFaceDescriptors,
+  ) {}
 
-    const sources = this.urls
-      .map((url) => `url(${url}) ${FcboardFontFace.getFormat(url)}`)
-      .join(", ");
+  public get urls() {
+    return (this.sources ??= FcboardFontFace.createUrls(this.uri));
+  }
 
-    this.fontFace = new FontFace(family, sources, {
-      display: "swap",
-      style: "normal",
-      weight: "400",
-      ...descriptors,
-    });
+  public get fontFace() {
+    if (!this.face) {
+      const sources = this.urls
+        .map((url) => `url(${url}) ${FcboardFontFace.getFormat(url)}`)
+        .join(", ");
+
+      this.face = new FontFace(this.family, sources, {
+        display: "swap",
+        style: "normal",
+        weight: "400",
+        ...this.descriptors,
+      });
+    }
+    return this.face;
   }
 
   /**

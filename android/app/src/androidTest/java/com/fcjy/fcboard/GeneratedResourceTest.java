@@ -43,6 +43,15 @@ public class GeneratedResourceTest {
             evaluate(scenario, "Array.from(document.querySelectorAll('[role=alert],[role=status]')).map(n=>n.textContent).join(' | ')"));
     }
 
+    private void openGeneratedLesson(ActivityScenario<MainActivity> scenario) throws Exception {
+        // Generation saves to My Resources. Insertion requires selecting the finished card.
+        String card = "Array.from(document.querySelectorAll('.fc-generated-grid > button'))" +
+            ".find(button=>!button.disabled && button.textContent.trim()===" + JSONObject.quote(title) + ")";
+        until(scenario, "!!" + card);
+        evaluate(scenario, card + ".click();true");
+        until(scenario, "!!document.querySelector('iframe[title=\"" + title + "\"]') && !document.querySelector('.fc-resource-library')");
+    }
+
     private JSONObject requestFrame(ActivityScenario<MainActivity> scenario, JSONObject request) throws Exception {
         evaluate(scenario, "window.__fcResourceReply=null;(()=>{const f=document.querySelector('iframe[title=\"" + title + "\"]');const c=new MessageChannel();c.port1.onmessage=e=>{window.__fcResourceReply=e.data;c.port1.close();};f.contentWindow.postMessage({type:'fc-resource-control-v1',request:" + request + "},'*',[c.port2]);})();true");
         until(scenario, "window.__fcResourceReply!==null");
@@ -102,7 +111,7 @@ public class GeneratedResourceTest {
                 evaluate(scenario, "(()=>{const input=document.querySelector('.fc-resource-library input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'牛顿第一定律演示');input.dispatchEvent(new Event('input',{bubbles:true}));})();true");
                 until(scenario, "document.querySelector('.fc-resource-generation button')?.disabled===false");
                 evaluate(scenario, "document.querySelector('.fc-resource-generation button').click();true");
-                until(scenario, "!!document.querySelector('iframe[title=\"" + title + "\"]') && !document.querySelector('.fc-resource-library')");
+                openGeneratedLesson(scenario);
                 assertNull(serverError.get()); assertNotNull("The real native bridge must send the request", sent.get());
                 assertEquals("native-test-model", sent.get().getString("model")); assertTrue(sent.get().getBoolean("stream"));
                 Object content = sent.get().getJSONArray("input").getJSONObject(1).get("content");
@@ -141,11 +150,9 @@ public class GeneratedResourceTest {
                 evaluate(scenario, "document.querySelector('[data-board-insert]').click();true");
                 until(scenario, "!!document.querySelector('[data-native-tool=resources]')");
                 evaluate(scenario, "document.querySelector('[data-native-tool=resources]').click();true");
-                until(scenario, "Array.from(document.querySelectorAll('.fc-resource-library button')).some(button=>button.textContent.trim()==='我的资源')");
-                evaluate(scenario, "Array.from(document.querySelectorAll('.fc-resource-library button')).find(button=>button.textContent.trim()==='我的资源').click();true");
-                until(scenario, "Array.from(document.querySelectorAll('.fc-generated-resource button')).some(button=>button.textContent.trim()===" + JSONObject.quote(title) + ")");
-                evaluate(scenario, "Array.from(document.querySelectorAll('.fc-generated-resource button')).find(button=>button.textContent.trim()===" + JSONObject.quote(title) + ").click();true");
-                until(scenario, "!!document.querySelector('iframe[title=\"" + title + "\"]') && !document.querySelector('.fc-resource-library')");
+                until(scenario, "!!document.querySelector('.fc-resource-library [data-resource-category=generated]')");
+                evaluate(scenario, "document.querySelector('.fc-resource-library [data-resource-category=generated]').click();true");
+                openGeneratedLesson(scenario);
             } finally {
                 try {
                     evaluate(scenario, "localStorage.removeItem('fcboard-settings');sessionStorage.removeItem('fcboard-keys');true");

@@ -63,7 +63,7 @@ import { LaserPointerButton } from "./LaserPointerButton";
 import { Toast } from "./Toast";
 import { ToolButton } from "./ToolButton";
 import { CircleIcon, CloseIcon } from "./icons";
-import { FactoryIcon } from "./FactoryIcon";
+import { FactoryIcon, ToolbarRaster } from "./FactoryIcon";
 import { FactoryPenSettings } from "./FactoryPenSettings";
 import { WhiteboardTools } from "./WhiteboardTools";
 
@@ -703,137 +703,139 @@ const LayerUI = ({
             renderSelectedShapeActions()}
         </div>
       )}
-      <div
-        className={clsx("fc-unified-toolbar", {
-          "fc-toolbar-collapsed": toolbarHidden,
-          "fc-toolbar-reversed": appState.toolbarReversed,
-        })}
-        role="toolbar"
-        aria-label={t("fcboard.whiteboard_toolbar")}
-        onContextMenu={(event) => event.preventDefault()}
-        onPointerDownCapture={() => {
-          // An independent press can repeat a command immediately. Only
-          // duplicate click delivery from the same press needs the guard.
-          lastToolbarAction.current = undefined;
-        }}
-        onKeyDownCapture={() => {
-          lastToolbarAction.current = undefined;
-        }}
-        onClickCapture={(event) => {
-          const target = (event.target as Element).closest<HTMLElement>(
-            "button",
-          );
-          if (
-            !target ||
-            !event.currentTarget.contains(target) ||
-            target.hasAttribute("disabled")
-          ) {
-            return;
-          }
-          // Keep the native action guard for commands. Menu toggles must handle
-          // every deliberate tap, including a rapid tap to close the menu.
-          const now = Date.now();
-          if (
-            !target.hasAttribute("data-menu-toggle") &&
-            !target.classList.contains("main-menu-trigger")
-          ) {
-            const previous = lastToolbarAction.current;
-            if (previous?.target === target && now - previous.time < 400) {
-              event.preventDefault();
-              event.stopPropagation();
+      <ToolbarRaster.Provider value>
+        <div
+          className={clsx("fc-unified-toolbar", {
+            "fc-toolbar-collapsed": toolbarHidden,
+            "fc-toolbar-reversed": appState.toolbarReversed,
+          })}
+          role="toolbar"
+          aria-label={t("fcboard.whiteboard_toolbar")}
+          onContextMenu={(event) => event.preventDefault()}
+          onPointerDownCapture={() => {
+            // An independent press can repeat a command immediately. Only
+            // duplicate click delivery from the same press needs the guard.
+            lastToolbarAction.current = undefined;
+          }}
+          onKeyDownCapture={() => {
+            lastToolbarAction.current = undefined;
+          }}
+          onClickCapture={(event) => {
+            const target = (event.target as Element).closest<HTMLElement>(
+              "button",
+            );
+            if (
+              !target ||
+              !event.currentTarget.contains(target) ||
+              target.hasAttribute("disabled")
+            ) {
               return;
             }
-          }
-          lastToolbarAction.current = { target, time: now };
-          if (!target.hasAttribute("data-toolbar-pen")) {
-            setShowProperties(false);
-          }
-          if (
-            appState.openMenu &&
-            !target.classList.contains("main-menu-trigger")
-          ) {
-            setAppState({ openMenu: null });
-          }
-          window.dispatchEvent(
-            new CustomEvent("fcboard:toolbar-action", { detail: target }),
-          );
-        }}
-      >
-        <div className="fc-toolbar-side fc-toolbar-leading">
-          <div
-            className="fc-toolbar-group"
-            role="group"
-            aria-label={t("fcboard.files_and_resources")}
-          >
-            <tunnels.MainMenuTunnel.Out />
-          </div>
-          <tunnels.ToolbarNavigationTunnel.Out />
-        </div>
-        {!appState.viewModeEnabled ? (
-          <div
-            className="fc-toolbar-group fc-drawing-tools"
-            role="group"
-            aria-label={t("fcboard.writing_and_drawing")}
-          >
-            <WhiteboardTools
-              setAppState={setAppState}
-              activeTool={appState.activeTool}
-              UIOptions={UIOptions}
-              app={app}
-              onProperties={openProperties}
-            />
-            <tunnels.ToolbarExtrasTunnel.Out />
-            <div className="undo-redo-buttons">
-              {(["undo", "redo"] as const)
-                .filter((id) => toolbarItems.includes(id))
-                .map((id) => (
-                  <span
-                    key={id}
-                    className="fc-toolbar-shortcut"
-                    data-toolbar-item={id}
-                    style={{ order: 10 + toolbarItems.indexOf(id) }}
-                  >
-                    {actionManager.renderAction(id)}
-                  </span>
-                ))}
-            </div>
-          </div>
-        ) : (
-          <ExitViewModeButton actionManager={actionManager} />
-        )}
-        <div className="fc-toolbar-side fc-toolbar-trailing">
-          <ToolButton
-            type="button"
-            className="fc-board-tool"
-            icon={<FactoryIcon name="cutover" />}
-            aria-label={t("fcboard.cutover")}
-            title={t("fcboard.swap_toolbar_sides")}
-            showAriaLabel
-            onClick={() =>
-              setAppState({
-                toolbarReversed: !appState.toolbarReversed,
-                openMenu: null,
-              })
+            // Keep the native action guard for commands. Menu toggles must handle
+            // every deliberate tap, including a rapid tap to close the menu.
+            const now = Date.now();
+            if (
+              !target.hasAttribute("data-menu-toggle") &&
+              !target.classList.contains("main-menu-trigger")
+            ) {
+              const previous = lastToolbarAction.current;
+              if (previous?.target === target && now - previous.time < 400) {
+                event.preventDefault();
+                event.stopPropagation();
+                return;
+              }
             }
-          />
-        </div>
-        {(appState.toolbarCollapseEnabled || toolbarHidden) && (
-          <ToolButton
-            type="button"
-            className="fc-board-tool fc-toolbar-visibility"
-            icon={<FactoryIcon name={toolbarHidden ? "show" : "hide"} />}
-            aria-label={
-              toolbarHidden
-                ? t("fcboard.show_toolbar")
-                : t("fcboard.hide_toolbar")
-            }
-            onClick={() => {
+            lastToolbarAction.current = { target, time: now };
+            if (!target.hasAttribute("data-toolbar-pen")) {
               setShowProperties(false);
-              setAppState({ toolbarHidden: !toolbarHidden, openMenu: null });
-            }}
-          />
-        )}
-      </div>
+            }
+            if (
+              appState.openMenu &&
+              !target.classList.contains("main-menu-trigger")
+            ) {
+              setAppState({ openMenu: null });
+            }
+            window.dispatchEvent(
+              new CustomEvent("fcboard:toolbar-action", { detail: target }),
+            );
+          }}
+        >
+          <div className="fc-toolbar-side fc-toolbar-leading">
+            <div
+              className="fc-toolbar-group"
+              role="group"
+              aria-label={t("fcboard.files_and_resources")}
+            >
+              <tunnels.MainMenuTunnel.Out />
+            </div>
+            <tunnels.ToolbarNavigationTunnel.Out />
+          </div>
+          {!appState.viewModeEnabled ? (
+            <div
+              className="fc-toolbar-group fc-drawing-tools"
+              role="group"
+              aria-label={t("fcboard.writing_and_drawing")}
+            >
+              <WhiteboardTools
+                setAppState={setAppState}
+                activeTool={appState.activeTool}
+                UIOptions={UIOptions}
+                app={app}
+                onProperties={openProperties}
+              />
+              <tunnels.ToolbarExtrasTunnel.Out />
+              <div className="undo-redo-buttons">
+                {(["undo", "redo"] as const)
+                  .filter((id) => toolbarItems.includes(id))
+                  .map((id) => (
+                    <span
+                      key={id}
+                      className="fc-toolbar-shortcut"
+                      data-toolbar-item={id}
+                      style={{ order: 10 + toolbarItems.indexOf(id) }}
+                    >
+                      {actionManager.renderAction(id)}
+                    </span>
+                  ))}
+              </div>
+            </div>
+          ) : (
+            <ExitViewModeButton actionManager={actionManager} />
+          )}
+          <div className="fc-toolbar-side fc-toolbar-trailing">
+            <ToolButton
+              type="button"
+              className="fc-board-tool"
+              icon={<FactoryIcon name="cutover" />}
+              aria-label={t("fcboard.cutover")}
+              title={t("fcboard.swap_toolbar_sides")}
+              showAriaLabel
+              onClick={() =>
+                setAppState({
+                  toolbarReversed: !appState.toolbarReversed,
+                  openMenu: null,
+                })
+              }
+            />
+          </div>
+          {(appState.toolbarCollapseEnabled || toolbarHidden) && (
+            <ToolButton
+              type="button"
+              className="fc-board-tool fc-toolbar-visibility"
+              icon={<FactoryIcon name={toolbarHidden ? "show" : "hide"} />}
+              aria-label={
+                toolbarHidden
+                  ? t("fcboard.show_toolbar")
+                  : t("fcboard.hide_toolbar")
+              }
+              onClick={() => {
+                setShowProperties(false);
+                setAppState({ toolbarHidden: !toolbarHidden, openMenu: null });
+              }}
+            />
+          )}
+        </div>
+      </ToolbarRaster.Provider>
     </>
   );
 

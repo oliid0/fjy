@@ -158,7 +158,6 @@ it("waits for native presentation and input configuration before releasing start
   await waitFor(() =>
     expect(backend.ready).toHaveBeenCalledWith({
       native: true,
-      owner: expect.any(String),
     }),
   );
   expect(onBoardPresented).not.toHaveBeenCalled();
@@ -207,7 +206,6 @@ it("releases startup into the visible error/fallback path when native configurat
   await waitFor(() =>
     expect(backend.ready).toHaveBeenCalledWith({
       native: false,
-      owner: expect.any(String),
     }),
   );
 });
@@ -222,7 +220,7 @@ it("commits startup ink at the calibrated preview width through selection", asyn
   const api = window.h.app.api;
   act(() => {
     api.updateScene({
-      appState: { width: 1000, height: 700, currentItemInkAssist: "function" },
+      appState: { width: 1000, height: 700 },
     });
     api.setActiveTool({ type: "freedraw" });
   });
@@ -233,8 +231,8 @@ it("commits startup ink at the calibrated preview width through selection", asyn
   );
   const contact = {
     owner: api.id,
-    id: "opening-stroke",
-    token: "native-opening-page",
+    id: "first-stroke",
+    token: backend.configure.mock.lastCall?.[0].token,
     mode: "pen",
     width: 3,
     height: 3,
@@ -1279,9 +1277,6 @@ it("commits a function then a calculation while a lifted eraser awaits vector re
   render(<NativeInkInteraction api={api} />);
   await waitFor(() =>
     expect(backend.configure.mock.lastCall?.[0].mode).toBe("erase"),
-  );
-  expect(backend.configure.mock.lastCall?.[0].openingProfile.supported).toBe(
-    true,
   );
   let finish!: () => void;
   backend.erase.mockReturnValueOnce(

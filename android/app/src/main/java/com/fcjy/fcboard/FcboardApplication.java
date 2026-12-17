@@ -43,11 +43,7 @@ public final class FcboardApplication extends Application implements Configurati
     }
     // Load the provider while Android constructs the activity and registers its
     // plugins. Keep WebView UI work on the normal activity initialization path.
-    private NativeBoardStartup boardStartup;
-    NativeBoardStartup boardStartup() { return boardStartup; }
-
     private boolean webPreparationStarted;
-    @androidx.annotation.OptIn(markerClass = androidx.webkit.WebViewCompat.ExperimentalAsyncStartUp.class)
     void prepareBoardWebView() {
         if (webPreparationStarted) return;
         webPreparationStarted = true;
@@ -62,7 +58,15 @@ public final class FcboardApplication extends Application implements Configurati
             androidx.webkit.WebViewStartUpConfig config = new androidx.webkit.WebViewStartUpConfig.Builder(loader)
                 .setShouldRunUiThreadStartUpTasks(false).build();
             androidx.webkit.WebViewCompat.startUpWebView(this, config,
-                result -> android.util.Log.i("FcboardStartup", "web.provider-prepared"));
+                new androidx.webkit.WebViewOutcomeReceiver<androidx.webkit.WebViewStartUpResult,
+                        androidx.webkit.WebViewStartupException>() {
+                    @Override public void onResult(androidx.webkit.WebViewStartUpResult result) {
+                        android.util.Log.i("FcboardStartup", "web.provider-prepared");
+                    }
+                    @Override public void onError(androidx.webkit.WebViewStartupException error) {
+                        android.util.Log.w("FcboardStartup", "WebView provider preload failed", error);
+                    }
+                });
         } catch (RuntimeException | LinkageError unavailable) {
             android.util.Log.w("FcboardStartup", "WebView provider preload unsupported", unavailable);
         }
@@ -77,8 +81,6 @@ public final class FcboardApplication extends Application implements Configurati
             }
         }
         if (android.os.Build.VERSION.SDK_INT >= 28 && getPackageName().equals(Application.getProcessName())) {
-            // Capture first-launch state before WebView can create its data directory.
-            boardStartup = new NativeBoardStartup(this);
             prepareBoardWebView();
         }
         // CastPlusSupport only initializes the adapter in Huawei's nearby process.

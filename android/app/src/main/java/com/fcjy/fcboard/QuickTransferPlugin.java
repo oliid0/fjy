@@ -153,6 +153,7 @@ public final class QuickTransferPlugin extends Plugin implements ServiceConnecti
     }
 
     @PluginMethod public void start(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> start(call))) return;
         call.getData().put("bluetooth", getPermissionState(bluetoothPermission()) == PermissionState.GRANTED);
         forward("start", call);
     }
@@ -174,7 +175,10 @@ public final class QuickTransferPlugin extends Plugin implements ServiceConnecti
     @PluginMethod public void peers(PluginCall call) { forward("peers", call); }
     @PluginMethod public void answer(PluginCall call) { forward("answer", call); }
     @PluginMethod public void send(PluginCall call) { forward("send", call); }
-    @PluginMethod public void qrStart(PluginCall call) { forward("qrStart", call); }
+    @PluginMethod public void qrStart(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> qrStart(call))) return;
+        forward("qrStart", call);
+    }
     @PluginMethod public void qrClose(PluginCall call) {
         main.post(() -> {
             if (!bound) call.resolve();

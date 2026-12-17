@@ -149,13 +149,19 @@ export class Fonts {
   /**
    * Load font faces for a given scene and trigger scene update.
    */
-  public loadSceneFonts = async (): Promise<FontFace[]> => {
+  public loadSceneFonts = async (
+    deferEmptyFallback = false,
+  ): Promise<FontFace[]> => {
     const sceneFamilies = this.getSceneFamilies();
     const charsPerFamily = Fonts.getCharsPerFamily(
       this.scene.getNonDeletedElements(),
     );
 
-    return Fonts.loadFontFaces(sceneFamilies, charsPerFamily);
+    return Fonts.loadFontFaces(
+      sceneFamilies,
+      charsPerFamily,
+      deferEmptyFallback,
+    );
   };
 
   /**
@@ -210,22 +216,66 @@ export class Fonts {
     return Array.from(new Set(fontFaces));
   }
 
+  // The native editor opens before the WebView presents its first interactive
+  // frame. Keep all 209 Xiaolai faces off that frame, even during idle gaps.
+  private static pendingFallbacks?: Iterator<FcboardFontFace>;
+  private static fallbackScheduled = false;
+  private static editorPresented = false;
+
+  private static addFace({ fontFace }: FcboardFontFace) {
+    if (!document.fonts.has(fontFace)) {
+      document.fonts.add(fontFace);
+    }
+  }
+
+  public static prepareFallbacks() {
+    Fonts.editorPresented = true;
+    if (!Fonts.pendingFallbacks || Fonts.fallbackScheduled) {
+      return;
+    }
+    Fonts.fallbackScheduled = true;
+    requestIdleCallback((deadline) => {
+      Fonts.fallbackScheduled = false;
+      const start = performance.now();
+      while (Fonts.pendingFallbacks) {
+        const next = Fonts.pendingFallbacks.next();
+        if (next.done) {
+          Fonts.pendingFallbacks = undefined;
+          break;
+        }
+        Fonts.addFace(next.value);
+        if (deadline.timeRemaining() < 2 || performance.now() - start >= 4) {
+          Fonts.prepareFallbacks();
+          break;
+        }
+      }
+    });
+  }
+
   private static async loadFontFaces(
     fontFamilies: Array<FcboardTextElement["fontFamily"]>,
     charsPerFamily: Record<number, Set<string>>,
+    deferEmptyFallback = false,
   ) {
-    // add all registered font faces into the `document.fonts` (if not added already)
-    for (const { fontFaces, metadata } of Fonts.registered.values()) {
-      // skip registering font faces for local fonts (i.e. Helvetica)
+    const cjk = FONT_FAMILY_FALLBACKS[CJK_HAND_DRAWN_FALLBACK_FONT];
+    for (const [family, { metadata, fontFaces }] of Fonts.registered) {
       if (metadata.local) {
         continue;
       }
-
-      for (const { fontFace } of fontFaces) {
-        if (!window.document.fonts.has(fontFace)) {
-          window.document.fonts.add(fontFace);
+      if (family === cjk) {
+        if (
+          deferEmptyFallback &&
+          !Fonts.editorPresented &&
+          !fontFamilies.length &&
+          typeof requestIdleCallback === "function"
+        ) {
+          Fonts.pendingFallbacks ??= fontFaces.values();
+          continue;
         }
+        // Restore, paste and export must see the complete font set immediately.
+        Fonts.pendingFallbacks = undefined;
       }
+      fontFaces.forEach(Fonts.addFace);
     }
 
     // loading 10 font faces at a time, in a controlled manner

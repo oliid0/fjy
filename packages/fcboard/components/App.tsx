@@ -3228,9 +3228,14 @@ class App extends React.Component<AppProps, AppState> {
     this.clearImageShapeCache();
 
     // manually loading the font faces seems faster even in browsers that do fire the loadingdone event
-    this.fonts.loadSceneFonts().then((fontFaces) => {
-      this.fonts.onLoaded(fontFaces);
-    });
+    this.fonts
+      .loadSceneFonts(
+        !!this.props.UIOptions.inkProfile &&
+          !!this.props.UIOptions.unifiedToolbar,
+      )
+      .then((fontFaces) => {
+        this.fonts.onLoaded(fontFaces);
+      });
 
     if (isElementLink(window.location.href)) {
       this.scrollToContent(window.location.href, { animate: false });

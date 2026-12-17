@@ -1,5 +1,12 @@
 apply plugin: 'com.android.application'
 
+def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
+def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
+def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def junitVersion = rootProject.ext.junitVersion
+def androidxJunitVersion = rootProject.ext.androidxJunitVersion
+def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+
 def releaseSigningFile = providers.environmentVariable("FCBOARD_SIGNING_STORE_FILE").orNull
 
 android {
@@ -13,7 +20,6 @@ android {
     defaultConfig {
         applicationId "com.fcjy.fcboard"
         minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
         // OTA and externally delivered APKs must share an increasing version sequence.
         versionCode providers.environmentVariable("FCBOARD_VERSION_CODE")
             .getOrElse("5").toInteger()
@@ -41,7 +47,7 @@ android {
         noCompress += ["js", "css", "svg", "wasm", "onnx", "gzip", "bin", "woff2"]
     }
     externalNativeBuild { cmake { path file('src/main/cpp/CMakeLists.txt') } }
-    packagingOptions {
+    packaging {
         // ART can map the APK dex directly instead of extracting it on cold start.
         dex { useLegacyPackaging = false }
         resources { pickFirsts += ["META-INF/LICENSE.txt", "META-INF/NOTICE.txt", "META-INF/LICENSE.md", "META-INF/NOTICE.md"] }
@@ -61,7 +67,7 @@ android {
             debuggable false
             if (releaseSigningFile) signingConfig signingConfigs.release
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
     // Each installation needs only its own native libraries, not four ABIs.
@@ -73,12 +79,6 @@ android {
             include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
             universalApk false
         }
-    }
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
 }
 
@@ -116,7 +116,6 @@ dependencies {
     testImplementation 'org.json:json:20240303'
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
-    implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'

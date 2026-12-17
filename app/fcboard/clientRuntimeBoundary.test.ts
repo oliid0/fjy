@@ -37,6 +37,14 @@ const chunk = (
   ),
 });
 
+it("keeps duplex speech out of the startup graph while allowing on-demand connections", () => {
+  const speech = chunk("speech", [], ["/app/fcboard/duplexSpeech.ts"]);
+  const bundle = { "app.js": chunk("app"), "speech.js": speech };
+  expect(() => assertClientRuntimeBoundary(bundle)).not.toThrow();
+  bundle["app.js"] = chunk("app", ["speech.js"]);
+  expect(() => assertClientRuntimeBoundary(bundle)).toThrow(/Realtime speech/);
+});
+
 it.each(["@techstark/opencv-js", "@paddleocr/paddleocr-js", "onnxruntime-web"])(
   "rejects %s executing through a shared UI dependency",
   (packageName) => {

@@ -714,6 +714,7 @@ public class ClassroomPlugin extends Plugin {
 
     @PluginMethod
     public synchronized void startShare(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> startShare(call))) return;
         try {
             JSArray pages = call.getArray("pages");
             if (pages == null || pages.length() < 1 || pages.length() > 20) throw new IOException("Choose 1 to 20 pages to share");
@@ -774,12 +775,6 @@ public class ClassroomPlugin extends Plugin {
 
     @PluginMethod
     public void exitApp(PluginCall call) {
-        try {
-            ((MainActivity)getActivity()).nativeStartup().saveExit(call.getBoolean("preserve", false));
-        } catch (java.io.IOException error) {
-            call.reject(error.getMessage(), error);
-            return;
-        }
         getActivity().runOnUiThread(() -> {
             call.resolve();
             getActivity().finish();
@@ -1016,6 +1011,7 @@ public class ClassroomPlugin extends Plugin {
 
     @PluginMethod
     public synchronized void startReceiver(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> startReceiver(call))) return;
         try {
             PageLocalization.configure(call.getObject("localization"));
             List<String> addresses = NetworkPlugin.lanAddresses(getContext());

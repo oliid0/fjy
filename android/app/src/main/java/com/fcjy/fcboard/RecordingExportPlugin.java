@@ -200,6 +200,7 @@ public class RecordingExportPlugin extends Plugin {
         });
     }
     @PluginMethod public void share(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> share(call))) return;
         worker.execute(() -> {
             try {
                 RecordingPackage item = current(call);

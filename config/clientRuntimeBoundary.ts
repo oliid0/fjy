@@ -50,6 +50,15 @@ export const assertClientRuntimeBoundary = (bundle: ClientBundle) => {
         )} (${inference})`,
       );
     }
+    if (
+      Object.keys(chunk.modules).some((id) =>
+        id.replace(/\\/g, "/").endsWith("/fcboard/duplexSpeech.ts"),
+      )
+    ) {
+      throw new Error(
+        `Realtime speech leaked into UI startup: ${path.join(" -> ")}`,
+      );
+    }
     const math = Object.keys(chunk.modules).find((id) =>
       /\/node_modules\/(?:@cortex-js\/compute-engine|mathjs|mathjax-full)\//.test(
         id.replace(/\\/g, "/"),

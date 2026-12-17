@@ -24,6 +24,7 @@ public class VotingPlugin extends Plugin {
         return result.put("active", true).put("urls", urls);
     }
     @PluginMethod public void start(PluginCall call) {
+        if (((MainActivity)getActivity()).awaitLocalNetwork(call, () -> start(call))) return;
         worker.execute(() -> {
             VoteServer next = null;
             try {

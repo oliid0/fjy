@@ -15,6 +15,7 @@ import {
   whiteboardInkStyle,
 } from "@fcboard/fcboard/whiteboardPen";
 import { nativeInkPalettes } from "@fcboard/element/nativeInkColor";
+import { Fonts } from "@fcboard/fcboard/fonts";
 import { rainbowInkStops } from "@fcboard/element/rainbowInk";
 
 import type {
@@ -75,7 +76,7 @@ type PenAppearance = {
   rainbow?: { colors: string[]; positions: number[] };
   gradient?: { colors: readonly string[]; size: number; x: number; y: number };
 };
-type OpeningPen = {
+type PenConfiguration = {
   penWidth: number;
   unit: number;
   opacity: number;
@@ -84,11 +85,9 @@ type OpeningPen = {
   appearance: PenAppearance;
 };
 
-const openingToken = "native-opening-page";
-
 const ink = registerPlugin<{
   checkpoint(): Promise<void>;
-  ready(options: { native: boolean; owner: string }): Promise<void>;
+  ready(options: { native: boolean }): Promise<void>;
   configure(options: {
     owner: string;
     token: string;
@@ -107,7 +106,7 @@ const ink = registerPlugin<{
     penWidth: number;
     unit: number;
     appearance: PenAppearance;
-    thick?: OpeningPen;
+    thick?: PenConfiguration;
     thickThreshold: number;
     opacity: number;
     color: string;
@@ -120,13 +119,6 @@ const ink = registerPlugin<{
     selectionKey?: string;
     selectionMinScale?: number;
     selectionResize?: boolean;
-    openingProfile?: OpeningPen & {
-      supported: boolean;
-      background: string;
-      multiStroke: boolean;
-      thick?: OpeningPen;
-      thickThreshold: number;
-    };
   }): Promise<void>;
   acknowledge(options: {
     owner: string;
@@ -212,7 +204,6 @@ export const NativeInkInteraction = ({
     let sceneDisplay: "pending" | "native" | "web" = "pending";
     let inputConfiguration: Promise<void> | undefined;
     let startupReported = false;
-    let openingContacts = Promise.resolve();
     const reportStartup = (state: AppState, usingNative: boolean) => {
       if (
         !active ||
@@ -225,12 +216,12 @@ export const NativeInkInteraction = ({
       }
       startupReported = true;
       void ink
-        .ready({ native: usingNative, owner: api.id })
-        .then(async () => {
-          await openingContacts;
+        .ready({ native: usingNative })
+        .then(() => {
           if (active) {
             markBoardPresented();
             onBoardPresented?.();
+            Fonts.prepareFallbacks();
             const state = api.getAppState();
             if (
               state.activeTool.type === "freedraw" &&
@@ -827,31 +818,6 @@ export const NativeInkInteraction = ({
           (element) => element.customData?.fcInsertion?.kind !== "table",
         ),
       };
-      if (!overlayPreview) {
-        options.openingProfile = {
-          supported:
-            // Fresh scratch boards restore the pen at origin and unit zoom,
-            // even if the previous board ended on the eraser or selection.
-            !state.viewModeEnabled &&
-            nativeStyle(style) &&
-            nativeStyle(thickStyle) &&
-            !state.whiteboardBackground &&
-            state.theme !== "dark" &&
-            !options.appearance.gradient &&
-            !options.thick?.appearance.gradient &&
-            !api.getSceneProjection?.(),
-          background: nativeColor(state.viewBackgroundColor || "#ffffff"),
-          multiStroke: options.multiStroke,
-          penWidth: options.penWidth,
-          unit: options.unit,
-          opacity: options.opacity,
-          color: options.color,
-          dashed: options.dashed,
-          appearance: options.appearance,
-          thick: options.thick,
-          thickThreshold: options.thickThreshold,
-        };
-      }
       const signature = JSON.stringify(options);
       if (signature !== previous) {
         previous = signature;
@@ -866,10 +832,9 @@ export const NativeInkInteraction = ({
       }
     };
     const handleContact = async (contact: Contact, received = generation) => {
-      const opening = contact.token === openingToken;
       if (
         !active ||
-        (failed && !opening) ||
+        failed ||
         received !== generation ||
         contact.owner !== api.id ||
         !contact.id
@@ -890,13 +855,10 @@ export const NativeInkInteraction = ({
         return;
       }
       const opened = contacts.get(contact.id);
-      const surface =
-        opened?.surface ?? (opening ? surfaceStamp(api) : configuredSurface);
+      const surface = opened?.surface ?? configuredSurface;
       const current = () =>
-        (opening || contact.token === (opened?.token ?? token)) &&
-        (opening ||
-          opened ||
-          configuredTool === api.getAppState().activeTool.type) &&
+        contact.token === (opened?.token ?? token) &&
+        (opened || configuredTool === api.getAppState().activeTool.type) &&
         surface === surfaceStamp(api);
       let elementId: string | undefined;
       try {
@@ -926,7 +888,7 @@ export const NativeInkInteraction = ({
               scene?.finishedInk(result, contact.nativeSequence ?? 0);
             }
           }
-          if (!active || (failed && !opening) || received !== generation) {
+          if (!active || failed || received !== generation) {
             return;
           }
           if (!current()) {
@@ -1035,12 +997,10 @@ export const NativeInkInteraction = ({
     const listener = ink.addListener("contact", (contact) => {
       // A crossed pen must settle between the surrounding eraser batches.
       // Unaffected writers and selection retain their synchronous entry path.
-      const opening = contact.token === openingToken;
       // A completed stroke eraser can take seconds to reconcile. Its index
       // is frozen after submission. Start the next writer with the pen active
       // at contact time, even if the user switches assists before the eraser replies.
       if (
-        !opening &&
         queuedContacts === 1 &&
         settlingLift &&
         eraser.submitted() &&
@@ -1066,7 +1026,6 @@ export const NativeInkInteraction = ({
         return;
       }
       if (
-        opening ||
         contact.mode === "erase" ||
         queuedContacts > 0 ||
         contact.pointsBinary ||
@@ -1088,9 +1047,6 @@ export const NativeInkInteraction = ({
           .finally(() => {
             queuedContacts--;
           });
-        if (opening) {
-          openingContacts = contactQueue;
-        }
       } else {
         void deliverContact(contact, generation).catch(fail);
       }
